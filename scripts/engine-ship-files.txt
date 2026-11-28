@@ -24270,6 +24270,7 @@
 @earendil-works/pi-ai/dist/api/google-shared.js
 @earendil-works/pi-ai/dist/api/google-vertex.js
 @earendil-works/pi-ai/dist/api/google-vertex.lazy.js
+@earendil-works/pi-ai/dist/api/json-request.js
 @earendil-works/pi-ai/dist/api/lazy.js
 @earendil-works/pi-ai/dist/api/llama-cpp-classify.js
 @earendil-works/pi-ai/dist/api/llama-cpp-classify.lazy.js
@@ -24277,6 +24278,7 @@
 @earendil-works/pi-ai/dist/api/mistral-conversations.lazy.js
 @earendil-works/pi-ai/dist/api/openai-codex-responses.js
 @earendil-works/pi-ai/dist/api/openai-codex-responses.lazy.js
+@earendil-works/pi-ai/dist/api/openai-completions-reasoning.js
 @earendil-works/pi-ai/dist/api/openai-completions.js
 @earendil-works/pi-ai/dist/api/openai-completions.lazy.js
 @earendil-works/pi-ai/dist/api/openai-decisions.js
@@ -24289,6 +24291,8 @@
 @earendil-works/pi-ai/dist/api/openrouter-images.lazy.js
 @earendil-works/pi-ai/dist/api/pi-decision.js
 @earendil-works/pi-ai/dist/api/pi-decision.lazy.js
+@earendil-works/pi-ai/dist/api/pi-image.js
+@earendil-works/pi-ai/dist/api/pi-image.lazy.js
 @earendil-works/pi-ai/dist/api/pi-messages.js
 @earendil-works/pi-ai/dist/api/pi-messages.lazy.js
 @earendil-works/pi-ai/dist/api/simple-options.js

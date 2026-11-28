@@ -157,6 +157,12 @@ if [ -f "$SHIP_LIST" ]; then
   mkdir -p "$WORK/engine/node_modules" "$WORK/engine/harmony"
   note "解包引擎文件清单：$(wc -l < "$SHIP_LIST") 个文件"
   sed 's/\r$//' "$SHIP_LIST" > "$WORK/ship-files.txt"
+  # 清单是静态快照：依赖树升级后如果不重新生成，新文件会被静默漏打，只在设备上
+  # 加载到那个包时才报 ERR_MODULE_NOT_FOUND。这里在打 tar 之前按「已登记的包必须
+  # 完整」核对一次，缺文件直接失败。
+  node "$PROJECT/scripts/engine-prune/check-ship-list.mjs" \
+    "$NATIVE_ROOT/official-engine/node_modules" "$WORK/ship-files.txt" \
+    || fail "引擎文件清单与依赖树不一致（见上）：重新生成 scripts/engine-ship-files.txt 后重试"
   tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$WORK/ship-files.txt"
   tar -C "$WORK/engine/node_modules" -xzf "$WORK/shipped.tar.gz"
   cp "$PROJECT/native/terminal-host.cjs" "$WORK/engine/harmony/terminal-host.cjs"
