@@ -28,12 +28,12 @@ WORK="$NATIVE_ROOT/pack"
 PARTIAL=0
 [ "${1:-}" = "--partial" ] && PARTIAL=1
 
-ENGINE_VERSION="0.2.2-rc.1"
+ENGINE_VERSION="0.2.2-rc.5"
 NODE_VERSION="24.22.1"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
-file_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1"; }
+file_size() { stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"; }
 if command -v readelf >/dev/null 2>&1; then
   READELF=readelf
 elif command -v llvm-readelf >/dev/null 2>&1; then
@@ -100,10 +100,31 @@ zstd|libzstdcmd.so|iec_zstd_main
 unzstd|libzstdcmd.so|iec_zstd_main
 zstdcat|libzstdcmd.so|iec_zstd_main'
 
+# 新命令构建脚本目前只产出 arm64 版本。
+ARM64_COMMANDS='make|libmakecmd.so|iec_make_main
+bzip2|libbzip2cmd.so|iec_bzip2_main
+bunzip2|libbzip2cmd.so|iec_bzip2_main
+bzcat|libbzip2cmd.so|iec_bzip2_main
+shfmt|libshfmtcmd.so|iec_shfmt_main
+yq|libyqcmd.so|iec_yq_main
+fd|libfd.so|iec_fd_main
+bat|libbatcmd.so|iec_bat_main
+delta|libdelta.so|iec_delta_main'
+
 # libarchive.so.13 不是命令行工具，而是 archive_extract.cpp 用 dlopen 加载的共享库：
 # 设备上的 unpackResource()（首次启动解官方引擎和 npm）少了它就会返回非 0。
 # libgit-remote-http.so 同时承载 git-remote-http 与 git-remote-https 两个启动器。
 LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
+if [ "$LIB_ARCH" = arm64-v8a ]; then
+  COMMANDS="$COMMANDS"$'\n'"$ARM64_COMMANDS"
+  LIBS="$LIBS libmakecmd.so libbzip2cmd.so libshfmtcmd.so libyqcmd.so libfd.so libbatcmd.so libdelta.so"
+fi
+
+ENGINE_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/dsh/package.json"
+FOUND_ENGINE_VERSION=$(node -p 'require(process.argv[1]).version' "$ENGINE_PACKAGE") \
+  || fail "无法读取官方引擎版本：$ENGINE_PACKAGE"
+[ "$FOUND_ENGINE_VERSION" = "$ENGINE_VERSION" ] \
+  || fail "引擎版本不匹配：需要 $ENGINE_VERSION，实际为 $FOUND_ENGINE_VERSION"
 
 mkdir -p "$PROJECT/entry/libs/$LIB_ARCH" \
          "$PROJECT/entry/src/main/resources/rawfile/tools"
@@ -122,26 +143,21 @@ for lib in $LIBS; do
   note "libs/$lib $(file_size "$LIB_SRC/$lib") 字节"
 done
 
-# 运行时目录名由「内容」决定，不能只写死应用版本号：否则换了引擎或原生库却没改
-# 版本号时，升级后会命中旧的 .installed 标记，继续用上一次解包的旧运行时。
-# 摘要 = sha256(版本号 + 引擎归档 + 每个随包 .so 的 sha256) 的前 12 位，
-# 因此清单里文件名不变、只是内容变了（上游补丁版本、重编的库）也会换目录。
-# 清单要等引擎归档生成后才能算，所以写在最后（见文件末尾）。
+# 解包目录名由归档字节和命令清单决定，在归档生成后计算。
 MANIFEST="$PROJECT/entry/src/main/resources/rawfile/tools/runtime-manifest.json"
 SHIP_LIST="${ENGINE_SHIP_LIST:-$PROJECT/scripts/engine-ship-files.txt}"
 
 # 引擎：精简后的 sdk 闭包 + harmony 宿主脚本。
 ENGINE_TAR="$PROJECT/entry/src/main/resources/rawfile/tools/official-engine.tar.gz"
 ENGINE_SUMS="$PROJECT/entry/src/main/resources/rawfile/tools/official-engine.sha256"
-[ -d "$NATIVE_ROOT/official-engine/node_modules" ] \
-  || fail "缺少 $NATIVE_ROOT/official-engine/node_modules（先在本机 npm install 官方引擎，再打包）"
 [ -f "$SHIP_LIST" ] \
   || fail "缺少引擎文件清单 $SHIP_LIST（不能跳过 official-engine.tar.gz）"
 if [ -f "$SHIP_LIST" ]; then
   rm -rf "$WORK/engine"
   mkdir -p "$WORK/engine/node_modules" "$WORK/engine/harmony"
   note "解包引擎文件清单：$(wc -l < "$SHIP_LIST") 个文件"
-  tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$SHIP_LIST"
+  sed 's/\r$//' "$SHIP_LIST" > "$WORK/ship-files.txt"
+  tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$WORK/ship-files.txt"
   tar -C "$WORK/engine/node_modules" -xzf "$WORK/shipped.tar.gz"
   cp "$PROJECT/native/terminal-host.cjs" "$WORK/engine/harmony/terminal-host.cjs"
   cp "$PROJECT/native/node-preload.mjs" "$WORK/engine/harmony/node-preload.mjs"

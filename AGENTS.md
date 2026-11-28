@@ -185,7 +185,7 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 ## 7. 已知限制（不要误当 bug 修）
 
 - 鸿蒙上 Node 以 `--jitless` 运行：没有 WebAssembly，fetch 由 `harmony/fetch-polyfill.cjs` 提供。
-- 设备端没有 `make`/`cc`；带原生扩展的 pip/npm 包需在构建机预编译。
+- 设备端包含 GNU Make。带原生扩展的 pip/npm 包仍需在构建机预编译，设备上没有 C/C++ 编译器。
 - Python `_uuid`、`_tkinter` 未编入；`uuid` 有纯 Python 回退，无 Tk。
 - `gh` 少数非 git 的直接 `exec.Command` 路径（`gh cs ssh`、内置 pager、扩展安装等）尚未接入执行桥；git 子命令已验证可用。
 - 应用市场分发暂不计划；release 签名 HAP 不能 `hdc install`。

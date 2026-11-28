@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 迭代补齐：反复验证裁剪后的引擎树，直到 sdk profile 能完整解析。
 set -uo pipefail
-R=/var/tmp/deepseek-harmony-native
-P=/mnt/d/forGithub/deepseek-harmony
+R="${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}"
+P="$(cd "$(dirname "$0")/../.." && pwd)"
 DUMP=/var/tmp/engine-dump-full/dump.yml
 LIST="$P/scripts/engine-ship-files.txt"
 EXTRAS=/var/tmp/engine-ship-extras.txt
 W=/var/tmp/engine-ship-verify
 export PATH="$R/host-node/bin:$PATH"
-NODE="$R/host-node/bin/node"
+NODE="${NODE:-node}"
 
 # 把 '@scope/name/sub/path' 或 'name/sub' 归一成包名。
 normalize() {

@@ -965,7 +965,10 @@ export class NativeRuntime {
       'LICENSES/libvterm.txt', 'LICENSES/Node-MIT.txt', 'LICENSES/ripgrep-MIT.txt',
       'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/toybox.txt',
       'LICENSES/Apache-2.0-OpenSSL.txt', 'LICENSES/curl.txt', 'LICENSES/pcre2.txt',
-      'LICENSES/zlib.txt', 'LICENSES/bzip2.txt'
+      'LICENSES/zlib.txt', 'LICENSES/bzip2.txt',
+      'LICENSES/shfmt.txt', 'LICENSES/yq.txt', 'LICENSES/delta.txt',
+      'LICENSES/fd-MIT.txt', 'LICENSES/fd-Apache-2.0.txt',
+      'LICENSES/bat-MIT.txt', 'LICENSES/bat-Apache-2.0.txt'
     ];
     try {
       this.ensureDir(dest);

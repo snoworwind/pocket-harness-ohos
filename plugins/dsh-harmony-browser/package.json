@@ -4,6 +4,6 @@
   "type": "module",
   "private": true,
   "main": "index.js",
-  "peerDependencies": { "@deepseek-ai/dsh-tools": "0.2.2-rc.1" },
+  "peerDependencies": { "@deepseek-ai/dsh-tools": "0.2.2-rc.5" },
   "scripts": { "test": "node --test test.mjs server.test.mjs" }
 }

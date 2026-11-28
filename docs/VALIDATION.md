@@ -488,4 +488,12 @@ bash native/iec/scripts/test_iec_native_host.sh   # 45 + 15 项，含 sidecar/�
 - Agent 唤起：新增同 UID `launch-request.json` 协议。壳层只校验版本、随机 id、会话标签、文件类型/大小和 20 秒期限；创建隐藏实例并启动中继，不展开右侧栏。用户打开侧栏后由页面插件选中已有 tab。`launch.test.mjs`、工具“凭据不可用 → 尝试唤起”回退、静态路径检查均通过；**因模拟器没有可用的 API Key/会话，Agent 自动唤起的设备端端到端流程未验收**。
 - 修复：插件安装漏打包 `observe.js`/`policy.js`/`audit.js` 的问题保持修复；`harmony-compat` rawfile 与插件源恢复逐字节一致。
 - 测试：WSL 下 `node scripts/test.cjs` 270 项全部通过；`test-fetch-polyfill`、`fetch-redirect`、浏览器桥/控制/隔离/打包静态检查、`runtime-manifest check`、全仓库与历史敏感扫描均通过。
+
+### DSH rc.5 与 arm64 工具整合
+
+- 已验证官方 DSH `0.2.2-rc.5` 的打包版本。使用宿主 Node 24.22.1 的 `--jitless` 模式解析包内配置，SDK / Web profile 分别得到 115 / 310 项，错误流为空。
+- 已验证 arm64 运行时清单包含 60 个命令。新增 GNU Make、bzip2 系列、shfmt、yq、fd、bat 和 delta 共 9 个命令，使用备份内对应的 7 个 arm64 库。
+- 宿主回归 270 项、启动请求回归、fetch、重定向和运行时清单校验均通过。IEC 原生宿主检查 80 项全部通过，文件系统 shim 检查通过 14 项，跳过宿主无法构造的无硬链接场景。
+- 严格清单模式下 HAP 构建与签名通过。打开签名 HAP 核对了内置清单、7 个 arm64 库和第三方声明。
+- 设备端未验收。待验证升级后首次解包、浏览器 Agent 端到端流程，以及新增命令和 GNU Make 子命令在应用终端的实际执行。
 - 产物：arm64 签名 HAP 构建成功；x86 隔离测试包构建并在模拟器安装。x86 仍缺 `libpython`、`libgit`、`libcurlcmd`、`libjqcmd`、`libghcmd` 等 18 个命令库，构建脚本包含 aarch64 汇编/硬编码，本轮未完成 x86 移植；该限制不影响 arm64 发布包，也不影响本轮浏览器验证。

@@ -43,6 +43,13 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | rsync / popt | 3.4.1 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
 | XZ Utils / liblzma | 5.8.1 | Public domain / LGPL-2.1+（liblzma） | `LICENSES/xz.txt` |
 | zstd | 1.5.7，<https://github.com/facebook/zstd> | BSD-3-Clause | `LICENSES/zstd.txt` |
+| GNU Make | 4.4.1，`native/iec/thirdparty/make-4.4.1/` | GPL-3.0-or-later | `LICENSES/GPL-3.0.txt` |
+| bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，`native/iec/thirdparty/bzip2-1.0.8/` | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
+| shfmt | 3.10.0，<https://github.com/mvdan/sh/tree/v3.10.0> | BSD-3-Clause | `LICENSES/shfmt.txt` |
+| yq | 4.44.6，<https://github.com/mikefarah/yq/tree/v4.44.6> | MIT | `LICENSES/yq.txt` |
+| fd | 10.2.0，<https://github.com/sharkdp/fd/tree/v10.2.0> | MIT OR Apache-2.0 | `LICENSES/fd-MIT.txt`、`LICENSES/fd-Apache-2.0.txt` |
+| bat | 0.25.0，<https://github.com/sharkdp/bat/tree/v0.25.0> | MIT OR Apache-2.0 | `LICENSES/bat-MIT.txt`、`LICENSES/bat-Apache-2.0.txt` |
+| delta | 0.18.2，<https://github.com/dandavison/delta/tree/0.18.2> | MIT | `LICENSES/delta.txt` |
 | GitHub CLI（`gh`） | 源码，<https://github.com/cli/cli> | MIT | `LICENSES/gh.txt` |
 | Git LFS | 源码，<https://github.com/git-lfs/git-lfs> | MIT | `LICENSES/git-lfs.txt` |
 | Go runtime（gh/git-lfs 静态链接） | 随 Go 工具链 | BSD-3-Clause | `LICENSES/Go-BSD.txt` |
