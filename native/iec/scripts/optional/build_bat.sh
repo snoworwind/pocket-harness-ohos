@@ -3,7 +3,7 @@
 #
 # bat is from sharkdp/bat. Same cdylib approach as ripgrep/fd.
 #
-# Output: $BAT_OUT/libbat.so → installed to IEC HAR libs.
+# Output: $BAT_OUT/libbat.so → libbatcmd.so in IEC HAR libs.
 set -euo pipefail
 
 NATIVE_ROOT="${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}"
@@ -142,5 +142,5 @@ STRIP="${STRIP:-$NATIVE_ROOT/sdk/native/llvm/bin/llvm-strip}"
 if [ -x "$STRIP" ]; then "$STRIP" --strip-unneeded "$OUT/libbat.so"; fi
 
 mkdir -p "$NATIVE_ROOT/iec/platform/ohos/har/libs/$LIB_ARCH"
-cp -f "$OUT/libbat.so" "$NATIVE_ROOT/iec/platform/ohos/har/libs/$LIB_ARCH/libbat.so"
-echo "installed: $NATIVE_ROOT/iec/platform/ohos/har/libs/$LIB_ARCH/libbat.so ($(stat -c%s "$OUT/libbat.so") bytes)"
+cp -f "$OUT/libbat.so" "$NATIVE_ROOT/iec/platform/ohos/har/libs/$LIB_ARCH/libbatcmd.so"
+echo "installed: $NATIVE_ROOT/iec/platform/ohos/har/libs/$LIB_ARCH/libbatcmd.so ($(stat -c%s "$OUT/libbat.so") bytes)"
