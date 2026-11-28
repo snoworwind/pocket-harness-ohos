@@ -18,13 +18,18 @@ test('native control and a same-UID launch request may start the browser; creden
 });
 
 test('a launch request is validated and never reveals the sidebar by itself', () => {
-  const launch = index.match(/private pollBrowserLaunch\(\): void \{[\s\S]*?\n  \}/)[0];
+  const poll = index.match(/private pollBrowserLaunch\(\): void \{[\s\S]*?\n  \}/)[0];
+  const launch = index.match(/private handleBrowserLaunch\(file: string, expectedId: string\): boolean \{[\s\S]*?\n  \}/)[0];
   assert.match(launch, /request\['version'\] !== 1/);
   assert.match(launch, /lstatSync\(file\)/);
   assert.match(launch, /isSymbolicLink\(\)/);
   assert.match(launch, /size > 1024/);
-  assert.match(launch, /!this\.browserHostForeground/);
-  assert.match(launch, /browserLaunchSession === this\.browserSessionId/);
+  assert.match(poll, /!this\.browserHostForeground/);
+  assert.match(poll, /name !== 'launch-request\.json'/);
+  assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
+  assert.match(launch, /session !== this\.browserSessionId/);
+  assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
+  assert.match(launch, /this\.browserHostForeground && this\.browserSessionId === session &&\s*Date\.now\(\) < deadline && fs\.accessSync\(file\)/);
   assert.doesNotMatch(launch, /browserVisible = true/);
   // The page-side helper only remembers the request. It selects the existing
   // tab after the user has opened the right sidebar, never by expanding it.

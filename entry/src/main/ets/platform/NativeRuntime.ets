@@ -892,34 +892,40 @@ export class NativeRuntime {
   private installBrowserPlugin(): void {
     const profile = this.context.filesDir + '/harness-home/profiles/web';
     const patch = profile + '/cordis.patch.yml';
-    const name = '@local/dsh-harmony-browser-v3';
+    const name = '@local/dsh-harmony-browser-v4';
     const dest = profile + '/node_modules/' + name;
-    const marker = '.pocket-harness-browser-v3';
+    const marker = '.pocket-harness-browser-v4';
+    const markerContent = 'pocket-harness-browser-v4\n';
     const files: string[] = ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js',
       'observe.js', 'policy.js', 'audit.js', 'launch.js'];
     const row = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '" + name + "'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
     const oldRow = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
     const legacyRow = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser'\n# pocket-harness-browser end\n";
     const v2Row = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser-v2'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
+    const v3Row = row.replace(name, '@local/dsh-harmony-browser-v3');
     try {
       // 只删除完整且独有的本程序标记块，不规范化或修改其它 patch。
       if (fs.accessSync(patch) && !fs.lstatSync(patch).isFile()) { return; }
-      let text = fs.accessSync(patch) ? fs.readTextSync(patch) : '';
-      const existingRow = text.indexOf(row) >= 0 ? row : (text.indexOf(v2Row) >= 0 ? v2Row :
-        (text.indexOf(oldRow) >= 0 ? oldRow : legacyRow));
-      const first = text.indexOf(existingRow);
-      if (first >= 0) {
-        if (text.indexOf(existingRow, first + existingRow.length) >= 0) { return; }
-        text = text.slice(0, first) + text.slice(first + existingRow.length);
-        if (text.trim().length === 0) { text = '[]\n'; }
-        this.writeBrowserPatch(patch, text);
+      const original = fs.accessSync(patch) ? fs.readTextSync(patch) : '';
+      const existingRow = [row, v3Row, v2Row, oldRow, legacyRow].find((candidate: string) => original.includes(candidate));
+      const first = existingRow === undefined ? -1 : original.indexOf(existingRow);
+      let text = original;
+      let replacement = '';
+      if (existingRow !== undefined) {
+        const before = original.slice(0, first);
+        const after = original.slice(first + existingRow.length);
+        text = before + after;
+        replacement = before + row + after;
       }
-      const config = this.context.filesDir + '/harness-home/harmony-native.json';
-      if (fs.accessSync(config) &&
-        (JSON.parse(fs.readTextSync(config)) as Record<string, boolean>).browserAgent === false) { return; }
-      // 有相似但不完全相同的用户配置/标记时，不尝试修复或重复登记。
+      // 有相似但不完全相同的用户配置或多个标记块时，保留原样。
       if (text.indexOf(name) >= 0 || text.indexOf('harmony-native-browser') >= 0 ||
         text.indexOf('pocket-harness-browser') >= 0) { return; }
+      const config = this.context.filesDir + '/harness-home/harmony-native.json';
+      if (fs.accessSync(config) &&
+        (JSON.parse(fs.readTextSync(config)) as Record<string, boolean>).browserAgent === false) {
+        if (existingRow !== undefined) { this.writeBrowserPatch(patch, text.trim() === '' ? '[]\n' : text); }
+        return;
+      }
       const decoder = util.TextDecoder.create('utf-8');
       const contents: string[] = [];
       for (const file of files) {
@@ -934,7 +940,7 @@ export class NativeRuntime {
           try { this.writeBrowserBytes(out.fd, contents[i]); } finally { fs.closeSync(out); }
         }
         const out = fs.openSync(dest + '/' + marker, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
-        try { this.writeBrowserBytes(out.fd, 'pocket-harness-browser-v3\n'); } finally { fs.closeSync(out); }
+        try { this.writeBrowserBytes(out.fd, markerContent); } finally { fs.closeSync(out); }
       }
       const directoryStat = fs.lstatSync(dest);
       if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) { return; }
@@ -942,7 +948,7 @@ export class NativeRuntime {
       if (entries.length !== files.length + 1 || entries.indexOf(marker) < 0) { return; }
       const markerStat = fs.lstatSync(dest + '/' + marker);
       if (markerStat.isSymbolicLink() || !markerStat.isFile() ||
-        fs.readTextSync(dest + '/' + marker) !== 'pocket-harness-browser-v3\n') { return; }
+        fs.readTextSync(dest + '/' + marker) !== markerContent) { return; }
       for (let i = 0; i < files.length; i++) {
         if (entries.indexOf(files[i]) < 0) { return; }
         const stat = fs.lstatSync(dest + '/' + files[i]);
@@ -951,7 +957,8 @@ export class NativeRuntime {
       // 只处理整个文档是空数组的情况；嵌套或其它用户 YAML 保持原样。
       if (text.trim() === '[]') { text = ''; }
       if (text.length > 0 && !text.endsWith('\n')) { text += '\n'; }
-      this.writeBrowserPatch(patch, text + row);
+      if (existingRow === undefined) { replacement = text + row; }
+      if (replacement !== original) { this.writeBrowserPatch(patch, replacement); }
     } catch (error) { /* fail closed：不覆盖目录，也不登记未确认的插件 */ }
   }
   // 第三方声明随 HAP 以 rawfile 分发，启动时解到应用沙箱，方便用户/审计直接查看，

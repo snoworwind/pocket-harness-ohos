@@ -141,7 +141,6 @@ struct Index {
   private browserAgentEpoch: number = 0;
   private browserLaunchId: string = '';
   private browserLaunchSession: string = '';
-  private browserLaunchDeadline: number = 0;
   private browserHostForeground: boolean = true;
   @State private browserAgentMessage: string = '';
   @State private browserAgentConnected: boolean = false;
@@ -156,11 +155,11 @@ struct Index {
   }
 
   // 原生按钮或当前会话的工具请求可启动；凭据由 relay 私有发布，绝不交给网页。
-  private startBrowserAgent(): void {
+  private startBrowserAgent(): boolean {
     this.stopBrowserAgent('');
     const runtime = this.runtime;
     if (!runtime || !this.browserAvailable() || this.browserControl.currentGeneration() === null ||
-      this.browserSessionId === '') { this.browserAgentMessage = '浏览器或当前会话不可用'; return; }
+      this.browserSessionId === '') { this.browserAgentMessage = '浏览器或当前会话不可用'; return false; }
     const epoch = ++this.browserAgentEpoch;
     const visibleSessionId = (): string | null => this.browserSessionId !== '' ? this.browserSessionId : null;
     const host: BrowserBridgeHost = {
@@ -203,8 +202,10 @@ struct Index {
       if (epoch === this.browserAgentEpoch) {
         this.browserAgentConnected = true;
         this.browserAgentMessage = '浏览器 Agent 已连接；受限模式下每次操作仍需确认。';
+        return true;
       }
     } catch (_error) { this.stopBrowserAgent('浏览器 Agent 启动失败，授权已取消。'); }
+    return false;
   }
   @State private showBrowser: boolean = false;
   @State private browserLeft: number = 0;
@@ -360,35 +361,56 @@ struct Index {
   private pollBrowserLaunch(): void {
     try {
       if (!this.context || !this.browserHostForeground) { return; }
-      const file = this.context.filesDir + '/browser-managed/launch-request.json';
-      if (!fs.accessSync(file)) { this.browserLaunchSession = ''; return; }
-      const stat = fs.lstatSync(file);
-      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 1024) { return; }
-      const request = JSON.parse(fs.readTextSync(file)) as Record<string, Object>;
-      const id = request['id'];
-      const session = request['sessionId'];
-      const deadline = Number(request['deadline']);
-      if (request['version'] !== 1 || typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) ||
-        typeof session !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(session) ||
-        !Number.isSafeInteger(deadline) || deadline <= Date.now() || deadline > Date.now() + 20000) { return; }
-      if (id !== this.browserLaunchId) {
-        this.browserLaunchId = id;
-        this.browserLaunchSession = session;
-        this.browserLaunchDeadline = deadline;
-        const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
-          'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';
-        this.controller.runJavaScript(script).then((result: string) => {
-          if (String(result) === 'true' && this.browserLaunchId === id) {
-            this.showBrowser = true;
-          } else if (this.browserLaunchId === id) { this.browserLaunchId = ''; }
-        }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
+      const dir = this.context.filesDir + '/browser-managed';
+      if (!fs.accessSync(dir) || !fs.lstatSync(dir).isDirectory()) { return; }
+      for (const name of fs.listFileSync(dir)) {
+        const match = /^launch-request-([a-f0-9]{32})\.json$/.exec(name);
+        if (!match && name !== 'launch-request.json') { continue; }
+        try {
+          if (this.handleBrowserLaunch(dir + '/' + name, match ? match[1] : '')) { return; }
+        } catch (_error) { /* request is incomplete or its owner removed it */ }
       }
-      if (this.browserLaunchSession === this.browserSessionId && Date.now() < this.browserLaunchDeadline &&
-        this.browserAvailable() && this.browserControl.currentGeneration() !== null && !this.browserBridge) {
-        this.browserLaunchSession = '';
-        this.startBrowserAgent();
-      }
-    } catch (_error) { /* absent, incomplete, or untrusted request */ }
+    } catch (_error) { /* absent or untrusted directory */ }
+  }
+
+  private handleBrowserLaunch(file: string, expectedId: string): boolean {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 1024) { return false; }
+    const request = JSON.parse(fs.readTextSync(file)) as Record<string, Object>;
+    const id = request['id'];
+    const session = request['sessionId'];
+    const deadline = Number(request['deadline']);
+    const now = Date.now();
+    if (request['version'] !== 1 || typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) ||
+      (expectedId !== '' && id !== expectedId) ||
+      typeof session !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(session) ||
+      !Number.isSafeInteger(deadline) || deadline > now + 20000) { return false; }
+    if (deadline <= now) {
+      if (expectedId !== '') { fs.unlinkSync(file); }
+      return false;
+    }
+    if (session !== this.browserSessionId) { return false; }
+    if (id !== this.browserLaunchId) {
+      const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
+        'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';
+      const result = this.controller.runJavaScript(script);
+      this.browserLaunchId = id;
+      this.browserLaunchSession = '';
+      result.then((value: string) => {
+        if (this.browserLaunchId !== id) { return; }
+        if (String(value) === 'true' && this.browserHostForeground && this.browserSessionId === session &&
+          Date.now() < deadline && fs.accessSync(file)) {
+          this.browserLaunchSession = session;
+          this.showBrowser = true;
+        } else { this.browserLaunchId = ''; }
+      }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
+      return true;
+    }
+    if (this.browserLaunchSession === session && this.browserAvailable() &&
+      this.browserControl.currentGeneration() !== null && !this.browserBridge && this.startBrowserAgent()) {
+      this.browserLaunchSession = '';
+    }
+    return true;
   }
 
   private pressEscape(): void {
