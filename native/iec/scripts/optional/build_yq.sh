@@ -32,23 +32,17 @@ command -v "$GO_TOOLCHAIN" >/dev/null 2>&1 || iec_err "Go toolchain not found: $
 iec_clone_if_missing "$SRC" "https://github.com/mikefarah/yq.git" "$YQ_REF"
 mkdir -p "$OUT_DIR"
 
-# yq's main package is at the repo root (main.go calls cobra). Patch it the
+# yq's main package is at the repo root (yq.go calls cobra). Patch it the
 # same way as shfmt: capture the exit code for c-shared.
-"${HOST_PY:-python3}" - "$SRC/main.go" <<'PY'
+"${HOST_PY:-python3}" - "$SRC/yq.go" <<'PY'
 import sys, re
 
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-if 'iec_yq_exitcode' in text:
+if 'iecYqExit(' in text:
     raise SystemExit(0)
 
-text = text.replace(
-    'package main',
-    'package main\n\nvar iec_yq_exitcode int',
-    1
-)
 text = re.sub(r'\bos\.Exit\(', 'iecYqExit(', text)
-text += '\nfunc iecYqExit(code int) {\n\tiec_yq_exitcode = code\n\tif os.Getenv("IEC_CSHARED") == "" {\n\t\tos.Exit(code)\n\t}\n}\n'
 open(path, "w", encoding="utf-8").write(text)
 PY
 
@@ -66,18 +60,31 @@ import (
 	"unsafe"
 )
 
+type iecYqExitCode int
+
+func iecYqExit(code int) { panic(iecYqExitCode(code)) }
+
 //export iec_yq_main
-func iec_yq_main(argc C.int, argv C.uintptr_t) C.int {
-	os.Setenv("IEC_CSHARED", "1")
+func iec_yq_main(argc C.int, argv C.uintptr_t) (code C.int) {
+	previousArgs := os.Args
+	defer func() {
+		os.Args = previousArgs
+		if value := recover(); value != nil {
+			if status, ok := value.(iecYqExitCode); ok {
+				code = C.int(status)
+			} else {
+				panic(value)
+			}
+		}
+	}()
 	n := int(argc)
 	args := unsafe.Slice((**C.char)(unsafe.Pointer(uintptr(argv))), n)
 	os.Args = make([]string, n)
 	for i, arg := range args {
 		os.Args[i] = C.GoString(arg)
 	}
-	iec_yq_exitcode = 0
 	main()
-	return C.int(iec_yq_exitcode)
+	return 0
 }
 GO
 

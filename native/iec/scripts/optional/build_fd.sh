@@ -42,6 +42,14 @@ if '[lib]' not in text:
 main = root + '/src/main.rs'
 text = open(main, encoding='utf-8').read()
 if 'iec_fd_main' not in text:
+    for old, new in (
+        ('let result = run();', 'let result = run(Opts::parse());'),
+        ('fn run() -> Result<ExitCode> {\n    let opts = Opts::parse();',
+         'fn run(opts: Opts) -> Result<ExitCode> {'),
+    ):
+        if old not in text:
+            raise SystemExit(f'fd CLI entry changed: {old}')
+        text = text.replace(old, new, 1)
     text += '''
 /// IEC entry: arguments come from the launcher, not the host process argv.
 #[no_mangle]
@@ -62,7 +70,20 @@ pub extern "C" fn iec_fd_main(argc: i32, argv: *const *const u8) -> i32 {
     // fd uses std::env::args_os() internally; we cannot easily redirect that.
     // Instead we rely on the fact that fd's main() reads os::args().
     // For cdylib mode, we set args via a static and patch the entry.
-    let code = run();
+    let code = match Opts::try_parse_from(args) {
+        Ok(opts) => match run(opts) {
+            Ok(code) => i32::from(code),
+            Err(err) => {
+                eprintln!("[fd error]: {err:#}");
+                1
+            }
+        },
+        Err(err) => {
+            let code = err.exit_code();
+            let _ = err.print();
+            code
+        }
+    };
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     code
@@ -71,42 +92,13 @@ pub extern "C" fn iec_fd_main(argc: i32, argv: *const *const u8) -> i32 {
     open(main, 'w', encoding='utf-8').write(text)
 PY
 
-# fd's main() reads std::env::args_os() which is the host process argv in
-# cdylib mode. We need to patch the argument parsing. fd uses clap, so we
-# patch the get_matches call.
-python3 - "$BUILD" <<'PY'
-import sys
-
-root = sys.argv[1]
-# Patch wherever fd calls std::env::args_os() or .get_matches()
-# fd's main.rs typically calls app.get_matches() which reads env::args_os().
-# We patch it to use a static instead.
-main = root + '/src/main.rs'
-text = open(main, encoding='utf-8').read()
-if 'IEC_CLI_ARGS' not in text:
-    # Add static at the top (after existing use statements).
-    anchor = 'fn main()'
-    if anchor in text:
-        text = text.replace(anchor, '''static IEC_CLI_ARGS: std::sync::Mutex<Option<Vec<std::ffi::OsString>>> =
-    std::sync::Mutex::new(None);
-
-fn iec_args() -> Vec<std::ffi::OsString> {
-    if let Some(args) = IEC_CLI_ARGS.lock().unwrap().as_ref() {
-        return args.clone();
-    }
-    std::env::args_os().collect()
-}
-
-''' + anchor, 1)
-        open(main, 'w', encoding='utf-8').write(text)
-PY
-
 LINKER_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER"
 export "$LINKER_VAR=$NATIVE_ROOT/compiler/bin/clang"
 export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld"
 
 echo "=== cargo build fd ($RUST_TARGET) ==="
-if ! cargo build --release --target "$RUST_TARGET" \
+# The system allocator avoids jemalloc's unsupported OHOS configure target.
+if ! cargo build --release --lib --no-default-features --features completions --target "$RUST_TARGET" \
 	> "$BUILD/cargo.log" 2>&1; then
 	tail -30 "$BUILD/cargo.log" >&2
 	echo "cargo build failed (full log: $BUILD/cargo.log)" >&2

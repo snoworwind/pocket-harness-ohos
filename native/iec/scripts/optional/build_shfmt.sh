@@ -34,16 +34,21 @@ command -v "$GO_TOOLCHAIN" >/dev/null 2>&1 || iec_err "Go toolchain not found: $
 iec_clone_if_missing "$SRC" "https://github.com/mvdan/sh.git" "$SHFMT_REF"
 mkdir -p "$OUT_DIR"
 
-# Patch cmd/shfmt: rename main() to shfmtMain() returning int, then add an
-# IEC export that calls it. shfmt's main() calls os.Exit(code); we capture the
-# code instead.
+# Convert main's os.Exit calls to an exit value recovered by the IEC entry.
 EXPORT_FILE="$SRC/cmd/shfmt/ohos_export.go"
-cat > "$EXPORT_FILE" <<'GO'
-//go:build ignore
-// +build ignore
+"${HOST_PY:-python3}" - "$SRC/cmd/shfmt/main.go" <<'PY'
+import re, sys
 
-// This file is only used for the OHOS c-shared build.
-// It is excluded from normal builds by the ignore tag.
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+if 'iecShfmtExit(' in text:
+    raise SystemExit(0)  # Already patched.
+
+text = re.sub(r'\bos\.Exit\(', 'iecShfmtExit(', text)
+open(path, "w", encoding="utf-8").write(text)
+PY
+
+cat > "$EXPORT_FILE" <<'GO'
 package main
 
 /*
@@ -56,8 +61,23 @@ import (
 	"unsafe"
 )
 
+type iecShfmtExitCode int
+
+func iecShfmtExit(code int) { panic(iecShfmtExitCode(code)) }
+
 //export iec_shfmt_main
-func iec_shfmt_main(argc C.int, argv C.uintptr_t) C.int {
+func iec_shfmt_main(argc C.int, argv C.uintptr_t) (code C.int) {
+	previousArgs := os.Args
+	defer func() {
+		os.Args = previousArgs
+		if value := recover(); value != nil {
+			if status, ok := value.(iecShfmtExitCode); ok {
+				code = C.int(status)
+			} else {
+				panic(value)
+			}
+		}
+	}()
 	n := int(argc)
 	args := unsafe.Slice((**C.char)(unsafe.Pointer(uintptr(argv))), n)
 	os.Args = make([]string, n)
@@ -66,63 +86,6 @@ func iec_shfmt_main(argc C.int, argv C.uintptr_t) C.int {
 	}
 	main()
 	return 0
-}
-GO
-
-# For c-shared builds we cannot use the ignore tag; instead we build with
-# an overlay that includes the export. Simpler: remove the ignore tag and
-# patch main to not call os.Exit when built as c-shared.
-rm -f "$EXPORT_FILE"
-
-# Patch main.go: wrap os.Exit so we can capture the exit code.
-"${HOST_PY:-python3}" - "$SRC/cmd/shfmt/main.go" <<'PY'
-import sys
-
-path = sys.argv[1]
-text = open(path, encoding="utf-8").read()
-if 'iec_shfmt_exitcode' in text:
-    raise SystemExit(0)  # Already patched.
-
-# Inject a package-level exit-code variable and replace os.Exit.
-text = text.replace(
-    'package main',
-    'package main\n\n// iec_shfmt_exitcode captures the exit code for the IEC c-shared entry.\nvar iec_shfmt_exitcode int',
-    1
-)
-# Replace os.Exit(N) with { iec_shfmt_exitcode = N; return }.
-import re
-text = re.sub(r'\bos\.Exit\(', 'iecShfmtExit(', text)
-# Add the helper function.
-text += '\nfunc iecShfmtExit(code int) {\n\tiec_shfmt_exitcode = code\n\t// In c-shared mode we do not actually exit; the IEC wrapper reads the code.\n\t// For standalone builds this still exits.\n\tif os.Getenv("IEC_CSHARED") == "" {\n\t\tos.Exit(code)\n\t}\n}\n'
-open(path, "w", encoding="utf-8").write(text)
-PY
-
-# Now create the export file without the ignore tag.
-cat > "$EXPORT_FILE" <<'GO'
-package main
-
-/*
-#include <stdint.h>
-*/
-import "C"
-
-import (
-	"os"
-	"unsafe"
-)
-
-//export iec_shfmt_main
-func iec_shfmt_main(argc C.int, argv C.uintptr_t) C.int {
-	os.Setenv("IEC_CSHARED", "1")
-	n := int(argc)
-	args := unsafe.Slice((**C.char)(unsafe.Pointer(uintptr(argv))), n)
-	os.Args = make([]string, n)
-	for i, arg := range args {
-		os.Args[i] = C.GoString(arg)
-	}
-	iec_shfmt_exitcode = 0
-	main()
-	return C.int(iec_shfmt_exitcode)
 }
 GO
 

@@ -58,7 +58,15 @@ pub extern "C" fn iec_delta_main(argc: i32, argv: *const *const u8) -> i32 {
             args.push(OsString::from_vec(arg.to_bytes().to_vec()));
         }
     }
-    let code = run();
+    *IEC_CLI_ARGS.lock().unwrap() = Some(args);
+    let code = match run_app() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    };
+    *IEC_CLI_ARGS.lock().unwrap() = None;
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     code
@@ -74,8 +82,8 @@ import sys
 root = sys.argv[1]
 main = root + '/src/main.rs'
 text = open(main, encoding='utf-8').read()
-if 'IEC_CLI_ARGS' not in text:
-    anchor = 'fn main()'
+if 'static IEC_CLI_ARGS' not in text:
+    anchor = '#[cfg(not(tarpaulin_include))]\nfn main()'
     if anchor in text:
         text = text.replace(anchor, '''static IEC_CLI_ARGS: std::sync::Mutex<Option<Vec<std::ffi::OsString>>> =
     std::sync::Mutex::new(None);
@@ -89,14 +97,25 @@ fn iec_args() -> Vec<std::ffi::OsString> {
 
 ''' + anchor, 1)
         open(main, 'w', encoding='utf-8').write(text)
+
+cli = root + '/src/cli.rs'
+text = open(cli, encoding='utf-8').read()
+old = 'std::env::args_os().collect::<Vec<_>>()'
+if old not in text:
+    raise SystemExit('delta CLI argument parser changed')
+open(cli, 'w', encoding='utf-8').write(text.replace(old, 'crate::iec_args()', 1))
 PY
 
 LINKER_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER"
 export "$LINKER_VAR=$NATIVE_ROOT/compiler/bin/clang"
+export "CC_${RUST_TARGET//-/_}=$NATIVE_ROOT/compiler/bin/clang"
+export "CFLAGS_${RUST_TARGET//-/_}=--target=$OHOS_TARGET --sysroot=$NATIVE_ROOT/sdk/native/sysroot"
+export LIBZ_SYS_STATIC=1
 export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld"
 
 echo "=== cargo build delta ($RUST_TARGET) ==="
-if ! cargo build --release --target "$RUST_TARGET" \
+if ! (cargo update -p ctrlc --precise 3.4.7 &&
+	cargo build --locked --release --lib --target "$RUST_TARGET") \
 	> "$BUILD/cargo.log" 2>&1; then
 	tail -30 "$BUILD/cargo.log" >&2
 	echo "cargo build failed (full log: $BUILD/cargo.log)" >&2

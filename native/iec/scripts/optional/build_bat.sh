@@ -23,26 +23,33 @@ if [ ! -f "$SRC/Cargo.toml" ]; then
 	mkdir -p "$(dirname "$SRC")"
 	git clone --depth 1 --branch "$BAT_REF" https://github.com/sharkdp/bat.git "$SRC"
 fi
+SRC="$(cd "$SRC" && pwd)"
 
 rm -rf "$BUILD"; mkdir -p "$BUILD"
 cp -a "$SRC/." "$BUILD/"
 cd "$BUILD"
 
-python3 - "$BUILD" <<'PY'
-import sys
+python3 - "$BUILD" "$SRC" <<'PY'
+import json, sys
 
 root = sys.argv[1]
+# Keep bat's upstream library as a dependency while building the CLI as a cdylib.
 cargo = root + '/Cargo.toml'
 text = open(cargo, encoding='utf-8').read()
-if '[lib]' not in text:
-    text += '\n[lib]\nname = "bat_ohos"\npath = "src/main.rs"\ncrate-type = ["cdylib"]\n'
-    open(cargo, 'w', encoding='utf-8').write(text)
+if 'name = "bat"\n' not in text or '[dependencies]\n' not in text:
+    raise SystemExit('bat Cargo manifest changed')
+text = text.replace('name = "bat"\n', 'name = "bat-iec"\n', 1)
+text = text.replace('[dependencies]\n',
+                    f'[dependencies]\nbat = {{ path = {json.dumps(sys.argv[2])} }}\n', 1)
+text += '\n[lib]\nname = "bat_ohos"\npath = "src/bin/bat/main.rs"\ncrate-type = ["cdylib"]\n'
+open(cargo, 'w', encoding='utf-8').write(text)
 
-main = root + '/src/main.rs'
+main = root + '/src/bin/bat/main.rs'
 text = open(main, encoding='utf-8').read()
 if 'iec_bat_main' not in text:
     text += '''
 /// IEC entry point for bat.
+#[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn iec_bat_main(argc: i32, argv: *const *const u8) -> i32 {
     use std::ffi::{CStr, OsString};
@@ -58,7 +65,16 @@ pub extern "C" fn iec_bat_main(argc: i32, argv: *const *const u8) -> i32 {
             args.push(OsString::from_vec(arg.to_bytes().to_vec()));
         }
     }
-    let code = run();
+    *IEC_CLI_ARGS.lock().unwrap() = Some(args);
+    let code = match run() {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(error) => {
+            default_error_handler(&error, &mut std::io::stderr().lock());
+            1
+        }
+    };
+    *IEC_CLI_ARGS.lock().unwrap() = None;
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     code
@@ -72,31 +88,40 @@ python3 - "$BUILD" <<'PY'
 import sys
 
 root = sys.argv[1]
-main = root + '/src/main.rs'
+main = root + '/src/bin/bat/main.rs'
 text = open(main, encoding='utf-8').read()
-if 'IEC_CLI_ARGS' not in text:
+if 'static IEC_CLI_ARGS' not in text:
     anchor = 'fn main()'
     if anchor in text:
         text = text.replace(anchor, '''static IEC_CLI_ARGS: std::sync::Mutex<Option<Vec<std::ffi::OsString>>> =
     std::sync::Mutex::new(None);
 
-fn iec_args() -> Vec<std::ffi::OsString> {
+fn iec_args() -> std::vec::IntoIter<std::ffi::OsString> {
     if let Some(args) = IEC_CLI_ARGS.lock().unwrap().as_ref() {
-        return args.clone();
+        return args.clone().into_iter();
     }
-    std::env::args_os().collect()
+    wild::args_os().collect::<Vec<_>>().into_iter()
 }
 
 ''' + anchor, 1)
         open(main, 'w', encoding='utf-8').write(text)
+
+app = root + '/src/bin/bat/app.rs'
+text = open(app, encoding='utf-8').read()
+if 'wild::args_os()' not in text:
+    raise SystemExit('bat CLI argument parser changed')
+open(app, 'w', encoding='utf-8').write(text.replace('wild::args_os()', 'crate::iec_args()'))
 PY
 
 LINKER_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER"
 export "$LINKER_VAR=$NATIVE_ROOT/compiler/bin/clang"
+export "CC_${RUST_TARGET//-/_}=$NATIVE_ROOT/compiler/bin/clang"
+export "CFLAGS_${RUST_TARGET//-/_}=--target=$OHOS_TARGET --sysroot=$NATIVE_ROOT/sdk/native/sysroot"
+export LIBZ_SYS_STATIC=1
 export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld"
 
 echo "=== cargo build bat ($RUST_TARGET) ==="
-if ! cargo build --release --target "$RUST_TARGET" \
+if ! cargo build --release --lib --target "$RUST_TARGET" \
 	> "$BUILD/cargo.log" 2>&1; then
 	tail -30 "$BUILD/cargo.log" >&2
 	echo "cargo build failed (full log: $BUILD/cargo.log)" >&2

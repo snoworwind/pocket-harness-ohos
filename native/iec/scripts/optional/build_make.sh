@@ -19,9 +19,11 @@ source "$IEC_ROOT/scripts/lib/common.sh"
 MAKE_VER="${MAKE_VER:-4.4.1}"
 TAR="$IEC_THIRDPARTY/make-$MAKE_VER.tar.gz"
 SHA256="$(iec_sha_or IEC_MAKE_SHA256 dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3)"
-SRC="$IEC_THIRDPARTY/make-$MAKE_VER"
 BLD="$IEC_ROOT/build/make-build"
 WORK="$IEC_ROOT/build/make"
+# Build from the verified archive so a Windows checkout's line endings cannot
+# alter configure or its auxiliary scripts.
+SRC="$WORK/source"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
 SHIM_B="$IEC_ROOT/build/extra-cmds"
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld"
