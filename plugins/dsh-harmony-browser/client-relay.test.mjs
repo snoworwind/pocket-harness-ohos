@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { connectRelay } from './client-relay.js';
 
 async function relay(t) {
-  const child = spawn(process.execPath, [new URL('./relay.cjs', import.meta.url).pathname], { stdio: ['pipe', 'pipe', 'pipe'] });
+  // 用 fileURLToPath：URL.pathname 在 Windows 上是 "/D:/..."，spawn 会找不到脚本，
+  // 测试随后永远等不到 ready 帧（表现为整套测试挂死）。
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./relay.cjs', import.meta.url))], { stdio: ['pipe', 'pipe', 'pipe'] });
   child.stderr.resume();
   const lines = createInterface({ input: child.stdout });
   const queue = [], waiters = [];

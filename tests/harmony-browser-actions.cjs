@@ -5,10 +5,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 
 const plugin = path.join(__dirname, '../plugins/dsh-harmony-browser');
-const load = () => import(path.join(plugin, 'observe.js'));
+const load = () => import(pathToFileURL(path.join(plugin, 'observe.js')).href);
 
 function makeContext(refs, extra = {}) {
   const listeners = [];

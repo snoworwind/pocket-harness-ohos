@@ -28,7 +28,11 @@ const controlJs = ts.transpileModule(controlSource, { compilerOptions: { target:
 const controlModule = { exports: {} }; vm.runInNewContext(controlJs, { module: controlModule, exports: controlModule.exports, BROWSER_ALLOWED_KEYS: browserScripts.BROWSER_ALLOWED_KEYS });
 const { BrowserControl } = controlModule.exports;
 
-test('real relay dispatches scroll only after native approval and preserves direction', async t => {
+// 凭据发布依赖 POSIX 语义（O_NOFOLLOW/O_EXCL、getuid、目录 0700）：Windows 上 relay
+// 会直接 publication unavailable，这些端到端用例只能等在 Linux CI/真机。
+const posixOnly = process.platform === 'win32' ? 'relay publication requires POSIX semantics' : false;
+
+test('real relay dispatches scroll only after native approval and preserves direction', { skip: posixOnly }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-native-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
@@ -64,7 +68,7 @@ test('real relay dispatches scroll only after native approval and preserves dire
   assert.equal(approvals[1].sessionId, agent.id);
 });
 
-test('real relay requires visible-page confirmation between open and observe', async t => {
+test('real relay requires visible-page confirmation between open and observe', { skip: posixOnly }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-open-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
@@ -103,7 +107,7 @@ test('real relay requires visible-page confirmation between open and observe', a
   assert.equal(approvals[1].operation, 'observe');
 });
 
-test('Auto or full access skips the dialog end-to-end, other presets still ask', async t => {
+test('Auto or full access skips the dialog end-to-end, other presets still ask', { skip: posixOnly }, async t => {
   for (const [preset, expectDialog, expectAutomatic] of [['auto', false, true], ['danger-full-access', false, true], ['workspace-write', true, false], ['read-only', true, false]]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-mode-'));
     const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
@@ -149,7 +153,7 @@ test('Auto or full access skips the dialog end-to-end, other presets still ask',
   }
 });
 
-test('real relay carries fill/press/select/navigate without leaking text to approvals', async t => {
+test('real relay carries fill/press/select/navigate without leaking text to approvals', { skip: posixOnly }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-actions-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;

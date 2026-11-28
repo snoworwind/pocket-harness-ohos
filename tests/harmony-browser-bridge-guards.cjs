@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 const ts = require('typescript');
@@ -42,8 +43,8 @@ const { BrowserBridge } = load(at('entry/src/main/ets/platform/BrowserBridge.ets
 });
 
 async function harness(t, options = {}) {
-  const { registerRelayTools } = await import(path.join(root, 'plugins/dsh-harmony-browser/index.js'));
-  const { createCredentialProvider } = await import(path.join(root, 'plugins/dsh-harmony-browser/credential-provider.js'));
+  const { registerRelayTools } = await import(pathToFileURL(path.join(root, 'plugins/dsh-harmony-browser/index.js')).href);
+  const { createCredentialProvider } = await import(pathToFileURL(path.join(root, 'plugins/dsh-harmony-browser/credential-provider.js')).href);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-bridge-guard-'));
   const home = path.join(dir, 'home');

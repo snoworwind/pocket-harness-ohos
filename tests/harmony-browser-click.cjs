@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const ts = require('typescript');
 
@@ -13,7 +14,7 @@ const root = path.join(__dirname, '..');
 const plugin = path.join(root, 'plugins/dsh-harmony-browser');
 const rawfile = path.join(root, 'entry/src/main/resources/rawfile/tools/harmony-browser');
 
-async function loadObserve() { return import(path.join(plugin, 'observe.js')); }
+async function loadObserve() { return import(pathToFileURL(path.join(plugin, 'observe.js')).href); }
 
 function fakeElement({ connected = true, disabled = false, box = true, display = 'block', visibility = 'visible' } = {}) {
   const el = {

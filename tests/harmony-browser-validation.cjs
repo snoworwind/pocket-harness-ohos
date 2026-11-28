@@ -8,13 +8,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const os = require('node:os');
 
 const plugin = path.join(__dirname, '..', 'plugins', 'dsh-harmony-browser');
 
 async function setup() {
-  const { registerRelayTools } = await import(path.join(plugin, 'index.js'));
+  const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
   const agent = { id: 'session-validation' };
   const defs = [];
   const calls = [];
@@ -170,7 +171,7 @@ test('valid arguments are normalised before they reach the relay', async () => {
 });
 
 test('a rejected argument never reaches the credential provider either', async () => {
-  const { registerRelayTools } = await import(path.join(plugin, 'index.js'));
+  const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
   const agent = { id: 'session-no-credentials' };
   const defs = [];
   let credentialsRequested = 0;
@@ -192,7 +193,7 @@ test('a rejected argument never reaches the credential provider either', async (
 // --- audit integration ---------------------------------------------------
 
 async function auditSetup(connect) {
-  const { registerRelayTools } = await import(path.join(plugin, 'index.js'));
+  const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
   const agent = { id: 'session-audit' };
   const defs = [];
   const ctx = {

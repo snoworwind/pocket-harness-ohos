@@ -9,12 +9,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const os = require('node:os');
 
 const plugin = path.join(__dirname, '..', 'plugins', 'dsh-harmony-browser');
-const load = name => import(path.join(plugin, name));
+const load = name => import(pathToFileURL(path.join(plugin, name)).href);
 
 // --- page stand-ins -------------------------------------------------------
 

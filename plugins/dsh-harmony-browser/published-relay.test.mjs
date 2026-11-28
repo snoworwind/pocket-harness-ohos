@@ -5,15 +5,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { createCredentialProvider } from './credential-provider.js';
 import { connectRelay } from './client-relay.js';
 
-test('published private credentials connect an approved simulated operation', async t => {
+// 凭据发布依赖 POSIX 语义（O_NOFOLLOW/O_EXCL、process.getuid、目录 0700），
+// Windows 上 relay 会直接报 "publication unavailable"；设备与 CI 都是 Linux。
+test('published private credentials connect an approved simulated operation',
+  { skip: process.platform === 'win32' ? 'relay publication requires POSIX semantics' : false }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-published-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const child = spawn(process.execPath, ['--jitless', new URL('./relay.cjs', import.meta.url).pathname, '--publish-ready'], {
+  // URL.pathname 在 Windows 上带前导斜杠（"/D:/..."），必须用 fileURLToPath。
+  const child = spawn(process.execPath, ['--jitless', fileURLToPath(new URL('./relay.cjs', import.meta.url)), '--publish-ready'], {
     env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe']
   });
   child.stderr.resume(); child.stdin.on('error', () => {});
