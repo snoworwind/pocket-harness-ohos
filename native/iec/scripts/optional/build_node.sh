@@ -308,6 +308,7 @@ pack_npm() {
 	iec_log "pack npm.tar.gz"
 	( cd "$SRC/deps" && tar --format=ustar \
 		--exclude='npm/docs' --exclude='npm/man' --exclude='npm/tap-snapshots' \
+		--exclude='*/.npmrc' \
 		-cf - npm | gzip -9 > "$RESDIR/npm.tar.gz" ) \
 		|| iec_err "could not pack npm.tar.gz"
 	iec_log "done: $RESDIR/npm.tar.gz ($(du -h "$RESDIR/npm.tar.gz" | cut -f1))"
