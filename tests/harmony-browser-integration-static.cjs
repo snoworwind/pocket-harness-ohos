@@ -45,3 +45,12 @@ test('session change, lifecycle and relay closure revoke authorization', () => {
   assert.match(index, /运行时修复，浏览器 Agent 已停止/);
   assert.match(index, /运行时重启，浏览器 Agent 已停止/);
 });
+
+test('the system back gesture collapses the sidebar instead of closing the browser', () => {
+  const back = index.match(/onBackPress\(\): boolean \{[\s\S]*?\n  \}/)[0];
+  assert.match(back, /if \(this\.browserActuallyVisible\(\)\) \{[\s\S]{0,400}?this\.collapseRightSidebar\(\);/);
+  // 收起在前、关闭只作为超时兜底，顺序不能反过来。
+  assert.ok(back.indexOf('this.collapseRightSidebar();') < back.indexOf('this.closeBrowser();'));
+  // 页面没响应时仍要能退出浮层，否则返回会变成死键。
+  assert.match(back, /setTimeout\(\(\) => \{ if \(this\.browserActuallyVisible\(\)\) \{ this\.closeBrowser\(\); \} \}, 800\)/);
+});

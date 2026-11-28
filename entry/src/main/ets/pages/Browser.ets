@@ -257,6 +257,26 @@ export class BrowserControl {
   }
 }
 
+// 地址栏输入只接受 http(s)，但允许省略协议：`example.com`、`https:example.com`
+// 都补成 `https://example.com`。显式写出的其它协议（file:、javascript:、data:…）
+// 一律拒绝——这里只做补全，不做协议猜测。
+export function normalizeBrowserAddress(raw: string): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (text === '') { return ''; }
+  const full = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(text);
+  if (full !== null) {
+    return /^(https?)$/i.test(full[1]) ? text : '';
+  }
+  const sloppy = /^(https?):/i.exec(text);
+  if (sloppy !== null) {
+    const rest = text.slice(sloppy[0].length).replace(/^\/+/, '');
+    return sloppy[1].toLowerCase() + '://' + rest;
+  }
+  // `host:port` 的冒号后面是数字，不是协议名，按无协议地址补全。
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)/.test(text)) { return ''; }
+  return 'https://' + text;
+}
+
 // 独立 Web 实例：不注册 DSH 的 javascriptProxy、文档脚本或 console 桥。
 @Component
 export struct BrowserView {
@@ -399,12 +419,13 @@ export struct BrowserView {
   }
 
   private navigate(): void {
-    const target = this.address.trim();
-    if (!this.allowed(target)) {
-      this.error = '请输入完整的 http:// 或 https:// 地址';
+    const target = normalizeBrowserAddress(this.address);
+    if (target === '' || !this.allowed(target)) {
+      this.error = '请输入网址，例如 example.com（默认使用 https://）';
       return;
     }
     this.error = '';
+    this.address = target;
     this.manualNavigation();
     this.currentUrl = target;
     this.loading = true;
@@ -444,26 +465,48 @@ export struct BrowserView {
     Column() {
       // 地址栏：与侧栏其余内容共用同一套明暗配色，避免深色主题下出现白块。
       Row({ space: 2 }) {
-        Button('‹').width(34).height(32).fontSize(22).fontColor(this.textColor())
-          .backgroundColor(Color.Transparent).borderRadius(8)
-          .onClick(() => {
-            try {
-              if (this.controller.accessBackward()) {
-                this.manualNavigation();
-                this.controller.backward();
-              }
-            } catch (error) {}
-          })
-        Button('›').width(34).height(32).fontSize(22).fontColor(this.textColor())
-          .backgroundColor(Color.Transparent).borderRadius(8)
-          .onClick(() => {
-            try {
-              if (this.controller.accessForward()) {
-                this.manualNavigation();
-                this.controller.forward();
-              }
-            } catch (error) {}
-          })
+        // 用形状而不是 ‹ › 字形：字形受字体与 Button 默认内边距影响，会被裁成一条
+        // 细缝；矢量折线在任何字体、任何主题下都完整可见。
+        Button({ type: ButtonType.Normal }) {
+          Polyline()
+            .width(12).height(18)
+            .points([[9, 3], [3, 9], [9, 15]])
+            .fillOpacity(0)
+            .stroke(this.textColor())
+            .strokeWidth(1.8)
+            .strokeLineCap(LineCapStyle.Round)
+            .strokeLineJoin(LineJoinStyle.Round)
+        }
+        .width(34).height(32).padding(0).borderRadius(8)
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          try {
+            if (this.controller.accessBackward()) {
+              this.manualNavigation();
+              this.controller.backward();
+            }
+          } catch (error) {}
+        })
+        Button({ type: ButtonType.Normal }) {
+          Polyline()
+            .width(12).height(18)
+            .points([[3, 3], [9, 9], [3, 15]])
+            .fillOpacity(0)
+            .stroke(this.textColor())
+            .strokeWidth(1.8)
+            .strokeLineCap(LineCapStyle.Round)
+            .strokeLineJoin(LineJoinStyle.Round)
+        }
+        .width(34).height(32).padding(0).borderRadius(8)
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          try {
+            if (this.controller.accessForward()) {
+              this.manualNavigation();
+              this.controller.forward();
+            }
+          } catch (error) {}
+        })
         Text(this.currentUrl.indexOf('https://') === 0 ? '🔒' : '🌐')
           .fontSize(12).width(18).textAlign(TextAlign.Center).fontColor(this.mutedColor())
         TextInput({ text: this.address, placeholder: '输入网址或搜索' })

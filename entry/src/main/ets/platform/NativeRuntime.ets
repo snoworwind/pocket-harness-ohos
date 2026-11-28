@@ -892,10 +892,10 @@ export class NativeRuntime {
   private installBrowserPlugin(): void {
     const profile = this.context.filesDir + '/harness-home/profiles/web';
     const patch = profile + '/cordis.patch.yml';
-    const name = '@local/dsh-harmony-browser-v4';
+    const name = '@local/dsh-harmony-browser-v5';
     const dest = profile + '/node_modules/' + name;
-    const marker = '.pocket-harness-browser-v4';
-    const markerContent = 'pocket-harness-browser-v4\n';
+    const marker = '.pocket-harness-browser-v5';
+    const markerContent = 'pocket-harness-browser-v5\n';
     const files: string[] = ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js',
       'observe.js', 'policy.js', 'audit.js', 'launch.js'];
     const row = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '" + name + "'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
@@ -903,11 +903,12 @@ export class NativeRuntime {
     const legacyRow = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser'\n# pocket-harness-browser end\n";
     const v2Row = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser-v2'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
     const v3Row = row.replace(name, '@local/dsh-harmony-browser-v3');
+    const v4Row = row.replace(name, '@local/dsh-harmony-browser-v4');
     try {
       // 只删除完整且独有的本程序标记块，不规范化或修改其它 patch。
       if (fs.accessSync(patch) && !fs.lstatSync(patch).isFile()) { return; }
       const original = fs.accessSync(patch) ? fs.readTextSync(patch) : '';
-      const existingRow = [row, v3Row, v2Row, oldRow, legacyRow].find((candidate: string) => original.includes(candidate));
+      const existingRow = [row, v4Row, v3Row, v2Row, oldRow, legacyRow].find((candidate: string) => original.includes(candidate));
       const first = existingRow === undefined ? -1 : original.indexOf(existingRow);
       let text = original;
       let replacement = '';

@@ -480,7 +480,12 @@ struct Index {
 
   onBackPress(): boolean {
     if (this.browserActuallyVisible()) {
-      this.closeBrowser();
+      // 返回手势只收起侧栏：原生浏览器实例、页面和 Agent 会话都继续存活，重新
+      // 展开侧栏就能接着用。只有 tab 上的 ×（或页面关 tab）才调用 closeBrowser。
+      this.collapseRightSidebar();
+      // 收起由页面异步完成。页面没响应（脚本报错、aria-label 失效）时不能把用户
+      // 困在浮层里：下一拍仍然可见就退回原来的关闭行为。
+      setTimeout(() => { if (this.browserActuallyVisible()) { this.closeBrowser(); } }, 800);
       return true;
     }
     // 页面若已经跑到站外（onLoadIntercept 的兜底没拦住），先把本地界面拉回来，

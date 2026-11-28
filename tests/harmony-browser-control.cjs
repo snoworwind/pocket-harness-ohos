@@ -64,3 +64,17 @@ test('navigation during observation invalidates result', () => {
   c.setVisible(true); const epoch = c.currentGeneration();
   assert.equal(c.observe(epoch), null);
 });
+
+test('address bar completes a missing scheme and rejects explicit non-HTTP schemes', () => {
+  const { normalizeBrowserAddress } = sandbox.exports;
+  assert.equal(normalizeBrowserAddress('example.com'), 'https://example.com');
+  assert.equal(normalizeBrowserAddress('  example.com/a?b=1  '), 'https://example.com/a?b=1');
+  assert.equal(normalizeBrowserAddress('http://example.com'), 'http://example.com');
+  assert.equal(normalizeBrowserAddress('HTTPS://example.com'), 'HTTPS://example.com');
+  assert.equal(normalizeBrowserAddress('https:example.com'), 'https://example.com');
+  assert.equal(normalizeBrowserAddress('https:/example.com'), 'https://example.com');
+  assert.equal(normalizeBrowserAddress('localhost:3000'), 'https://localhost:3000');
+  for (const raw of ['', '   ', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'about:blank']) {
+    assert.equal(normalizeBrowserAddress(raw), '', raw);
+  }
+});

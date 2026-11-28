@@ -9,6 +9,10 @@ assert(method.includes(".browserAgent === false"));
 assert(method.includes("'/harness-home/harmony-native.json'"));
 assert(method.includes("'@local/dsh-harmony-browser-v3'"));
 assert(method.includes("'@local/dsh-harmony-browser-v4'"));
+assert(method.includes("'@local/dsh-harmony-browser-v5'"));
+// 新版本必须同时是可替换的旧行之一，否则已装设备会同时保留两行登记。
+assert(method.includes("const v4Row = row.replace(name, '@local/dsh-harmony-browser-v4')"));
+assert(method.includes('[row, v4Row, v3Row, v2Row, oldRow, legacyRow]'));
 assert(method.includes("fs.mkdirSync(dest); created = true"));
 assert(!method.includes('removeTree('));
 assert(!method.includes('TRUNC', method.indexOf('if (created)')) || method.indexOf('TRUNC', method.indexOf('if (created)')) > method.indexOf('// 空数组'));
