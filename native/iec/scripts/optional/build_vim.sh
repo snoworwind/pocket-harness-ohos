@@ -78,7 +78,9 @@ for line in open(path):
 open(path, 'w').writelines(lines)
 PYOSDEF
 
-make -C "$SRC/src" -j"$JOBS" > "$IEC_ROOT/build/vim-make.log" 2>&1 \
+# Vim otherwise records the build account and hostname in :version.
+rm -f "$SRC/src/auto/pathdef.c"
+make -C "$SRC/src" -j"$JOBS" COMPILEDBY="Pocket Harness" > "$IEC_ROOT/build/vim-make.log" 2>&1 \
 	|| { tail -40 "$IEC_ROOT/build/vim-make.log" >&2; iec_err "vim build failed"; }
 
 [ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
