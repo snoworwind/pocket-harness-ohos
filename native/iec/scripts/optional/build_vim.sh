@@ -62,7 +62,12 @@ if [ "$(uname -s)" = "Darwin" ]; then
 	perl -pi -e 's/ -framework CoreServices//' "$SRC/src/auto/config.mk"
 	perl -pi -e 's/^OS_EXTRA_SRC\s*=.*/OS_EXTRA_SRC\t=/' "$SRC/src/auto/config.mk"
 	perl -pi -e 's/^OS_EXTRA_OBJ\s*=.*/OS_EXTRA_OBJ\t=/' "$SRC/src/auto/config.mk"
-	python3 - "$SRC/src/auto/osdef.h" <<'PYOSDEF'
+fi
+
+# Let the target ncurses headers declare termcap functions on every host.
+make -C "$SRC/src" auto/osdef.h > "$IEC_ROOT/build/vim-osdef.log" 2>&1 \
+	|| { tail -20 "$IEC_ROOT/build/vim-osdef.log" >&2; iec_err "vim header generation failed"; }
+python3 - "$SRC/src/auto/osdef.h" <<'PYOSDEF'
 import sys
 path = sys.argv[1]
 lines = []
@@ -72,7 +77,6 @@ for line in open(path):
     lines.append(line)
 open(path, 'w').writelines(lines)
 PYOSDEF
-fi
 
 make -C "$SRC/src" -j"$JOBS" > "$IEC_ROOT/build/vim-make.log" 2>&1 \
 	|| { tail -40 "$IEC_ROOT/build/vim-make.log" >&2; iec_err "vim build failed"; }
