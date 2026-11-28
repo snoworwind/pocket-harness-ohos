@@ -190,6 +190,7 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 - `gh` 少数非 git 的直接 `exec.Command` 路径（`gh cs ssh`、内置 pager、扩展安装等）尚未接入执行桥；git 子命令已验证可用。
 - 应用市场分发暂不计划；release 签名 HAP 不能 `hdc install`。
 - 后台保活仍用 LOCATION 连续任务（隐私取舍有意保留，见 `docs/SECURITY.md`）；`auto` 预设默认不注册，需 `harmony-native.json` 显式开启 autoReview。
+- 宿主测试不是全平台可跑：`mailbox`/`relay`/`credential-provider`/`bridge-guards` 等套件依赖 `fsync` 只读描述符、符号/硬链接、`0600` 与 `process.getuid`，Windows 上会失败（`EPERM`）。Windows 本机跑 `node scripts/test.cjs` 时以 Linux/WSL 结果为准；路径拼接类问题（`URL.pathname`、动态 `import` 绝对路径）已修。
 
 ---
 

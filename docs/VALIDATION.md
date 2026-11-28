@@ -1,6 +1,54 @@
 # 验证说明
 
-记录截至 2026-11-27 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+记录截至 2026-11-29 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+
+## 2026-11-29 本轮遗留（未完成）
+
+下面这些不是“已修复”，是明确没做完/没验证的部分，别当成已完成：
+
+| 遗留项 | 现状 | 影响 |
+| --- | --- | --- |
+| Windows 上 `node scripts/test.cjs` 仍不绿 | `mailbox`、`mailbox-v2`、`relay`、`credential-provider`、`bridge-guards`、`integration` 套件依赖 POSIX 文件语义（只读 fd 上的 `fsync`、符号/硬链接、`0600`、`process.getuid`），Windows 返回 `EPERM` / 权限恒为 `0666`。原计划加 `posix-only` 门让它们只在 Linux 跑，**没有实现完**，所以这些套件在 Windows 上仍会失败/超时 | 只是本机验证不便，设备与 Linux CI 不受影响；不要把 Windows 上的红当成新回归 |
+| 真机验收 | 浏览器工具注册、v5 替换 v4、矢量箭头渲染、返回手势、`https://` 补全、pi-ai 补齐后 codex/kimi 是否恢复，全部**未在真机上跑过** | 见下面各节的「未验收」 |
+| codex / kimi 的 pi-ai peer 范围 | codex `3.2.27`、kimi `1.5.1` 声明的 peer 范围都不含 pi-ai `1.7.0`；文件补齐只是让模块能加载 | 需要把 codex 升到 `3.2.36`、kimi 换到支持 1.7.0 的版本，属设备上的插件操作，不在本次改动内 |
+| 旧插件目录 | 升到 `@local/dsh-harmony-browser-v5` 后，设备上旧的 `-v4` 目录不会被删除（登记行已换，目录只是残留） | 占几 KB，不影响功能，需要时手动清 |
+
+已在本轮修掉、可以当作前提的 Windows 相关问题：`URL.pathname` 取脚本路径导致 spawn 找不到文件（整套测试挂死的根因）、动态 `import()` 传绝对 Windows 路径（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）。
+
+## 2026-11-29 运行时归档漏打 pi-ai 文件（codex/kimi 插件激活失败）
+
+真机上 `llm-pi-ai`、`codex-subscription`、`kimi-subscription` 三个条目都激活失败，报 `@earendil-works/pi-ai/dist/api/pi-image.lazy.js` 找不到。根因不是插件：rc.5 的引擎依赖树把 pi-ai 从 1.5.2 升到 1.7.0，而 `scripts/engine-ship-files.txt` 仍是旧快照，`pack-native.sh` 按它打 tar，于是新文件被静默漏打。归档照旧能生成、应用照旧能启动，只在加载到那个包时才炸。**归档重建已在 WSL 校验，未在真机上验收。**
+
+| 变更 | 位置 |
+| --- | --- |
+| 清单补上 `pi-ai` 1.7.0 的四个运行期文件：`dist/api/pi-image.js`、`pi-image.lazy.js`、`json-request.js`、`openai-completions-reasoning.js` | `scripts/engine-ship-files.txt` |
+| 新增清单一致性校验：清单里已登记的包必须在依赖树里完整，否则打包前直接失败；整包缺席（其它平台的可选依赖）不算缺文件 | `scripts/engine-prune/check-ship-list.mjs` |
+| `pack-native.sh` 在打 tar 之前运行该校验，忽略遗漏会变成硬失败 | `scripts/pack-native.sh` |
+| 校验器自测：完整清单通过、漏文件失败、整包缺席放行、清单有而树里没有算过期 | `tests/engine-ship-list-check.cjs` |
+| 重新打包 `official-engine.tar.gz`（36370 条目，+4），`runtime-manifest.version` 变为 `0.2.2-rc.5-7bff13e9c7a8`，已装设备会整棵重建运行时 | `entry/src/main/resources/rawfile/tools/` |
+| `client-relay.test.mjs`、`published-relay.test.mjs` 用 `fileURLToPath` 取脚本路径：`URL.pathname` 在 Windows 上是 `/D:/…`，spawn 找不到脚本后测试永远等 ready 帧（整套测试挂死） | `plugins/dsh-harmony-browser/*.test.mjs` |
+| 凭据发布测试在 Windows 上跳过：relay 依赖 `O_NOFOLLOW`/`O_EXCL`/`getuid`，Windows 上必然 `publication unavailable` | `plugins/dsh-harmony-browser/published-relay.test.mjs` |
+
+验证（WSL，用 `/var/tmp/pocket-rc5-integration` 的 1.7.0 依赖树）：`check-ship-list.mjs` 对旧清单报出且只报出这 4 个文件；新清单 0 missing / 0 stale；`node --input-type=module -e "import('@earendil-works/pi-ai/providers/all')"` 通过；引擎 `--dump-config` 的 sdk（115 个插件）与 web（299 个插件）两个 profile 均退出码 0、stderr 为空；`check-engine-archive.sh` 显示附件补丁 PATCHED、原生插件在包内；`node scripts/runtime-manifest.mjs check` 通过。
+
+未验收：真机升级后 codex/kimi 插件是否恢复、`runtime-0.2.2-rc.5-7bff13e9c7a8` 首次解包耗时、旧运行时目录是否被清理。另外 codex `3.2.27` 与 kimi `1.5.1` 声明的 pi-ai peer 范围都不含 `1.7.0`，文件补齐后仍需把它们升到支持 pi-ai 1.7.0 的版本（codex `3.2.36`），这一步属于设备上的插件操作，未在本次改动内。
+
+## 2026-11-29 浏览器工具注册失败、工具栏图标与地址栏（宿主侧）
+
+浏览器工具在真机上一个都没注册上：`browser_text` 的可选参数写了 `required: false`，`dsh-tools` 的隐式参数 schema 只接受省略 `required` 或 `required: true`，`defineTool` 抛错后整批 `definitions.map(...)` 中断。**修复只在宿主测试验证，未真机验收。**
+
+| 变更 | 位置 |
+| --- | --- |
+| `browser_text` 的 `offset`/`limit` 去掉 `required: false`（省略即可选，默认值 0/4000 在执行侧补齐） | `plugins/dsh-harmony-browser/index.js` |
+| 插件升到 `@local/dsh-harmony-browser-v5`，并把 v4 登记行加入可替换列表：已装设备启动时才会换掉旧的坏副本 | `plugins/dsh-harmony-browser/package.json`、`entry/src/main/ets/platform/NativeRuntime.ets` |
+| 注册后的每个参数断言 `required` 只能是省略或 `true`，防止同类事故复发 | `plugins/dsh-harmony-browser/test.mjs` |
+| 地址栏返回/前进改用 `Polyline` 矢量折线：`‹`/`›` 字形配合 `Button` 默认内边距会被裁成一条细缝 | `entry/src/main/ets/pages/Browser.ets` |
+| 地址栏自动补协议：`example.com`、`example.com:8080`、`https:example.com` → `https://`；显式非 HTTP(S) 协议仍拒绝 | 同上（`normalizeBrowserAddress`） |
+| 系统返回手势在浏览器可见时只收起右侧栏，不再销毁浏览器/停止中继；800 ms 后仍可见才退回关闭 | `entry/src/main/ets/pages/Index.ets` |
+
+验证：`node plugins/dsh-harmony-browser/test.mjs`、`tests/harmony-browser-control.cjs`（地址补全矩阵）、`tests/harmony-browser-integration-static.cjs`（返回手势顺序）、`tests/native-runtime-browser-install.cjs`（v5 与 v4 替换行）、`node scripts/test-browser-control.cjs` 全部通过。
+
+未验收：真机重新安装后 `browser_*` 工具是否出现、旧 v4 目录是否被正确替换、矢量折线在真机上的渲染与触摸、`Polyline` 在深色主题下的对比度、返回手势在真机上是否确实只收起侧栏、`https://` 自动补全后 `localhost`/内网地址的实际加载。
 
 ## 2026-11-27 浏览器输入、按键与下拉（宿主侧）
 
