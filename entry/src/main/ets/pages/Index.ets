@@ -167,6 +167,12 @@ struct Index {
         ? visibleSessionId() : null,
       authorize: async (details: BrowserBridgeApproval): Promise<boolean> => {
         if (epoch !== this.browserAgentEpoch || !this.browserAvailable()) { return false; }
+        // 后台没有可见的确认界面：手动预设失败关闭，绝不静默放行。自动预设
+        // 不经过这里（Bridge 走 automatic 分支）。
+        if (!this.browserHostForeground) {
+          this.browserAgentMessage = '后台无法弹出确认；请回到应用后重试。';
+          return false;
+        }
         if (epoch === this.browserAgentEpoch) {
           this.browserAgentMessage = 'Agent 请求：' + details.operation + '，等待确认。';
         }
@@ -180,6 +186,15 @@ struct Index {
         // Only a notice; the decision was made by the session's live preset.
         if (epoch !== this.browserAgentEpoch) { return; }
         this.browserAgentMessage = '已按当前会话权限自动放行：' + details.operation + '。';
+      },
+      automaticConfirmed: (): void => {
+        // 自动模式下导航结束即重新绑定，不再要求用户点“确认当前页面”。
+        if (epoch !== this.browserAgentEpoch) { return; }
+        this.browserAgentMessage = '已按当前会话权限自动确认页面。';
+      },
+      automaticConfirmationFailed: (): void => {
+        if (epoch !== this.browserAgentEpoch) { return; }
+        this.browserAgentMessage = '页面未完成加载，自动确认失败；可重新打开或手动确认。';
       },
       deliverReady: async (ready: BrowserRelayReady): Promise<void> => {
         if (epoch !== this.browserAgentEpoch || !this.browserAvailable()) { throw new Error('Browser stopped'); }
@@ -443,8 +458,20 @@ struct Index {
     } catch (error) { /* Web 未挂载 */ }
   }
 
-  onPageShow(): void { this.browserHostForeground = true; }
-  onPageHide(): void { this.browserHostForeground = false; this.browserLaunchSession = ''; this.stopBrowserAgent('应用已进入后台，浏览器 Agent 已停止。'); }
+  onPageShow(): void {
+    this.browserHostForeground = true;
+    if (this.browserBridge) { this.browserAgentMessage = '已回到前台，浏览器 Agent 保持连接。'; }
+  }
+  // 切后台不再停桥：中继与浏览器实例保留，auto / danger-full-access 下后台
+  // 操作与前台一致。需要人工确认的预设由 host.authorize 失败关闭（后台没有
+  // 可见的确认界面，不能静默放行）。
+  onPageHide(): void {
+    this.browserHostForeground = false;
+    this.browserLaunchSession = '';
+    if (this.browserBridge) {
+      this.browserAgentMessage = '已进入后台，浏览器 Agent 保持连接；自动放行模式仍可操作。';
+    }
+  }
 
   aboutToDisappear(): void {
     this.stopBrowserAgent('页面已销毁，浏览器 Agent 已停止。');
@@ -828,7 +855,9 @@ struct Index {
       !(this.showTerminal && this.termVisible) && this.browserClipWidth() > 1 && this.browserClipHeight() > 1;
   }
   private browserAvailable(): boolean {
-    return this.browserHostForeground && this.webReady && this.showBrowser && this.browserSessionId !== '';
+    // 后台不再等于不可用：桥保留，auto / danger-full-access 下操作照常放行。
+    // 需要人工确认的路径在 host.authorize 里单独按前景失败关闭。
+    return this.webReady && this.showBrowser && this.browserSessionId !== '';
   }
 
   private closeBrowser(): void {

@@ -1218,6 +1218,10 @@ export class NativeRuntime {
     try {
       this.ensureDir(base);
       if (!fs.lstatSync(base).isDirectory()) { throw new Error('中继目录无效'); }
+      // CoreFileKit 的 mkdir 不保证 0700；旧版本可能在设备上留下 0777。relay.cjs
+      // 与插件都要求该目录没有 group/other 权限，否则凭据拒绝发布。每次启动中继
+      // 前显式收紧一次，避免“装了新包仍然连不上”的设备状态。
+      try { fs.chmodSync(base, 0o700); } catch (ignored) { /* 后续自检失败关闭 */ }
       // 不复用已有目录或覆盖已有文件；原生安装器检查全部写入及 close。
       fs.mkdirSync(dir);
       created = true;

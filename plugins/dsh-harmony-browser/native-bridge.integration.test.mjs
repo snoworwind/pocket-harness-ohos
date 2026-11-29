@@ -168,7 +168,8 @@ test('real relay carries fill/press/select/navigate without leaking text to appr
     child.stdin.on('error', () => {}); child.on('exit', code => exit(code ?? -1));
     return { write: text => new Promise((resolve, reject) => child.stdin.write(text, error => error ? reject(error) : resolve())), close: () => child.kill() };
   } };
-  const control = { currentGeneration: () => 1, consumeRebind() {},
+  const control = { currentGeneration: () => 1, consumeRebind() {}, armRebind: () => true,
+    rebindPage: () => ({ generation: 1, title: 'Page', url: 'https://example.test/' }),
     observe: generation => ({ generation, title: 'Page', url: 'https://example.test/' }),
     async input(generation, ref, text, mode) { actions.push(['input', ref, Buffer.from(text, 'base64').toString('utf8'), mode]); return mode === 'fill' ? 'filled' : 'typed'; },
     async press(generation, key) { actions.push(['press', key]); return 'pressed'; },

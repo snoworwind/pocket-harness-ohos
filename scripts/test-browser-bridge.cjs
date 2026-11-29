@@ -11,7 +11,7 @@ function load(path, imports) {
   vm.runInNewContext(js, { module, exports: module.exports, require: name => {
     if (!(name in imports)) throw Error('Unexpected import ' + name);
     return imports[name];
-  }, setTimeout, clearTimeout, URL, console }, { filename: path });
+  }, setTimeout, clearTimeout, setInterval, clearInterval, URL, console }, { filename: path });
   return module.exports;
 }
 const browserScripts = load('entry/src/main/ets/pages/BrowserObserveScript.ets', {});
@@ -270,6 +270,28 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   await sendAction(s, { type: 'request', id: 'n2', sessionId: 'session1', operation: 'navigate', action: 'back' });
   assert.deepStrictEqual(s.navigations, ['back']);
   assert.match(s.results[s.results.length - 1].value, /fresh snapshot/);
+  // 历史导航打开了 rebind 门：确认按钮现在能恢复绑定，而不是永远失败。
+  s.rebindReady = true;
+  assert.strictEqual(s.bridge.confirmCurrentPage(), true, 'history navigation can be rebound');
+  s.bridge.stop();
+
+  // --- 自动预设：导航结束自动重绑，无需用户点按钮 ------------------------------
+  s = setup(); s.automatic = true; await start(s);
+  await request(s, 'au1', 'open', 'session1', 'https://auto.test/');
+  assert.strictEqual(s.opens.length, 1);
+  assert.strictEqual(s.requests.length, 0, 'automatic preset skips the native dialog');
+  s.rebindReady = true;
+  for (let i = 0; i < 40; i++) { await new Promise(resolve => setTimeout(resolve, 20)); await tick(); }
+  await request(s, 'au2');
+  assert.strictEqual(s.results[s.results.length - 1].ok, true, 'auto-confirmed navigation allows the next action');
+  s.bridge.stop();
+
+  // --- 卡住的导航可被新的 open 取代，桥不会永久锁死 ------------------------------
+  s = setup(); await start(s);
+  await request(s, 'st1', 'open', 'session1', 'https://first.test/');
+  await request(s, 'st2', 'open', 'session1', 'https://second.test/');
+  assert.strictEqual(s.opens.length, 2, 'a fresh open supersedes a navigation that never finished');
+  assert.match(s.results[1].value, /submitted/i);
   s.bridge.stop();
 
   for (const frame of [

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const index = fs.readFileSync('entry/src/main/ets/pages/Index.ets', 'utf8');
 const browser = fs.readFileSync('entry/src/main/ets/pages/Browser.ets', 'utf8');
+const bridge = fs.readFileSync('entry/src/main/ets/platform/BrowserBridge.ets', 'utf8');
 const client = fs.readFileSync('entry/src/main/resources/rawfile/tools/harmony-terminal/client.js', 'utf8');
 
 test('native control and a same-UID launch request may start the browser; credentials stay private', () => {
@@ -40,7 +41,17 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
 
 test('session change, lifecycle and relay closure revoke authorization', () => {
   assert.match(index, /sessionId !== this\.browserSessionId[\s\S]*?stopBrowserAgent\('当前会话已变化/);
-  assert.match(index, /onPageHide\(\): void \{ this\.browserHostForeground = false;[\s\S]*?this\.stopBrowserAgent/);
+  // 切后台不再停桥：中继与浏览器实例保留，auto / danger-full-access 下后台与前台一致。
+  const hide = index.match(/onPageHide\(\): void \{[\s\S]*?\n  \}/)[0];
+  assert.match(hide, /this\.browserHostForeground = false;/);
+  assert.doesNotMatch(hide, /stopBrowserAgent/);
+  // 后台可用性不再依赖前台；需要人工确认的路径单独按前景失败关闭。
+  assert.match(index, /private browserAvailable\(\): boolean \{[\s\S]*?return this\.webReady && this\.showBrowser && this\.browserSessionId !== ''/);
+  assert.match(index, /if \(!this\.browserHostForeground\) \{[\s\S]*?后台无法弹出确认/);
+  // 自动预设导航结束后自动重绑，不再要求用户点按钮。
+  assert.match(bridge, /automaticConfirmed/);
+  assert.match(bridge, /private armAutoConfirmIfNeeded\(\): void \{/);
+  assert.match(bridge, /AUTO_CONFIRM_TIMEOUT_MS/);
   assert.match(index, /onClosed: \(\): void => \{[\s\S]*?this\.browserConsent\.cancel\(\)/);
   assert.match(index, /运行时修复，浏览器 Agent 已停止/);
   assert.match(index, /运行时重启，浏览器 Agent 已停止/);

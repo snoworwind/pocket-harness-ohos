@@ -26,6 +26,12 @@ export interface BrowserBridgeHost {
   // Optional informational notification when the calling Session's permission
   // preset allowed skipping the dialog. It must never grant anything.
   automaticApproved?: (details: BrowserBridgeApproval) => void;
+  // Optional informational notification when an automatic (auto /
+  // danger-full-access) navigation was rebound without the native dialog.
+  automaticConfirmed?: () => void;
+  // Optional informational notification when an automatic navigation could not
+  // be rebound (page never finished, blank tab, or too late). Never grants.
+  automaticConfirmationFailed?: () => void;
   // Trusted native-only delivery; never put credentials into a page or log.
   deliverReady: (ready: BrowserRelayReady) => Promise<void>;
   // Close any pending native approval UI; must not expose relay credentials.
@@ -69,6 +75,14 @@ export class BrowserBridge {
   private navigationSubmitted: boolean = false;
   private pendingSession: string = '';
   private approved?: ApprovedRequest;
+  // Only auto / danger-full-access may rebind a finished navigation without the
+  // native button. Manual presets keep the status-quo one-tap confirmation.
+  private approvedAutomatic: boolean = false;
+  private pendingAutomatic: boolean = false;
+  private autoConfirmTimer: number = -1;
+  // A navigation that never reports a usable page must not fuse the bridge
+  // forever; after this deadline the pending state is cleared for a fresh open.
+  private static readonly AUTO_CONFIRM_TIMEOUT_MS: number = 20000;
 
   constructor(runtime: NativeRuntime, control: BrowserControl, host: BrowserBridgeHost) {
     this.runtime = runtime;
@@ -124,7 +138,56 @@ export class BrowserBridge {
     this.pendingSession = '';
     this.approved = undefined;
     this.navigationSubmitted = false;
+    this.pendingAutomatic = false;
+    this.cancelAutoConfirm();
     return true;
+  }
+
+  // Auto / danger-full-access: rebind the finished page without asking the user.
+  // Every binding check inside confirmCurrentPage() still applies, so a page that
+  // never really loaded stays unconfirmed instead of being accepted blindly.
+  private armAutoConfirmIfNeeded(): void {
+    if (!this.pendingAutomatic) { return; }
+    this.cancelAutoConfirm();
+    const deadline = Date.now() + BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS;
+    this.autoConfirmTimer = setInterval(() => {
+      if (this.stopped || !this.started || !this.navigationSubmitted || !this.pendingAutomatic) {
+        this.cancelAutoConfirm();
+        return;
+      }
+      if (this.confirmCurrentPage()) {
+        this.cancelAutoConfirm();
+        try { this.host.automaticConfirmed?.(); } catch (_error) { /* notification only */ }
+        return;
+      }
+      if (Date.now() >= deadline) {
+        // Keep the manual button as a last resort but stop burning the timer;
+        // authorize() lets a later open supersede the stuck navigation.
+        this.cancelAutoConfirm();
+        try { this.host.automaticConfirmationFailed?.(); } catch (_error) { /* notification only */ }
+      }
+    }, 250);
+  }
+
+  private cancelAutoConfirm(): void {
+    if (this.autoConfirmTimer >= 0) {
+      clearInterval(this.autoConfirmTimer);
+      this.autoConfirmTimer = -1;
+    }
+  }
+
+  private beginNavigation(sessionId: string, automatic: boolean): void {
+    this.navigationSubmitted = true;
+    this.pendingSession = sessionId;
+    this.pendingAutomatic = automatic;
+  }
+
+  private resetNavigationState(): void {
+    this.navigationSubmitted = false;
+    this.pendingSession = '';
+    this.pendingAutomatic = false;
+    this.cancelAutoConfirm();
+    try { this.control.consumeRebind(); } catch (_error) { /* already detached */ }
   }
 
   // This notification never calls relay.close(), avoiding recursive closure.
@@ -133,6 +196,9 @@ export class BrowserBridge {
     this.stopped = true;
     this.approved = undefined;
     this.pendingSession = '';
+    this.pendingAutomatic = false;
+    this.navigationSubmitted = false;
+    this.cancelAutoConfirm();
     this.control.consumeRebind();
     try { this.host.onClosed?.(); } catch (_error) { /* closure must continue */ }
   }
@@ -150,8 +216,17 @@ export class BrowserBridge {
 
   private async authorize(request: BrowserRelayRequest, automatic: boolean = false): Promise<boolean> {
     this.approved = undefined;
-    if (this.stopped || this.navigationSubmitted || !request.sessionId ||
+    this.approvedAutomatic = false;
+    if (this.stopped || !request.sessionId ||
       this.host.visibleSessionId() !== request.sessionId) { return false; }
+    // A pending navigation normally fuses every action until it is confirmed.
+    // A fresh open supersedes it instead: the previous page can end up as a
+    // blank tab, and without this the bridge would stay unusable until the
+    // browser is closed, even though a new open could load a real page.
+    if (this.navigationSubmitted) {
+      if (request.operation !== 'open') { return false; }
+      this.resetNavigationState();
+    }
     const generation = this.control.currentGeneration();
     if (generation === null) { return false; }
     const page: BrowserObservation | null = this.control.observe(generation);
@@ -194,6 +269,7 @@ export class BrowserBridge {
         request.operation === 'text' ? String(offset) : '',
         request.operation === 'text' ? String(limit) : ''),
       pageTitle: page.title, pageUrl: page.url };
+    this.approvedAutomatic = automatic;
     return true;
   }
 
@@ -208,14 +284,16 @@ export class BrowserBridge {
   }
 
   private async open(target: string): Promise<string> {
+    const automatic = this.approvedAutomatic;
     const approval = this.take(signatureOf('open', target));
     // A page-end event is only a prerequisite for native confirmation, not a
     // completion or stability guarantee. Arm before loadUrl to catch sync events.
-    this.navigationSubmitted = true;
-    this.pendingSession = approval.sessionId;
+    this.beginNavigation(approval.sessionId, automatic);
     if (!this.control.armRebind(approval.generation) || !this.control.open(approval.generation, target)) {
+      this.resetNavigationState();
       throw new Error('Navigation submission failed');
     }
+    this.armAutoConfirmIfNeeded();
     return 'Navigation submitted; final page load is not confirmed.';
   }
 
@@ -305,8 +383,28 @@ export class BrowserBridge {
   }
 
   private async navigate(action: string): Promise<string> {
+    const automatic = this.approvedAutomatic;
     const approval = this.take(signatureOf('navigate', '', '', '', '', '', action));
-    this.control.navigate(approval.generation, action);
+    if (!this.samePage(approval.generation, approval.sessionId, approval.pageTitle, approval.pageUrl)) {
+      throw new Error('Browser binding changed');
+    }
+    // History navigation replaces the document just like an open, so it needs
+    // the same rebind arming. Without it the bridge could never be rebound again
+    // and the native confirmation button had nothing to confirm.
+    this.beginNavigation(approval.sessionId, automatic);
+    let armed = false;
+    try { armed = this.control.armRebind(approval.generation); } catch (_error) { armed = false; }
+    if (!armed) {
+      this.resetNavigationState();
+      throw new Error('Navigation submission failed');
+    }
+    try {
+      this.control.navigate(approval.generation, action);
+    } catch (error) {
+      this.resetNavigationState();
+      throw error;
+    }
+    this.armAutoConfirmIfNeeded();
     return 'Navigation submitted; the new document is not loaded or confirmed. Take a fresh snapshot before acting.';
   }
 

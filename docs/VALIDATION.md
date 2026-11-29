@@ -2,6 +2,25 @@
 
 记录截至 2026-11-29 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 真机浏览器链路：导航锁死、自动放行与后台保活
+
+本轮在一台真机（API 26）上把 11 个 `browser_*` 工具完整跑了一遍。结论：工具注册、`open`/`observe`/`text`/`scroll`/`fill`/`type`/`select`/`press`/`click` 均可用；`hover` 偶发 `UNKNOWN`，与中继进程重建（`ready.json` 端口 34331→45499→44217→46857）同时出现，尚未定位原因。
+
+| 真机问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 任何 `browser_*` 都报 `Browser relay request failed` | 设备上 `files/browser-managed` 是旧版本创建的 **0777**；`credential-provider.js`、`launch.js`、`relay.cjs` 都要求该目录无 group/other 权限，直接拒绝发布/读取凭据 | `NativeRuntime.startBrowserRelay()` 每次启动中继前 `fs.chmodSync(base, 0o700)`，修复历史上遗留的宽权限目录 |
+| `browser_navigate back` 后页面变空白新标签，再点「确认当前页面」永远失败，桥永久锁死 | `navigate()` 只调用 `control.navigate()`，既没有 `armRebind` 也没有置 `navigationSubmitted`；`confirmCurrentPage()` 因此永远返回 false，后续请求全被 `authorize()` 拒绝 | `navigate()` 与 `open()` 同样 `beginNavigation()` + `armRebind()`，页面结束后可正常重绑；新的 `open` 允许取代卡住的导航，避免必须关浏览器才能恢复 |
+| `auto` / `danger-full-access` 下每次导航仍要手动点确认 | 清除 `navigationSubmitted` 只有按钮一条路径 | 新增 `armAutoConfirmIfNeeded()`：自动预设下每 250ms 尝试重绑，成功即通知宿主，20 秒超时后通知失败并保留手动兜底；手动预设行为不变 |
+| 切后台浏览器 Agent 直接被停，回来要重连 | `onPageHide` 调 `stopBrowserAgent()`，且 `browserAvailable()` 要求 `browserHostForeground` | `onPageHide` 只标记后台、不停桥不杀中继；`browserAvailable()` 去掉前台条件；需要人工确认的路径在 `host.authorize()` 里按前台失败关闭（后台不弹看不见的确认框），自动预设后台与前台一致 |
+
+验证（宿主）：
+- `node scripts/test.cjs` **289 项 / 283 通过 / 6 项 POSIX-only 跳过 / 0 失败**。
+- `scripts/test-browser-bridge.cjs` 新增三组用例：历史导航可重绑、自动预设导航后自动确认并继续操作、卡住的导航可被新 `open` 取代。
+- `tests/harmony-browser-integration-static.cjs` 改为断言「后台不停桥 + 自动确认 + 后台人工确认失败关闭」。
+- `npm run secrets:scan`：未发现敏感文件。
+
+未验收（需要重新构建 HAP 后在真机复跑）：自动确认是否在真实 ArkWeb 上按页面结束触发、后台保活期间中继是否被系统回收、`navigate back` 是否不再落到空白页、中继频繁重启的根因。
+
 ## 2026-11-29 浏览器插件升不上去；make/fd/bat/delta 不可用
 
 三个独立根因，**修复只在宿主/构建侧验证，未真机复验**。

@@ -26,7 +26,7 @@ function load(file, modules) {
   }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(js, {
-    module, exports: module.exports, setTimeout, clearTimeout,
+    module, exports: module.exports, setTimeout, clearTimeout, setInterval, clearInterval,
     require(name) {
       if (!(name in modules)) throw new Error('Unexpected import ' + name);
       return modules[name];
