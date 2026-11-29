@@ -368,7 +368,9 @@ export struct BrowserView {
   private sessionChanged(): void {
     if (this.sessionId === this.lastSessionId) { return; }
     this.lastSessionId = this.sessionId;
-    this.clearSessionData(false);
+    // 切会话只是「换个对话看看」：页面、cookie、localStorage 全部保留，不重置页面，
+    // 也不清数据。清理由状态栏「清数据」或关闭浏览器显式触发。
+    // Agent 中继仍由 Index 在会话变化时停掉；新会话要操作需重新建立连接。
     this.notice = '';
   }
 

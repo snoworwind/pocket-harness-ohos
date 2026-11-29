@@ -2,6 +2,18 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 切换会话不再清空浏览器数据
+
+问题：上一版在 `sessionChanged` 里直接 `clearSessionData(false)`，用户只是切到另一个对话看一眼，浏览器 cookie/localStorage 和页面就被清掉，不符合直觉。
+
+调整：
+- `Browser.ets` 的 `sessionChanged()` 只更新会话标记，不再清 incognito、不再 `resetPage()`；页面与登录态保留。
+- 清理只由状态栏「清数据」和关闭浏览器（`aboutToDisappear`）触发；Agent 中继仍会在会话变化时停止（`Index`），新会话要操作需重新连接。
+- 同步更新内置 `AGENTS.md`（浏览器数据属于浏览器实例，切换 DSH 会话不清）、`docs/BROWSER.md` 的「隔离与限制」、`docs/BROWSER-VERIFY.md` §3.1。
+- `tests/browser-data-isolation.cjs`：改为断言 `sessionChanged()` 内不得出现 `clearSessionData` / `clearAgentBrowserData` / `resetPage`。
+
+验证：`node tests/browser-data-isolation.cjs` 通过；`node scripts/test.cjs` 见下。真机待复验：A 会话登录后切到 B，B 仍看到同一页面与登录态；点「清数据」后清空；关闭浏览器后重新打开是空白页。
+
 ## 2026-11-30 内置 AGENTS.md 同步与写盘优化
 
 内置 `rawfile/agents/AGENTS.md` 是每个会话都会加载的全局说明，之前每次启动都无条件重写。本轮：
@@ -34,6 +46,8 @@ SDK 结论（本机 DevEco 26.0.1 / API 26 的 `@ohos.web.webview.d.ts` 与 `com
 - 新增 `tests/browser-data-isolation.cjs`：静态断言 incognito 创建、只清 incognito、会话切换/关闭/手动清理与 GUI 不使用 incognito。
 
 未验收：真机上的 GUI 登录态保持、跨会话无残留、清理后目标站点确实退出登录。按 `docs/BROWSER-VERIFY.md` §3.1 执行。
+
+> 2026-11-30 后续调整：切换会话不再清数据，也不再重置页面；清理只由关闭浏览器与「清数据」触发。本节中“会话切换会清掉上一个会话的数据”的描述已过时。
 
 遗留数据：升级前旧版本把 Agent 浏览器数据写在默认 profile 里，SDK 没有按 URL 删 cookie 的接口，也没有办法区分“Agent 写进去的”和 GUI 自己的；选择性清理不可行。若确需彻底清掉旧数据，只能全清默认 profile（会让 GUI 掉登录后重新换 token），本次不自动执行。
 
