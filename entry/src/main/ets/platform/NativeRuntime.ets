@@ -7,6 +7,7 @@ import { execStart, execPoll, execWrite, execCloseStdin, execTerminate, execRele
 import { EngineHooks, EnginePipe, OfficialRpc } from '../core/OfficialRpc';
 import { Settings } from '../core/Types';
 import { isUsableWebPort, isWebPortInUse, webPortCandidates, webPortFromUrl } from '../core/WebOrigin';
+import { browserPatchRow, rewriteBrowserPatch } from './BrowserProfilePatch';
 
 interface NativeCommand { name: string; library: string; entry: string; arity?: number }
 interface RuntimeManifest { version: string; engineVersion: string; nodeVersion: string; commands: NativeCommand[] }
@@ -898,33 +899,21 @@ export class NativeRuntime {
     const markerContent = 'pocket-harness-browser-v5\n';
     const files: string[] = ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js',
       'observe.js', 'policy.js', 'audit.js', 'launch.js'];
-    const row = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '" + name + "'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
-    const oldRow = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
-    const legacyRow = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser'\n# pocket-harness-browser end\n";
-    const v2Row = "# pocket-harness-browser begin\n- insert:\n    - id: harmony-native-browser\n      name: '@local/dsh-harmony-browser-v2'\n      config:\n        enabled: true\n# pocket-harness-browser end\n";
-    const v3Row = row.replace(name, '@local/dsh-harmony-browser-v3');
-    const v4Row = row.replace(name, '@local/dsh-harmony-browser-v4');
+    const row = browserPatchRow(name);
     try {
-      // 只删除完整且独有的本程序标记块，不规范化或修改其它 patch。
+      // 只删完整且独有的本程序标记块，不规范化或修改其它 patch。
       if (fs.accessSync(patch) && !fs.lstatSync(patch).isFile()) { return; }
       const original = fs.accessSync(patch) ? fs.readTextSync(patch) : '';
-      const existingRow = [row, v4Row, v3Row, v2Row, oldRow, legacyRow].find((candidate: string) => original.includes(candidate));
-      const first = existingRow === undefined ? -1 : original.indexOf(existingRow);
-      let text = original;
-      let replacement = '';
-      if (existingRow !== undefined) {
-        const before = original.slice(0, first);
-        const after = original.slice(first + existingRow.length);
-        text = before + after;
-        replacement = before + row + after;
-      }
-      // 有相似但不完全相同的用户配置或多个标记块时，保留原样。
-      if (text.indexOf(name) >= 0 || text.indexOf('harmony-native-browser') >= 0 ||
-        text.indexOf('pocket-harness-browser') >= 0) { return; }
+      // 按标记块 + 行语义识别旧登记（容忍空行/缩进），不再逐字节比对：
+      // 设备上曾经因为块内多一个空行而永远升不到新版本。
+      const rewrite = rewriteBrowserPatch(original, row);
+      if (rewrite === null) { return; }
       const config = this.context.filesDir + '/harness-home/harmony-native.json';
       if (fs.accessSync(config) &&
         (JSON.parse(fs.readTextSync(config)) as Record<string, boolean>).browserAgent === false) {
-        if (existingRow !== undefined) { this.writeBrowserPatch(patch, text.trim() === '' ? '[]\n' : text); }
+        if (rewrite.textWithoutRow !== original) {
+          this.writeBrowserPatch(patch, rewrite.textWithoutRow.trim() === '' ? '[]\n' : rewrite.textWithoutRow);
+        }
         return;
       }
       const decoder = util.TextDecoder.create('utf-8');
@@ -955,11 +944,8 @@ export class NativeRuntime {
         const stat = fs.lstatSync(dest + '/' + files[i]);
         if (stat.isSymbolicLink() || !stat.isFile() || fs.readTextSync(dest + '/' + files[i]) !== contents[i]) { return; }
       }
-      // 只处理整个文档是空数组的情况；嵌套或其它用户 YAML 保持原样。
-      if (text.trim() === '[]') { text = ''; }
-      if (text.length > 0 && !text.endsWith('\n')) { text += '\n'; }
-      if (existingRow === undefined) { replacement = text + row; }
-      if (replacement !== original) { this.writeBrowserPatch(patch, replacement); }
+      // rewriteText 已经处理过 '[]' 与结尾换行；只有内容和原来不同才写盘。
+      if (rewrite.textWithRow !== original) { this.writeBrowserPatch(patch, rewrite.textWithRow); }
     } catch (error) { /* fail closed：不覆盖目录，也不登记未确认的插件 */ }
   }
   // 第三方声明随 HAP 以 rawfile 分发，启动时解到应用沙箱，方便用户/审计直接查看，

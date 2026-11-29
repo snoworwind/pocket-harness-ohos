@@ -78,6 +78,10 @@ done
 # Use the pre-built libgnu.a for lib/ objects (getopt, glob, fnmatch, etc.).
 [ -f "$BLD/lib/libgnu.a" ] || iec_err "libgnu.a not found in $BLD/lib"
 
+# fork/pipe/waitpid/wait 不在这里：shim 只实现 exec* 与 system/popen 这两组，
+# 写进 --wrap 会生成对 __wrap_fork 之类的引用，共享库允许未定义符号，所以打包
+# 不报错，到设备 dlopen 才炸（Error relocating ... __wrap_fork）。make 的子命令
+# 仍然走被 wrap 的 execvp，普通 fork/wait 用 libc 实现即可。
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        chmod fchmod fchmodat
        open openat unlink unlinkat rename renameat access faccessat realpath
@@ -85,8 +89,7 @@ WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        close dup dup2 dup3 fcntl ioctl isatty ttyname ttyname_r
        tcgetattr tcsetattr tcgetpgrp tcsetpgrp getpt grantpt unlockpt ptsname
        openpty login_tty forkpty
-       execve execv execvp execvpe execl execlp execle exit
-       fork vfork pipe waitpid wait)
+       execve execv execvp execvpe execl execlp execle exit)
 WF=()
 for n in "${WRAPS[@]}"; do WF+=("-Wl,--wrap=$n"); done
 
@@ -99,4 +102,7 @@ $CC_TARGET -shared -o "$OUT_DIR/libmakecmd.so" "$WORK/make_main.o" "${OBJS[@]}" 
 "$CLANG_DIR/llvm-nm" -D --defined-only "$OUT_DIR/libmakecmd.so" \
 	| grep ' iec_make_main$' >/dev/null \
 	|| iec_err "make: entry iec_make_main is not exported"
+# 共享库允许未定义符号：WRAPS 里写了 shim 没实现的函数，打包不会报错，设备
+# dlopen 才失败。这里在构建后直接断言没有 __wrap_* 未定义符号。
+iec_check_no_undefined_wraps "$CLANG_DIR/llvm-nm" "$OUT_DIR/libmakecmd.so"
 iec_log "done: $OUT_DIR/libmakecmd.so ($(du -h "$OUT_DIR/libmakecmd.so" | cut -f1))"
