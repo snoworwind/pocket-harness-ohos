@@ -1,5 +1,6 @@
 'use strict';
-const { test } = require('node:test');
+// POSIX-only（fsync/权限/硬链接）：Windows 上整组跳过，见 tests/posix-only.cjs。
+const test = require('../../tests/posix-only.cjs');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const net = require('node:net');

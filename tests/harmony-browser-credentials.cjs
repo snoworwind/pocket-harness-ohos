@@ -1,6 +1,7 @@
 'use strict';
 // Node host simulation only: NOT an ArkTS compiler or HarmonyOS filesystem test.
-const test = require('node:test');
+// POSIX-only（relay 凭据发布：O_NOFOLLOW/fsync/0600/getuid）：Windows 上整组跳过。
+const test = require('./posix-only.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');

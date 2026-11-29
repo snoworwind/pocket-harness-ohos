@@ -8,12 +8,18 @@
 
 | 遗留项 | 现状 | 影响 |
 | --- | --- | --- |
-| Windows 上 `node scripts/test.cjs` 仍不绿 | `mailbox`、`mailbox-v2`、`relay`、`credential-provider`、`bridge-guards`、`integration` 套件依赖 POSIX 文件语义（只读 fd 上的 `fsync`、符号/硬链接、`0600`、`process.getuid`），Windows 返回 `EPERM` / 权限恒为 `0666`。原计划加 `posix-only` 门让它们只在 Linux 跑，**没有实现完**，所以这些套件在 Windows 上仍会失败/超时 | 只是本机验证不便，设备与 Linux CI 不受影响；不要把 Windows 上的红当成新回归 |
 | 真机验收 | 浏览器工具注册、v5 替换 v4、矢量箭头渲染、返回手势、`https://` 补全、pi-ai 补齐后 codex/kimi 是否恢复，全部**未在真机上跑过** | 见下面各节的「未验收」 |
 | codex / kimi 的 pi-ai peer 范围 | codex `3.2.27`、kimi `1.5.1` 声明的 peer 范围都不含 pi-ai `1.7.0`；文件补齐只是让模块能加载 | 需要把 codex 升到 `3.2.36`、kimi 换到支持 1.7.0 的版本，属设备上的插件操作，不在本次改动内 |
 | 旧插件目录 | 升到 `@local/dsh-harmony-browser-v5` 后，设备上旧的 `-v4` 目录不会被删除（登记行已换，目录只是残留） | 占几 KB，不影响功能，需要时手动清 |
 
-已在本轮修掉、可以当作前提的 Windows 相关问题：`URL.pathname` 取脚本路径导致 spawn 找不到文件（整套测试挂死的根因）、动态 `import()` 传绝对 Windows 路径（`ERR_UNSUPPORTED_ESM_URL_SCHEME`）。
+已经修掉的 Windows 宿主测试问题（可以当作前提）：
+
+- `URL.pathname` 取脚本路径导致 spawn 找不到文件，整套测试挂死；`new URL` 在 Windows 上是 `/D:/...`；
+- 动态 `import()` 传绝对 Windows 路径报 `ERR_UNSUPPORTED_ESM_URL_SCHEME`；
+- POSIX-only 套件（`mailbox`、`mailbox-v2`、`relay`、`credential-provider`、`bridge-guards`、`integration`、`harmony-browser-credentials`）依赖只读 fd 上的 `fsync`、符号/硬链接、`0600` 与 `process.getuid`。现在统一走 `tests/posix-only.cjs`：**Windows 上整组标 skip 并写明原因，Linux/CI/设备上照旧执行**；
+- `scripts/test.cjs` 增加了 `--test-timeout=120000`，任何用例卡住会失败而不是把 CI 挂死。
+
+Windows 上 `node scripts/test.cjs` 现在的结果：**276 项、216 通过、60 跳过、0 失败、退出码 0**（跳过的全是上面这些 POSIX-only 用例）。
 
 ## 2026-11-29 运行时归档漏打 pi-ai 文件（codex/kimi 插件激活失败）
 

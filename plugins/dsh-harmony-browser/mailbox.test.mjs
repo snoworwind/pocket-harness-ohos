@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// POSIX-only（fsync/权限/硬链接）：Windows 上整组跳过，见 tests/posix-only.cjs。
+import test from '../../tests/posix-only.cjs';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';

@@ -314,7 +314,8 @@ test('audit truncates oversized fields and keeps one line per call', async () =>
   }
 });
 
-test('audit file is created with owner-only permissions', async () => {
+test('audit file is created with owner-only permissions',
+  { skip: process.platform === 'win32' ? 'requires POSIX file modes' : false }, async () => {
   const { recordAudit, auditFile } = await load('audit.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-audit-mode-'));
   const prior = process.env.DSH_HOME;

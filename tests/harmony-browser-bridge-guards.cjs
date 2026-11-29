@@ -5,7 +5,8 @@
 // *after* the user approves, because the approval dialog can stay open while
 // the world moves underneath it. These tests drive the real relay and the
 // transpiled ArkTS bridge, and change the world from inside authorize().
-const test = require('node:test');
+// POSIX-only（relay 凭据发布：O_NOFOLLOW/fsync/0600/getuid）：Windows 上整组跳过。
+const test = require('./posix-only.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
