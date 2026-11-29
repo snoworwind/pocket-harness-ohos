@@ -402,7 +402,8 @@ export class BrowserBridge {
       this.control.navigate(approval.generation, action);
     } catch (error) {
       this.resetNavigationState();
-      throw error;
+      // ArkTS 只允许抛 Error（arkts-limited-throw），保留原始消息便于定位。
+      throw new Error('Navigation submission failed: ' + (error instanceof Error ? error.message : 'unknown'));
     }
     this.armAutoConfirmIfNeeded();
     return 'Navigation submitted; the new document is not loaded or confirmed. Take a fresh snapshot before acting.';
