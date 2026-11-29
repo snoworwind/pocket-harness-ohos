@@ -2,6 +2,23 @@
 
 记录截至 2026-11-29 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-29 浏览器插件升不上去；make/fd/bat/delta 不可用
+
+三个独立根因，**修复只在宿主/构建侧验证，未真机复验**。
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 装上新 HAP 仍是旧浏览器插件，11 个 `browser_*` 工具全灭 | `installBrowserPlugin()` 用**逐字节全等**匹配旧登记块；设备 profile 里块内 `enabled: true` 与 end 标记之间多了一个空行，匹配不到旧行 → 删不掉 → 守卫看到 `harmony-native-browser` 直接 return，新版本既不建目录也不改登记 | 新增 `BrowserProfilePatch.ets`：按标记块 + 行语义识别（容忍空行、缩进、CRLF），原位替换，其它内容一字节不动；多个块/块内多未知字段/块外有相关登记时返回 null 保持原样 |
+| `make` 完全不可用（`dlopen … __wrap_fork: symbol not found`，退出码 125） | `build_make.sh` 的 `WRAPS` 含 `fork vfork pipe waitpid wait`，但 `exec/shim.c` 只实现 exec 族与 system/popen；共享库允许未定义符号，打包不报错 | WRAPS 去掉这五个（exec 族保留，子命令仍走 IEC 执行服务）；`lib/common.sh` 新增 `iec_check_no_undefined_wraps`，`build_make.sh` 链接后断言没有未定义的 `__wrap_*` |
+| `fd`/`bat` 参数被丢（`--version` 变列目录、`-n` 无效），`delta` 参数无效 | 设备上跑的是 **11-26 的旧 .so**：入口参数补丁在 `1cd5301`（01:07）才改好，而归档里的库是 01:01 之前/更早构建的 | 用当前源码重建三个库（`iec_fd_main` / `iec_bat_main` / `iec_delta_main` 均从 `argv[0..]` 取参交给 clap） |
+
+验证（宿主）：
+- `node scripts/test.cjs` **289 项 / 229 通过 / 60 项 POSIX-only 跳过 / 0 失败**；新增 `tests/browser-profile-patch.cjs`（10 项，含真机「块内空行」形态）与 `tests/native-build-wraps.cjs`（3 项）。
+- 重建后逐个核对：`llvm-nm -D --undefined-only` 的 `__wrap_*` 计数为 **0**，`iec_make_main` / `iec_fd_main` / `iec_bat_main` / `iec_delta_main` 均已导出；四个库已同步进 `entry/libs/arm64-v8a/`（`libmakecmd.so` 320160、`libfd.so` 2891208、`libbatcmd.so` 5528464、`libdelta.so` 6157320 字节）。
+- `node scripts/build.mjs --clean` 重新出包。
+
+未验收（需要在真机上复跑）：`make --version` 与一个两文件依赖的 Makefile、`fd --version`/`-e go`/`-H`、`bat -n`/`--help`/管道输入、`delta --side-by-side`；以及启动一次后 11 个 `browser_*` 工具是否恢复、profile 里登记行是否变成 v5。
+
 ## 2026-11-29 本轮遗留（未完成）
 
 下面这些不是“已修复”，是明确没做完/没验证的部分，别当成已完成：
