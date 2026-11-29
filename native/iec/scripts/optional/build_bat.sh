@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build_bat.sh — bat (cat with syntax highlighting) as a Rust cdylib IEC command.
 #
-# bat is from sharkdp/bat. Same cdylib approach as ripgrep/fd.
+# bat is from sharkdp/bat. Same cdylib approach as ripgrep.
 #
 # Output: $BAT_OUT/libbat.so → libbatcmd.so in IEC HAR libs.
 set -euo pipefail

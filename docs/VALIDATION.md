@@ -1,6 +1,61 @@
 # 验证说明
 
-记录截至 2026-11-29 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+
+## 2026-11-30 内置 AGENTS.md 同步与写盘优化
+
+内置 `rawfile/agents/AGENTS.md` 是每个会话都会加载的全局说明，之前每次启动都无条件重写。本轮：
+
+- 同步内容：说明 `make`/`cc` 与 `fd`/`delta` 不可用；补充 Agent 浏览器数据属于当前会话、切换/关闭/「清数据」会清空，避免 Agent 把登录态当成跨会话持久状态。
+- 写盘优化：先读 rawfile 与目标文件比较，内容相同就不写；一旦用户/Agent 改动过，内容不匹配仍会覆盖，保留“内置说明不可持久篡改”的语义。
+- 更新 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 的描述为“校验并覆盖”。
+
+验证：`node scripts/build.mjs` BUILD SUCCESSFUL；`tests/browser-data-isolation.cjs` 断言内置说明包含会话清理提示，且 `installBuiltinAgents()` 使用内容比较后再决定是否重写。真机未验收。
+
+## 2026-11-30 Agent 浏览器：incognito 隔离与按会话清理
+
+问题：Agent 浏览器与 DSH Web GUI 共用同一个 ArkWeb profile，cookie/localStorage 没有隔离，也没有清理入口；直接全清会连 GUI 的登录 cookie 一起删掉。
+
+SDK 结论（本机 DevEco 26.0.1 / API 26 的 `@ohos.web.webview.d.ts` 与 `component/web.d.ts`）：
+- `WebOptions.incognitoMode` 自 API 11 可用，Agent 浏览器可以单独放进 incognito 容器。
+- `WebCookieManager.clearAllCookiesSync(incognito)`、`WebStorage.deleteAllData(incognito)` 都支持只清 incognito；传 `false` 会动默认 profile。
+- **没有**命名 profile / storage partition / `loadWithNamedRef` 接口。API 只有应用级布尔开关与全局 incognito 清理接口，没有按会话/分区区分的参数，因此无法同时保存多个会话各自的 cookie jar。
+
+实现：
+- `entry/src/main/ets/pages/Browser.ets`：Agent 浏览器 Web 以 `incognitoMode: true` 创建；DSH GUI 的 Web 保持默认 profile。
+- 新增 `BrowserData.ets`：只调用 `clearAllCookiesSync(true)` 与 `deleteAllData(true)`，逻辑上不可能清到 GUI。
+- 会话切换、关闭浏览器、状态栏「清数据」都会清 incognito、清后退历史/SSL/客户端证书缓存，并把页面退回 `about:blank`；会话切换时 Index 仍会先停止 Agent。
+- 同一时间只允许一个会话使用 Agent 浏览器；切换会话会清掉上一个会话的数据，因此不会串数据，但也不能在多个会话间同时保留登录态。
+
+验证（宿主）：
+- `node scripts/build.mjs --clean`：BUILD SUCCESSFUL（ArkTS 编译通过并产出 HAP）。
+- HAP 内 `runtime-manifest.json` 为 57 个命令、版本 `0.2.2-rc.5-9e4f802eda6a`，且不再包含 `libmakecmd.so` / `libfd.so` / `libdelta.so`。
+- `node scripts/test.cjs`：290 项 / 287 通过 / 3 失败；3 个失败仍是 `tests/harmony-browser-credentials.cjs` 里与本次改动无关的既有失败（干净 HEAD 上同样失败）。
+- 新增 `tests/browser-data-isolation.cjs`：静态断言 incognito 创建、只清 incognito、会话切换/关闭/手动清理与 GUI 不使用 incognito。
+
+未验收：真机上的 GUI 登录态保持、跨会话无残留、清理后目标站点确实退出登录。按 `docs/BROWSER-VERIFY.md` §3.1 执行。
+
+遗留数据：升级前旧版本把 Agent 浏览器数据写在默认 profile 里，SDK 没有按 URL 删 cookie 的接口，也没有办法区分“Agent 写进去的”和 GUI 自己的；选择性清理不可行。若确需彻底清掉旧数据，只能全清默认 profile（会让 GUI 掉登录后重新换 token），本次不自动执行。
+
+## 2026-11-30 移除不可用的 make / fd / delta
+
+`make` 在设备上仍需 fork/exec 链路，历史修复后仍不稳定；`fd`、`delta` 的参数与终端行为也没有达到可用标准。因此把这三个命令整体从运行时移除，不再随包分发；`bat`、`shfmt`、`yq`、`bzip2`、`gh`、`git-lfs` 等其余 arm64 命令保留。
+
+| 变更 | 内容 |
+| --- | --- |
+| 构建脚本 | 删除 `native/iec/scripts/optional/build_make.sh`、`build_fd.sh`、`build_delta.sh` |
+| 打包清单 | `scripts/pack-native.sh` 不再收集 `libmakecmd.so`、`libfd.so`、`libdelta.so`；`runtime-manifest.json` 删除 `make`、`fd`、`delta` 三个启动器，命令数 60 → 57，版本重算为 `0.2.2-rc.5-9e4f802eda6a` |
+| 许可证 | 删除 `LICENSES/delta.txt`、`LICENSES/fd-*.txt` 及 rawfile 副本；两份 `THIRD_PARTY_NOTICES.md` 删除对应条目 |
+| 文档 | README / README.en / docs/SOURCES / docs/X86_64-BUILD 与 AGENTS 的已知限制同步更新 |
+| 测试 | `tests/native-build-wraps.cjs` 改为扫描**所有**构建脚本的 `WRAPS`，不再只针对 make |
+
+验证（宿主）：
+- `node scripts/runtime-manifest.mjs check`：通过（57 个命令，版本 `0.2.2-rc.5-9e4f802eda6a`）。
+- `node scripts/test.cjs`：289 项 / 286 通过 / 3 失败；3 个失败都在 `tests/harmony-browser-credentials.cjs`（`Credential publication failed`、临时目录 `ready.tmp` 的 `ENOENT`），在干净 HEAD `9b631f4` 上复跑结果相同，与本次移除无关。
+- `npm run secrets:scan`：未发现敏感文件。
+- `entry/libs/arm64-v8a/` 里的 `libmakecmd.so`、`libfd.so`、`libdelta.so` 已删除；下次构建 HAP 前建议 `node scripts/build.mjs --clean`。
+
+未验收：真机升级后运行时重新解包、`make`/`fd`/`delta` 确实不再出现在 `bin/`，以及其余命令未受影响。需要重新构建 HAP 后在真机上确认。
 
 ## 2026-11-30 真机浏览器链路：导航锁死、自动放行与后台保活
 
@@ -22,6 +77,8 @@
 未验收（需要重新构建 HAP 后在真机复跑）：自动确认是否在真实 ArkWeb 上按页面结束触发、后台保活期间中继是否被系统回收、`navigate back` 是否不再落到空白页、中继频繁重启的根因。
 
 ## 2026-11-29 浏览器插件升不上去；make/fd/bat/delta 不可用
+
+> 历史记录：其中 `make`、`fd`、`delta` 已在 2026-11-30 整体移除，见上节。
 
 三个独立根因，**修复只在宿主/构建侧验证，未真机复验**。
 

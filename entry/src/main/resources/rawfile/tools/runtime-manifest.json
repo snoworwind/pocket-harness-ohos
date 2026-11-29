@@ -1,5 +1,5 @@
 {
-  "version": "0.2.2-rc.5-7bff13e9c7a8",
+  "version": "0.2.2-rc.5-9e4f802eda6a",
   "engineVersion": "0.2.2-rc.5",
   "nodeVersion": "24.22.1",
   "commands": [
@@ -54,14 +54,11 @@
     { "name": "zstd", "library": "libzstdcmd.so", "entry": "iec_zstd_main" },
     { "name": "unzstd", "library": "libzstdcmd.so", "entry": "iec_zstd_main" },
     { "name": "zstdcat", "library": "libzstdcmd.so", "entry": "iec_zstd_main" },
-    { "name": "make", "library": "libmakecmd.so", "entry": "iec_make_main" },
     { "name": "bzip2", "library": "libbzip2cmd.so", "entry": "iec_bzip2_main" },
     { "name": "bunzip2", "library": "libbzip2cmd.so", "entry": "iec_bzip2_main" },
     { "name": "bzcat", "library": "libbzip2cmd.so", "entry": "iec_bzip2_main" },
     { "name": "shfmt", "library": "libshfmtcmd.so", "entry": "iec_shfmt_main" },
     { "name": "yq", "library": "libyqcmd.so", "entry": "iec_yq_main" },
-    { "name": "fd", "library": "libfd.so", "entry": "iec_fd_main" },
-    { "name": "bat", "library": "libbatcmd.so", "entry": "iec_bat_main" },
-    { "name": "delta", "library": "libdelta.so", "entry": "iec_delta_main" }
+    { "name": "bat", "library": "libbatcmd.so", "entry": "iec_bat_main" }
   ]
 }

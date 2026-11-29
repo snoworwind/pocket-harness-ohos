@@ -1505,6 +1505,7 @@ struct Index {
           stageHeight: this.browserActuallyVisible() ? this.browserClipHeight() : 600,
           visible: this.browserActuallyVisible(),
           active: this.browserAvailable(),
+          sessionId: this.browserSessionId,
           agentConnected: this.browserAgentConnected,
           agentMessage: this.browserAgentMessage,
           onStartAgent: () => { this.startBrowserAgent(); },

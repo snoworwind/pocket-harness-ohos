@@ -10,7 +10,7 @@ assert.match(browser, /onPageBegin\(\(event\) => \{\s*this\.loading = true;\s*th
 assert.match(browser, /Button\('确认'\)[\s\S]{0,220}?\.onClick\(\(\) => \{ this\.onConfirmPage\(\); \}\)/);
 assert.match(browser, /onPageEnd\(\(event\) => \{\s*this\.loading = false;[\s\S]*?this\.control\.pageEnd/);
 assert.doesNotMatch(browser, /onPageEnd\(\(event\) => \{[^}]*onConfirmPage/);
-assert.match(browser, /aboutToDisappear\(\): void \{ this\.control\.detach\(\); \}/);
+assert.match(browser, /aboutToDisappear\(\): void \{[\s\S]*?this\.control\.detach\(\);[\s\S]*?\}/);
 assert.match(browser, /private manualNavigation\(\): void \{\s*this\.control\.consumeRebind\(\);\s*this\.onNavigationFailure\(\);\s*this\.control\.navigationChanged\(\);/);
 for (const method of ['backward', 'forward', 'refresh']) {
   assert.match(browser, new RegExp('this\\.manualNavigation\\(\\);[\\s\\S]{0,160}?this\\.controller\\.' + method + '\\(\\)'));

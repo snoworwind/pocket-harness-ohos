@@ -157,8 +157,8 @@ iec_clone_if_missing() {
 }
 
 # 链接期 --wrap 的守卫：shim 只实现了一部分 __wrap_<name>，共享库允许未定义符号，
-# 于是「WRAPS 里多写一个没人实现的函数」在打包时不会报错，要到设备上 dlopen 才炸
-# （libmakecmd.so 的 __wrap_fork 就是这么来的）。这里在构建后直接断言没有该符号。
+# 于是「WRAPS 里多写一个没人实现的函数」在打包时不会报错，要到设备上 dlopen 才炸。
+# 这里在构建后直接断言没有该符号。
 # 用法：iec_check_no_undefined_wraps <nm 路径> <so 路径>
 iec_check_no_undefined_wraps() {
 	local nm="$1" so="$2" missing

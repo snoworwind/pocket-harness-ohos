@@ -1,5 +1,6 @@
 import { webview } from '@kit.ArkWeb';
 import { url } from '@kit.ArkTS';
+import { clearAgentBrowserData } from './BrowserData';
 import { BROWSER_CLICK_INDEX_PLACEHOLDER, BROWSER_CLICK_SCRIPT_TEMPLATE, BROWSER_INDEX_PLACEHOLDER,
   BROWSER_INPUT_SCRIPT_TEMPLATE, BROWSER_KEY_PLACEHOLDER, BROWSER_MODE_PLACEHOLDER,
   BROWSER_OBSERVE_SCRIPT, BROWSER_PRESS_SCRIPT_TEMPLATE, BROWSER_SELECT_SCRIPT_TEMPLATE,
@@ -287,6 +288,8 @@ export struct BrowserView {
   @Prop dark: boolean = false;
   @Prop visible: boolean = false;
   @Watch('visibilityChanged') @Prop active: boolean = false;
+  // 会话切换时清空 incognito 容器；同一时间只有一个会话能使用这个 Web 实例。
+  @Watch('sessionChanged') @Prop sessionId: string = '';
   control: BrowserControl = new BrowserControl();
   isHostVisible: () => boolean = () => false;
   onClose: () => void = () => {};
@@ -296,8 +299,11 @@ export struct BrowserView {
   onNavigationFailure: () => void = () => {};
   @Prop agentMessage: string = '';
   @Prop agentConnected: boolean = false;
+  @State private notice: string = '';
+  private lastSessionId: string = '';
 
   aboutToAppear(): void {
+    this.lastSessionId = this.sessionId;
     this.control.attach(this.isHostVisible, (target: string): boolean => this.openAuthorized(target),
       (): BrowserObservation | null => this.observePage(),
       (): Promise<string> => this.controller.runJavaScript(BROWSER_OBSERVE_SCRIPT),
@@ -352,12 +358,51 @@ export struct BrowserView {
     this.control.setVisible(this.active);
   }
 
-  aboutToDisappear(): void { this.control.detach(); }
+  aboutToDisappear(): void {
+    this.control.detach();
+    // 关闭浏览器即丢弃本会话的 Agent 浏览器数据；只清 incognito，不碰 DSH。
+    clearAgentBrowserData();
+  }
   private visibilityChanged(): void { this.control.setVisible(this.active); }
+
+  private sessionChanged(): void {
+    if (this.sessionId === this.lastSessionId) { return; }
+    this.lastSessionId = this.sessionId;
+    this.clearSessionData(false);
+    this.notice = '';
+  }
+
+  // 清空 Agent 浏览器自己的 incognito cookie/storage，并把页面退回空白页，
+  // 避免上一个会话的页面继续显示给下一个会话。
+  private clearSessionData(showNotice: boolean): void {
+    clearAgentBrowserData();
+    this.resetPage();
+    if (showNotice) {
+      this.notice = '已清除本会话的 Cookie、localStorage 等浏览器数据；不影响 DSH。';
+    }
+  }
+
+  private resetPage(): void {
+    this.address = '';
+    this.error = '';
+    this.title = '';
+    this.loading = false;
+    this.progress = 0;
+    this.currentUrl = 'about:blank';
+    this.control.navigationChanged();
+    // 只操作 Agent 浏览器自己的 controller：历史/SSL/客户端证书缓存都不能把
+    // 上一个会话的页面留在后退栈里。removeCache 是应用级接口，会连 GUI 一起清，
+    // 这里刻意不用。
+    try { this.controller.clearHistory(); } catch (error) { /* Web 未 attach */ }
+    try { this.controller.clearSslCache(); } catch (error) { /* Web 未 attach */ }
+    try { this.controller.clearClientAuthenticationCache(); } catch (error) { /* Web 未 attach */ }
+    try { this.controller.loadUrl('about:blank'); } catch (error) { /* Web 未 attach */ }
+  }
 
   private openAuthorized(target: string): boolean {
     const normalized = target.trim();
     if (!this.allowed(normalized)) { return false; }
+    this.notice = '';
     this.control.navigationChanged();
     try {
       this.currentUrl = normalized;
@@ -426,6 +471,7 @@ export struct BrowserView {
     }
     this.error = '';
     this.address = target;
+    this.notice = '';
     this.manualNavigation();
     this.currentUrl = target;
     this.loading = true;
@@ -558,6 +604,10 @@ export struct BrowserView {
           .fontSize(10).height(24).borderRadius(12)
           .backgroundColor(this.dark ? '#303238' : '#ECEEF1').fontColor(this.textColor())
           .onClick(() => { this.onConfirmPage(); })
+        Button('清数据')
+          .fontSize(10).height(24).borderRadius(12)
+          .backgroundColor(this.dark ? '#303238' : '#ECEEF1').fontColor(this.textColor())
+          .onClick(() => { this.clearSessionData(true); })
       }
       .width('100%').height(30).padding({ left: 12, right: 8 })
       .backgroundColor(this.surfaceColor())
@@ -575,9 +625,15 @@ export struct BrowserView {
           .padding({ left: 12, right: 12, top: 4, bottom: 4 })
           .backgroundColor(this.surfaceColor())
       }
+      if (this.notice !== '') {
+        Text(this.notice).fontColor(this.mutedColor()).fontSize(10).width('100%')
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+          .backgroundColor(this.surfaceColor())
+      }
 
       Stack({ alignContent: Alignment.TopStart }) {
-        Web({ src: 'about:blank', controller: this.controller })
+        Web({ src: 'about:blank', controller: this.controller, incognitoMode: true })
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(false)
@@ -586,6 +642,9 @@ export struct BrowserView {
         .forceDarkAccess(this.dark)
         .backgroundColor(this.dark ? '#202124' : '#FFFFFF')
         .multiWindowAccess(false)
+        // Web 实例就绪后再清一次：即使上次异常退出，incognito 容器也不会把
+        // 残留 cookie/storage 带到新会话。
+        .onControllerAttached(() => { clearAgentBrowserData(); })
         .width('100%')
         .height('100%')
         .onProgressChange((event) => {

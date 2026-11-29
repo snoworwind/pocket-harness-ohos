@@ -101,15 +101,12 @@ unzstd|libzstdcmd.so|iec_zstd_main
 zstdcat|libzstdcmd.so|iec_zstd_main'
 
 # 新命令构建脚本目前只产出 arm64 版本。
-ARM64_COMMANDS='make|libmakecmd.so|iec_make_main
-bzip2|libbzip2cmd.so|iec_bzip2_main
+ARM64_COMMANDS='bzip2|libbzip2cmd.so|iec_bzip2_main
 bunzip2|libbzip2cmd.so|iec_bzip2_main
 bzcat|libbzip2cmd.so|iec_bzip2_main
 shfmt|libshfmtcmd.so|iec_shfmt_main
 yq|libyqcmd.so|iec_yq_main
-fd|libfd.so|iec_fd_main
-bat|libbatcmd.so|iec_bat_main
-delta|libdelta.so|iec_delta_main'
+bat|libbatcmd.so|iec_bat_main'
 
 # libarchive.so.13 不是命令行工具，而是 archive_extract.cpp 用 dlopen 加载的共享库：
 # 设备上的 unpackResource()（首次启动解官方引擎和 npm）少了它就会返回非 0。
@@ -117,7 +114,7 @@ delta|libdelta.so|iec_delta_main'
 LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
 if [ "$LIB_ARCH" = arm64-v8a ]; then
   COMMANDS="$COMMANDS"$'\n'"$ARM64_COMMANDS"
-  LIBS="$LIBS libmakecmd.so libbzip2cmd.so libshfmtcmd.so libyqcmd.so libfd.so libbatcmd.so libdelta.so"
+  LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so"
 fi
 
 ENGINE_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/dsh/package.json"

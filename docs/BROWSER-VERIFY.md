@@ -61,11 +61,19 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 - 用 `auto` 预设执行 `browser_open` 到危险 URL → 仍被策略层拒绝（`danger-full-access` 也只是要求确认）。
 - 断网或杀掉 relay 进程 → 返回 `UNKNOWN`，且不自动重试。
 
+## 3.1 数据隔离与清理（2026-11-30 起）
+
+- Agent 浏览器 Web 使用 ArkWeb `incognitoMode: true`，cookie、localStorage、IndexedDB 等与 DSH Web GUI 的默认 profile 隔离；GUI 的登录 cookie 不会被清理。
+- 会话切换、关闭浏览器、点状态栏「清数据」都会执行 `WebCookieManager.clearAllCookiesSync(true)` + `WebStorage.deleteAllData(true)`，只清 incognito 容器，清后退历史/SSL 缓存/客户端证书缓存，并把页面退回 `about:blank`。
+- 真机验收：清数据后 DSH GUI 不掉登录；A 会话留下登录态后切到 B，B 看不到 A 的页面和 cookie；关闭再打开浏览器是空白页；清数据后当前会话可重新登录目标站点。
+- **旧数据**：升级前版本写在默认 profile 里的 Agent 浏览器数据无法选择性识别；SDK 没有按 URL 删 cookie 的接口，默认 profile 全清会让 GUI 掉登录，因此不在本次自动清理范围内。
+- **SDK 限制**：当前 SDK（HarmonyOS 26.0.1，API 26）没有命名 profile / storage partition / `loadWithNamedRef` 接口，API 只有应用级布尔开关与全局 incognito 清理接口，没有按会话/分区区分的参数，因此无法同时保留多个会话各自的 cookie jar；实现上保证同一时间只有一个会话使用 Agent 浏览器，并在切换/关闭时清空，避免跨会话泄漏。若后续 SDK 提供命名容器，应改为每会话独立容器。
+
 ## 4. 必须在真机确认的风险点
 
 这些是 Node 模拟无法覆盖的，逐条记录实际结果：
 
-1. `loadWithNamedRef` 在当前 ArkWeb 版本是否可用、是否按预期隔离会话。
+1. `loadWithNamedRef` / 命名 profile：已在 SDK 26.0.1 确认不存在；`incognitoMode` 的隔离效果与清理仍需真机确认（见 3.1）。
 2. 原生 value setter（`HTMLInputElement.prototype` 的 `value` 描述符）在 ArkWeb 内核是否与 Chromium 一致——受控组件能否收到 `input` 事件。
 3. `scrollIntoView({block:'center'})` 在 ArkWeb 的滚动行为与同步性。
 4. 合成 `MouseEvent('mouseenter')` 是否触发常见前端框架的悬停逻辑。

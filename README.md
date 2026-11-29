@@ -13,7 +13,7 @@
 | 版本 | `0.1.1.0`（versionCode 9） |
 | 最低 API | HarmonyOS 5.1.0（API 18），target API 24 |
 | 引擎 | `@deepseek-ai/dsh` 0.2.2-rc.5（web profile） |
-| 运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0（含 HTTPS）、toybox 0.8.14、libarchive 3.7.7、ripgrep 14.1.1、CPython 3.12.14（含 pip）、curl 8.22.0、jq 1.7.1、Dropbear SSH、less/Vim、SQLite 3.50.4、rsync 3.4.1、xz 5.8.1、zstd 1.5.7、bzip2 1.0.8、GNU Make 4.4.1、shfmt、yq、fd、bat、delta、gh、Git LFS |
+| 运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0（含 HTTPS）、toybox 0.8.14、libarchive 3.7.7、ripgrep 14.1.1、CPython 3.12.14（含 pip）、curl 8.22.0、jq 1.7.1、Dropbear SSH、less/Vim、SQLite 3.50.4、rsync 3.4.1、xz 5.8.1、zstd 1.5.7、bzip2 1.0.8、shfmt、yq、bat、gh、Git LFS |
 | 发布产物 | GitHub Release：未签名 HAP + arm64 原生库（0.1.0.3 起不再发布 x86_64 预编译包；**本项目暂不打算上架华为应用市场**） |
 
 > 本项目**暂不打算上架华为应用市场**，只通过 GitHub Release 分发未签名的 HAP 与预编译原生库；使用者需要自行用调试证书签名后安装。下文的应用包（`.app`）构建步骤仅作为将来可能上架时的参考保留。
@@ -106,12 +106,9 @@ bash native/iec/scripts/optional/build_rsync.sh    # rsync
 bash native/iec/scripts/optional/build_xz.sh       # xz/lzma
 bash native/iec/scripts/optional/build_zstd.sh     # zstd
 bash native/iec/scripts/optional/build_bzip2cmd.sh # bzip2/bunzip2/bzcat
-bash native/iec/scripts/optional/build_make.sh     # GNU Make
 bash native/iec/scripts/optional/build_shfmt.sh    # shfmt（Go c-shared）
 bash native/iec/scripts/optional/build_yq.sh       # yq（Go c-shared）
-bash native/iec/scripts/optional/build_fd.sh       # fd（Rust cdylib）
 bash native/iec/scripts/optional/build_bat.sh      # bat（Rust cdylib）
-bash native/iec/scripts/optional/build_delta.sh    # delta（Rust cdylib）
 bash scripts/pack-native.sh                  # 产物 + 引擎归档 → entry/
 ```
 
@@ -306,8 +303,7 @@ TLS 信任由运行时 CA bundle 决定：启动时把 Mozilla 根证书与可�
 - 网络/远程：`curl`、`ssh`、`scp`、`sftp`、`ssh-keygen`、`nc`
 - 文本/分页：`jq`、`diff`、`bc`、`less`、`more`、`vi`、`vim`、`tree`、`hexdump`
 - 归档/数据处理：`xz`、`unxz`、`xzcat`、`lzma`、`unlzma`、`lzcat`、`zstd`、`unzstd`、`zstdcat`、`bzip2`、`bunzip2`、`bzcat`、`sqlite3`
-- 构建/任务：`make`
-- 开发工具：`shfmt`、`yq`、`fd`、`bat`、`delta`
+- 开发工具：`shfmt`、`yq`、`bat`
 - 其他：`openssl`、`rsync`
 
 Python 标准库、pip/setuptools/wheel 与 Vim 运行时分别打包为 `python-stdlib.tar`、`vim-runtime.tar.gz`，首次启动时解到运行时目录；`PYTHONHOME`、`VIMRUNTIME` 由 `NativeRuntime` 设置。
@@ -334,7 +330,7 @@ Python 标准库、pip/setuptools/wheel 与 Vim 运行时分别打包为 `python
 - 图片附件走纯 JS 降级：只做文件头校验与原字节透传，不重编码；EXIF 方向、超大图降采样
   和 16-bit/CMYK 归一化都不再由引擎处理；
 - `fork` 未被拦截，由设备决定；终端 PTY 依赖 `forkpty` 的兼容实现；
-- 未包含：MCP 控制台、语音、插件市场、后台常驻执行；Python 运行时已随包，但设备端没有 `cc`/`gcc`，带原生扩展的 pip 包仍需在构建机预编译。
+- 未包含：MCP 控制台、语音、插件市场、后台常驻执行；Python 运行时已随包，但设备端没有 `make`/`cc`/`gcc`，带原生扩展的 pip 包仍需在构建机预编译。
 
 ## 许可证与合规
 

@@ -962,8 +962,7 @@ export class NativeRuntime {
       'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/toybox.txt',
       'LICENSES/Apache-2.0-OpenSSL.txt', 'LICENSES/curl.txt', 'LICENSES/pcre2.txt',
       'LICENSES/zlib.txt', 'LICENSES/bzip2.txt',
-      'LICENSES/shfmt.txt', 'LICENSES/yq.txt', 'LICENSES/delta.txt',
-      'LICENSES/fd-MIT.txt', 'LICENSES/fd-Apache-2.0.txt',
+      'LICENSES/shfmt.txt', 'LICENSES/yq.txt',
       'LICENSES/bat-MIT.txt', 'LICENSES/bat-Apache-2.0.txt'
     ];
     try {
@@ -1027,10 +1026,16 @@ export class NativeRuntime {
     } catch (error) { /* 配置缺失只影响 req/ca；其它 openssl 子命令仍可用 */ }
   }
   // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话。这里写入的是
-  // 应用内置说明：每次启动重写，避免用户/Agent 的改动被当成持久规则；
+  // 应用内置说明：内容不同才覆盖，避免每次启动都写一遍 flash；一旦用户/Agent
+  // 改动过，内容不匹配仍会被重写，所以改动不会变成持久规则。
   // 用户自己的规则应写到工作区的 AGENTS.md（优先级更高）。
   private installBuiltinAgents(): void {
     const target = this.context.filesDir + '/harness-home/AGENTS.md';
+    try {
+      const content = this.context.resourceManager.getRawFileContentSync('agents/AGENTS.md');
+      const text = util.TextDecoder.create('utf-8').decodeToString(content);
+      if (fs.accessSync(target) && fs.readTextSync(target) === text) { return; }
+    } catch (error) { /* 读不到就交给原生安装路径重写 */ }
     const code = installRawfileFile('agents/AGENTS.md', target);
     if (code !== 0) {
       console.warn('[agents] 内置 AGENTS.md 写入失败：' + code.toString());

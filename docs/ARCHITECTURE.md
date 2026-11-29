@@ -38,7 +38,7 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 - 运行时目录名、版本自动化和 `.installed` 校验见下文「启动页与阶段提示」「运行时版本自动化」两节。
 - 目录被改坏时的恢复分三层：三项存在性探测失败 → 整棵重解；引擎启动报 `Cannot find module` / `failed to import` → 自动重解一次（`NativeRuntime.repair()`）；仍失败 → 界面提供「重新解包运行时」按钮。`repair()` 只删 `runtime-*`，不碰 `harness-home`。
 - `harness-home` 永不被应用删除：覆盖升级保留会话与设置，卸载才清空。
-- 启动时会往 `harness-home/AGENTS.md` 写入一份内置全局说明（源文件是 `rawfile/agents/AGENTS.md`，每次启动覆盖）；DSH 把它作为用户级指令加载进每个会话，用户规则应写在工作区的 `AGENTS.md`。
+- 启动时会往 `harness-home/AGENTS.md` 写入一份内置全局说明（源文件是 `rawfile/agents/AGENTS.md`，启动时校验并覆盖，内容相同则不重写）；DSH 把它作为用户级指令加载进每个会话，用户规则应写在工作区的 `AGENTS.md`。
 
 - 解包用的是 HAR 里的 `unpackResource()`：先把 rawfile 读进内存，再用 libarchive 的 write-disk 解到目标目录。它是异步的（返回 `Promise<number>`）：rawfile 读取与解包都在 NAPI 工作线程，首解包约 11 秒也不会阻塞 UI 线程——同步做过一次，`THREAD_BLOCK_6S` 看门狗会在解包结束时把进程杀掉。`libarchive.so.13` 是运行期 `dlopen` 的共享库，必须随 HAP 打进 `libs/arm64-v8a/`。
 - 解包失败会留下半棵树，所以失败时清掉 `engine/` 再抛出；`fs.mkdirSync` 在目录已存在时会抛 `13900015 File exists`（即使 `recursion=true`），所以所有建目录都先 `accessSync` 判断。
