@@ -37,6 +37,8 @@ Windows 上 `node scripts/test.cjs` 现在的结果：**276 项、216 通过、6
 
 验证（WSL，用 `/var/tmp/pocket-rc5-integration` 的 1.7.0 依赖树）：`check-ship-list.mjs` 对旧清单报出且只报出这 4 个文件；新清单 0 missing / 0 stale；`node --input-type=module -e "import('@earendil-works/pi-ai/providers/all')"` 通过；引擎 `--dump-config` 的 sdk（115 个插件）与 web（299 个插件）两个 profile 均退出码 0、stderr 为空；`check-engine-archive.sh` 显示附件补丁 PATCHED、原生插件在包内；`node scripts/runtime-manifest.mjs check` 通过。
 
+重建的 HAP（`node scripts/build.mjs --clean`，406,761,525 字节）已逐项核对：rawfile 里 `runtime-manifest.version` 是 `0.2.2-rc.5-7bff13e9c7a8`、`harmony-browser/package.json` 是 `@local/dsh-harmony-browser-v5`、`official-engine.sha256` 与归档字节一致。
+
 未验收：真机升级后 codex/kimi 插件是否恢复、`runtime-0.2.2-rc.5-7bff13e9c7a8` 首次解包耗时、旧运行时目录是否被清理。另外 codex `3.2.27` 与 kimi `1.5.1` 声明的 pi-ai peer 范围都不含 `1.7.0`，文件补齐后仍需把它们升到支持 pi-ai 1.7.0 的版本（codex `3.2.36`），这一步属于设备上的插件操作，未在本次改动内。
 
 ## 2026-11-29 浏览器工具注册失败、工具栏图标与地址栏（宿主侧）
