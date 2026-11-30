@@ -37,7 +37,7 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   assert.match(launch, /Date\.now\(\) < deadline && fs\.accessSync\(file\) && sessionAvailable/);
   assert.match(launch, /opened = JSON\.parse\(opened\) as string/);
   assert.match(launch, /if \(this\.browserSessionId === ''\) \{\s*this\.browserSessionId = session;\s*this\.browserVisible = false;\s*\/\/ 后台也允许挂隐藏实例；BrowserView 的可见性仍由 bounds 决定。\s*this\.showBrowser = true;/);
-  assert.match(launch, /if \(this\.browserHostForeground\) \{ this\.showBrowser = true; \}/);
+  assert.match(launch, /this\.showBrowser = true;\s*this\.traceLaunch\('mounted show='/);
   assert.doesNotMatch(launch, /browserVisible = true/);
   // The page-side helper only remembers the request. It selects the existing
   // tab after the user has opened the right sidebar, never by expanding it.

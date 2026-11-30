@@ -461,7 +461,9 @@ struct Index {
             this.showBrowser = true;
           }
           this.browserLaunchSession = session;
-          if (this.browserHostForeground) { this.showBrowser = true; }
+          // 挂载隐藏实例不会展开侧栏；后台也需要它存在，否则中继没有可绑定
+          // 的页面，自动预设在后台就永远起不来。可见性仍由 bounds 决定。
+          this.showBrowser = true;
           this.traceLaunch('mounted show=' + String(this.showBrowser));
         } else { this.browserLaunchId = ''; this.traceLaunch('not mounted'); }
       }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
