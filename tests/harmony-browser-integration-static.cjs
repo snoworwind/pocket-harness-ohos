@@ -28,13 +28,14 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   // 后台也轮询 launch：中继关闭后已经打开的浏览器实例可以重连；只有
   // 需要新开面板的路径才按前台拒绝。
   assert.doesNotMatch(poll, /!this\.browserHostForeground/);
-  assert.match(launch, /session !== this\.browserSessionId && !this\.browserHostForeground/);
+  assert.match(launch, /session !== this\.browserSessionId && this\.browserSessionId !== '' &&\s*!this\.browserHostForeground/);
   assert.match(poll, /name !== 'launch-request\.json'/);
   assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
   assert.match(launch, /session !== this\.browserSessionId/);
   assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
-  assert.match(launch, /String\(value\) === 'true' && Date\.now\(\) < deadline && fs\.accessSync\(file\) &&\s*\(this\.browserSessionId === '' \|\| this\.browserSessionId === session\)/);
-  assert.match(launch, /if \(this\.browserSessionId === ''\) \{\s*this\.browserSessionId = session;\s*this\.browserVisible = false;/);
+  assert.match(launch, /opened === 'true' && Date\.now\(\) < deadline && fs\.accessSync\(file\) &&\s*\(this\.browserSessionId === '' \|\| this\.browserSessionId === session\)/);
+  assert.match(launch, /opened = JSON\.parse\(opened\) as string/);
+  assert.match(launch, /if \(this\.browserSessionId === ''\) \{\s*this\.browserSessionId = session;\s*this\.browserVisible = false;\s*\/\/ 后台也允许挂隐藏实例；BrowserView 的可见性仍由 bounds 决定。\s*this\.showBrowser = true;/);
   assert.match(launch, /if \(this\.browserHostForeground\) \{ this\.showBrowser = true; \}/);
   assert.doesNotMatch(launch, /browserVisible = true/);
   // The page-side helper only remembers the request. It selects the existing

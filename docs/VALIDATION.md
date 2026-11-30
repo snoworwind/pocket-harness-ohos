@@ -2,6 +2,26 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 新包真机回归（01a7138）与自动唤起加固
+
+在装上 `01a7138` 的新包上逐项回归，结果：
+
+- `browser_text`：不再双重编码，返回 `{"text","total","offset","truncated"}`；截断时附 `NOTE: text window ended...`。已验证。
+- 页面失败状态：readonly/disabled 的 fill、covered 的 click、过期 ref、歧义 select 都返回明确 `not applied`，随后 observe 仍成功，中继未被拆掉。已验证。
+- observe 截断：100 按钮页返回 80 项、`truncated:true` 并附提示。已验证。
+- `navigate back/forward`：hist1→hist2 后 back 回到 hist1、forward 回到 hist2，不再一次跳多页。已验证。
+- 中文长输入：400 个汉字可直接 fill，读回匹配。已验证。
+- `maxlength=5`：fill 10 字符返回 `truncated`，页面实际长度为 5。已验证。
+- `Tab`：fill 第一格后按 Tab，页面 `document.activeElement` 为第二格。已验证。
+- text 预算边界：offset=200000 返回空串而非多读一段。已验证。
+- `scroll`：当时浏览器 Web 处于 `document.visibilityState=hidden`；`window.scrollTo`、`document.documentElement.scrollTop` 均不生效，无法验证。需要面板实际可见后复测。
+
+自动唤起仍然失败。进一步排查：
+- launch JS 只证明“请求来自当前可见会话”；它设置 pending tab 后，用户打开侧栏确实能看到 tab 自动出现，说明 helper 已执行。
+- 失败点可能在布尔返回值被 ArkWeb 作为带引号 JSON 字符串返回（`"true"`），或调用时应用在后台导致 `browserHostForeground=false`。两点都加固：解码引号后比较；会话为空时后台也允许挂隐藏实例（已绑定到别的会话才要求前台）。
+
+验证：`node scripts/test.cjs` 295 项 / 289 通过 / 6 跳过 / 0 失败。未验收：这两处自动唤起加固需要再构建一版；scroll 需要浏览器面板可见时复测。
+
 ## 2026-11-30 Agent 浏览器隐藏实例自动唤起
 
 真机复测时发现：应用升级后右侧栏没有打开过浏览器 tab，`browserSessionId` 为空，launch 请求虽然被处理，但 `startBrowserAgent()` 因会话为空一直失败，最终 20 秒超时，工具报 `Browser relay request failed`。文档原本承诺“壳层创建隐藏的浏览器实例”，实现却依赖用户先打开侧栏让 tab 上报 `browserBounds`。

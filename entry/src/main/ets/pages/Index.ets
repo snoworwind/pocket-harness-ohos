@@ -407,8 +407,10 @@ struct Index {
       if (expectedId !== '') { fs.unlinkSync(file); }
       return false;
     }
-    // 新会话/未打开面板需要前台才能显式打开；已经打开的实例允许后台重连。
-    if (session !== this.browserSessionId && !this.browserHostForeground) { return false; }
+    // 已绑定到别的会话时需要前台才能切换；从未打开过面板（会话为空）时
+    // 可以直接创建隐藏实例，后台也允许（自动预设在后台仍可操作）。
+    if (session !== this.browserSessionId && this.browserSessionId !== '' &&
+      !this.browserHostForeground) { return false; }
     if (id !== this.browserLaunchId) {
       const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
         'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';
@@ -417,15 +419,23 @@ struct Index {
       this.browserLaunchSession = '';
       result.then((value: string) => {
         if (this.browserLaunchId !== id) { return; }
+        // ArkWeb 可能把脚本结果作为带引号的 JSON 字符串返回；与页面状态
+        // 轮询一样先解码，避免布尔 true 变成 "true" 导致 launch 永远失败。
+        let opened = String(value);
+        if (opened.startsWith('"')) {
+          try { opened = JSON.parse(opened) as string; } catch (_error) { opened = ''; }
+        }
         // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话；侧栏
         // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有任何面板报过
         // 会话时，直接挂一个隐藏实例（容器 visibility: Hidden），由 Agent
         // 自己使用；用户之后打开侧栏仍会选中同一个实例。
-        if (String(value) === 'true' && Date.now() < deadline && fs.accessSync(file) &&
+        if (opened === 'true' && Date.now() < deadline && fs.accessSync(file) &&
           (this.browserSessionId === '' || this.browserSessionId === session)) {
           if (this.browserSessionId === '') {
             this.browserSessionId = session;
             this.browserVisible = false;
+            // 后台也允许挂隐藏实例；BrowserView 的可见性仍由 bounds 决定。
+            this.showBrowser = true;
           }
           this.browserLaunchSession = session;
           if (this.browserHostForeground) { this.showBrowser = true; }
