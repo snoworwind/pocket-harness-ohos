@@ -15,6 +15,8 @@ assert.match(browser, /private manualNavigation\(\): void \{\s*this\.control\.co
 assert.match(browser, /BROWSER_HISTORY_BACK_SCRIPT/);
 assert.match(browser, /BROWSER_HISTORY_FORWARD_SCRIPT/);
 assert.match(browser, /private historyGo\(action: string\): boolean \{[\s\S]*?window\.history|BROWSER_HISTORY_BACK_SCRIPT/);
+assert.match(browser, /private resetView: \(\) => void/);
+assert.match(browser, /reset\(\): void \{/);
 assert.match(browser, /this\.manualNavigation\(\);[\s\S]{0,160}?this\.historyGo\('back'\)/);
 assert.match(browser, /this\.manualNavigation\(\);[\s\S]{0,160}?this\.historyGo\('forward'\)/);
 assert.match(browser, /this\.manualNavigation\(\);[\s\S]{0,160}?this\.controller\.refresh\(\)/);

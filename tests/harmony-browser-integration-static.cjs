@@ -18,6 +18,18 @@ test('native control and a same-UID launch request may start the browser; creden
   assert.doesNotMatch(ready, /credential|write|runJavaScript/i);
 });
 
+test('the hidden web stays mounted so a background launch can rebind', () => {
+  assert.match(index, /@State private showBrowser: boolean = true;/);
+  const close = index.match(/private closeBrowser\(\): void \{[\s\S]*?\n  \}/)[0];
+  assert.match(close, /this\.browserControl\.reset\(\)/);
+  assert.doesNotMatch(close, /this\.showBrowser = false/);
+  assert.doesNotMatch(close, /this\.browserSessionId = ''/);
+  const op = index.match(/op === 'browserClose'\) \{[\s\S]*?\n      \} else if/)[0];
+  assert.match(op, /this\.browserControl\.reset\(\)/);
+  assert.doesNotMatch(op, /this\.showBrowser = false/);
+  assert.match(browser, /reset\(\): void \{/);
+});
+
 test('a launch request is validated and never reveals the sidebar by itself', () => {
   const poll = index.match(/private pollBrowserLaunch\(\): void \{[\s\S]*?\n  \}/)[0];
   const launch = index.match(/private handleBrowserLaunch\(file: string, expectedId: string\): boolean \{[\s\S]*?\n  \}/)[0];
@@ -34,7 +46,7 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   assert.match(launch, /session !== this\.browserSessionId/);
   assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
   assert.match(launch, /const sessionAvailable = this\.browserSessionId === '' \|\| this\.browserSessionId === session/);
-  assert.match(launch, /Date\.now\(\) < deadline && fs\.accessSync\(file\) && sessionAvailable/);
+  assert.match(launch, /opened === 'true' && Date\.now\(\) < deadline && fs\.accessSync\(file\) && sessionAvailable/);
   assert.match(launch, /opened = JSON\.parse\(opened\) as string/);
   assert.match(launch, /if \(this\.browserSessionId === ''\) \{\s*this\.browserSessionId = session;\s*this\.browserVisible = false;\s*\/\/ 后台也允许挂隐藏实例；BrowserView 的可见性仍由 bounds 决定。\s*this\.showBrowser = true;/);
   assert.match(launch, /this\.showBrowser = true;[\s\S]{0,200}this\.traceLaunch\('mounted show='/);

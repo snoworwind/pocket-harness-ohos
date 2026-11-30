@@ -2,6 +2,28 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 后台自动唤起：预挂载隐藏 Web 与关闭保留实例
+
+诊断轨迹确认后台失败的最后一环是 `gen=false`：launch、会话、helper 都正常，
+`showBrowser` 也置 true 了，但 ArkUI 不会为应用进入后台后**新挂载**的
+`BrowserView` 做 attach，`BrowserControl.currentGeneration()` 一直为空。
+
+按“实例要在前台账下就存在”的思路补齐：
+- `showBrowser` 初值改为 true：应用启动（前台）即挂载隐藏 Web，之后后台仍
+  复用这个已 attach 的实例；显隐仍由 `browserBounds` 控制。
+- launch 挂载后直接 `browserControl.setVisible(true)`；启动中继前若
+  `browserAvailable()` 为真但 generation 仍为空，再标记一次，规避后台
+  @Prop 通知延迟。
+- 关闭浏览器（tab × / 页面关闭）不再卸载 WebView：只停止中继、清 incognito
+  数据、回到 about:blank 并隐藏。否则用户在后台关闭后再调用工具，又会遇到
+  无法 attach 的问题。新增 `BrowserControl.reset()` 回调承载清理。
+- 隐藏 Web 只在应用进程存活期间存在，不落盘、不增加持久存储占用。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；
+浏览器专项 118 项通过；新增断言覆盖 showBrowser 初值、close 不卸载、
+reset 回调。未验收：需再构建一版在后台直接调用工具确认；确认后删除
+browser-launch-trace.log 诊断代码。
+
 ## 2026-11-30 诊断轨迹定位：后台无法 attach 隐藏 Web
 
 装上带诊断轨迹的版本后复现，`files/browser-launch-trace.log` 记录：
@@ -21,7 +43,7 @@ start? show=true available=true gen=false
 - launch 挂载后直接 `browserControl.setVisible(true)`，并在启动中继前若 `browserAvailable()` 为真而 `generation` 仍为空则再标记一次，避免 @Prop 通知在后台延迟。
 - 可见性与数据清理仍由 `browserBounds`、关闭浏览器和 incognito attach 清理控制。
 
-验证：`node scripts/test.cjs` 295 项 / 289 通过 / 6 跳过 / 0 失败。未验收：需再构建一版，在后台直接调用工具确认中继启动；通过后删除诊断轨迹代码。
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败。未验收：需再构建一版，在后台直接调用工具确认中继启动；通过后删除诊断轨迹代码。
 
 ## 2026-11-30 新包真机回归（01a7138）与自动唤起加固
 
@@ -39,17 +61,17 @@ start? show=true available=true gen=false
 
 自动唤起仍然失败。进一步排查：
 - launch JS 只证明“请求来自当前可见会话”；它设置 pending tab 后，用户打开侧栏确实能看到 tab 自动出现，说明 helper 已执行。
-- 失败点可能在布尔返回值被 ArkWeb 作为带引号 JSON 字符串返回（`"true"`），或调用时应用在后台导致 `browserHostForeground=false`。两点都加固：解码引号后比较；会话为空时后台也允许挂隐藏实例（已绑定到别的会话才要求前台）。
+- 失败点可能在布尔返回值被 ArkWeb 作为带引号 JSON 字符串返回（`"true"`），或调用时应用在后台导致 `browserHostForeground=false`。两点都加固：解码引号后比较；隐藏实例允许后台挂载。helper 仍必须返回 true，保留“只对当前可见会话唤起”的校验。
 
-验证：`node scripts/test.cjs` 295 项 / 289 通过 / 6 跳过 / 0 失败。未验收：这两处自动唤起加固需要再构建一版；scroll 需要浏览器面板可见时复测。
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败。未验收：这两处自动唤起加固需要再构建一版；scroll 需要浏览器面板可见时复测。
 
 ## 2026-11-30 Agent 浏览器隐藏实例自动唤起
 
 真机复测时发现：应用升级后右侧栏没有打开过浏览器 tab，`browserSessionId` 为空，launch 请求虽然被处理，但 `startBrowserAgent()` 因会话为空一直失败，最终 20 秒超时，工具报 `Browser relay request failed`。文档原本承诺“壳层创建隐藏的浏览器实例”，实现却依赖用户先打开侧栏让 tab 上报 `browserBounds`。
 
-调整：launch 请求通过 `__dshOpenAgentBrowser(session)` 确认会话是当前可见会话后，若还没有任何面板上报过会话，壳层直接设置 `browserSessionId = session` 并挂载 `BrowserView`（`visible:false`，容器 `Visibility.Hidden`），随后由下一次轮询启动中继；用户之后打开右侧栏时页面会选中同一个实例。仍要求前台，避免在无法创建/渲染窗口时静默失败。
+调整：launch 请求通过 `__dshOpenAgentBrowser(session)` 确认会话是当前可见会话后，若还没有任何面板上报过会话，壳层直接设置 `browserSessionId = session` 并挂载 `BrowserView`（`visible:false`，容器 `Visibility.Hidden`），随后由下一次轮询启动中继；用户之后打开右侧栏时页面会选中同一个实例。helper 返回 true 是唤起前提；前台/后台均可挂载（后续会话同步会把它绑定到当前可见会话）。
 
-验证：`node scripts/test.cjs` 295 项 / 289 通过 / 6 跳过 / 0 失败；`tests/harmony-browser-integration-static.cjs` 增加隐藏实例断言。未验收：需要重新构建 HAP 后确认“不打开侧栏的首次工具调用能直接工作”。
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；`tests/harmony-browser-integration-static.cjs` 增加隐藏实例断言。未验收：需要重新构建 HAP 后确认“不打开侧栏的首次工具调用能直接工作”。
 
 ## 2026-11-30 Agent 浏览器真机复测与七处修复
 

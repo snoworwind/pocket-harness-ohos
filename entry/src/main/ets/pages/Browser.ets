@@ -42,6 +42,7 @@ export class BrowserControl {
   private runHover: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
   private runText: (offset: number, limit: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
   private navigatePage: (action: string) => boolean = () => false;
+  private resetView: () => void = () => {};
 
   attach(isHostVisible: () => boolean, openPage: (target: string) => boolean,
     readPage: () => BrowserObservation | null,
@@ -53,7 +54,8 @@ export class BrowserControl {
     runSelect: (ref: string, base64: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
     runHover: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
     runText: (offset: number, limit: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
-    navigatePage: (action: string) => boolean = () => false): void {
+    navigatePage: (action: string) => boolean = () => false,
+    resetView: () => void = () => {}): void {
     this.generation++;
     this.pendingNavigation = false;
     this.beginUrl = '';
@@ -72,6 +74,7 @@ export class BrowserControl {
     this.runHover = runHover;
     this.runText = runText;
     this.navigatePage = navigatePage;
+    this.resetView = resetView;
   }
 
   detach(): void {
@@ -93,6 +96,7 @@ export class BrowserControl {
     this.runHover = async () => { throw new Error('Browser unavailable'); };
     this.runText = async () => { throw new Error('Browser unavailable'); };
     this.navigatePage = () => false;
+    this.resetView = () => {};
   }
 
   setVisible(visible: boolean): void {
@@ -265,6 +269,12 @@ export class BrowserControl {
     this.navigationChanged();
     if (!this.navigatePage(action)) { throw new Error('Navigation unavailable'); }
   }
+
+  // 关闭浏览器只清数据和重置页面，不卸载隐藏 Web：后台重新唤起时仍有已
+  // attach 的实例可用（后台无法新挂载并 attach 一个 BrowserView）。
+  reset(): void {
+    try { this.resetView(); } catch (_error) { /* Web 未 attach */ }
+  }
 }
 
 // 地址栏输入只接受 http(s)，但允许省略协议：`example.com`、`https:example.com`
@@ -362,7 +372,8 @@ export struct BrowserView {
           this.controller.refresh();
           return true;
         } catch (error) { return false; }
-      });
+      },
+      (): void => { this.clearSessionData(false); });
     this.control.setVisible(this.active);
   }
 

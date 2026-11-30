@@ -456,7 +456,7 @@ struct Index {
         const sessionAvailable = this.browserSessionId === '' || this.browserSessionId === session;
         this.traceLaunch('js value=' + opened + ' bound=' + this.browserSessionId +
           ' available=' + String(sessionAvailable) + ' file=' + String(fs.accessSync(file)));
-        if (Date.now() < deadline && fs.accessSync(file) && sessionAvailable) {
+        if (opened === 'true' && Date.now() < deadline && fs.accessSync(file) && sessionAvailable) {
           if (this.browserSessionId === '') {
             this.browserSessionId = session;
             this.browserVisible = false;
@@ -528,7 +528,7 @@ struct Index {
   // 可见的确认界面，不能静默放行）。
   onPageHide(): void {
     this.browserHostForeground = false;
-    this.browserLaunchSession = '';
+    // 不清 browserLaunchSession：后台首次唤起需要它在下一次轮询启动中继。
     if (this.browserBridge) {
       this.browserAgentMessage = '已进入后台，浏览器 Agent 保持连接；自动放行模式仍可操作。';
     }
@@ -923,10 +923,10 @@ struct Index {
 
   private closeBrowser(): void {
     this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
-    this.showBrowser = false;
+    // 只清数据、回空白页并隐藏，不卸载隐藏 Web：应用在后台时无法新挂载并
+    // attach 一个 BrowserView，保留实例才能让下一次工具调用直接重连。
+    this.browserControl.reset();
     this.browserVisible = false;
-    this.browserSessionId = '';
-    this.browserControl.setVisible(false);
     try {
       this.controller.runJavaScript(
         '(function(){if(window.__dshBrowserClosed)window.__dshBrowserClosed();})()'
@@ -969,9 +969,8 @@ struct Index {
         this.browserVisible = message['visible'] === true;
       } else if (op === 'browserClose') {
         this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
-        this.showBrowser = false;
+        this.browserControl.reset();
         this.browserVisible = false;
-        this.browserSessionId = '';
       } else if (op === 'open') {
         if (!this.termOwnerMatches(owner)) { return; }
         if (owner !== '') { this.termOwner = owner; }
