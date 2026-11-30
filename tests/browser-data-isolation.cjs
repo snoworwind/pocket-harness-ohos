@@ -49,10 +49,9 @@ assert.doesNotMatch(data, /clearAllCookies\(/);
 assert.doesNotMatch(index, /incognitoMode/);
 assert.match(index, /sessionId: this\.browserSessionId/);
 
-// 内置全局说明要告诉 Agent：浏览器数据只随关闭/清数据清除，切换会话不清；make/fd/delta 已移除。
+// 内置全局说明要告诉 Agent：浏览器数据只随关闭/清数据清除，切换会话不清。
 assert.match(agents, /浏览器数据属于浏览器实例/);
 assert.match(agents, /切换 DSH 会话不会清/);
-assert.match(agents, /fd.*delta.*已移除/);
 
 // 每次启动只在内容变化时重写，但仍会覆盖用户/Agent 的改动。
 assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return; \}/);

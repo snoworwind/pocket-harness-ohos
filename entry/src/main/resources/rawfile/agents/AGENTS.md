@@ -4,8 +4,9 @@
 
 ## 环境
 
-- HarmonyOS 沙箱：无 root、无包管理器、无编译器；`make`/`cc` 不可用，`fd`、`delta` 已移除（用 `rg --files`、`git diff` 代替）。
-- Node 以 `--jitless` 运行：无 JIT/WebAssembly，`fetch` 由随包纯 JS 补丁提供。
+- `$IEC_SYSROOT/bin` 提供 bash、node、python、git、gh、rg 等常用命令；列文件用 `rg --files`，看改动用 `git diff`。
+- 依赖在构建机准备好再带过来：优先纯 Python / 纯 JS 包，原生扩展与依赖 JIT/WebAssembly 的库在构建机编译或执行。
+- `fetch` 由随包纯 JS 补丁提供，按标准 fetch 使用。
 - 网络与登录态取决于当前安装，不要假设 `gh`/`git` 已登录或已配置 API Key。
 
 ## 运行时机制

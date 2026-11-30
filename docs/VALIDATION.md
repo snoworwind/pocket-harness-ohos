@@ -2,6 +2,14 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 内置说明只写可用能力
+
+内置 `rawfile/agents/AGENTS.md` 每次启动加载进每个会话，之前「环境」一节以否定清单描述沙箱（`无 root`、`无包管理器`、`无编译器`、`make`/`cc` 不可用、`fd`/`delta` 已移除、`无 JIT/WebAssembly`）。这类「没有什么」既占篇幅，也容易让 Agent 先关注缺失项。
+
+调整：改为只写可用路径——命令由 `$IEC_SYSROOT/bin` 提供、依赖在构建机准备好再带过来、`fetch` 由随包补丁提供；`make`/`cc`、`fd`、`delta` 这类“没有某命令”的清单不再出现。定位为写作偏好：真正重要、容易踩坑的限制仍可保留，只是不再把否定项当作默认写法。`tests/browser-data-isolation.cjs` 同步删掉旧的 `fd…delta…已移除` 断言，不加反向检查（风格问题不由测试强制）。
+
+验证：`node tests/browser-data-isolation.cjs` 通过；`node scripts/test.cjs` 230 通过 / 60 跳过 / 0 失败。真机未涉及。
+
 ## 2026-11-30 切换会话不再清空浏览器数据
 
 问题：上一版在 `sessionChanged` 里直接 `clearSessionData(false)`，用户只是切到另一个对话看一眼，浏览器 cookie/localStorage 和页面就被清掉，不符合直觉。
