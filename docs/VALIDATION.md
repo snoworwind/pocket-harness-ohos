@@ -2,6 +2,30 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-01 真机：升级 HAP 后 profile 里的浏览器插件没有更新
+
+装上 0.1.1.1 后复测，`browser_open` GitHub 仓库页仍然立刻 `observe` 失败、报的还是
+旧文案，新的预设门槛也没有生效。核查发现跑着的插件是上一版：
+
+- `$DSH_HOME/profiles/web/node_modules/@local/dsh-harmony-browser-v6` 的 mtime 停在
+  上一版安装时间，`index.js` 里没有新代码（`auto or danger-full-access` 那段）；
+- `NativeRuntime.installBrowserPlugin()` 只在 `fs.mkdirSync(dest)` **新建**目录时写
+  文件；同名目录已存在时只做内容校验，不匹配就 `return`，所以随包的新插件永远进不去；
+- 同一台机器上桥的修复是生效的：`open` 后等 20 秒再 `observe` 能正常拿到 GitHub 页
+  快照，说明 0.1.1.1 的 ArkTS 已是新版，只有插件还停在旧版。
+
+修复：
+- `installBrowserPlugin()` 在目录已存在时改走 `refreshInstalledBrowserPlugin()`：仅当
+  目录确实是本程序的完整副本（标记文件正确、条目集合一致、无符号链接）才按 rawfile
+  覆盖（`CREATE|WRITE_ONLY|TRUNC`），内容一致则不写；不是本程序副本时仍然 fail closed。
+- 版本号保持 `0.1.1.1 (10)`：0.1.1.1 还是草稿发布，直接用同一个版本号重出 HAP。
+
+验证（宿主）：
+- `tests/native-runtime-browser-install.cjs` 更新为断言“已存在目录也要按 rawfile 覆盖”。
+
+未验收（需重新构建 HAP 后覆盖安装）：升级后 profile 里的插件 `index.js` 应包含新代码
+且 mtime 更新；非 auto 预设在真机上应报「需要 auto 或 danger-full-access」。
+
 ## 2026-11-30 真机：自动确认 20 秒超时后浏览器桥被永久锁死
 
 真机上第一次 `browser_open` 打开 GitHub 仓库页时，`open` 返回成功，但随后的

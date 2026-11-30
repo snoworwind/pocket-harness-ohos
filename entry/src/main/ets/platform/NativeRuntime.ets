@@ -933,6 +933,9 @@ export class NativeRuntime {
         }
         const out = fs.openSync(dest + '/' + marker, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
         try { this.writeBrowserBytes(out.fd, markerContent); } finally { fs.closeSync(out); }
+      } else if (!this.refreshInstalledBrowserPlugin(dest, marker, markerContent, files, contents)) {
+        // 同名目录不是本程序的完整副本：不覆盖它，也不登记。
+        return;
       }
       const directoryStat = fs.lstatSync(dest);
       if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) { return; }
@@ -949,6 +952,35 @@ export class NativeRuntime {
       // rewriteText 已经处理过 '[]' 与结尾换行；只有内容和原来不同才写盘。
       if (rewrite.textWithRow !== original) { this.writeBrowserPatch(patch, rewrite.textWithRow); }
     } catch (error) { /* fail closed：不覆盖目录，也不登记未确认的插件 */ }
+  }
+  // 升级 HAP 时 profile 里会留着上一版同名插件目录。旧实现只在“新建目录”时写文件，
+  // 于是随包的新插件永远装不进去——真机现象就是应用升级后仍是旧插件的行为（新的
+  // 预设门槛和报错文案都不生效）。这里只在该目录确实是本程序的完整副本（标记文件
+  // 正确、条目集合一致、没有符号链接）时，按 rawfile 覆盖文件；内容一致则不写，
+  // 任何异常都返回 false，由调用方 fail closed。
+  private refreshInstalledBrowserPlugin(dest: string, marker: string, markerContent: string,
+    files: string[], contents: string[]): boolean {
+    const directoryStat = fs.lstatSync(dest);
+    if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) { return false; }
+    const entries = fs.listFileSync(dest);
+    if (entries.length !== files.length + 1 || entries.indexOf(marker) < 0) { return false; }
+    const markerStat = fs.lstatSync(dest + '/' + marker);
+    if (markerStat.isSymbolicLink() || !markerStat.isFile() ||
+      fs.readTextSync(dest + '/' + marker) !== markerContent) { return false; }
+    let stale = false;
+    for (let i = 0; i < files.length; i++) {
+      if (entries.indexOf(files[i]) < 0) { return false; }
+      const target = dest + '/' + files[i];
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink() || !stat.isFile()) { return false; }
+      if (!stale && fs.readTextSync(target) !== contents[i]) { stale = true; }
+    }
+    if (!stale) { return true; }
+    for (let i = 0; i < files.length; i++) {
+      const out = fs.openSync(dest + '/' + files[i], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      try { this.writeBrowserBytes(out.fd, contents[i]); } finally { fs.closeSync(out); }
+    }
+    return true;
   }
   // 第三方声明随 HAP 以 rawfile 分发，启动时解到应用沙箱，方便用户/审计直接查看，
   // 也保证分发物里始终带着 MIT / GPL / BSD 等许可证原文。
