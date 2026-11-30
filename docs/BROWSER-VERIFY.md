@@ -14,7 +14,7 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
    hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
    ```
 4. 打开开关：设置 → 实验性功能 → Agent 浏览器（`browserAgent=true`）。
-5. 确认权限预设：先用 `read-only` 验证"每次都弹确认"，再用 `auto` 验证跳过面板。
+5. 确认权限预设：先用 `read-only` 验证工具调用被直接拒绝（不弹确认面板、不取凭据、不连中继），再切到 `auto` 验证可用。
 
 ## 0.1 界面与返回手势（v5 起）
 
@@ -36,7 +36,7 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 | --- | --- | --- |
 | 0 | 不打开右侧栏，直接 `browser_open` | 壳层自动创建隐藏实例并启动中继；侧栏保持关闭 |
 | 0.1 | 关闭浏览器 tab 后再在后台调用工具 | 中继重新连接；数据已清空，页面为空白；不需要先打开侧栏 |
-| 1 | `browser_open` 到一个简单页面 | 弹确认面板；确认后页面加载；需再点"确认当前页面并恢复" |
+| 1 | `browser_open` 到一个简单页面 | `auto` 下自动确认并重绑，不再弹确认面板；页面加载后 `browser_observe` 可用 |
 | 2 | `browser_observe` | 返回标题、URL、带 `e0…` 引用的控件与可见文本 |
 | 3 | `browser_text` | 返回正文文本，`total` 大于 `limit` 时带截断提示 |
 | 4 | `browser_scroll` 下滚 | 页面实际滚动 |
@@ -59,8 +59,8 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 - `browser_open` 传 `file://`、`javascript:`、带用户名密码的 URL → 被拒，且**不发起任何网络请求**。
 - `browser_fill` 传 600 字符 → 被拒。
 - 导航后立刻点击旧 `ref` → `stale`。
-- 打开原生确认面板，检查面板上**没有**输入文本内容（只有元素标签与文本长度）。
-- 用 `auto` 预设执行 `browser_open` 到危险 URL → 仍被策略层拒绝（`danger-full-access` 也只是要求确认）。
+- 打开原生确认面板（仅预设中途变化时的兜底路径），检查面板上**没有**输入文本内容（只有元素标签与文本长度）。
+- 用 `auto` 预设执行 `browser_open` 到 `file://` 或带凭据 URL → 参数校验直接拒绝，任何预设都不发起网络请求；`auto` 下其它危险参数由策略层拒绝，`danger-full-access` 才自动放行。
 - 断网或杀掉 relay 进程 → 返回 `UNKNOWN`，且不自动重试。
 - 让一个页面动作返回失败状态（例如点击被遮挡元素）后，代理浏览器仍可继续 observe/操作，不需要重新打开面板。
 - auto 预设下把应用切到后台，再触发一次中继重建：已经打开的浏览器实例应能自动重连；需要新开面板时仍要求前台。

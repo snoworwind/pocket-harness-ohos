@@ -1,6 +1,25 @@
 # 验证说明
 
-记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+记录截至 2026-12-01 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+
+## 2026-12-01 内置说明与浏览器文档同步预设收紧
+
+`5c2ab80` 已把 `browser_*` 收紧为只在 `auto` / `danger-full-access` 可用，但内置
+`entry/src/main/resources/rawfile/agents/AGENTS.md` 与 `docs/BROWSER.md` 仍写着
+“其它预设等用户点『确认当前页面』”。本轮同步文档：
+
+- 内置说明：预设规则改为“其它预设直接拒绝（不取凭据、不连中继）”；把
+  `browser_open` 的 http(s)/无凭据要求、`browser_fill`/`browser_type` 的 512 字符上限、
+  `browser_text` 的 8000 字符窗口拆开描述；流程补回主要操作名。
+- `docs/BROWSER.md`：预设表改为三档（`auto`、`danger-full-access`、其它不可用），删除
+  “`browser_open` 后仍需用户点确认”的描述，写清危险参数在 `auto` 下拒绝、
+  `danger-full-access` 下自动放行。
+- `docs/BROWSER-VERIFY.md`：`read-only` 用例改为验证“直接拒绝且不弹面板”，冒烟步骤改为
+  自动确认并重绑。
+
+验证：`node tests/browser-data-isolation.cjs`、`node tests/harmony-browser-integration-static.cjs`
+通过；`node scripts/test.cjs` 295 通过 / 3 项 macOS 凭证用例失败（与本轮文档改动无关）；
+`node scripts/build.mjs --clean` BUILD SUCCESSFUL。真机未涉及。
 
 ## 2026-11-30 真机：自动确认 20 秒超时后浏览器桥被永久锁死
 
