@@ -71,6 +71,9 @@ test('session change, lifecycle and relay closure revoke authorization', () => {
   assert.match(bridge, /automaticConfirmed/);
   assert.match(bridge, /private armAutoConfirmIfNeeded\(\): void \{/);
   assert.match(bridge, /AUTO_CONFIRM_TIMEOUT_MS/);
+  // 超时只换慢速重试，不能停止：冷启动的慢页面常在通知之后才结束。
+  assert.match(bridge, /AUTO_CONFIRM_RETRY_MS/);
+  assert.match(bridge, /private confirmPendingAutomatic\(\): void \{/);
   assert.match(index, /onClosed: \(\): void => \{[\s\S]*?this\.browserConsent\.cancel\(\)/);
   assert.match(index, /运行时修复，浏览器 Agent 已停止/);
   assert.match(index, /运行时重启，浏览器 Agent 已停止/);

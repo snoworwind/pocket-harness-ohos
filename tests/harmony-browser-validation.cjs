@@ -16,11 +16,14 @@ const plugin = path.join(__dirname, '..', 'plugins', 'dsh-harmony-browser');
 
 async function setup() {
   const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
-  const agent = { id: 'session-validation' };
+  // Browser tools only run under the Auto or full-access preset; the live
+  // Session object is required for the preset lookup to fail closed.
+  const agent = { id: 'session-validation', session: { id: 'session-validation' } };
   const defs = [];
   const calls = [];
   const ctx = {
     agents: { get: id => (id === agent.id ? agent : undefined) },
+    get: name => (name === 'permissionPresets' ? { current: () => 'auto' } : undefined),
     tools: { register: definition => defs.push(definition) },
     harmonyBrowserRelay: {
       async getCredentials() { return { host: '127.0.0.1', port: 1, credential: 'a'.repeat(64) }; }
@@ -194,10 +197,11 @@ test('a rejected argument never reaches the credential provider either', async (
 
 async function auditSetup(connect) {
   const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
-  const agent = { id: 'session-audit' };
+  const agent = { id: 'session-audit', session: { id: 'session-audit' } };
   const defs = [];
   const ctx = {
     agents: { get: id => (id === agent.id ? agent : undefined) },
+    get: name => (name === 'permissionPresets' ? { current: () => 'auto' } : undefined),
     tools: { register: definition => defs.push(definition) },
     harmonyBrowserRelay: { async getCredentials() { return { host: '127.0.0.1', port: 1, credential: 'a'.repeat(64) }; } }
   };

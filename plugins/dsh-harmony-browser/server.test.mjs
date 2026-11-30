@@ -4,8 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { apply, registerRelayTools, renderUntrustedBrowserResult, browserSessionPreset, browserAutoApprovalAllowed } from './index.js';
 
 function setup() {
-  const agent = { id: 'session-1' }, defs = [], calls = [];
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined }, tools: { register: d => defs.push(d) }, harmonyBrowserRelay: { async getCredentials(options) { calls.push(['credentials', options]); return { host: '127.0.0.1', port: 1234, credential: 'a'.repeat(64) }; } } };
+  // A live Session object is required: the preset resolver fails closed without it.
+  const agent = { id: 'session-1', session: { id: 'session-1' } }, defs = [], calls = [];
+  // Browser tools are only registered for the Auto / full-access presets; the
+  // per-test overrides below replace this resolver where the preset matters.
+  const ctx = { agents: { get: id => id === agent.id ? agent : undefined }, tools: { register: d => defs.push(d) }, get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined, harmonyBrowserRelay: { async getCredentials(options) { calls.push(['credentials', options]); return { host: '127.0.0.1', port: 1234, credential: 'a'.repeat(64) }; } } };
   const connect = async options => { calls.push(['connect', options]); return { async request(op, args) { calls.push(['request', op, args]); return { ok: true, value: 'page' }; }, close() { calls.push(['close']); } }; };
   return { agent, defs, calls, ctx, connect };
 }
@@ -196,15 +199,21 @@ test('automatic approval requires the preset to stay the same for the whole call
   ], 'a mid-call downgrade must not be reported as automatic');
 });
 
-test('a manual caller never becomes automatic when switching to Auto mid-call', async () => {
+test('a preset other than Auto or full access never reaches the relay', async () => {
   const agent = { id: 'session-1', session: { id: 'session-1' } };
   let preset = 'workspace-write'; const seen = [];
   const defs = [];
   const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
     get: name => name === 'permissionPresets' ? { current: () => preset } : undefined,
     tools: { register: d => defs.push(d) },
-    harmonyBrowserRelay: { async getCredentials() { return { host: '127.0.0.1', port: 1234, credential: 'a'.repeat(64) }; } } };
-  registerRelayTools(ctx, d => d, async () => ({ async request(operation, options) { preset = 'auto'; seen.push(options.getAutoPermission()); return { ok: true, value: 'page' }; }, close() {} }));
-  await defs.find(d => d.name === 'browser_observe').execute({}, { agent, signal: new AbortController().signal });
-  assert.deepEqual(seen, [false], 'the call was reviewed under the old preset');
+    harmonyBrowserRelay: { async getCredentials() { throw Error('credentials must not be fetched'); } } };
+  registerRelayTools(ctx, d => d, async () => { seen.push('connect'); return { async request() { return { ok: true, value: 'page' }; }, close() {} }; });
+  await assert.rejects(defs.find(d => d.name === 'browser_observe').execute({}, { agent, signal: new AbortController().signal }),
+    /auto or danger-full-access/);
+  assert.deepEqual(seen, [], 'the relay is never contacted under a stricter preset');
+  preset = 'auto';
+  ctx.harmonyBrowserRelay.getCredentials = async () => ({ host: '127.0.0.1', port: 1234, credential: 'a'.repeat(64) });
+  const out = await defs.find(d => d.name === 'browser_observe').execute({}, { agent, signal: new AbortController().signal });
+  assert.match(out, /UNTRUSTED/);
+  assert.deepEqual(seen, ['connect']);
 });

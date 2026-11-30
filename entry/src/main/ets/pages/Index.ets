@@ -194,7 +194,7 @@ struct Index {
       },
       automaticConfirmationFailed: (): void => {
         if (epoch !== this.browserAgentEpoch) { return; }
-        this.browserAgentMessage = '页面未完成加载，自动确认失败；可重新打开或手动确认。';
+        this.browserAgentMessage = '页面仍未完成加载；自动确认会继续低速重试，也可手动确认当前页面。';
       },
       deliverReady: async (ready: BrowserRelayReady): Promise<void> => {
         if (epoch !== this.browserAgentEpoch || !this.browserAvailable()) { throw new Error('Browser stopped'); }

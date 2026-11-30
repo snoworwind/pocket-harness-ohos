@@ -2,6 +2,52 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 真机：自动确认 20 秒超时后浏览器桥被永久锁死
+
+真机上第一次 `browser_open` 打开 GitHub 仓库页时，`open` 返回成功，但随后的
+`observe` / `text` 全部报 `Browser relay request failed`；4 分钟后重试仍是同一个
+错误。现场核查：
+
+- 手工用 `ready.json` 的端口与 credential 握手，收到 `{"type":"ready","version":1}`，
+  中继进程与凭据都正常；
+- `browser-audit.jsonl` 里 open 是 `ok`，后面三条是 `outcome:"error","code":"failed"`
+  （不是 `UNKNOWN`，说明不是断线，而是原生侧给了确定的 `ok:false`）；
+- 宿主 `curl` 该地址 200、无重定向，网络正常。
+
+根因：`open` 会置 `navigationSubmitted`，`authorize()` 在置位期间拒绝一切非 `open`
+请求，解除只能靠页面 `onPageEnd` 后重绑。自动预设的重绑定时器只在 20 秒内重试，
+超时就 `cancelAutoConfirm()`，但**不清**挂起状态——冷启动或慢网络下首次加载常超过
+20 秒，桥从此只能等新的 `open` 或用户点「确认当前页面」。插件又把原生的固定
+`Denied` 统一翻译成那句通用报错，看不出真实原因。
+
+修复：
+- `BrowserBridge` 自动确认超时后只降低重试频率（250ms → 1s），不再停止；页面在通知
+  之后结束仍会自动重绑。
+- 请求到达时（非 `open`、自动预设）先补一次 `confirmPendingAutomatic()`，不必等慢速
+  重试；手动预设行为不变，仍由用户点按钮确认。
+- 插件对原生 `Denied` 给出具体报错（等待页面加载完成、确认页面、或浏览器/会话不可
+  见），不再与传输失败混为一谈；rawfile 副本同步。
+
+同一轮还收紧了浏览器工具的预设门槛：`browser_*` 只在 `auto`（自动审核）或
+`danger-full-access` 下可用。插件在参数校验之后、取凭据之前读取调用会话的实时预设，
+其它预设（read-only、workspace-write、custom、读不到权限服务）直接拒绝，审计记
+`forbid`；原来“其它预设靠逐次原生确认”的路径不再对工具开放。原生桥里的手动确认逻辑
+保留作纵深防御，测试改为用 client-relay 直接说协议来守它。
+
+验证（宿主）：
+- `node scripts/test.cjs`：296 项 / 290 通过 / 6 项 POSIX-only 跳过 / 0 失败。
+- `scripts/test-browser-bridge.cjs` 新增：超时通知后慢页面仍能自动重绑、请求补确认可
+  解卡、手动预设仍必须点按钮。
+- `plugins/dsh-harmony-browser/server.test.mjs` 新增：非 auto / danger-full-access 预设
+  不取凭据、不连中继；端到端用例改为断言自动放行与预设拒绝。
+- `tests/harmony-browser-bridge-guards.cjs` 改为绕过插件、用中继协议验证手动确认的
+  TOCTOU 复核仍有效。
+- `npm run secrets:scan`：未发现敏感文件；`runtime-manifest check` 在设备上无归档，
+  跳过。
+
+未验收（需重新构建 HAP 后在真机复跑）：慢页面在 20 秒后结束时是否自动确认、确认后
+`observe` 是否立即可用、非 auto 预设下 `browser_*` 是否按预期报出预设错误。
+
 ## 2026-11-30 自动唤起最后的阻塞点：残留 ready.json
 
 预挂载生效后轨迹已经到 `gen=true`，但桥仍然 `bridge=true → false`，且

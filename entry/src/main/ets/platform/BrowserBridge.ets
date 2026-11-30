@@ -90,9 +90,15 @@ export class BrowserBridge {
   private approvedAutomatic: boolean = false;
   private pendingAutomatic: boolean = false;
   private autoConfirmTimer: number = -1;
-  // A navigation that never reports a usable page must not fuse the bridge
-  // forever; after this deadline the pending state is cleared for a fresh open.
+  private autoConfirmDeadline: number = 0;
+  private autoConfirmSlowed: boolean = false;
+  // How long the automatic retry keeps the fast pace before telling the host
+  // that the page still has not finished. The retry itself never stops: a cold
+  // or slow page can end after this notice, and giving up here used to leave the
+  // bridge fused (every later request refused) until the user opened a new page.
   private static readonly AUTO_CONFIRM_TIMEOUT_MS: number = 20000;
+  // After the notice the same check continues at this slower pace.
+  private static readonly AUTO_CONFIRM_RETRY_MS: number = 1000;
 
   constructor(runtime: NativeRuntime, control: BrowserControl, host: BrowserBridgeHost) {
     this.runtime = runtime;
@@ -159,24 +165,42 @@ export class BrowserBridge {
   private armAutoConfirmIfNeeded(): void {
     if (!this.pendingAutomatic) { return; }
     this.cancelAutoConfirm();
-    const deadline = Date.now() + BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS;
-    this.autoConfirmTimer = setInterval(() => {
-      if (this.stopped || !this.started || !this.navigationSubmitted || !this.pendingAutomatic) {
-        this.cancelAutoConfirm();
-        return;
-      }
-      if (this.confirmCurrentPage()) {
-        this.cancelAutoConfirm();
-        try { this.host.automaticConfirmed?.(); } catch (_error) { /* notification only */ }
-        return;
-      }
-      if (Date.now() >= deadline) {
-        // Keep the manual button as a last resort but stop burning the timer;
-        // authorize() lets a later open supersede the stuck navigation.
-        this.cancelAutoConfirm();
-        try { this.host.automaticConfirmationFailed?.(); } catch (_error) { /* notification only */ }
-      }
-    }, 250);
+    this.autoConfirmDeadline = Date.now() + BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS;
+    this.autoConfirmSlowed = false;
+    this.autoConfirmTimer = setInterval(() => { this.autoConfirmTick(); }, 250);
+  }
+
+  private autoConfirmTick(): void {
+    if (this.stopped || !this.started || !this.navigationSubmitted || !this.pendingAutomatic) {
+      this.cancelAutoConfirm();
+      return;
+    }
+    if (this.confirmCurrentPage()) {
+      this.cancelAutoConfirm();
+      try { this.host.automaticConfirmed?.(); } catch (_error) { /* notification only */ }
+      return;
+    }
+    if (!this.autoConfirmSlowed && Date.now() >= this.autoConfirmDeadline) {
+      // The page is still not usable, so tell the host once and keep checking at
+      // a slower pace. A cold or slow first load can end well after this point;
+      // stopping here left navigationSubmitted set and refused every later
+      // request until a new open, which surfaced as a generic relay failure.
+      this.autoConfirmSlowed = true;
+      try { this.host.automaticConfirmationFailed?.(); } catch (_error) { /* notification only */ }
+      this.cancelAutoConfirm();
+      this.autoConfirmTimer = setInterval(() => { this.autoConfirmTick(); }, BrowserBridge.AUTO_CONFIRM_RETRY_MS);
+    }
+  }
+
+  // A request that arrives while an automatic navigation is pending is a good
+  // moment to check once: the retry may be waiting for its next slow tick, and a
+  // page that already finished must not be reported as a denial. All binding
+  // checks inside confirmCurrentPage() still apply.
+  private confirmPendingAutomatic(): void {
+    if (!this.navigationSubmitted || !this.pendingAutomatic) { return; }
+    if (this.confirmCurrentPage()) {
+      try { this.host.automaticConfirmed?.(); } catch (_error) { /* notification only */ }
+    }
   }
 
   private cancelAutoConfirm(): void {
@@ -233,6 +257,9 @@ export class BrowserBridge {
     // A fresh open supersedes it instead: the previous page can end up as a
     // blank tab, and without this the bridge would stay unusable until the
     // browser is closed, even though a new open could load a real page.
+    // Automatic presets also get one check per request, so a page that finished
+    // between the slow retry ticks is confirmed instead of being denied.
+    if (request.operation !== 'open') { this.confirmPendingAutomatic(); }
     if (this.navigationSubmitted) {
       if (request.operation !== 'open') { return false; }
       this.resetNavigationState();
