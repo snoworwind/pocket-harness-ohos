@@ -10,7 +10,7 @@
 - 进程模型：`Index` → `NativeRuntime` → 启动 IEC 原生执行/终端服务 → `node engine/bin.js --profile web` → ArkWeb 加载 `http://127.0.0.1:<port>`；右侧栏终端由 libvterm 原生绘制。
 - 运行时目录：`filesDir/runtime-<manifest.version>/`，每次清单版本变化会在设备上整棵重解包并清理旧目录；`harness-home/` 保存会话/设置，升级不删。
 - 命令不是 ELF：每个命令是 `runtime-<ver>/bin/<name>` 的 `#IECSOv2` 文本启动器，指向随 HAP 安装的 `.so` 与入口符号，由 IEC 执行服务装载。
-- 应用启动时会往 `$DSH_HOME/AGENTS.md` 写入一份**内置全局说明**（每次启动覆盖），DSH 会把它加载进每个会话。用户/项目规则应写在工作区的 `AGENTS.md`，不要改这份内置文件。
+- 应用启动时会往 `$DSH_HOME/AGENTS.md` 写入一份**内置全局说明**（启动时校验并覆盖，内容相同则不重写），DSH 会把它加载进每个会话。用户/项目规则应写在工作区的 `AGENTS.md`，不要改这份内置文件。写这份说明时优先正写“能做什么、怎么做”；缺失项只在不说会导致踩坑时才点名。
 
 关键目录：
 
@@ -185,11 +185,12 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 ## 7. 已知限制（不要误当 bug 修）
 
 - 鸿蒙上 Node 以 `--jitless` 运行：没有 WebAssembly，fetch 由 `harmony/fetch-polyfill.cjs` 提供。
-- 设备端没有 `make`/`cc`；带原生扩展的 pip/npm 包需在构建机预编译。
+- 设备端没有 GNU Make（已移除），也没有 C/C++ 编译器；带原生扩展的 pip/npm 包仍需在构建机预编译。
 - Python `_uuid`、`_tkinter` 未编入；`uuid` 有纯 Python 回退，无 Tk。
 - `gh` 少数非 git 的直接 `exec.Command` 路径（`gh cs ssh`、内置 pager、扩展安装等）尚未接入执行桥；git 子命令已验证可用。
 - 应用市场分发暂不计划；release 签名 HAP 不能 `hdc install`。
 - 后台保活仍用 LOCATION 连续任务（隐私取舍有意保留，见 `docs/SECURITY.md`）；`auto` 预设默认不注册，需 `harmony-native.json` 显式开启 autoReview。
+- 宿主测试不是全平台可跑：`mailbox`/`mailbox-v2`/`relay`/`credential-provider`/`bridge-guards`/`integration`/`harmony-browser-credentials` 依赖只读 fd 上的 `fsync`、符号/硬链接、`0600` 与 `process.getuid`。它们统一用 `tests/posix-only.cjs` 作入口：Windows 上整组 skip 并写明原因，Linux/CI/设备照旧执行。Windows 上 `node scripts/test.cjs` 是 216 通过 / 60 跳过 / 0 失败；新增这类用例时请用同一个入口，不要用裸 `node:test`。
 
 ---
 

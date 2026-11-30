@@ -155,3 +155,15 @@ iec_clone_if_missing() {
 			|| iec_err "git clone failed: $url"
 	fi
 }
+
+# 链接期 --wrap 的守卫：shim 只实现了一部分 __wrap_<name>，共享库允许未定义符号，
+# 于是「WRAPS 里多写一个没人实现的函数」在打包时不会报错，要到设备上 dlopen 才炸。
+# 这里在构建后直接断言没有该符号。
+# 用法：iec_check_no_undefined_wraps <nm 路径> <so 路径>
+iec_check_no_undefined_wraps() {
+	local nm="$1" so="$2" missing
+	missing="$("$nm" -D --undefined-only "$so" 2>/dev/null | awk '$1 == "U" || $2 == "U" {print $NF}' | grep '^__wrap_' || true)"
+	if [ -n "$missing" ]; then
+		iec_err "$(basename "$so") 引用了 shim 没有实现的 wrap 符号：$(echo "$missing" | tr '\n' ' ')"
+	fi
+}

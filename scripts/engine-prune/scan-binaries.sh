@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 扫描清单内每个文件，找出真正的 ELF/PE 二进制（脚本不算）。
 set -uo pipefail
-R=/var/tmp/deepseek-harmony-native
-P=/mnt/d/forGithub/deepseek-harmony
+R="${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}"
+P="$(cd "$(dirname "$0")/../.." && pwd)"
 LIST="$P/scripts/engine-ship-files.txt"
 NM="$R/official-engine/node_modules"
 found=0

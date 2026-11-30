@@ -1,0 +1,86 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const index = fs.readFileSync('entry/src/main/ets/pages/Index.ets', 'utf8');
+const browser = fs.readFileSync('entry/src/main/ets/pages/Browser.ets', 'utf8');
+const bridge = fs.readFileSync('entry/src/main/ets/platform/BrowserBridge.ets', 'utf8');
+const client = fs.readFileSync('entry/src/main/resources/rawfile/tools/harmony-terminal/client.js', 'utf8');
+
+test('native control and a same-UID launch request may start the browser; credentials stay private', () => {
+  assert.ok((index.match(/this\.startBrowserAgent\(\)/g) || []).length >= 2);
+  assert.match(index, /onStartAgent: \(\) => \{ this\.startBrowserAgent\(\); \}/);
+  assert.match(browser, /Button\(this\.agentConnected \? '断开 Agent' : '连接 Agent'\)/);
+  assert.doesNotMatch(index, /BrowserCredentials|credentialVerifier|publisher\.deliverReady/);
+  const ready = index.match(/deliverReady: async[\s\S]*?\n      },/)[0];
+  assert.match(ready, /epoch !== this\.browserAgentEpoch/);
+  assert.match(ready, /!this\.browserAvailable\(\)/);
+  assert.doesNotMatch(ready, /credential|write|runJavaScript/i);
+});
+
+test('the hidden web stays mounted so a background launch can rebind', () => {
+  assert.match(index, /@State private showBrowser: boolean = true;/);
+  const close = index.match(/private closeBrowser\(\): void \{[\s\S]*?\n  \}/)[0];
+  assert.match(close, /this\.browserControl\.reset\(\)/);
+  assert.doesNotMatch(close, /this\.showBrowser = false/);
+  assert.doesNotMatch(close, /this\.browserSessionId = ''/);
+  const op = index.match(/op === 'browserClose'\) \{[\s\S]*?\n      \} else if/)[0];
+  assert.match(op, /this\.browserControl\.reset\(\)/);
+  assert.doesNotMatch(op, /this\.showBrowser = false/);
+  assert.match(browser, /reset\(\): void \{/);
+});
+
+test('a launch request is validated and never reveals the sidebar by itself', () => {
+  const poll = index.match(/private pollBrowserLaunch\(\): void \{[\s\S]*?\n  \}/)[0];
+  const launch = index.match(/private handleBrowserLaunch\(file: string, expectedId: string\): boolean \{[\s\S]*?\n  \}/)[0];
+  assert.match(launch, /request\['version'\] !== 1/);
+  assert.match(launch, /lstatSync\(file\)/);
+  assert.match(launch, /isSymbolicLink\(\)/);
+  assert.match(launch, /size > 1024/);
+  // 后台也轮询 launch：中继关闭后已经打开的浏览器实例可以重连；只有
+  // 需要新开面板的路径才按前台拒绝。
+  assert.doesNotMatch(poll, /!this\.browserHostForeground/);
+  assert.match(launch, /session !== this\.browserSessionId && this\.browserSessionId !== '' &&\s*!this\.browserHostForeground/);
+  assert.match(poll, /name !== 'launch-request\.json'/);
+  assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
+  assert.match(launch, /session !== this\.browserSessionId/);
+  assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
+  assert.match(launch, /const sessionAvailable = this\.browserSessionId === '' \|\| this\.browserSessionId === session/);
+  assert.match(launch, /opened === 'true' && Date\.now\(\) < deadline && fs\.accessSync\(file\) && sessionAvailable/);
+  assert.match(launch, /opened = JSON\.parse\(opened\) as string/);
+  assert.match(launch, /if \(this\.browserSessionId === ''\) \{\s*this\.browserSessionId = session;\s*this\.browserVisible = false;/);
+  assert.match(launch, /this\.showBrowser = true;[\s\S]{0,300}this\.browserControl\.setVisible\(true\)/);
+  assert.doesNotMatch(launch, /browserVisible = true/);
+  // The page-side helper only remembers the request. It selects the existing
+  // tab after the user has opened the right sidebar, never by expanding it.
+  const helper = client.match(/window\.__dshOpenAgentBrowser = function \(sessionId\) \{[\s\S]*?\n        \};/)[0];
+  assert.doesNotMatch(helper, /openTabIn|open\(\)|aria-label="打开侧边栏"/);
+  assert.match(client, /querySelector\('\[aria-label="收起右侧边栏"\]'\)/);
+});
+
+test('session change, lifecycle and relay closure revoke authorization', () => {
+  assert.match(index, /sessionId !== this\.browserSessionId[\s\S]*?stopBrowserAgent\('当前会话已变化/);
+  // 切后台不再停桥：中继与浏览器实例保留，auto / danger-full-access 下后台与前台一致。
+  const hide = index.match(/onPageHide\(\): void \{[\s\S]*?\n  \}/)[0];
+  assert.match(hide, /this\.browserHostForeground = false;/);
+  assert.doesNotMatch(hide, /stopBrowserAgent/);
+  // 后台可用性不再依赖前台；需要人工确认的路径单独按前景失败关闭。
+  assert.match(index, /private browserAvailable\(\): boolean \{[\s\S]*?return this\.webReady && this\.showBrowser && this\.browserSessionId !== ''/);
+  assert.match(index, /if \(!this\.browserHostForeground\) \{[\s\S]*?后台无法弹出确认/);
+  // 自动预设导航结束后自动重绑，不再要求用户点按钮。
+  assert.match(bridge, /automaticConfirmed/);
+  assert.match(bridge, /private armAutoConfirmIfNeeded\(\): void \{/);
+  assert.match(bridge, /AUTO_CONFIRM_TIMEOUT_MS/);
+  assert.match(index, /onClosed: \(\): void => \{[\s\S]*?this\.browserConsent\.cancel\(\)/);
+  assert.match(index, /运行时修复，浏览器 Agent 已停止/);
+  assert.match(index, /运行时重启，浏览器 Agent 已停止/);
+});
+
+test('the system back gesture collapses the sidebar instead of closing the browser', () => {
+  const back = index.match(/onBackPress\(\): boolean \{[\s\S]*?\n  \}/)[0];
+  assert.match(back, /if \(this\.browserActuallyVisible\(\)\) \{[\s\S]{0,400}?this\.collapseRightSidebar\(\);/);
+  // 收起在前、关闭只作为超时兜底，顺序不能反过来。
+  assert.ok(back.indexOf('this.collapseRightSidebar();') < back.indexOf('this.closeBrowser();'));
+  // 页面没响应时仍要能退出浮层，否则返回会变成死键。
+  assert.match(back, /setTimeout\(\(\) => \{ if \(this\.browserActuallyVisible\(\)\) \{ this\.closeBrowser\(\); \} \}, 800\)/);
+});

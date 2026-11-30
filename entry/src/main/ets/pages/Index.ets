@@ -4,6 +4,10 @@ import { window, mediaquery } from '@kit.ArkUI';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { util, url } from '@kit.ArkTS';
 import { TerminalView } from './Terminal';
+import { BrowserControl, BrowserView } from './Browser';
+import { BrowserConsentControl, BrowserConsentView } from './BrowserConsent';
+import { BrowserBridge, BrowserBridgeApproval, BrowserBridgeHost } from '../platform/BrowserBridge';
+import { BrowserRelayReady } from '../platform/BrowserRelay';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { NativeRuntime } from '../platform/NativeRuntime';
 import { BackgroundKeepAlive } from '../platform/BackgroundKeepAlive';
@@ -128,6 +132,107 @@ interface DownloadJob {
 struct Index {
   @State private url: string = '';
   @State private showTerminal: boolean = false;
+  // 宿主专有控制对象，不提供给网页或现有桥。
+  private browserControl: BrowserControl = new BrowserControl();
+  private browserConsent: BrowserConsentControl = new BrowserConsentControl();
+  private browserBridge?: BrowserBridge;
+  // 不可信的主 GUI 标签，不是会话认证凭据。
+  private browserSessionId: string = '';
+  private browserAgentEpoch: number = 0;
+  private browserLaunchId: string = '';
+  private browserLaunchSession: string = '';
+  private browserHostForeground: boolean = true;
+  @State private browserAgentMessage: string = '';
+  @State private browserAgentConnected: boolean = false;
+  private stopBrowserAgent(message: string): void {
+    this.browserAgentEpoch++;
+    this.browserConsent.cancel();
+    const bridge = this.browserBridge;
+    this.browserBridge = undefined;
+    try { bridge?.stop(); } catch (_error) {}
+    this.browserAgentConnected = false;
+    this.browserAgentMessage = message;
+  }
+
+  // 原生按钮或当前会话的工具请求可启动；凭据由 relay 私有发布，绝不交给网页。
+  private startBrowserAgent(): boolean {
+    this.stopBrowserAgent('');
+    const runtime = this.runtime;
+    if (!runtime || !this.browserAvailable() || this.browserControl.currentGeneration() === null ||
+      this.browserSessionId === '') { this.browserAgentMessage = '浏览器或当前会话不可用'; return false; }
+    const epoch = ++this.browserAgentEpoch;
+    const visibleSessionId = (): string | null => this.browserSessionId !== '' ? this.browserSessionId : null;
+    const host: BrowserBridgeHost = {
+      visibleSessionId: (): string | null => epoch === this.browserAgentEpoch && this.browserAvailable()
+        ? visibleSessionId() : null,
+      authorize: async (details: BrowserBridgeApproval): Promise<boolean> => {
+        if (epoch !== this.browserAgentEpoch || !this.browserAvailable()) { return false; }
+        // 后台没有可见的确认界面：手动预设失败关闭，绝不静默放行。自动预设
+        // 不经过这里（Bridge 走 automatic 分支）。
+        if (!this.browserHostForeground) {
+          this.browserAgentMessage = '后台无法弹出确认；请回到应用后重试。';
+          return false;
+        }
+        if (epoch === this.browserAgentEpoch) {
+          this.browserAgentMessage = 'Agent 请求：' + details.operation + '，等待确认。';
+        }
+        const allowed = await this.browserConsent.request(details);
+        if (allowed && epoch === this.browserAgentEpoch && this.browserAvailable()) {
+          this.browserAgentMessage = '已允许：' + details.operation + '。';
+        }
+        return allowed && epoch === this.browserAgentEpoch && this.browserAvailable();
+      },
+      automaticApproved: (details: BrowserBridgeApproval): void => {
+        // Only a notice; the decision was made by the session's live preset.
+        if (epoch !== this.browserAgentEpoch) { return; }
+        this.browserAgentMessage = '已按当前会话权限自动放行：' + details.operation + '。';
+      },
+      automaticConfirmed: (): void => {
+        // 自动模式下导航结束即重新绑定，不再要求用户点“确认当前页面”。
+        if (epoch !== this.browserAgentEpoch) { return; }
+        this.browserAgentMessage = '已按当前会话权限自动确认页面。';
+      },
+      automaticConfirmationFailed: (): void => {
+        if (epoch !== this.browserAgentEpoch) { return; }
+        this.browserAgentMessage = '页面未完成加载，自动确认失败；可重新打开或手动确认。';
+      },
+      deliverReady: async (ready: BrowserRelayReady): Promise<void> => {
+        if (epoch !== this.browserAgentEpoch || !this.browserAvailable()) { throw new Error('Browser stopped'); }
+        // relay 已发布凭据；这里只确认桥仍属于可见浏览器，不读取或写入凭据。
+      },
+      onClosed: (): void => {
+        if (epoch === this.browserAgentEpoch) {
+          this.browserConsent.cancel();
+          this.browserAgentEpoch++;
+          this.browserBridge = undefined;
+          this.browserAgentConnected = false;
+          this.browserAgentMessage = '浏览器 Agent 已关闭或发生错误；授权已取消。';
+        }
+      }
+    };
+    try {
+      const bridge = new BrowserBridge(runtime, this.browserControl, host);
+      this.browserBridge = bridge;
+      bridge.start();
+      if (epoch === this.browserAgentEpoch) {
+        this.browserAgentConnected = true;
+        this.browserAgentMessage = '浏览器 Agent 已连接；受限模式下每次操作仍需确认。';
+        return true;
+      }
+    } catch (_error) { this.stopBrowserAgent('浏览器 Agent 启动失败，授权已取消。'); }
+    return false;
+  }
+  // 浏览器 Web 在应用启动时就挂载成隐藏实例：应用进入后台后 ArkUI 不会再
+  // 为新挂载的组件做 attach，只有“启动时已在”的实例能在后台继续被 Agent
+  // 使用。显隐仍由 browserBounds 控制，数据在 attach 时清理。
+  @State private showBrowser: boolean = true;
+  @State private browserLeft: number = 0;
+  @State private browserTop: number = 0;
+  @State private browserWidth: number = 0;
+  @State private browserHeight: number = 0;
+  @State private browserVisible: boolean = false;
+  @State private stageWidth: number = 0;
+  @State private stageHeight: number = 0;
   // 右侧栏终端 tab 的矩形（页面 CSS 像素 == vp），由页面的桥消息更新。
   @State private termLeft: number = 0;
   @State private termTop: number = 0;
@@ -238,17 +343,24 @@ struct Index {
       "var menu=!!document.querySelector('[role=menu]');" +
       "var rb=document.querySelector('[aria-label=\"收起右侧边栏\"]');" +
       "var right=!!rb&&getComputedStyle(rb).visibility!=='hidden'&&rb.getBoundingClientRect().width>0;" +
-      "return JSON.stringify({nav:nav,dialog:!!other,menu:menu,right:right,ready:ready,home:home});" +
+      "return JSON.stringify({nav:nav,dialog:!!other,menu:menu,right:right,ready:ready,home:home,session:s?s.getAttribute('data-conversation-session'):''});" +
       "}catch(e){return '{}';}})()";
     this.uiTimer = setInterval(() => {
       if (this.url === '') { return; }
+      this.pollBrowserLaunch();
       try {
         this.controller.runJavaScript(script).then((result: string) => {
           try {
             this.uiAliveAt = Date.now();
             let text = String(result);
             if (text.startsWith('"')) { text = JSON.parse(text) as string; }
-            const state = JSON.parse(text) as Record<string, boolean>;
+            const state = JSON.parse(text) as Record<string, Object>;
+            const session = typeof state['session'] === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(state['session'] as string)
+              ? state['session'] as string : '';
+            if (session !== this.browserSessionId) {
+              this.browserSessionId = session;
+              if (this.browserBridge) { this.stopBrowserAgent('当前会话已变化，浏览器 Agent 已停止。'); }
+            }
             if (state['ready'] === true) { this.markWebReady(); }
             else if (state['home'] === true) { this.armReadyFallback(); }
             this.webNav = state['nav'] === true;
@@ -259,6 +371,91 @@ struct Index {
         }).catch(() => {});
       } catch (error) { /* Web 未挂载 */ }
     }, 500);
+  }
+
+  // Same-UID request carries only a session label; it never authorizes an
+  // operation. The GUI must still show that session and the normal bridge
+  // performs its per-operation page, session and approval checks.
+  private pollBrowserLaunch(): void {
+    try {
+      if (!this.context) { return; }
+      // 后台仍允许重连已经打开的浏览器实例：中继因页面状态失败关闭后，
+      // 自动模式不应因为“应用在后台”就永远无法恢复。需要新开面板的路径
+      // 在下面按前台单独拒绝。
+      const dir = this.context.filesDir + '/browser-managed';
+      if (!fs.accessSync(dir) || !fs.lstatSync(dir).isDirectory()) { return; }
+      for (const name of fs.listFileSync(dir)) {
+        const match = /^launch-request-([a-f0-9]{32})\.json$/.exec(name);
+        if (!match && name !== 'launch-request.json') { continue; }
+        try {
+          if (this.handleBrowserLaunch(dir + '/' + name, match ? match[1] : '')) { return; }
+        } catch (_error) { /* request is incomplete or its owner removed it */ }
+      }
+    } catch (_error) { /* absent or untrusted directory */ }
+  }
+
+  private handleBrowserLaunch(file: string, expectedId: string): boolean {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 1024) { return false; }
+    const request = JSON.parse(fs.readTextSync(file)) as Record<string, Object>;
+    const id = request['id'];
+    const session = request['sessionId'];
+    const deadline = Number(request['deadline']);
+    const now = Date.now();
+    if (request['version'] !== 1 || typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) ||
+      (expectedId !== '' && id !== expectedId) ||
+      typeof session !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(session) ||
+      !Number.isSafeInteger(deadline) || deadline > now + 20000) { return false; }
+    if (deadline <= now) {
+      if (expectedId !== '') { fs.unlinkSync(file); }
+      return false;
+    }
+    // 已绑定到别的会话时需要前台才能切换；从未打开过面板（会话为空）时
+    // 可以直接创建隐藏实例，后台也允许（自动预设在后台仍可操作）。
+    if (session !== this.browserSessionId && this.browserSessionId !== '' &&
+      !this.browserHostForeground) { return false; }
+    if (id !== this.browserLaunchId) {
+      const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
+        'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';
+      const result = this.controller.runJavaScript(script);
+      this.browserLaunchId = id;
+      this.browserLaunchSession = '';
+      result.then((value: string) => {
+        if (this.browserLaunchId !== id) { return; }
+        // ArkWeb 可能把脚本结果作为带引号的 JSON 字符串返回；与页面状态
+        // 轮询一样先解码，避免布尔 true 变成 "true" 导致 launch 永远失败。
+        let opened = String(value);
+        if (opened.startsWith('"')) {
+          try { opened = JSON.parse(opened) as string; } catch (_error) { opened = ''; }
+        }
+        // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话；侧栏
+        // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有别的会话占用
+        // 浏览器时直接挂隐藏实例（容器 visibility: Hidden），用户之后打开
+        // 侧栏仍会选中同一个实例。helper 返回 false 时不挂载，保留可见会话校验。
+        const sessionAvailable = this.browserSessionId === '' || this.browserSessionId === session;
+        if (opened === 'true' && Date.now() < deadline && fs.accessSync(file) && sessionAvailable) {
+          if (this.browserSessionId === '') {
+            this.browserSessionId = session;
+            this.browserVisible = false;
+          }
+          this.browserLaunchSession = session;
+          // 启动时已预挂载；这里再确认一次，后台也不卸载隐藏 Web。
+          this.showBrowser = true;
+          // 后台时 @Prop 的可见性通知可能来不及到达 BrowserView；直接标记
+          // control 可用，让下一次轮询能启动中继。
+          try { this.browserControl.setVisible(true); } catch (_error) {}
+        } else { this.browserLaunchId = ''; }
+      }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
+      return true;
+    }
+    if (this.browserAvailable() && this.browserControl.currentGeneration() === null) {
+      try { this.browserControl.setVisible(true); } catch (_error) {}
+    }
+    if (this.browserLaunchSession === session && this.browserAvailable() &&
+      this.browserControl.currentGeneration() !== null && !this.browserBridge && this.startBrowserAgent()) {
+      this.browserLaunchSession = '';
+    }
+    return true;
   }
 
   private pressEscape(): void {
@@ -291,7 +488,24 @@ struct Index {
     } catch (error) { /* Web 未挂载 */ }
   }
 
+  onPageShow(): void {
+    this.browserHostForeground = true;
+    if (this.browserBridge) { this.browserAgentMessage = '已回到前台，浏览器 Agent 保持连接。'; }
+  }
+  // 切后台不再停桥：中继与浏览器实例保留，auto / danger-full-access 下后台
+  // 操作与前台一致。需要人工确认的预设由 host.authorize 失败关闭（后台没有
+  // 可见的确认界面，不能静默放行）。
+  onPageHide(): void {
+    this.browserHostForeground = false;
+    // 不清 browserLaunchSession：后台首次唤起需要它在下一次轮询启动中继。
+    if (this.browserBridge) {
+      this.browserAgentMessage = '已进入后台，浏览器 Agent 保持连接；自动放行模式仍可操作。';
+    }
+  }
+
   aboutToDisappear(): void {
+    this.stopBrowserAgent('页面已销毁，浏览器 Agent 已停止。');
+    this.browserConsent.destroy();
     if (this.barTimer >= 0) { clearInterval(this.barTimer); this.barTimer = -1; }
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
@@ -322,6 +536,15 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.browserActuallyVisible()) {
+      // 返回手势只收起侧栏：原生浏览器实例、页面和 Agent 会话都继续存活，重新
+      // 展开侧栏就能接着用。只有 tab 上的 ×（或页面关 tab）才调用 closeBrowser。
+      this.collapseRightSidebar();
+      // 收起由页面异步完成。页面没响应（脚本报错、aria-label 失效）时不能把用户
+      // 困在浮层里：下一拍仍然可见就退回原来的关闭行为。
+      setTimeout(() => { if (this.browserActuallyVisible()) { this.closeBrowser(); } }, 800);
+      return true;
+    }
     // 页面若已经跑到站外（onLoadIntercept 的兜底没拦住），先把本地界面拉回来，
     // 不给用户留一个退不出去的白页。
     try {
@@ -418,13 +641,15 @@ struct Index {
       // 依次试 body、html、DSH 的 CSS 变量：任何一个是实色就用它，
       // 这样系统栏和页面背景是同一个颜色，不会出现「深色主题下栏更浅」。
       const script =
-        "(function(){var d=document.documentElement,b=document.body;" +
+        "(function(){var d=document.documentElement,b=document.body;if(!d||!b)return '{}';" +
         "var pick=function(c){return c&&c!=='transparent'&&c.indexOf('rgba(0, 0, 0, 0)')<0&&c.indexOf('rgba(0,0,0,0)')<0;};" +
         "var cands=[getComputedStyle(b).backgroundColor,getComputedStyle(d).backgroundColor," +
         "getComputedStyle(d).getPropertyValue('--dsw-alias-bg-base').trim()," +
         "getComputedStyle(d).getPropertyValue('--dsw-alias-bg-l1').trim()];" +
         "var bg='';for(var i=0;i<cands.length;i++){if(pick(cands[i])){bg=cands[i];break;}}" +
-        "return JSON.stringify({dark:window.matchMedia('(prefers-color-scheme: dark)').matches,bg:bg});})()";
+        "var scheme=d.style.colorScheme||getComputedStyle(d).colorScheme;" +
+        "var dark=scheme==='dark'||(scheme!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);" +
+        "return JSON.stringify({dark:dark,bg:bg});})()";
       this.controller.runJavaScript(script).then((result: string) => {
         try {
           // ArkWeb 的 runJavaScript 有时把字符串结果再 JSON 编码一层（外层带引号），
@@ -645,6 +870,39 @@ struct Index {
     return owner === '' || this.termOwner === '' || owner === this.termOwner;
   }
 
+  // 把页面上报矩形裁到当前容器，屏幕旋转或键盘改变大小后也重新裁剪。
+  private browserClipLeft(): number { return Math.max(0, Math.min(this.stageWidth, this.browserLeft)); }
+  private browserClipTop(): number { return Math.max(0, Math.min(this.stageHeight, this.browserTop)); }
+  private browserClipWidth(): number {
+    return Math.max(0, Math.min(this.stageWidth, this.browserLeft + this.browserWidth) - this.browserClipLeft());
+  }
+  private browserClipHeight(): number {
+    return Math.max(0, Math.min(this.stageHeight, this.browserTop + this.browserHeight) - this.browserClipTop());
+  }
+  private browserActuallyVisible(): boolean {
+    // 启动遮罩必须吃掉触摸；两个原生 tab 同时报可见时终端在上层。
+    return this.webReady && this.showBrowser && this.browserVisible &&
+      !(this.showTerminal && this.termVisible) && this.browserClipWidth() > 1 && this.browserClipHeight() > 1;
+  }
+  private browserAvailable(): boolean {
+    // 后台不再等于不可用：桥保留，auto / danger-full-access 下操作照常放行。
+    // 需要人工确认的路径在 host.authorize 里单独按前景失败关闭。
+    return this.webReady && this.showBrowser && this.browserSessionId !== '';
+  }
+
+  private closeBrowser(): void {
+    this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
+    // 只清数据、回空白页并隐藏，不卸载隐藏 Web：应用在后台时无法新挂载并
+    // attach 一个 BrowserView，保留实例才能让下一次工具调用直接重连。
+    this.browserControl.reset();
+    this.browserVisible = false;
+    try {
+      this.controller.runJavaScript(
+        '(function(){if(window.__dshBrowserClosed)window.__dshBrowserClosed();})()'
+      ).catch(() => {});
+    } catch (error) { /* Web 未挂载 */ }
+  }
+
   private onTermBridge(text: string): void {
     const prefix = 'DSH_TERM:' + this.bridgeNonce + ':';
     if (text.indexOf(prefix) !== 0) { return; }
@@ -652,7 +910,37 @@ struct Index {
       const message = JSON.parse(text.slice(prefix.length)) as Record<string, Object>;
       const op = message['op'] as string;
       const owner = typeof message['owner'] === 'string' ? message['owner'] as string : '';
-      if (op === 'open') {
+      if (op === 'browserOpen') {
+        // 页面只能请求展示空面板，不能指定原生浏览器的初始地址。
+        this.showBrowser = true;
+        this.browserVisible = false;
+        if (!this.browserAgentConnected) { this.browserAgentMessage = ''; }
+      } else if (op === 'browserBounds') {
+        const label = message['sessionId'];
+        const sessionId = typeof label === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(label) ? label : '';
+        if (sessionId !== this.browserSessionId) {
+          this.browserSessionId = sessionId;
+          if (this.browserBridge) { this.stopBrowserAgent('当前会话已变化，浏览器 Agent 已停止。'); }
+        }
+        const left = Number(message['left']);
+        const top = Number(message['top']);
+        const width = Number(message['width']);
+        const height = Number(message['height']);
+        if (!Number.isFinite(left) || !Number.isFinite(top) ||
+          !Number.isFinite(width) || !Number.isFinite(height)) { return; }
+        this.browserLeft = left;
+        this.browserTop = top;
+        this.browserWidth = Math.max(1, width);
+        this.browserHeight = Math.max(1, height);
+        this.browserVisible = message['visible'] === true && width > 1 && height > 1;
+        this.showBrowser = true;
+      } else if (op === 'browserVisible') {
+        this.browserVisible = message['visible'] === true;
+      } else if (op === 'browserClose') {
+        this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
+        this.browserControl.reset();
+        this.browserVisible = false;
+      } else if (op === 'open') {
         if (!this.termOwnerMatches(owner)) { return; }
         if (owner !== '') { this.termOwner = owner; }
         this.showTerminal = true;
@@ -704,6 +992,7 @@ struct Index {
         this.termOwner = '';
       }
     } catch (error) { /* 不是桥消息，忽略 */ }
+    this.browserControl.setVisible(this.browserAvailable());
   }
 
   private applyBars(dark: boolean, background: string): void {
@@ -766,11 +1055,13 @@ struct Index {
 
   private boot(): void {
     if (this.busy) { return; }
+    this.stopBrowserAgent('运行时重启，浏览器 Agent 已停止。');
     this.busy = true;
     this.failed = '';
     this.url = '';
     this.detail = '';
     this.webReady = false;
+    this.browserControl.setVisible(false);
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
     this.status = '正在准备本地运行时';
@@ -912,6 +1203,7 @@ struct Index {
       this.status = '正在加载官方界面';
       this.url = url;
       this.webReady = false;
+    this.browserControl.setVisible(false);
       this.armAbsoluteFallback();
       this.stopUnpackingWatch();
       // onPageEnd 不一定每次都触发；启动后先同步一次并挂上轮询，避免背景色一直停在启动回退色。
@@ -980,11 +1272,13 @@ struct Index {
   // 界面上的「重新解包运行时」：用户手动触发一次整棵重建。
   private async repairRuntime(): Promise<void> {
     if (this.busy) { return; }
+    this.stopBrowserAgent('运行时修复，浏览器 Agent 已停止。');
     this.busy = true;
     this.failed = '';
     this.url = '';
     this.detail = '';
     this.webReady = false;
+    this.browserControl.setVisible(false);
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
     this.status = '正在删除并重新解包运行时';
@@ -1227,6 +1521,37 @@ struct Index {
         .padding({ left: 16, right: 16 })
         .position({ x: 0, y: this.insetTop + 10 })
       }
+      if (this.showBrowser) {
+        BrowserView({
+          control: this.browserControl,
+          dark: this.barDark,
+          isHostVisible: () => this.browserAvailable(),
+          stageLeft: this.browserClipLeft(),
+          // 与终端相同：页面坐标以 Web 内容区为原点，沉浸式时 Web 被顶部避让区
+          // 下推了 insetTop，浏览器浮层要跟着加同样的偏移。
+          stageTop: this.browserClipTop() + this.insetTop,
+          stageWidth: this.browserActuallyVisible() ? this.browserClipWidth() : 400,
+          stageHeight: this.browserActuallyVisible() ? this.browserClipHeight() : 600,
+          visible: this.browserActuallyVisible(),
+          active: this.browserAvailable(),
+          sessionId: this.browserSessionId,
+          agentConnected: this.browserAgentConnected,
+          agentMessage: this.browserAgentMessage,
+          onStartAgent: () => { this.startBrowserAgent(); },
+          onStopAgent: () => { this.stopBrowserAgent('浏览器 Agent 已停止。'); },
+          onNavigationFailure: () => {
+            if (this.browserBridge) { this.stopBrowserAgent('主页面加载失败，浏览器 Agent 已停止。'); }
+          },
+          onConfirmPage: () => {
+            const confirmed = this.browserBridge?.confirmCurrentPage() === true;
+            this.browserAgentMessage = confirmed ?
+              '已确认当前页面；后续每次操作仍需单独同意。页面仍可能变化。' :
+              '无法恢复：请等待导航开始及页面结束，并确认浏览器和当前会话仍可见。';
+          },
+          onClose: () => { this.closeBrowser(); }
+        })
+      }
+      BrowserConsentView({ control: this.browserConsent })
       // 右侧栏 tab 的终端画面：只铺在页面报上来的矩形上，侧栏和 dock 仍是页面的。
       if (this.showTerminal && this.termWidth > 0 && this.termHeight > 0) {
         TerminalView({
@@ -1245,6 +1570,13 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, area: Area) => {
+      const width = Number(area.width);
+      const height = Number(area.height);
+      this.stageWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
+      this.stageHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
+      this.browserControl.setVisible(this.browserAvailable());
+    })
     // 两种模式都全屏：系统栏区域由外层背景铺满，颜色跟 Web 主题同步；
     // 内容自己的留白由 insetTop/insetBottom 负责，不能用安全区再挤一次。
     .backgroundColor(this.barBg)

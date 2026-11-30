@@ -47,6 +47,12 @@ signing.config.json5
 *.keystore
 
 # ---- 原生预编译产物与第三方包 ----
+# 本地 clone 的第三方源码树（含各自的 .git），不是本仓库的构建输入。
+native/iec/thirdparty/sh/
+native/iec/thirdparty/yq/
+# build_bzip2.sh 会在构建机上把 tarball 解压到这里；
+# 源码按 docs/SOURCES.md 的校验值按需下载，解压树不入库。
+native/iec/thirdparty/bzip2-*/
 native/iec/build/
 native/iec/thirdparty/*.tar.gz
 native/iec/thirdparty/*.tar.xz
@@ -91,3 +97,6 @@ desktop.ini
 build-profile.json5
 entry/src/main/resources/rawfile/harmony/extra-ca.pem
 .local/
+
+# 本地临时对比/模拟器构建目录，不进入版本库
+.codex-*/

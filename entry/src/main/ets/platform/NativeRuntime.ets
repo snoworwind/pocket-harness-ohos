@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, hash } from '@kit.CoreFileKit';
+// @ohos.file.fs 没有 chmod；旧版 fileio 仍提供 chmodSync，仅用于收紧中继目录权限。
+import legacyFileIo from '@ohos.fileio';
 import { util } from '@kit.ArkTS';
 import { execStart, execPoll, execWrite, execCloseStdin, execTerminate, execRelease,
   initIecResourceManager, installCaBundle, installRawfileFile, probeCaps, startIecServer, unpackResource,
@@ -7,6 +9,7 @@ import { execStart, execPoll, execWrite, execCloseStdin, execTerminate, execRele
 import { EngineHooks, EnginePipe, OfficialRpc } from '../core/OfficialRpc';
 import { Settings } from '../core/Types';
 import { isUsableWebPort, isWebPortInUse, webPortCandidates, webPortFromUrl } from '../core/WebOrigin';
+import { browserPatchRow, rewriteBrowserPatch } from './BrowserProfilePatch';
 
 interface NativeCommand { name: string; library: string; entry: string; arity?: number }
 interface RuntimeManifest { version: string; engineVersion: string; nodeVersion: string; commands: NativeCommand[] }
@@ -139,6 +142,8 @@ export class NativeRuntime {
   private terminal?: NativeProcess;
   private shell?: NativeProcess;
   private web?: NativeProcess;
+  // 持有到进程真正退出，而不是 close() 返回：不能并行启动替代中继。
+  private browserRelay?: NativeProcess;
   private webUrl: string = '';
   private owned: Set<string> = new Set<string>();
   private env: Record<string, string> = {};
@@ -269,6 +274,7 @@ export class NativeRuntime {
     this.engineVersion = manifest.engineVersion; this.ready = true;
     this.installHarmonyPlugin();
     this.installTerminalPlugin();
+    this.installBrowserPlugin();
     // 插件启用状态跨更新保持：显式 true 注册，显式 false 移除；没有显式值时不
     // 擅自改动已有行——旧版本默认装载过的插件（auto-review）说明用户此前就在用，
     // 升级不能替用户关掉。选择会写回 harmony-native.json，后续更新按它执行。
@@ -854,6 +860,96 @@ export class NativeRuntime {
       }
     } catch (error) { /* 插件没装上只是没有侧栏终端入口 */ }
   }
+  // browserAgent 默认为启用，harmony-native.json 可用 false 显式关闭。目录 mkdir 是唯一
+  // 的独占创建操作：平台没有 EXCL/硬链接，绝不能用 access + open 来认领已有文件。
+  // 同 UID 是信任边界；已有目录只有标记和全部字节均匹配时才复用，任何修改或
+  // 版本变化均拒绝自动升级，保留用户内容。中断后残留目录也必须由用户手动处理。
+  // 这里沿用 terminal 的 profile patch 形状，但真实 DSH profile 的客户端解析尚未
+  // 验证；静态/模拟测试不能代替设备上端到端验证。
+  // 用独占 mkdir 获得临时目录，再原子替换 patch；绝不复用预存临时路径。
+  // 若写入失败，旧 patch 保持原样；同 UID 并发修改仍处于信任边界内。
+  private writeBrowserBytes(fd: number, text: string): void {
+    const bytes = new util.TextEncoder().encodeInto(text);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = fs.writeSync(fd, bytes.slice(offset).buffer);
+      if (count <= 0 || count > bytes.length - offset) { throw new Error('browser write failed'); }
+      offset += count;
+    }
+  }
+  private writeBrowserPatch(patch: string, text: string): void {
+    const dir = patch + '.pocket-browser-tmp';
+    fs.mkdirSync(dir);
+    const temporary = dir + '/patch';
+    try {
+      const out = fs.openSync(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
+      try { this.writeBrowserBytes(out.fd, text); } finally { fs.closeSync(out); }
+      if (fs.accessSync(patch) && !fs.lstatSync(patch).isFile()) { throw new Error('unsafe browser patch'); }
+      fs.renameSync(temporary, patch);
+    } finally {
+      try { if (fs.accessSync(temporary)) { fs.unlinkSync(temporary); } } catch (error) { /* 保留残留 */ }
+      // CoreFileKit rmdirSync 是递归删除；非空时绝不调用，避免清掉意外文件。
+      try { if (fs.listFileSync(dir).length === 0) { fs.rmdirSync(dir); } } catch (error) { /* 保留残留 */ }
+    }
+  }
+  private installBrowserPlugin(): void {
+    const profile = this.context.filesDir + '/harness-home/profiles/web';
+    const patch = profile + '/cordis.patch.yml';
+    const name = '@local/dsh-harmony-browser-v6';
+    const dest = profile + '/node_modules/' + name;
+    const marker = '.pocket-harness-browser-v6';
+    const markerContent = 'pocket-harness-browser-v6\n';
+    const files: string[] = ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js',
+      'observe.js', 'policy.js', 'audit.js', 'launch.js'];
+    const row = browserPatchRow(name);
+    try {
+      // 只删完整且独有的本程序标记块，不规范化或修改其它 patch。
+      if (fs.accessSync(patch) && !fs.lstatSync(patch).isFile()) { return; }
+      const original = fs.accessSync(patch) ? fs.readTextSync(patch) : '';
+      // 按标记块 + 行语义识别旧登记（容忍空行/缩进），不再逐字节比对：
+      // 设备上曾经因为块内多一个空行而永远升不到新版本。
+      const rewrite = rewriteBrowserPatch(original, row);
+      if (rewrite === null) { return; }
+      const config = this.context.filesDir + '/harness-home/harmony-native.json';
+      if (fs.accessSync(config) &&
+        (JSON.parse(fs.readTextSync(config)) as Record<string, boolean>).browserAgent === false) {
+        if (rewrite.textWithoutRow !== original) {
+          this.writeBrowserPatch(patch, rewrite.textWithoutRow.trim() === '' ? '[]\n' : rewrite.textWithoutRow);
+        }
+        return;
+      }
+      const decoder = util.TextDecoder.create('utf-8');
+      const contents: string[] = [];
+      for (const file of files) {
+        contents.push(decoder.decodeToString(this.context.resourceManager.getRawFileContentSync('tools/harmony-browser/' + file)));
+      }
+      this.ensureDir(profile + '/node_modules/@local');
+      let created = false;
+      try { fs.mkdirSync(dest); created = true; } catch (error) { /* 已存在或无法创建 */ }
+      if (created) {
+        for (let i = 0; i < files.length; i++) {
+          const out = fs.openSync(dest + '/' + files[i], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
+          try { this.writeBrowserBytes(out.fd, contents[i]); } finally { fs.closeSync(out); }
+        }
+        const out = fs.openSync(dest + '/' + marker, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
+        try { this.writeBrowserBytes(out.fd, markerContent); } finally { fs.closeSync(out); }
+      }
+      const directoryStat = fs.lstatSync(dest);
+      if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) { return; }
+      const entries = fs.listFileSync(dest);
+      if (entries.length !== files.length + 1 || entries.indexOf(marker) < 0) { return; }
+      const markerStat = fs.lstatSync(dest + '/' + marker);
+      if (markerStat.isSymbolicLink() || !markerStat.isFile() ||
+        fs.readTextSync(dest + '/' + marker) !== markerContent) { return; }
+      for (let i = 0; i < files.length; i++) {
+        if (entries.indexOf(files[i]) < 0) { return; }
+        const stat = fs.lstatSync(dest + '/' + files[i]);
+        if (stat.isSymbolicLink() || !stat.isFile() || fs.readTextSync(dest + '/' + files[i]) !== contents[i]) { return; }
+      }
+      // rewriteText 已经处理过 '[]' 与结尾换行；只有内容和原来不同才写盘。
+      if (rewrite.textWithRow !== original) { this.writeBrowserPatch(patch, rewrite.textWithRow); }
+    } catch (error) { /* fail closed：不覆盖目录，也不登记未确认的插件 */ }
+  }
   // 第三方声明随 HAP 以 rawfile 分发，启动时解到应用沙箱，方便用户/审计直接查看，
   // 也保证分发物里始终带着 MIT / GPL / BSD 等许可证原文。
   private installNotices(): void {
@@ -865,7 +961,9 @@ export class NativeRuntime {
       'LICENSES/libvterm.txt', 'LICENSES/Node-MIT.txt', 'LICENSES/ripgrep-MIT.txt',
       'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/toybox.txt',
       'LICENSES/Apache-2.0-OpenSSL.txt', 'LICENSES/curl.txt', 'LICENSES/pcre2.txt',
-      'LICENSES/zlib.txt', 'LICENSES/bzip2.txt'
+      'LICENSES/zlib.txt', 'LICENSES/bzip2.txt',
+      'LICENSES/shfmt.txt', 'LICENSES/yq.txt',
+      'LICENSES/bat-MIT.txt', 'LICENSES/bat-Apache-2.0.txt'
     ];
     try {
       this.ensureDir(dest);
@@ -928,10 +1026,16 @@ export class NativeRuntime {
     } catch (error) { /* 配置缺失只影响 req/ca；其它 openssl 子命令仍可用 */ }
   }
   // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话。这里写入的是
-  // 应用内置说明：每次启动重写，避免用户/Agent 的改动被当成持久规则；
+  // 应用内置说明：内容不同才覆盖，避免每次启动都写一遍 flash；一旦用户/Agent
+  // 改动过，内容不匹配仍会被重写，所以改动不会变成持久规则。
   // 用户自己的规则应写到工作区的 AGENTS.md（优先级更高）。
   private installBuiltinAgents(): void {
     const target = this.context.filesDir + '/harness-home/AGENTS.md';
+    try {
+      const content = this.context.resourceManager.getRawFileContentSync('agents/AGENTS.md');
+      const text = util.TextDecoder.create('utf-8').decodeToString(content);
+      if (fs.accessSync(target) && fs.readTextSync(target) === text) { return; }
+    } catch (error) { /* 读不到就交给原生安装路径重写 */ }
     const code = installRawfileFile('agents/AGENTS.md', target);
     if (code !== 0) {
       console.warn('[agents] 内置 AGENTS.md 写入失败：' + code.toString());
@@ -972,6 +1076,9 @@ export class NativeRuntime {
   // 运行时目录被改坏时的整棵重建：停掉子进程、删掉这棵目录、把状态归零，
   // 然后重新走 ensure()（它会重新解包并写 .installed）。
   async repair(onInstalling?: (active: boolean) => void): Promise<void> {
+    // 在任何让出事件循环之前禁止新中继使用即将删除的运行时。
+    this.ready = false;
+    this.browserRelay?.close();
     this.stopWebUI();
     if (this.root) {
       // 删除旧运行时同样要遍历整棵目录树，先让界面切到「正在解包」再动手。
@@ -1106,6 +1213,53 @@ export class NativeRuntime {
     }
   }
   async ensureReady(): Promise<void> { await this.ensure(); }
+  // 仅供未来授权层显式调用；stdout 是私有协议，可能包含凭据，绝不记录。
+  // 调用方负责解析帧、授权请求、保管凭据并在不再需要时 close()。
+  startBrowserRelay(output: (text: string) => void, exit: (code: number) => void): NativeProcess {
+    if (!this.ready) { throw new Error('原生运行时未就绪'); }
+    if (this.browserRelay) { throw new Error('浏览器中继尚未退出'); }
+    const base = this.context.filesDir + '/browser-managed';
+    const dir = base + '/relay-' + Date.now().toString() + '-' + Math.random().toString().slice(2);
+    const path = dir + '/relay.cjs';
+    let created = false;
+    try {
+      this.ensureDir(base);
+      if (!fs.lstatSync(base).isDirectory()) { throw new Error('中继目录无效'); }
+      // CoreFileKit 的 mkdir 不保证 0700；旧版本可能在设备上留下 0777。relay.cjs
+      // 与插件都要求该目录没有 group/other 权限，否则凭据拒绝发布。每次启动中继
+      // 前显式收紧一次，避免“装了新包仍然连不上”的设备状态。
+      try { legacyFileIo.chmodSync(base, 0o700); } catch (ignored) { /* 后续自检失败关闭 */ }
+      // 上一个中继随应用被杀时来不及清理 ready.json；relay 用 O_EXCL 发布，
+      // 残留会让新中继启动即退出（表现为桥连上又立刻断开）。没有活动中继时
+      // 这些文件都是残留，先清掉。
+      try { if (fs.accessSync(base + '/ready.json')) { fs.unlinkSync(base + '/ready.json'); } } catch (ignored) {}
+      try {
+        for (const name of fs.listFileSync(base)) {
+          if (name.indexOf('relay-') === 0 || name.indexOf('.ready-') === 0) {
+            try { this.removeTree(base + '/' + name); } catch (ignored) { /* best effort */ }
+          }
+        }
+      } catch (ignored) { /* 目录读取失败时交给 relay 自检 */ }
+      // 不复用已有目录或覆盖已有文件；原生安装器检查全部写入及 close。
+      fs.mkdirSync(dir);
+      created = true;
+      if (installRawfileFile('tools/harmony-browser/relay.cjs', path) !== 0) {
+        throw new Error('浏览器中继安装失败');
+      }
+      const process = new NativeProcess(this.root + '/bin/node', ['--jitless', path, '--publish-ready'],
+        this.context.filesDir, this.buildEnv(), output, (code: number, _error: string) => {
+          this.browserRelay = undefined;
+          try { this.removeTree(dir); } catch (ignored) { /* best effort */ }
+          // stderr 和内部异常可能包含私有协议数据，不传给日志或调用方。
+          exit(code);
+        });
+      this.browserRelay = process;
+      return process;
+    } catch (error) {
+      if (created) { try { this.removeTree(dir); } catch (ignored) { /* best effort */ } }
+      throw new Error('浏览器中继启动失败');
+    }
+  }
   // 非交互命令：一次 bash -lc，输出按流回传。真正的 PTY 需要 node-pty，见文档的已知边界。
   runShell(command: string, cwd: string, output: (text: string) => void, exit: (code: number, error: string) => void): void {
     if (!this.ready) { exit(-1, '原生运行时未就绪'); return; }

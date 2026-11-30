@@ -1,6 +1,370 @@
 # 验证说明
 
-记录截至 2026-11-22 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+
+## 2026-11-30 自动唤起最后的阻塞点：残留 ready.json
+
+预挂载生效后轨迹已经到 `gen=true`，但桥仍然 `bridge=true → false`，且
+`browser-managed/ready.json` 一直是上一次会话留下的旧文件（16:09）。检查
+`relay.cjs` 的 publish：它用 `O_CREAT|O_EXCL` 占住 `ready.json`，旧文件存在
+时新中继发布失败并退出，桥随即关闭；应用重启不会自动删掉这个文件，所以
+每次构建后都会复现。
+
+我先手工删除旧 `ready.json` 与旧 relay 目录，当前 b8cad4d 板上**后台、
+未打开侧栏**直接 `browser_open` 成功，observe 正常，确认了预挂载/后台复用
+链路本身可用；随后在 2024194 上人为写入一个过期的 `ready.json`，再调用
+`browser_open`，残留被自动清理、新 relay 发布凭据、页面正常打开。
+
+代码修复：`NativeRuntime.startBrowserRelay()` 在没有活动 `browserRelay`
+时，先清掉 `browser-managed/ready.json` 以及 `relay-*`、`.ready-*` 残留，
+再创建新中继目录。正常退出的清理仍由 relay 自己负责；这层只处理进程被
+杀/应用重启留下的残留。诊断轨迹代码已删除。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；
+`tests/native-runtime-relay-factory.cjs` 增加“清理发生在 mkdir 前”的断言。
+已验证（2024194）：后台未开侧栏可自动唤起；伪造残留 `ready.json` 后能自动清理并重连。
+
+## 2026-11-30 后台自动唤起：预挂载隐藏 Web 与关闭保留实例
+
+诊断轨迹确认后台失败的最后一环是 `gen=false`：launch、会话、helper 都正常，
+`showBrowser` 也置 true 了，但 ArkUI 不会为应用进入后台后**新挂载**的
+`BrowserView` 做 attach，`BrowserControl.currentGeneration()` 一直为空。
+
+按“实例要在前台账下就存在”的思路补齐：
+- `showBrowser` 初值改为 true：应用启动（前台）即挂载隐藏 Web，之后后台仍
+  复用这个已 attach 的实例；显隐仍由 `browserBounds` 控制。
+- launch 挂载后直接 `browserControl.setVisible(true)`；启动中继前若
+  `browserAvailable()` 为真但 generation 仍为空，再标记一次，规避后台
+  @Prop 通知延迟。
+- 关闭浏览器（tab × / 页面关闭）不再卸载 WebView：只停止中继、清 incognito
+  数据、回到 about:blank 并隐藏。否则用户在后台关闭后再调用工具，又会遇到
+  无法 attach 的问题。新增 `BrowserControl.reset()` 回调承载清理。
+- 隐藏 Web 只在应用进程存活期间存在，不落盘、不增加持久存储占用。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；
+浏览器专项 118 项通过；新增断言覆盖 showBrowser 初值、close 不卸载、
+reset 回调。已验证（2024194）：后台、未打开侧栏直接调用工具可自动启动中继；点 × 关闭浏览器后再在后台调用 `browser_open`，中继自动重连、页面正常加载；诊断轨迹代码已删除。
+
+## 2026-11-30 诊断轨迹定位：后台无法 attach 隐藏 Web
+
+装上带诊断轨迹的版本后复现，`files/browser-launch-trace.log` 记录：
+
+```
+handle session=... bound=... fg=false deadlineOk=true
+start? show=false available=false gen=false
+js value=true available=true file=true
+mounted show=true
+start? show=true available=true gen=false
+```
+
+说明 launch 请求、会话匹配、helper 返回值都正常，`showBrowser` 也挂载了，但应用在后台时 ArkUI 不会为新挂载的 `BrowserView` 做 attach，`BrowserControl.currentGeneration()` 始终为 null，中继因此从未启动。之前只在 Helper 返回值/前台判断上加固，没有覆盖这一点。
+
+修复：
+- `showBrowser` 初值改为 true：应用启动时就把浏览器 Web 挂成隐藏实例，进入后台后它仍是已 attach 的实例。
+- launch 挂载后直接 `browserControl.setVisible(true)`，并在启动中继前若 `browserAvailable()` 为真而 `generation` 仍为空则再标记一次，避免 @Prop 通知在后台延迟。
+- 可见性与数据清理仍由 `browserBounds`、关闭浏览器和 incognito attach 清理控制。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败。未验收：需再构建一版，在后台直接调用工具确认中继启动；通过后删除诊断轨迹代码。
+
+## 2026-11-30 新包真机回归（01a7138）与自动唤起加固
+
+在装上 `01a7138` 的新包上逐项回归，结果：
+
+- `browser_text`：不再双重编码，返回 `{"text","total","offset","truncated"}`；截断时附 `NOTE: text window ended...`。已验证。
+- 页面失败状态：readonly/disabled 的 fill、covered 的 click、过期 ref、歧义 select 都返回明确 `not applied`，随后 observe 仍成功，中继未被拆掉。已验证。
+- observe 截断：100 按钮页返回 80 项、`truncated:true` 并附提示。已验证。
+- `navigate back/forward`：hist1→hist2 后 back 回到 hist1、forward 回到 hist2，不再一次跳多页。已验证。
+- 中文长输入：400 个汉字可直接 fill，读回匹配。已验证。
+- `maxlength=5`：fill 10 字符返回 `truncated`，页面实际长度为 5。已验证。
+- `Tab`：fill 第一格后按 Tab，页面 `document.activeElement` 为第二格。已验证。
+- text 预算边界：offset=200000 返回空串而非多读一段。已验证。
+- `scroll`：面板可见（`document.visibilityState=visible`）时 down 400→800、up 800→400 均生效，`scroll` 修复已验证。面板隐藏时 `window.scrollTo` 与 `document.documentElement.scrollTop` 都不生效（ArkWeb 挂起隐藏 Web 的滚动），这是平台行为，不是工具回归。
+
+自动唤起仍然失败。进一步排查：
+- launch JS 只证明“请求来自当前可见会话”；它设置 pending tab 后，用户打开侧栏确实能看到 tab 自动出现，说明 helper 已执行。
+- 失败点可能在布尔返回值被 ArkWeb 作为带引号 JSON 字符串返回（`"true"`），或调用时应用在后台导致 `browserHostForeground=false`。两点都加固：解码引号后比较；隐藏实例允许后台挂载。helper 仍必须返回 true，保留“只对当前可见会话唤起”的校验。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败。未验收：这两处自动唤起加固需要再构建一版；scroll 需要浏览器面板可见时复测。
+
+## 2026-11-30 Agent 浏览器隐藏实例自动唤起
+
+真机复测时发现：应用升级后右侧栏没有打开过浏览器 tab，`browserSessionId` 为空，launch 请求虽然被处理，但 `startBrowserAgent()` 因会话为空一直失败，最终 20 秒超时，工具报 `Browser relay request failed`。文档原本承诺“壳层创建隐藏的浏览器实例”，实现却依赖用户先打开侧栏让 tab 上报 `browserBounds`。
+
+调整：launch 请求通过 `__dshOpenAgentBrowser(session)` 确认会话是当前可见会话后，若还没有任何面板上报过会话，壳层直接设置 `browserSessionId = session` 并挂载 `BrowserView`（`visible:false`，容器 `Visibility.Hidden`），随后由下一次轮询启动中继；用户之后打开右侧栏时页面会选中同一个实例。helper 返回 true 是唤起前提；前台/后台均可挂载（后续会话同步会把它绑定到当前可见会话）。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；`tests/harmony-browser-integration-static.cjs` 增加隐藏实例断言。未验收：需要重新构建 HAP 后确认“不打开侧栏的首次工具调用能直接工作”。
+
+## 2026-11-30 Agent 浏览器真机复测与七处修复
+
+在一台真机的已安装版本上把 11 个 `browser_*` 工具完整跑了一遍（本地 HTTP 测试页 + 公开站点），随后按代码复核根因。宿主测试全绿，问题都出在宿主测试未覆盖的 ArkWeb/真机分支。
+
+复现到的问题与修复：
+
+1. **`browser_text` 双重 JSON 编码、截断提示丢失**：ArkWeb 把脚本结果作为带引号的 JSON 字符串返回，`observe` 已解码，`text` 没有；插件再用 `includes('"truncated":true')` 判断，转义后永远不命中。`BrowserBridge.text` 现在解码并只重建 `{text,total,offset,truncated}`，翻页提示恢复正常。
+2. **页面失败状态被吞成 UNKNOWN 并拆掉中继**：`readonly`/`disabled` 输入、`covered` 点击、过期 `ref`、歧义 `select` 原来在 Bridge 里直接 `throw`，中继把回调异常当断连关闭，客户端只能报 `UNKNOWN`。Bridge 现在返回固定的 `not applied` 状态句，relay 保持可用；插件对 click/hover 改为透传这些状态而不是固定成功句；没有可后退/前进历史时返回 `Navigation not submitted`，同样不拆中继。
+3. **后台无法重连已打开的中继**：中继被失败动作关闭后，launch 轮询因 `browserHostForeground` 直接跳过，只能等用户回前台。现在后台也轮询；只有“需要新开面板/会话不匹配”的路径要求前台，已经打开的实例可在后台自动重连。
+4. **快照截断标记丢失**：页面程序设置了 `truncated:true`，但 `BrowserBridge.observe` 重建结果时没有带出，100 个按钮的页面只返回 80 项却报 `truncated:false`。现在保留页面标记，并在 Bridge 自行裁剪时继续补标记。
+5. **`browser_navigate back/forward` 一次跳多页**：ArkWeb 的“历史操作干预”会跳过没有用户手势产生的历史项（Agent 的 `loadUrl` 与 `el.click()` 都属于此类），而页面内 `history.back()` 不受影响。工具与地址栏箭头改为执行固定脚本 `history.back()/forward()`（仍先做 `accessBackward` 判断并 armRebind），不再使用 `controller.backward()`。
+6. **中文长文本输入上限不一致**：插件按 512 字符放行（base64 最多 2048），但 client-relay 与 `BrowserController` 仍卡在 1536，约 385 个汉字以上会报含糊的 `Browser relay request failed`。四层（插件、client-relay、relay、ArkTS）统一为 2048。
+7. **次要边界**：`browser_scroll` 改用固定 `window.scrollTo(0, scrollY±400)`（真机 `controller.scrollBy` 出现报告成功但页面不动）；`fill/type` 按 `maxlength` 截断并返回 `truncated`（之前原生 setter 会绕过 maxlength）；`Tab` 由固定脚本按文档顺序移动焦点；`browser_text` 在 `offset == 200000` 时不再越过预算多返回一段；页面失败状态统一返回明确结果，不再触发 `UNKNOWN`。
+
+同步更新：`plugins/dsh-harmony-browser/observe.js` 及其生成的 `entry/src/main/ets/pages/BrowserObserveScript.ets`、rawfile 副本、`docs/BROWSER.md`、`docs/BROWSER-VERIFY.md`。插件登记升到 `@local/dsh-harmony-browser-v6`（v5 目录在设备上已存在时不会覆盖文件，必须换版本号），`BrowserProfilePatch.ets` 的已知列表保留 v5 以便原地替换。
+
+验证：`node scripts/test.cjs` **295 项 / 289 通过 / 6 项 POSIX-only 跳过 / 0 失败**；浏览器专项 `node --test tests/harmony-browser-*.cjs tests/browser-*.cjs` **117 项全通过**；插件测试 87 项全通过；`node scripts/test-browser-bridge.cjs`、`node scripts/test-browser-control.cjs` 通过；`node scripts/test-fetch-polyfill.cjs` 仍有一项与本轮无关的“undici.fetch 身份不一致”失败（未改 fetch 相关代码）；`npm run secrets:scan` 通过；`runtime-manifest check` 因设备上没有构建归档而跳过。
+
+未验收（需要重新构建 HAP 后真机复跑）：上述 7 项修复在 ArkWeb 上的实际行为，尤其是后台重连、`history.back()` 重绑、`scrollTo` 的滚动效果、maxlength 截断、Tab 焦点顺序，以及 `browser_text` 的翻页提示。
+
+## 2026-11-30 内置说明只写可用能力
+
+内置 `rawfile/agents/AGENTS.md` 每次启动加载进每个会话，之前「环境」一节以否定清单描述沙箱（`无 root`、`无包管理器`、`无编译器`、`make`/`cc` 不可用、`fd`/`delta` 已移除、`无 JIT/WebAssembly`）。这类「没有什么」既占篇幅，也容易让 Agent 先关注缺失项。
+
+调整：改为只写可用路径——命令由 `$IEC_SYSROOT/bin` 提供、依赖在构建机准备好再带过来、`fetch` 由随包补丁提供；`make`/`cc`、`fd`、`delta` 这类“没有某命令”的清单不再出现。定位为写作偏好：真正重要、容易踩坑的限制仍可保留，只是不再把否定项当作默认写法。`tests/browser-data-isolation.cjs` 同步删掉旧的 `fd…delta…已移除` 断言，不加反向检查（风格问题不由测试强制）。
+
+验证：`node tests/browser-data-isolation.cjs` 通过；`node scripts/test.cjs` 230 通过 / 60 跳过 / 0 失败。真机未涉及。
+
+## 2026-11-30 切换会话不再清空浏览器数据
+
+问题：上一版在 `sessionChanged` 里直接 `clearSessionData(false)`，用户只是切到另一个对话看一眼，浏览器 cookie/localStorage 和页面就被清掉，不符合直觉。
+
+调整：
+- `Browser.ets` 的 `sessionChanged()` 只更新会话标记，不再清 incognito、不再 `resetPage()`；页面与登录态保留。
+- 清理只由状态栏「清数据」和关闭浏览器（`aboutToDisappear`）触发；Agent 中继仍会在会话变化时停止（`Index`），新会话要操作需重新连接。
+- 同步更新内置 `AGENTS.md`（浏览器数据属于浏览器实例，切换 DSH 会话不清）、`docs/BROWSER.md` 的「隔离与限制」、`docs/BROWSER-VERIFY.md` §3.1。
+- `tests/browser-data-isolation.cjs`：改为断言 `sessionChanged()` 内不得出现 `clearSessionData` / `clearAgentBrowserData` / `resetPage`。
+
+验证：`node tests/browser-data-isolation.cjs` 通过；`node scripts/test.cjs` 见下。真机待复验：A 会话登录后切到 B，B 仍看到同一页面与登录态；点「清数据」后清空；关闭浏览器后重新打开是空白页。
+
+## 2026-11-30 内置 AGENTS.md 同步与写盘优化
+
+内置 `rawfile/agents/AGENTS.md` 是每个会话都会加载的全局说明，之前每次启动都无条件重写。本轮：
+
+- 同步内容：说明 `make`/`cc` 与 `fd`/`delta` 不可用；补充 Agent 浏览器数据属于当前会话、切换/关闭/「清数据」会清空，避免 Agent 把登录态当成跨会话持久状态。
+- 写盘优化：先读 rawfile 与目标文件比较，内容相同就不写；一旦用户/Agent 改动过，内容不匹配仍会覆盖，保留“内置说明不可持久篡改”的语义。
+- 更新 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 的描述为“校验并覆盖”。
+
+验证：`node scripts/build.mjs` BUILD SUCCESSFUL；`tests/browser-data-isolation.cjs` 断言内置说明包含会话清理提示，且 `installBuiltinAgents()` 使用内容比较后再决定是否重写。真机未验收。
+
+## 2026-11-30 Agent 浏览器：incognito 隔离与按会话清理
+
+问题：Agent 浏览器与 DSH Web GUI 共用同一个 ArkWeb profile，cookie/localStorage 没有隔离，也没有清理入口；直接全清会连 GUI 的登录 cookie 一起删掉。
+
+SDK 结论（本机 DevEco 26.0.1 / API 26 的 `@ohos.web.webview.d.ts` 与 `component/web.d.ts`）：
+- `WebOptions.incognitoMode` 自 API 11 可用，Agent 浏览器可以单独放进 incognito 容器。
+- `WebCookieManager.clearAllCookiesSync(incognito)`、`WebStorage.deleteAllData(incognito)` 都支持只清 incognito；传 `false` 会动默认 profile。
+- **没有**命名 profile / storage partition / `loadWithNamedRef` 接口。API 只有应用级布尔开关与全局 incognito 清理接口，没有按会话/分区区分的参数，因此无法同时保存多个会话各自的 cookie jar。
+
+实现：
+- `entry/src/main/ets/pages/Browser.ets`：Agent 浏览器 Web 以 `incognitoMode: true` 创建；DSH GUI 的 Web 保持默认 profile。
+- 新增 `BrowserData.ets`：只调用 `clearAllCookiesSync(true)` 与 `deleteAllData(true)`，逻辑上不可能清到 GUI。
+- 会话切换、关闭浏览器、状态栏「清数据」都会清 incognito、清后退历史/SSL/客户端证书缓存，并把页面退回 `about:blank`；会话切换时 Index 仍会先停止 Agent。
+- 同一时间只允许一个会话使用 Agent 浏览器；切换会话会清掉上一个会话的数据，因此不会串数据，但也不能在多个会话间同时保留登录态。
+
+验证（宿主）：
+- `node scripts/build.mjs --clean`：BUILD SUCCESSFUL（ArkTS 编译通过并产出 HAP）。
+- HAP 内 `runtime-manifest.json` 为 57 个命令、版本 `0.2.2-rc.5-9e4f802eda6a`，且不再包含 `libmakecmd.so` / `libfd.so` / `libdelta.so`。
+- `node scripts/test.cjs`：290 项 / 287 通过 / 3 失败；3 个失败仍是 `tests/harmony-browser-credentials.cjs` 里与本次改动无关的既有失败（干净 HEAD 上同样失败）。
+- 新增 `tests/browser-data-isolation.cjs`：静态断言 incognito 创建、只清 incognito、会话切换/关闭/手动清理与 GUI 不使用 incognito。
+
+未验收：真机上的 GUI 登录态保持、跨会话无残留、清理后目标站点确实退出登录。按 `docs/BROWSER-VERIFY.md` §3.1 执行。
+
+> 2026-11-30 后续调整：切换会话不再清数据，也不再重置页面；清理只由关闭浏览器与「清数据」触发。本节中“会话切换会清掉上一个会话的数据”的描述已过时。
+
+遗留数据：升级前旧版本把 Agent 浏览器数据写在默认 profile 里，SDK 没有按 URL 删 cookie 的接口，也没有办法区分“Agent 写进去的”和 GUI 自己的；选择性清理不可行。若确需彻底清掉旧数据，只能全清默认 profile（会让 GUI 掉登录后重新换 token），本次不自动执行。
+
+## 2026-11-30 移除不可用的 make / fd / delta
+
+`make` 在设备上仍需 fork/exec 链路，历史修复后仍不稳定；`fd`、`delta` 的参数与终端行为也没有达到可用标准。因此把这三个命令整体从运行时移除，不再随包分发；`bat`、`shfmt`、`yq`、`bzip2`、`gh`、`git-lfs` 等其余 arm64 命令保留。
+
+| 变更 | 内容 |
+| --- | --- |
+| 构建脚本 | 删除 `native/iec/scripts/optional/build_make.sh`、`build_fd.sh`、`build_delta.sh` |
+| 打包清单 | `scripts/pack-native.sh` 不再收集 `libmakecmd.so`、`libfd.so`、`libdelta.so`；`runtime-manifest.json` 删除 `make`、`fd`、`delta` 三个启动器，命令数 60 → 57，版本重算为 `0.2.2-rc.5-9e4f802eda6a` |
+| 许可证 | 删除 `LICENSES/delta.txt`、`LICENSES/fd-*.txt` 及 rawfile 副本；两份 `THIRD_PARTY_NOTICES.md` 删除对应条目 |
+| 文档 | README / README.en / docs/SOURCES / docs/X86_64-BUILD 与 AGENTS 的已知限制同步更新 |
+| 测试 | `tests/native-build-wraps.cjs` 改为扫描**所有**构建脚本的 `WRAPS`，不再只针对 make |
+
+验证（宿主）：
+- `node scripts/runtime-manifest.mjs check`：通过（57 个命令，版本 `0.2.2-rc.5-9e4f802eda6a`）。
+- `node scripts/test.cjs`：289 项 / 286 通过 / 3 失败；3 个失败都在 `tests/harmony-browser-credentials.cjs`（`Credential publication failed`、临时目录 `ready.tmp` 的 `ENOENT`），在干净 HEAD `9b631f4` 上复跑结果相同，与本次移除无关。
+- `npm run secrets:scan`：未发现敏感文件。
+- `entry/libs/arm64-v8a/` 里的 `libmakecmd.so`、`libfd.so`、`libdelta.so` 已删除；下次构建 HAP 前建议 `node scripts/build.mjs --clean`。
+
+未验收：真机升级后运行时重新解包、`make`/`fd`/`delta` 确实不再出现在 `bin/`，以及其余命令未受影响。需要重新构建 HAP 后在真机上确认。
+
+## 2026-11-30 真机浏览器链路：导航锁死、自动放行与后台保活
+
+本轮在一台真机（API 26）上把 11 个 `browser_*` 工具完整跑了一遍。结论：工具注册、`open`/`observe`/`text`/`scroll`/`fill`/`type`/`select`/`press`/`click` 均可用；`hover` 偶发 `UNKNOWN`，与中继进程重建（`ready.json` 端口 34331→45499→44217→46857）同时出现，尚未定位原因。
+
+| 真机问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 任何 `browser_*` 都报 `Browser relay request failed` | 设备上 `files/browser-managed` 是旧版本创建的 **0777**；`credential-provider.js`、`launch.js`、`relay.cjs` 都要求该目录无 group/other 权限，直接拒绝发布/读取凭据 | `NativeRuntime.startBrowserRelay()` 每次启动中继前 `fs.chmodSync(base, 0o700)`，修复历史上遗留的宽权限目录 |
+| `browser_navigate back` 后页面变空白新标签，再点「确认当前页面」永远失败，桥永久锁死 | `navigate()` 只调用 `control.navigate()`，既没有 `armRebind` 也没有置 `navigationSubmitted`；`confirmCurrentPage()` 因此永远返回 false，后续请求全被 `authorize()` 拒绝 | `navigate()` 与 `open()` 同样 `beginNavigation()` + `armRebind()`，页面结束后可正常重绑；新的 `open` 允许取代卡住的导航，避免必须关浏览器才能恢复 |
+| `auto` / `danger-full-access` 下每次导航仍要手动点确认 | 清除 `navigationSubmitted` 只有按钮一条路径 | 新增 `armAutoConfirmIfNeeded()`：自动预设下每 250ms 尝试重绑，成功即通知宿主，20 秒超时后通知失败并保留手动兜底；手动预设行为不变 |
+| 切后台浏览器 Agent 直接被停，回来要重连 | `onPageHide` 调 `stopBrowserAgent()`，且 `browserAvailable()` 要求 `browserHostForeground` | `onPageHide` 只标记后台、不停桥不杀中继；`browserAvailable()` 去掉前台条件；需要人工确认的路径在 `host.authorize()` 里按前台失败关闭（后台不弹看不见的确认框），自动预设后台与前台一致 |
+
+验证（宿主）：
+- `node scripts/test.cjs` **289 项 / 283 通过 / 6 项 POSIX-only 跳过 / 0 失败**。
+- `scripts/test-browser-bridge.cjs` 新增三组用例：历史导航可重绑、自动预设导航后自动确认并继续操作、卡住的导航可被新 `open` 取代。
+- `tests/harmony-browser-integration-static.cjs` 改为断言「后台不停桥 + 自动确认 + 后台人工确认失败关闭」。
+- `npm run secrets:scan`：未发现敏感文件。
+
+未验收（需要重新构建 HAP 后在真机复跑）：自动确认是否在真实 ArkWeb 上按页面结束触发、后台保活期间中继是否被系统回收、`navigate back` 是否不再落到空白页、中继频繁重启的根因。
+
+## 2026-11-29 浏览器插件升不上去；make/fd/bat/delta 不可用
+
+> 历史记录：其中 `make`、`fd`、`delta` 已在 2026-11-30 整体移除，见上节。
+
+三个独立根因，**修复只在宿主/构建侧验证，未真机复验**。
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| 装上新 HAP 仍是旧浏览器插件，11 个 `browser_*` 工具全灭 | `installBrowserPlugin()` 用**逐字节全等**匹配旧登记块；设备 profile 里块内 `enabled: true` 与 end 标记之间多了一个空行，匹配不到旧行 → 删不掉 → 守卫看到 `harmony-native-browser` 直接 return，新版本既不建目录也不改登记 | 新增 `BrowserProfilePatch.ets`：按标记块 + 行语义识别（容忍空行、缩进、CRLF），原位替换，其它内容一字节不动；多个块/块内多未知字段/块外有相关登记时返回 null 保持原样 |
+| `make` 完全不可用（`dlopen … __wrap_fork: symbol not found`，退出码 125） | `build_make.sh` 的 `WRAPS` 含 `fork vfork pipe waitpid wait`，但 `exec/shim.c` 只实现 exec 族与 system/popen；共享库允许未定义符号，打包不报错 | WRAPS 去掉这五个（exec 族保留，子命令仍走 IEC 执行服务）；`lib/common.sh` 新增 `iec_check_no_undefined_wraps`，`build_make.sh` 链接后断言没有未定义的 `__wrap_*` |
+| `fd`/`bat` 参数被丢（`--version` 变列目录、`-n` 无效），`delta` 参数无效 | 设备上跑的是 **11-26 的旧 .so**：入口参数补丁在 `1cd5301`（01:07）才改好，而归档里的库是 01:01 之前/更早构建的 | 用当前源码重建三个库（`iec_fd_main` / `iec_bat_main` / `iec_delta_main` 均从 `argv[0..]` 取参交给 clap） |
+
+验证（宿主）：
+- `node scripts/test.cjs` **289 项 / 229 通过 / 60 项 POSIX-only 跳过 / 0 失败**；新增 `tests/browser-profile-patch.cjs`（10 项，含真机「块内空行」形态）与 `tests/native-build-wraps.cjs`（3 项）。
+- 重建后逐个核对：`llvm-nm -D --undefined-only` 的 `__wrap_*` 计数为 **0**，`iec_make_main` / `iec_fd_main` / `iec_bat_main` / `iec_delta_main` 均已导出；四个库已同步进 `entry/libs/arm64-v8a/`（`libmakecmd.so` 320160、`libfd.so` 2891208、`libbatcmd.so` 5528464、`libdelta.so` 6157320 字节）。
+- `node scripts/build.mjs --clean` 重新出包。
+
+未验收（需要在真机上复跑）：`make --version` 与一个两文件依赖的 Makefile、`fd --version`/`-e go`/`-H`、`bat -n`/`--help`/管道输入、`delta --side-by-side`；以及启动一次后 11 个 `browser_*` 工具是否恢复、profile 里登记行是否变成 v5。
+
+## 2026-11-29 本轮遗留（未完成）
+
+下面这些不是“已修复”，是明确没做完/没验证的部分，别当成已完成：
+
+| 遗留项 | 现状 | 影响 |
+| --- | --- | --- |
+| 真机验收 | 浏览器工具注册、v5 替换 v4、矢量箭头渲染、返回手势、`https://` 补全、pi-ai 补齐后 codex/kimi 是否恢复，全部**未在真机上跑过** | 见下面各节的「未验收」 |
+| codex / kimi 的 pi-ai peer 范围 | codex `3.2.27`、kimi `1.5.1` 声明的 peer 范围都不含 pi-ai `1.7.0`；文件补齐只是让模块能加载 | 需要把 codex 升到 `3.2.36`、kimi 换到支持 1.7.0 的版本，属设备上的插件操作，不在本次改动内 |
+| 旧插件目录 | 升到 `@local/dsh-harmony-browser-v5` 后，设备上旧的 `-v4` 目录不会被删除（登记行已换，目录只是残留） | 占几 KB，不影响功能，需要时手动清 |
+
+已经修掉的 Windows 宿主测试问题（可以当作前提）：
+
+- `URL.pathname` 取脚本路径导致 spawn 找不到文件，整套测试挂死；`new URL` 在 Windows 上是 `/D:/...`；
+- 动态 `import()` 传绝对 Windows 路径报 `ERR_UNSUPPORTED_ESM_URL_SCHEME`；
+- POSIX-only 套件（`mailbox`、`mailbox-v2`、`relay`、`credential-provider`、`bridge-guards`、`integration`、`harmony-browser-credentials`）依赖只读 fd 上的 `fsync`、符号/硬链接、`0600` 与 `process.getuid`。现在统一走 `tests/posix-only.cjs`：**Windows 上整组标 skip 并写明原因，Linux/CI/设备上照旧执行**；
+- `scripts/test.cjs` 增加了 `--test-timeout=120000`，任何用例卡住会失败而不是把 CI 挂死。
+
+Windows 上 `node scripts/test.cjs` 现在的结果：**276 项、216 通过、60 跳过、0 失败、退出码 0**（跳过的全是上面这些 POSIX-only 用例）。
+
+## 2026-11-29 运行时归档漏打 pi-ai 文件（codex/kimi 插件激活失败）
+
+真机上 `llm-pi-ai`、`codex-subscription`、`kimi-subscription` 三个条目都激活失败，报 `@earendil-works/pi-ai/dist/api/pi-image.lazy.js` 找不到。根因不是插件：rc.5 的引擎依赖树把 pi-ai 从 1.5.2 升到 1.7.0，而 `scripts/engine-ship-files.txt` 仍是旧快照，`pack-native.sh` 按它打 tar，于是新文件被静默漏打。归档照旧能生成、应用照旧能启动，只在加载到那个包时才炸。**归档重建已在 WSL 校验，未在真机上验收。**
+
+| 变更 | 位置 |
+| --- | --- |
+| 清单补上 `pi-ai` 1.7.0 的四个运行期文件：`dist/api/pi-image.js`、`pi-image.lazy.js`、`json-request.js`、`openai-completions-reasoning.js` | `scripts/engine-ship-files.txt` |
+| 新增清单一致性校验：清单里已登记的包必须在依赖树里完整，否则打包前直接失败；整包缺席（其它平台的可选依赖）不算缺文件 | `scripts/engine-prune/check-ship-list.mjs` |
+| `pack-native.sh` 在打 tar 之前运行该校验，忽略遗漏会变成硬失败 | `scripts/pack-native.sh` |
+| 校验器自测：完整清单通过、漏文件失败、整包缺席放行、清单有而树里没有算过期 | `tests/engine-ship-list-check.cjs` |
+| 重新打包 `official-engine.tar.gz`（36370 条目，+4），`runtime-manifest.version` 变为 `0.2.2-rc.5-7bff13e9c7a8`，已装设备会整棵重建运行时 | `entry/src/main/resources/rawfile/tools/` |
+| `client-relay.test.mjs`、`published-relay.test.mjs` 用 `fileURLToPath` 取脚本路径：`URL.pathname` 在 Windows 上是 `/D:/…`，spawn 找不到脚本后测试永远等 ready 帧（整套测试挂死） | `plugins/dsh-harmony-browser/*.test.mjs` |
+| 凭据发布测试在 Windows 上跳过：relay 依赖 `O_NOFOLLOW`/`O_EXCL`/`getuid`，Windows 上必然 `publication unavailable` | `plugins/dsh-harmony-browser/published-relay.test.mjs` |
+
+验证（WSL，用 `/var/tmp/pocket-rc5-integration` 的 1.7.0 依赖树）：`check-ship-list.mjs` 对旧清单报出且只报出这 4 个文件；新清单 0 missing / 0 stale；`node --input-type=module -e "import('@earendil-works/pi-ai/providers/all')"` 通过；引擎 `--dump-config` 的 sdk（115 个插件）与 web（299 个插件）两个 profile 均退出码 0、stderr 为空；`check-engine-archive.sh` 显示附件补丁 PATCHED、原生插件在包内；`node scripts/runtime-manifest.mjs check` 通过。
+
+重建的 HAP（`node scripts/build.mjs --clean`，406,761,525 字节）已逐项核对：rawfile 里 `runtime-manifest.version` 是 `0.2.2-rc.5-7bff13e9c7a8`、`harmony-browser/package.json` 是 `@local/dsh-harmony-browser-v5`、`official-engine.sha256` 与归档字节一致。
+
+未验收：真机升级后 codex/kimi 插件是否恢复、`runtime-0.2.2-rc.5-7bff13e9c7a8` 首次解包耗时、旧运行时目录是否被清理。另外 codex `3.2.27` 与 kimi `1.5.1` 声明的 pi-ai peer 范围都不含 `1.7.0`，文件补齐后仍需把它们升到支持 pi-ai 1.7.0 的版本（codex `3.2.36`），这一步属于设备上的插件操作，未在本次改动内。
+
+## 2026-11-29 浏览器工具注册失败、工具栏图标与地址栏（宿主侧）
+
+浏览器工具在真机上一个都没注册上：`browser_text` 的可选参数写了 `required: false`，`dsh-tools` 的隐式参数 schema 只接受省略 `required` 或 `required: true`，`defineTool` 抛错后整批 `definitions.map(...)` 中断。**修复只在宿主测试验证，未真机验收。**
+
+| 变更 | 位置 |
+| --- | --- |
+| `browser_text` 的 `offset`/`limit` 去掉 `required: false`（省略即可选，默认值 0/4000 在执行侧补齐） | `plugins/dsh-harmony-browser/index.js` |
+| 插件升到 `@local/dsh-harmony-browser-v5`，并把 v4 登记行加入可替换列表：已装设备启动时才会换掉旧的坏副本 | `plugins/dsh-harmony-browser/package.json`、`entry/src/main/ets/platform/NativeRuntime.ets` |
+| 注册后的每个参数断言 `required` 只能是省略或 `true`，防止同类事故复发 | `plugins/dsh-harmony-browser/test.mjs` |
+| 地址栏返回/前进改用 `Polyline` 矢量折线：`‹`/`›` 字形配合 `Button` 默认内边距会被裁成一条细缝 | `entry/src/main/ets/pages/Browser.ets` |
+| 地址栏自动补协议：`example.com`、`example.com:8080`、`https:example.com` → `https://`；显式非 HTTP(S) 协议仍拒绝 | 同上（`normalizeBrowserAddress`） |
+| 系统返回手势在浏览器可见时只收起右侧栏，不再销毁浏览器/停止中继；800 ms 后仍可见才退回关闭 | `entry/src/main/ets/pages/Index.ets` |
+
+验证：`node plugins/dsh-harmony-browser/test.mjs`、`tests/harmony-browser-control.cjs`（地址补全矩阵）、`tests/harmony-browser-integration-static.cjs`（返回手势顺序）、`tests/native-runtime-browser-install.cjs`（v5 与 v4 替换行）、`node scripts/test-browser-control.cjs` 全部通过。
+
+未验收：真机重新安装后 `browser_*` 工具是否出现、旧 v4 目录是否被正确替换、矢量折线在真机上的渲染与触摸、`Polyline` 在深色主题下的对比度、返回手势在真机上是否确实只收起侧栏、`https://` 自动补全后 `localhost`/内网地址的实际加载。
+
+## 2026-11-27 浏览器输入、按键与下拉（宿主侧）
+
+`browser_fill`、`browser_type`、`browser_press`、`browser_select` 已实现，**均未在真机上验收**。
+
+| 变更 | 位置 |
+| --- | --- |
+| 输入走原生 value 描述符 setter 并派发 `input`/`change`，`fill` 先清空、`type` 追加；文本以 base64 传输，授权面板只显示元素标签与字节长度 | `plugins/dsh-harmony-browser/observe.js` |
+| 输入前拒绝只读、禁用、非文本控件与自定义富文本；返回固定状态词 `entered`/`stale`/`disabled`/`read_only`/`not_text`/`rewritten`/`truncated` | 同上 |
+| `browser_press` 只接受 13 个白名单键；Enter 在属于表单的控件上额外调用 `requestSubmit()` | 同上 |
+| `browser_select` 按 value 或精确可见 label 匹配，歧义返回 `ambiguous`，不支持自定义 ARIA 下拉 | 同上 |
+| 点击/输入前做视口（`offscreen`）与遮挡（`covered`）检查，失败而不是假成功 | 同上 |
+| 四层帧校验与逐次授权：ArkTS、中继、客户端、Bridge 都要求 `exactKeys` 与 `ref` 格式 | `BrowserRelay.ets`、`relay.cjs`、`client-relay.js`、`BrowserBridge.ets` |
+
+验证：`node scripts/test.cjs` 通过（`tests/harmony-browser-actions.cjs` 10 项：输入脚本的拒绝矩阵、状态词白名单、四层源码分支、rawfile 字节一致）。
+
+未验收：真机 ArkWeb 上受控组件能否收到 `input`（React/Vue 的 value tracker 行为）、`maxlength` 截断、IME 组合输入、`requestSubmit` 的实际提交效果。
+
+## 2026-11-27 三态审批策略层
+
+新增 `policy.js`，把每个操作归为 `allow`/`prompt`/`forbid` 三态，**未在真机上验收**。
+
+| 变更 | 位置 |
+| --- | --- |
+| 只读操作（`observe`/`text`/`scroll`）为 `allow`；改表单状态、点击、悬停、导航为 `prompt`；非 HTTP(S)、带凭据 URL、非法参数为 `forbid` | `plugins/dsh-harmony-browser/policy.js` |
+| `forbid` 在**获取凭据之前**抛出，任何权限预设都无法把它变成静默放行 | `plugins/dsh-harmony-browser/index.js` |
+| 预设映射：`auto`/`danger-full-access` 跳过浏览器自己的确认面板，其余预设一律要求原生确认；预设只从 `permissionPresets.current(agent.session)` 读取 | 同上 |
+
+验证：`plugins/dsh-harmony-browser/test.mjs` 覆盖三态判定、预设映射与拒绝原因。
+
+未验收：与 DSH 真实 `permissionPresets` 的联动、`custom` 预设行为、`tools/pre-execute` 审查叠加时的最终结果。
+
+## 2026-11-27 browser_hover 与快照截断可见化
+
+**未在真机上验收**。
+
+| 变更 | 位置 |
+| --- | --- |
+| `browser_hover` 在元素中心派发 `mouseover`/`mouseenter`/`mousemove`，复用引用校验、可见性与遮挡检查，状态词 `hovered`/`stale`/`hidden`/`offscreen`/`covered` | `plugins/dsh-harmony-browser/observe.js`、`Browser.ets` |
+| 快照触达元素（80）/节点（4000）/JSON（24 KB）任一上限时返回 `truncated: true` 并附提示，不再静默截断 | `plugins/dsh-harmony-browser/observe.js` |
+| `BrowserObserveScript.ets` 改为从 `observe.js` 生成，消除手工副本漂移 | `entry/src/main/ets/pages/BrowserObserveScript.ets` |
+
+未验收：合成 hover 是否触发常见前端框架的悬停菜单（不移动真实光标）；真机快照的真实截断分布。
+
+## 2026-11-27 正文提取与审计留痕
+
+`browser_text` 与 `browser-audit.jsonl` 已实现，**未在真机上验收**。
+
+| 变更 | 位置 |
+| --- | --- |
+| `browser_text` 按文档顺序提取可见正文，`offset`/`limit` 翻页（默认 0/4000，上限 8000），返回 `total` 与 `truncated`；与快照共用可见性判断，不含表单值与可编辑子树 | `plugins/dsh-harmony-browser/observe.js`、`index.js` |
+| 审计：每次请求一行 JSONL 写入 `$DSH_HOME/browser-audit.jsonl`（目录 0700、文件 0600），记录操作、决策、原因、结果；URL 只留 scheme 与 hostname；绝不记录页面内容、输入文本与凭据；`DSH_BROWSER_AUDIT=0` 可关 | `plugins/dsh-harmony-browser/audit.js` |
+| `browser_click` 在元素位于视口外时先 `scrollIntoView` 再重测位置与遮挡 | `plugins/dsh-harmony-browser/observe.js` |
+
+验证：`node scripts/test.cjs` **217 项全部通过**（新增 `browser_text` 端到端、审计字段白名单与关闭开关、URL 脱敏）。
+
+未验收：真机长文翻页的字符边界、审计文件在设备上的实际权限。
+
+## 2026-11-27 浏览器元素引用与 browser_click（宿主侧）
+
+`browser_click` 与快照元素引用链路已实现，**未在真机上验收**（ArkWeb `runJavaScript` 行为、
+原生授权面板与真机点击效果均未验证）。
+
+| 变更 | 位置 |
+| --- | --- |
+| 快照为带盒子的可交互元素分配有界引用 `e0`–`e79`，引用数组存在页面 `globalThis.__phBrowserRefs`，仅对产生它的那次快照有效 | `plugins/dsh-harmony-browser/observe.js` |
+| 点击程序固定，只代入校验过的整数下标；拒绝越界、非规范格式（`E1`、`e01a`、`e1;x`、`e80`） | `buildClickScript` / `buildClickScriptTemplate` |
+| 脚本执行前检查 `isConnected`、`disabled`、`getClientRects()` 与 computed style，返回固定状态词 `clicked`/`stale`/`disabled`/`hidden`/`error` | `BROWSER_CLICK_SCRIPT_TEMPLATE`（生成到 `BrowserObserveScript.ets`） |
+| 授权面板 `BrowserBridgeApproval` 增加 `ref`；`take('click', '', '', ref)` 逐次比对，页面/会话/代数仍须一致 | `BrowserBridge.ets` |
+| 中继帧校验在 ArkTS 与 Node 两侧都要求 `exactKeys([type,id,sessionId,operation,ref])` 且 `ref` 匹配 `^e\d{1,3}$`、下标 < 80 | `BrowserRelay.ets`、`relay.cjs`、`client-relay.js` |
+| 工具注册、参数校验与返回文本（`Click dispatched; ...`，不承诺页面反应） | `index.js` |
+
+验证：`node scripts/test.cjs` **197 项全部通过**（新增 `tests/harmony-browser-click.cjs` 9 项：
+引用分配只给带盒子的可交互元素、register 抛错/返回垃圾不影响快照、点击程序拒绝全部非规范引用、
+点击派发与五种失败状态、observe 脚本注入引用存储、`BrowserControl.click` 的代数与引用守卫、
+`decodeClickStatus` 白名单、四层源码都带 click 分支、rawfile 与 plugins 字节一致）。
+`node plugins/dsh-harmony-browser/test.mjs` 与各插件测试、`scripts/test-browser-bridge.cjs`、
+`scripts/test-browser-control.cjs` 均通过。
+
+未验收：HAP 构建、真机 ArkWeb 点击效果、`__phBrowserRefs` 在页面导航/SPA 变化后的失效时序、
+跨域 iframe 与 shadow DOM 内的元素（本就不遍历）。
 
 ## 2026-11-22 运行时摘要收窄（0.1.0.7 构建产物）
 
@@ -149,6 +513,13 @@ gitignore 的构建产物，本机算 `2283e9c24fa0`、仓库里是 `74c42676208
 - 插件隔离/恢复的失败路径（目录只读、磁盘满）未在设备上构造复现；
 - auto-review 从「旧版本自动安装」升级到本版的迁移未构造旧 profile 复现。
 
+
+## 应用内浏览器原型（未验收）
+
+- 设备运行环境中安装仓库声明的 TypeScript 开发依赖后，`env -u NODE_OPTIONS node scripts/test.cjs`：163 项通过、6 项因缺少随包 `official-engine.tar.gz` 跳过；包含浏览器侧栏、观察脚本和信箱的宿主模拟测试。
+- `BrowserMailbox.ets` 在模拟 `@kit.ArkTS` 模块声明下通过 TypeScript 严格类型检查；这不是 ArkTS SDK 编译。`env -u NODE_OPTIONS node scripts/test-fetch-polyfill.cjs` 与 `node tests/fetch-redirect.cjs` 分别通过；敏感信息扫描通过。
+- 浏览器确认与权限预设联动已由宿主模拟覆盖：`auto`/`danger-full-access` 跳过原生面板，`read-only`/`workspace-write`/`custom`/读取失败仍要求确认，模式中途变化降级为人工确认；使用真实中继进程与转译后的原生中继/桥完成端到端模拟。真实 `permissionPresets` 服务经引擎源码确认，但未在真机会话中实测。
+- **未验收**：HAP 构建、DSH profile 的插件加载、ArkWeb 的导航/隔离/关闭和页面观察、Agent 端到端操作及原生人工授权。控制工具默认不注册，显式开启代码路径亦未真机验收；不能据宿主模拟测试声称 Agent 已可在实际应用中操作浏览器。独立 Web controller 不证明 Cookie 隔离；浏览器当前跨会话共享。
 
 ## 2026-11-18 安全审查整改
 
@@ -386,3 +757,26 @@ bash native/iec/scripts/test_iec_native_host.sh   # 45 + 15 项，含 sidecar/�
 - 修复：`harmony/fetch-polyfill.cjs` 在 `Module._load` 返回 CJS 导出之前把 `undici.fetch` 换成补丁实现（ESM 命名空间是加载时快照，import 后再改 exports 不生效）；只改 `fetch`，`Agent`/`Pool`/`ProxyAgent` 保持原样，避免破坏 `dsh-http-proxy`。
 - 回归：`scripts/test-fetch-polyfill.cjs` 新增“假 undici 模块 + 真实请求”用例（16 项 ALL PASS）；`scripts/test.cjs` 51 项通过；`runtime-manifest.mjs check` 不变（`rawfile/harmony` 不计入清单）。
 - 验证：设备内 agent 用同一补丁确认 `web_fetch https://example.com/` 通过；本仓库 HAP 待重装复核。
+# 2026-11-28 x86_64 模拟器启动验证
+
+- 已验证：HarmonyOS 6.1.1 模拟器安装并启动当前源码的隔离 x86 测试包；运行时归档解包完成，Web GUI 显示登录或添加 API Key 页面，日志出现 `DSH_TERM`。
+- 未验收：该测试包复用了 WSL 中的旧 x86 产物，缺少 Python、Git 等多个命令库，不能证明完整命令链路可用；浏览器 Agent 功能和真机 arm64 包未测试。
+- 观察到 ArkWeb 控制台一次 `getComputedStyle` 参数类型错误；尚未定位。
+
+# 2026-11-28 浏览器界面、深色模式与自动唤起
+
+- 界面：浏览器面板增加地址栏进度、页面标题、安全/普通来源图标、Agent 连接状态、连接/断开与确认按钮，以及新标签页空状态；工具栏和页面背景跟随应用明暗主题。深色模式下对未自带深色样式的网页启用 ArkWeb 强制深色，`https://example.com/` 实测页面与面板均为深色。
+- 深色根因：原实现只读系统 `prefers-color-scheme`，手动切换主题时不会跟随；现改为读页面 `color-scheme`，并给 Web 组件设置背景色与 `forceDarkAccess`。模拟器实测通过，浅色主题未在本轮切换验证。
+- 导航：在模拟器中输入 `https://example.com/`，页面加载、标题更新、地址回填和面板配色正常；未验证登录态网页、下载、弹窗与真机。
+- Agent 唤起：新增同 UID `launch-request.json` 协议。壳层只校验版本、随机 id、会话标签、文件类型/大小和 20 秒期限；创建隐藏实例并启动中继，不展开右侧栏。用户打开侧栏后由页面插件选中已有 tab。`launch.test.mjs`、工具“凭据不可用 → 尝试唤起”回退、静态路径检查均通过；**因模拟器没有可用的 API Key/会话，Agent 自动唤起的设备端端到端流程未验收**。
+- 修复：插件安装漏打包 `observe.js`/`policy.js`/`audit.js` 的问题保持修复；`harmony-compat` rawfile 与插件源恢复逐字节一致。
+- 测试：WSL 下 `node scripts/test.cjs` 270 项全部通过；`test-fetch-polyfill`、`fetch-redirect`、浏览器桥/控制/隔离/打包静态检查、`runtime-manifest check`、全仓库与历史敏感扫描均通过。
+
+### DSH rc.5 与 arm64 工具整合
+
+- 已验证官方 DSH `0.2.2-rc.5` 的打包版本。使用宿主 Node 24.22.1 的 `--jitless` 模式解析包内配置，SDK / Web profile 分别得到 115 / 310 项，错误流为空。
+- 已验证 arm64 运行时清单包含 60 个命令。新增 GNU Make、bzip2 系列、shfmt、yq、fd、bat 和 delta 共 9 个命令，使用备份内对应的 7 个 arm64 库。
+- 宿主回归 270 项、启动请求回归、fetch、重定向和运行时清单校验均通过。IEC 原生宿主检查 80 项全部通过，文件系统 shim 检查通过 14 项，跳过宿主无法构造的无硬链接场景。
+- 严格清单模式下 HAP 构建与签名通过。打开签名 HAP 核对了内置清单、7 个 arm64 库和第三方声明。
+- 设备端未验收。待验证升级后首次解包、浏览器 Agent 端到端流程，以及新增命令和 GNU Make 子命令在应用终端的实际执行。
+- 产物：arm64 签名 HAP 构建成功；x86 隔离测试包构建并在模拟器安装。x86 仍缺 `libpython`、`libgit`、`libcurlcmd`、`libjqcmd`、`libghcmd` 等 18 个命令库，构建脚本包含 aarch64 汇编/硬编码，本轮未完成 x86 移植；该限制不影响 arm64 发布包，也不影响本轮浏览器验证。

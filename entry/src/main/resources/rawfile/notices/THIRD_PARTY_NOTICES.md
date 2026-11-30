@@ -27,6 +27,10 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.7.7 | BSD-2-Clause | `LICENSES/libarchive.txt` |
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |
 | ripgrep | 14.1.1 | Unlicense OR MIT | `LICENSES/ripgrep-UNLICENSE.txt`、`LICENSES/ripgrep-MIT.txt` |
+| bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，`native/iec/thirdparty/bzip2-1.0.8/` | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
+| shfmt | 3.10.0，<https://github.com/mvdan/sh/tree/v3.10.0> | BSD-3-Clause | `LICENSES/shfmt.txt` |
+| yq | 4.44.6，<https://github.com/mikefarah/yq/tree/v4.44.6> | MIT | `LICENSES/yq.txt` |
+| bat | 0.25.0，<https://github.com/sharkdp/bat/tree/v0.25.0> | MIT OR Apache-2.0 | `LICENSES/bat-MIT.txt`、`LICENSES/bat-Apache-2.0.txt` |
 | libvterm | 随仓库源码 | MIT | `LICENSES/libvterm.txt` |
 | libc++（`libc++_shared.so`） | DevEco Studio SDK 自带 | Apache-2.0 WITH LLVM-exception | `LICENSES/Apache-2.0-LLVM.txt` |
 | IEC / Bettersh / Guncat | 本仓库 `native/iec` | MIT | `native/iec/LICENSE`、`native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
