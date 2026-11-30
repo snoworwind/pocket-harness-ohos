@@ -12,7 +12,8 @@
 
 我先手工删除旧 `ready.json` 与旧 relay 目录，当前 b8cad4d 板上**后台、
 未打开侧栏**直接 `browser_open` 成功，observe 正常，确认了预挂载/后台复用
-链路本身可用。
+链路本身可用；随后在 2024194 上人为写入一个过期的 `ready.json`，再调用
+`browser_open`，残留被自动清理、新 relay 发布凭据、页面正常打开。
 
 代码修复：`NativeRuntime.startBrowserRelay()` 在没有活动 `browserRelay`
 时，先清掉 `browser-managed/ready.json` 以及 `relay-*`、`.ready-*` 残留，
@@ -21,7 +22,7 @@
 
 验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；
 `tests/native-runtime-relay-factory.cjs` 增加“清理发生在 mkdir 前”的断言。
-未验收：需构建一版确认“杀掉旧中继后不再需要手工清理”。
+已验证（2024194）：后台未开侧栏可自动唤起；伪造残留 `ready.json` 后能自动清理并重连。
 
 ## 2026-11-30 后台自动唤起：预挂载隐藏 Web 与关闭保留实例
 
@@ -42,8 +43,7 @@
 
 验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；
 浏览器专项 118 项通过；新增断言覆盖 showBrowser 初值、close 不卸载、
-reset 回调。未验收：需再构建一版在后台直接调用工具确认；确认后删除
-browser-launch-trace.log 诊断代码。
+reset 回调。已验证（2024194）：后台、未打开侧栏直接调用工具可自动启动中继；诊断轨迹代码已删除。
 
 ## 2026-11-30 诊断轨迹定位：后台无法 attach 隐藏 Web
 
