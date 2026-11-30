@@ -375,7 +375,10 @@ struct Index {
   // performs its per-operation page, session and approval checks.
   private pollBrowserLaunch(): void {
     try {
-      if (!this.context || !this.browserHostForeground) { return; }
+      if (!this.context) { return; }
+      // 后台仍允许重连已经打开的浏览器实例：中继因页面状态失败关闭后，
+      // 自动模式不应因为“应用在后台”就永远无法恢复。需要新开面板的路径
+      // 在下面按前台单独拒绝。
       const dir = this.context.filesDir + '/browser-managed';
       if (!fs.accessSync(dir) || !fs.lstatSync(dir).isDirectory()) { return; }
       for (const name of fs.listFileSync(dir)) {
@@ -404,7 +407,8 @@ struct Index {
       if (expectedId !== '') { fs.unlinkSync(file); }
       return false;
     }
-    if (session !== this.browserSessionId) { return false; }
+    // 新会话/未打开面板需要前台才能显式打开；已经打开的实例允许后台重连。
+    if (session !== this.browserSessionId && !this.browserHostForeground) { return false; }
     if (id !== this.browserLaunchId) {
       const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
         'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';
@@ -413,10 +417,11 @@ struct Index {
       this.browserLaunchSession = '';
       result.then((value: string) => {
         if (this.browserLaunchId !== id) { return; }
-        if (String(value) === 'true' && this.browserHostForeground && this.browserSessionId === session &&
+        if (String(value) === 'true' && this.browserSessionId === session &&
           Date.now() < deadline && fs.accessSync(file)) {
           this.browserLaunchSession = session;
-          this.showBrowser = true;
+          // 后台不去展开侧栏，但面板已经存在时可以继续建立中继。
+          if (this.browserHostForeground) { this.showBrowser = true; }
         } else { this.browserLaunchId = ''; }
       }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
       return true;

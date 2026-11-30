@@ -7,6 +7,15 @@ import { BROWSER_CLICK_INDEX_PLACEHOLDER, BROWSER_CLICK_SCRIPT_TEMPLATE, BROWSER
   BROWSER_TEXT_PLACEHOLDER, BROWSER_ALLOWED_KEYS, BROWSER_HOVER_SCRIPT_TEMPLATE,
   BROWSER_TEXT_SCRIPT_TEMPLATE, BROWSER_TEXT_OFFSET_PLACEHOLDER, BROWSER_TEXT_LIMIT_PLACEHOLDER } from './BrowserObserveScript';
 
+// Chrome/ArkWeb 的「历史操作干预」会让 controller.backward()/forward() 跳过
+// 没有用户手势产生的历史项（Agent 的 loadUrl 与 el.click() 都属于此类），
+// 表现为一次后退直接跳过多页；页面内的 history.back()/forward() 不受该干预。
+// 这里只执行固定脚本，不拼接任何 Agent 或网页输入。
+const BROWSER_HISTORY_BACK_SCRIPT: string =
+  '(function(){try{window.history.back();return true;}catch(e){return false;}})()';
+const BROWSER_HISTORY_FORWARD_SCRIPT: string =
+  '(function(){try{window.history.forward();return true;}catch(e){return false;}})()';
+
 // 仅供宿主持有；调用者负责先完成用户授权。代数随实例、可见性和导航变化失效。
 export interface BrowserObservation {
   generation: number;
@@ -191,7 +200,7 @@ export class BrowserControl {
   }
 
   private validBase64(value: string): string {
-    if (typeof value !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length > 1536) {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length > 2048) {
       throw new Error('Invalid encoded text');
     }
     return value;
@@ -307,7 +316,15 @@ export struct BrowserView {
     this.control.attach(this.isHostVisible, (target: string): boolean => this.openAuthorized(target),
       (): BrowserObservation | null => this.observePage(),
       (): Promise<string> => this.controller.runJavaScript(BROWSER_OBSERVE_SCRIPT),
-      (offset: number): void => { this.controller.scrollBy(0, offset); },
+      (offset: number): void => {
+        // 真机上 controller.scrollBy() 会出现报告成功但页面不动；页面脚本
+        // scrollTo 已实测可滚动，且 offset 只来自内部的 ±400，不拼接页面输入。
+        try {
+          this.controller.runJavaScript(
+            '(function(){try{window.scrollTo(0,Math.max(0,(window.scrollY||0)+(' + String(offset) + ')));}catch(e){}})()'
+          ).catch(() => {});
+        } catch (error) { /* Web 未 attach */ }
+      },
       (ref: string): Promise<string> => {
         const index = Number(ref.slice(1));
         const script = BROWSER_CLICK_SCRIPT_TEMPLATE.replace(BROWSER_CLICK_INDEX_PLACEHOLDER, String(index));
@@ -340,17 +357,8 @@ export struct BrowserView {
         return this.controller.runJavaScript(script);
       },
       (action: string): boolean => {
+        if (action === 'back' || action === 'forward') { return this.historyGo(action); }
         try {
-          if (action === 'back') {
-            if (!this.controller.accessBackward()) { return false; }
-            this.controller.backward();
-            return true;
-          }
-          if (action === 'forward') {
-            if (!this.controller.accessForward()) { return false; }
-            this.controller.forward();
-            return true;
-          }
           this.controller.refresh();
           return true;
         } catch (error) { return false; }
@@ -465,6 +473,18 @@ export struct BrowserView {
     this.control.navigationChanged();
   }
 
+  // 用页面内的 history.back()/forward() 绕开 ArkWeb 的历史干预；accessBackward
+  // 仍用于判断是否还有历史可退，避免把永远等不到 pageEnd 的请求发给 Bridge。
+  private historyGo(action: string): boolean {
+    try {
+      const available = action === 'back' ? this.controller.accessBackward() : this.controller.accessForward();
+      if (!available) { return false; }
+      const script = action === 'back' ? BROWSER_HISTORY_BACK_SCRIPT : BROWSER_HISTORY_FORWARD_SCRIPT;
+      this.controller.runJavaScript(script).catch(() => {});
+      return true;
+    } catch (error) { return false; }
+  }
+
   private navigate(): void {
     const target = normalizeBrowserAddress(this.address);
     if (target === '' || !this.allowed(target)) {
@@ -531,7 +551,7 @@ export struct BrowserView {
           try {
             if (this.controller.accessBackward()) {
               this.manualNavigation();
-              this.controller.backward();
+              this.historyGo('back');
             }
           } catch (error) {}
         })
@@ -551,7 +571,7 @@ export struct BrowserView {
           try {
             if (this.controller.accessForward()) {
               this.manualNavigation();
-              this.controller.forward();
+              this.historyGo('forward');
             }
           } catch (error) {}
         })

@@ -36,6 +36,7 @@ function setup(authorize = async () => true) {
     input: async (generation, ref, text, mode) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.inputs ||= []).push({ ref, text, mode }); return state.inputStatus || (mode === 'fill' ? 'filled' : 'typed'); },
     press: async (generation, key) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.presses ||= []).push(key); return 'pressed'; },
     select: async (generation, ref, text) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.selects ||= []).push({ ref, text }); return 'selected'; },
+    text: async (generation, offset, limit) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.texts ||= []).push({ offset, limit }); return state.textResult || JSON.stringify({ text: 'body', total: 4, offset, truncated: false }); },
     navigate: (generation, action) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.navigations ||= []).push(action); }
   };
   const runtime = { startBrowserRelay(output, exit) { state.output = output; state.exit = exit; return {
@@ -259,7 +260,36 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
 
   s = setup(); s.inputStatus = 'not_editable'; await start(s);
   await sendAction(s, { type: 'request', id: 'n1', sessionId: 'session1', operation: 'fill', ref: 'e1', text: b64('x') });
-  assert.strictEqual(s.closed, true, 'a refused field fails closed');
+  assert.strictEqual(s.closed, false, 'a normal page refusal must not tear down the relay');
+  assert.strictEqual(s.results[0].ok, true);
+  assert.match(s.results[0].value, /not applied.*not a text input/);
+  s.bridge.stop();
+
+  s = setup(); s.inputStatus = 'readonly'; await start(s);
+  await sendAction(s, { type: 'request', id: 'ro1', sessionId: 'session1', operation: 'fill', ref: 'e1', text: b64('x') });
+  assert.strictEqual(s.closed, false);
+  assert.match(s.results[0].value, /read-only/);
+  s.bridge.stop();
+
+  s = setup(); s.clickStatus = 'covered'; await start(s);
+  await sendAction(s, { type: 'request', id: 'cv1', sessionId: 'session1', operation: 'click', ref: 'e1' });
+  assert.strictEqual(s.closed, false);
+  assert.match(s.results[0].value, /not applied.*covers/);
+  s.bridge.stop();
+
+  s = setup(); await start(s);
+  await sendAction(s, { type: 'request', id: 'tx1', sessionId: 'session1', operation: 'text', offset: 0, limit: 100 });
+  assert.deepStrictEqual(JSON.parse(s.results[0].value), { text: 'body', total: 4, offset: 0, truncated: false });
+  s.textResult = JSON.stringify(JSON.stringify({ text: 'quoted', total: 6, offset: 0, truncated: true }));
+  await sendAction(s, { type: 'request', id: 'tx2', sessionId: 'session1', operation: 'text', offset: 0, limit: 100 });
+  const quoted = JSON.parse(s.results[1].value);
+  assert.strictEqual(quoted.text, 'quoted');
+  assert.strictEqual(quoted.truncated, true, 'a JSON-encoded ArkWeb result is unwrapped');
+  s.bridge.stop();
+
+  s = setup(); s.snapshot = async () => JSON.stringify({ items: [{ type: 'text', text: 'partial' }], truncated: true });
+  await start(s); await request(s, 'tr1');
+  assert.strictEqual(JSON.parse(s.results[0].value).truncated, true, 'page-level truncation survives normalization');
   s.bridge.stop();
 
   s = setup(); await start(s);
@@ -273,6 +303,14 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   // 历史导航打开了 rebind 门：确认按钮现在能恢复绑定，而不是永远失败。
   s.rebindReady = true;
   assert.strictEqual(s.bridge.confirmCurrentPage(), true, 'history navigation can be rebound');
+  s.bridge.stop();
+
+  s = setup(); await start(s);
+  s.bridge.control.navigate = () => { throw Error('Navigation unavailable'); };
+  await sendAction(s, { type: 'request', id: 'nh1', sessionId: 'session1', operation: 'navigate', action: 'back' });
+  assert.strictEqual(s.closed, false, 'no history is a page state, not a transport failure');
+  assert.strictEqual(s.results[0].ok, true);
+  assert.match(s.results[0].value, /no history entry/);
   s.bridge.stop();
 
   // --- 自动预设：导航结束自动重绑，无需用户点按钮 ------------------------------

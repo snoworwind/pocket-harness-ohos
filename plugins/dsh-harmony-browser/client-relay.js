@@ -54,7 +54,7 @@ export function connectRelay({ host, port, credential, sessionId, signal } = {})
         else if ((operation === 'click' || operation === 'hover') && (!Object.hasOwn(options, 'ref') || typeof ref !== 'string' || !/^e\d{1,3}$/.test(ref) || Number(ref.slice(1)) >= 80)) return Promise.reject(failure('invalid_request', 'Invalid element reference'));
         else if ((operation === 'fill' || operation === 'type' || operation === 'select') &&
           (typeof ref !== 'string' || !/^e\d{1,3}$/.test(ref) || Number(ref.slice(1)) >= 80 ||
-            typeof text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length > 1536)) return Promise.reject(failure('invalid_request', 'Invalid element reference or encoded text'));
+            typeof text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length > 2048)) return Promise.reject(failure('invalid_request', 'Invalid element reference or encoded text'));
         else if (operation === 'press' && (typeof key !== 'string' || !['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(key))) return Promise.reject(failure('invalid_request', 'Unsupported key'));
         else if (operation === 'navigate' && !['back', 'forward', 'refresh'].includes(action)) return Promise.reject(failure('invalid_request', 'Invalid navigation action'));
         else if (operation === 'text' && (!Number.isSafeInteger(options.offset) || options.offset < 0 || options.offset > 200000 || !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 8000)) return Promise.reject(failure('invalid_request', 'Invalid text window'));

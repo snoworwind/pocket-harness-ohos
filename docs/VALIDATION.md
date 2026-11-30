@@ -2,6 +2,26 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 Agent 浏览器真机复测与七处修复
+
+在一台真机的已安装版本上把 11 个 `browser_*` 工具完整跑了一遍（本地 HTTP 测试页 + 公开站点），随后按代码复核根因。宿主测试全绿，问题都出在宿主测试未覆盖的 ArkWeb/真机分支。
+
+复现到的问题与修复：
+
+1. **`browser_text` 双重 JSON 编码、截断提示丢失**：ArkWeb 把脚本结果作为带引号的 JSON 字符串返回，`observe` 已解码，`text` 没有；插件再用 `includes('"truncated":true')` 判断，转义后永远不命中。`BrowserBridge.text` 现在解码并只重建 `{text,total,offset,truncated}`，翻页提示恢复正常。
+2. **页面失败状态被吞成 UNKNOWN 并拆掉中继**：`readonly`/`disabled` 输入、`covered` 点击、过期 `ref`、歧义 `select` 原来在 Bridge 里直接 `throw`，中继把回调异常当断连关闭，客户端只能报 `UNKNOWN`。Bridge 现在返回固定的 `not applied` 状态句，relay 保持可用；插件对 click/hover 改为透传这些状态而不是固定成功句；没有可后退/前进历史时返回 `Navigation not submitted`，同样不拆中继。
+3. **后台无法重连已打开的中继**：中继被失败动作关闭后，launch 轮询因 `browserHostForeground` 直接跳过，只能等用户回前台。现在后台也轮询；只有“需要新开面板/会话不匹配”的路径要求前台，已经打开的实例可在后台自动重连。
+4. **快照截断标记丢失**：页面程序设置了 `truncated:true`，但 `BrowserBridge.observe` 重建结果时没有带出，100 个按钮的页面只返回 80 项却报 `truncated:false`。现在保留页面标记，并在 Bridge 自行裁剪时继续补标记。
+5. **`browser_navigate back/forward` 一次跳多页**：ArkWeb 的“历史操作干预”会跳过没有用户手势产生的历史项（Agent 的 `loadUrl` 与 `el.click()` 都属于此类），而页面内 `history.back()` 不受影响。工具与地址栏箭头改为执行固定脚本 `history.back()/forward()`（仍先做 `accessBackward` 判断并 armRebind），不再使用 `controller.backward()`。
+6. **中文长文本输入上限不一致**：插件按 512 字符放行（base64 最多 2048），但 client-relay 与 `BrowserController` 仍卡在 1536，约 385 个汉字以上会报含糊的 `Browser relay request failed`。四层（插件、client-relay、relay、ArkTS）统一为 2048。
+7. **次要边界**：`browser_scroll` 改用固定 `window.scrollTo(0, scrollY±400)`（真机 `controller.scrollBy` 出现报告成功但页面不动）；`fill/type` 按 `maxlength` 截断并返回 `truncated`（之前原生 setter 会绕过 maxlength）；`Tab` 由固定脚本按文档顺序移动焦点；`browser_text` 在 `offset == 200000` 时不再越过预算多返回一段；页面失败状态统一返回明确结果，不再触发 `UNKNOWN`。
+
+同步更新：`plugins/dsh-harmony-browser/observe.js` 及其生成的 `entry/src/main/ets/pages/BrowserObserveScript.ets`、rawfile 副本、`docs/BROWSER.md`、`docs/BROWSER-VERIFY.md`。插件登记升到 `@local/dsh-harmony-browser-v6`（v5 目录在设备上已存在时不会覆盖文件，必须换版本号），`BrowserProfilePatch.ets` 的已知列表保留 v5 以便原地替换。
+
+验证：`node scripts/test.cjs` **295 项 / 289 通过 / 6 项 POSIX-only 跳过 / 0 失败**；浏览器专项 `node --test tests/harmony-browser-*.cjs tests/browser-*.cjs` **117 项全通过**；插件测试 87 项全通过；`node scripts/test-browser-bridge.cjs`、`node scripts/test-browser-control.cjs` 通过；`node scripts/test-fetch-polyfill.cjs` 仍有一项与本轮无关的“undici.fetch 身份不一致”失败（未改 fetch 相关代码）；`npm run secrets:scan` 通过；`runtime-manifest check` 因设备上没有构建归档而跳过。
+
+未验收（需要重新构建 HAP 后真机复跑）：上述 7 项修复在 ArkWeb 上的实际行为，尤其是后台重连、`history.back()` 重绑、`scrollTo` 的滚动效果、maxlength 截断、Tab 焦点顺序，以及 `browser_text` 的翻页提示。
+
 ## 2026-11-30 内置说明只写可用能力
 
 内置 `rawfile/agents/AGENTS.md` 每次启动加载进每个会话，之前「环境」一节以否定清单描述沙箱（`无 root`、`无包管理器`、`无编译器`、`make`/`cc` 不可用、`fd`/`delta` 已移除、`无 JIT/WebAssembly`）。这类「没有什么」既占篇幅，也容易让 Agent 先关注缺失项。

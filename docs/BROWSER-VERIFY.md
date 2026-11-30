@@ -39,18 +39,18 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 | 3 | `browser_text` | 返回正文文本，`total` 大于 `limit` 时带截断提示 |
 | 4 | `browser_scroll` 下滚 | 页面实际滚动 |
 | 5 | `browser_click` 一个链接 | 返回 `Click dispatched`；页面跳转后旧引用失效 |
-| 6 | `browser_navigate` back | 返回上一页，并要求重新观察 |
+| 6 | `browser_navigate` back | 只返回上一页（不再一次跳多页），并要求重新观察 |
 
 ## 2. 逐工具检查
 
 - **browser_observe**：长页面超过 80 个控件时返回 `truncated: true`；隐藏元素、`aria-hidden`、`display:none` 不出现；输入框的**值**不出现。
 - **browser_text**：正文按文档顺序；表单值、`script`/`style`、隐藏区域不出现；`offset` 翻页衔接无重复无丢失。
-- **browser_fill / browser_type**：在 React/Vue 受控输入框里能写入；`maxlength` 截断返回 `truncated`；输入掩码改写返回 `rewritten`；回读**不回显内容**。
-- **browser_press**：Enter 在表单里触发提交（返回 `submitted`）；Tab 移动焦点。
+- **browser_fill / browser_type**：在 React/Vue 受控输入框里能写入；超过 `maxlength` 时字段被截断并返回 `truncated`；输入掩码改写返回 `rewritten`；回读**不回显内容**。
+- **browser_press**：Enter 在表单里触发提交（返回 `submitted`）；Tab 按文档顺序移动焦点（固定脚本近似，不处理 tabindex 排序）。
 - **browser_select**：按 value 与按 label 都能选中；歧义时返回 `ambiguous`。
 - **browser_hover**：在带下拉菜单的站点上悬停后重新 observe，菜单项出现（若未出现，记录站点名——合成 hover 不移动真实光标）。
-- **browser_click**：元素在视口外时自动滚动后点击成功；被浮层遮挡时返回 `covered` 而不是假成功。
-- **browser_navigate**：back/forward/refresh 均生效；导航后旧 `ref` 一律 `stale`。
+- **browser_click**：元素在视口外时自动滚动后点击成功；被浮层遮挡时返回 `covered`（工具输出 `not applied: another element covers it`）而不是假成功，也不会把中继拆掉。
+- **browser_navigate**：back/forward/refresh 均生效；back/forward 只走一格；导航后旧 `ref` 一律 `stale`（返回明确的 `not applied` 状态）。
 
 ## 3. 安全与失败路径
 
@@ -60,6 +60,8 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 - 打开原生确认面板，检查面板上**没有**输入文本内容（只有元素标签与文本长度）。
 - 用 `auto` 预设执行 `browser_open` 到危险 URL → 仍被策略层拒绝（`danger-full-access` 也只是要求确认）。
 - 断网或杀掉 relay 进程 → 返回 `UNKNOWN`，且不自动重试。
+- 让一个页面动作返回失败状态（例如点击被遮挡元素）后，代理浏览器仍可继续 observe/操作，不需要重新打开面板。
+- auto 预设下把应用切到后台，再触发一次中继重建：已经打开的浏览器实例应能自动重连；需要新开面板时仍要求前台。
 
 ## 3.1 数据隔离与清理（2026-11-30 起）
 

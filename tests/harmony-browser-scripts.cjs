@@ -191,6 +191,15 @@ test('text reports total and truncation, and refuses windows past the end', asyn
   assert.equal(part.text.length, 10);
   const past = JSON.parse(vm.runInNewContext(buildTextScript(full.total, 10), textContext(body)));
   assert.equal(past.text, '');
+
+  // At the 200000-character budget, offsets at or beyond it must stay empty
+  // instead of leaking the next line past the cap.
+  const huge = domElement('body', [textNode('y'.repeat(200000 + 500))]);
+  const capped = JSON.parse(vm.runInNewContext(buildTextScript(0, 10), textContext(huge)));
+  assert.equal(capped.total, 200000);
+  const beyond = JSON.parse(vm.runInNewContext(buildTextScript(200000, 10), textContext(huge)));
+  assert.equal(beyond.text, '');
+  assert.equal(beyond.truncated, false);
 });
 
 test('text excludes hidden, script, style and editable subtrees', async () => {

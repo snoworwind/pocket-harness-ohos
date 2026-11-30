@@ -101,6 +101,27 @@ test('input refuses non-editable, read-only, disabled and stale targets', async 
   assert.equal(vm.runInNewContext(buildInputScript('e0', text, 'fill'), makeContext([])), 'stale');
 });
 
+test('input enforces maxlength and reports truncation', async () => {
+  const { buildInputScript, encodeText } = await load();
+  const el = inputElement('INPUT', { maxLength: 5 });
+  const context = makeContext([el], { HTMLInputElement: { prototype: {} } });
+  assert.equal(vm.runInNewContext(buildInputScript('e0', encodeText('abcdefghij'), 'fill'), context), 'truncated');
+  assert.equal(el.value, 'abcde', 'the field never exceeds maxlength');
+  assert.deepEqual(el.events, ['input', 'input', 'change']);
+
+  // Appending respects the same cap.
+  const area = inputElement('TEXTAREA', { maxLength: 4, value: 'ab' });
+  const ctx2 = makeContext([area], { HTMLTextAreaElement: { prototype: {} } });
+  assert.equal(vm.runInNewContext(buildInputScript('e0', encodeText('cdef'), 'type'), ctx2), 'truncated');
+  assert.equal(area.value, 'abcd');
+
+  // No maxlength (-1) keeps the full value.
+  const free = inputElement('INPUT', { maxLength: -1 });
+  const ctx3 = makeContext([free], { HTMLInputElement: { prototype: {} } });
+  assert.equal(vm.runInNewContext(buildInputScript('e0', encodeText('abcdefghij'), 'fill'), ctx3), 'filled');
+  assert.equal(free.value, 'abcdefghij');
+});
+
 test('input reports page rewrites and truncation without echoing the value', async () => {
   const { buildInputScript, encodeText } = await load();
   const secret = 'super-secret-value';
@@ -155,6 +176,22 @@ test('press dispatches keydown/keypress/keyup to the focused element', async () 
   assert.equal(vm.runInNewContext(buildPressScript('Tab'), makeContext([], { document: { activeElement: null } })), 'no_focus');
   assert.throws(() => buildPressScript('F12'), /Unsupported key/);
   assert.throws(() => buildPressScript('Enter";alert(1)//'), /Unsupported key/);
+});
+
+test('Tab advances focus through the document-order focusable list', async () => {
+  const { buildPressScript } = await load();
+  const first = inputElement();
+  const second = inputElement();
+  const third = inputElement();
+  const doc = { activeElement: first, querySelectorAll: () => [first, second, third] };
+  assert.equal(vm.runInNewContext(buildPressScript('Tab'), makeContext([], { document: doc })), 'pressed');
+  assert.equal(second.focused, true);
+  doc.activeElement = second;
+  vm.runInNewContext(buildPressScript('Tab'), makeContext([], { document: doc }));
+  assert.equal(third.focused, true);
+  doc.activeElement = third;
+  vm.runInNewContext(buildPressScript('Tab'), makeContext([], { document: doc }));
+  assert.equal(first.focused, true, 'Tab wraps to the first focusable element');
 });
 
 test('Enter requests form submission only when a form is present', async () => {

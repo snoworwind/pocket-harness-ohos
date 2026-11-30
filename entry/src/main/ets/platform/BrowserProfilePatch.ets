@@ -17,7 +17,8 @@ export const BROWSER_PATCH_NAMES: string[] = [
   '@local/dsh-harmony-browser-v2',
   '@local/dsh-harmony-browser-v3',
   '@local/dsh-harmony-browser-v4',
-  '@local/dsh-harmony-browser-v5'
+  '@local/dsh-harmony-browser-v5',
+  '@local/dsh-harmony-browser-v6'
 ];
 
 export interface BrowserPatchRewrite {

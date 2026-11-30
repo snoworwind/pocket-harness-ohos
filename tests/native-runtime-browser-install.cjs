@@ -9,7 +9,7 @@ const method = source.slice(source.indexOf('  private installBrowserPlugin(): vo
 assert(source.includes('this.installBrowserPlugin();'));
 assert(method.includes(".browserAgent === false"));
 assert(method.includes("'/harness-home/harmony-native.json'"));
-assert(method.includes("'@local/dsh-harmony-browser-v5'"));
+assert(method.includes("'@local/dsh-harmony-browser-v6'"));
 // 旧登记不再逐字节比对：交给纯函数按标记块 + 行语义识别（容忍空行/缩进）。
 assert(method.includes('const row = browserPatchRow(name);'));
 assert(method.includes('const rewrite = rewriteBrowserPatch(original, row);'));

@@ -14,7 +14,7 @@ const sandbox = { exports: {} };
 vm.runInNewContext(js, sandbox);
 const { browserPatchRow, rewriteBrowserPatch, BROWSER_PATCH_BEGIN, BROWSER_PATCH_END } = sandbox.exports;
 
-const V5 = '@local/dsh-harmony-browser-v5';
+const V5 = '@local/dsh-harmony-browser-v6';
 const row = browserPatchRow(V5);
 
 function block(name, extra = '') {
@@ -33,6 +33,13 @@ test('a canonical old block is replaced by the current row', () => {
   assert.equal(rewrite.textWithRow, row);
   assert.equal(rewrite.textWithoutRow, '');
   assert.equal(countBlocks(rewrite.textWithRow), 1);
+});
+
+test('the v5 registration upgrades to v6', () => {
+  const original = block('@local/dsh-harmony-browser-v5');
+  const rewrite = rewriteBrowserPatch(original, row);
+  assert.ok(rewrite);
+  assert.equal(rewrite.textWithRow, row);
 });
 
 test('a blank line inside the old block still upgrades (real device regression)', () => {

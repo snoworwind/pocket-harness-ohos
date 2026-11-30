@@ -12,15 +12,18 @@ assert.match(browser, /onPageEnd\(\(event\) => \{\s*this\.loading = false;[\s\S]
 assert.doesNotMatch(browser, /onPageEnd\(\(event\) => \{[^}]*onConfirmPage/);
 assert.match(browser, /aboutToDisappear\(\): void \{[\s\S]*?this\.control\.detach\(\);[\s\S]*?\}/);
 assert.match(browser, /private manualNavigation\(\): void \{\s*this\.control\.consumeRebind\(\);\s*this\.onNavigationFailure\(\);\s*this\.control\.navigationChanged\(\);/);
-for (const method of ['backward', 'forward', 'refresh']) {
-  assert.match(browser, new RegExp('this\\.manualNavigation\\(\\);[\\s\\S]{0,160}?this\\.controller\\.' + method + '\\(\\)'));
-}
+assert.match(browser, /BROWSER_HISTORY_BACK_SCRIPT/);
+assert.match(browser, /BROWSER_HISTORY_FORWARD_SCRIPT/);
+assert.match(browser, /private historyGo\(action: string\): boolean \{[\s\S]*?window\.history|BROWSER_HISTORY_BACK_SCRIPT/);
+assert.match(browser, /this\.manualNavigation\(\);[\s\S]{0,160}?this\.historyGo\('back'\)/);
+assert.match(browser, /this\.manualNavigation\(\);[\s\S]{0,160}?this\.historyGo\('forward'\)/);
+assert.match(browser, /this\.manualNavigation\(\);[\s\S]{0,160}?this\.controller\.refresh\(\)/);
 assert.match(browser, /this\.manualNavigation\(\);\s*this\.currentUrl = target;[\s\S]*?this\.controller\.loadUrl\(target\);/);
 assert.match(browser, /private openAuthorized[\s\S]*?this\.control\.navigationChanged\(\);\s*try \{\s*this\.currentUrl = normalized;[\s\S]*?this\.controller\.loadUrl\(normalized\);/);
 assert.match(browser, /this\.controller\.getTitle\(\)/);
 assert.match(browser, /this\.controller\.getUrl\(\)/);
 assert.match(browser, /\.runJavaScript\(BROWSER_OBSERVE_SCRIPT\)/);
-assert.match(browser, /this\.controller\.scrollBy\(0, offset\)/);
+assert.match(browser, /window\.scrollTo\(0,Math\.max\(0,\(window\.scrollY\|\|0\)\+\(/);
 assert.doesNotMatch(browser, /\.javaScriptProxy\s*\(|document\.querySelector/);
 assert.match(index, /control: this\.browserControl/);
 console.log('browser control structural checks passed (ArkTS/device unverified)');

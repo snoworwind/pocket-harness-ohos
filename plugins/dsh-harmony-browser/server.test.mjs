@@ -120,6 +120,30 @@ test('an aborted request never asks the host to launch a browser', async () => {
   }
 });
 
+test('a truncated text window gets a paging note', async () => {
+  const { ctx, defs, agent } = setup();
+  const connect = async () => ({
+    async request() { return { ok: true, value: JSON.stringify({ text: 'x'.repeat(10), total: 9000, offset: 0, truncated: true }) }; },
+    close() {}
+  });
+  registerRelayTools(ctx, d => d, connect);
+  const out = await defs.find(d => d.name === 'browser_text').execute({ offset: 0, limit: 10 }, { agent, signal: new AbortController().signal });
+  assert.match(out, /NOTE: text window ended before the page did/);
+});
+
+test('a click refusal is reported as a status, never as dispatched', async () => {
+  const { ctx, defs, agent } = setup();
+  const connect = async () => ({
+    async request() { return { ok: true, value: 'Click not applied: another element covers it.' }; },
+    close() {}
+  });
+  registerRelayTools(ctx, d => d, connect);
+  const out = await defs.find(d => d.name === 'browser_click').execute({ ref: 'e1' }, { agent, signal: new AbortController().signal });
+  assert.match(out, /not applied: another element covers it/);
+  assert.doesNotMatch(out, /Click dispatched/);
+  assert.match(out, /Native approval is not verified/);
+});
+
 test('only Auto and full access may skip the native confirmation', () => {
   assert.deepEqual(['auto', 'danger-full-access'].map(browserAutoApprovalAllowed), [true, true]);
   for (const preset of ['read-only', 'workspace-write', 'custom', '', 'AUTO', 'auto ', 'danger_full_access', undefined, null, 0, {}]) {

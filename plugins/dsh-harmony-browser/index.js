@@ -152,8 +152,15 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       live(agent, signal);
       if (!result?.ok) throw new Error('Browser relay returned an error; native approval is not verified');
       if (operation === 'scroll') return 'Scroll command submitted; actual scrolling and network quiet are not verified. Native approval is not verified.';
-      if (operation === 'click') return 'Click dispatched; page reaction, navigation and stability are not verified. Native approval is not verified.';
-      if (operation === 'hover') return 'Hover dispatched; menu or popover visibility is not verified. Native approval is not verified.';
+      // click/hover now carry the native outcome (for example a covered click),
+      // not a fixed success sentence; the bridge builds these strings from the
+      // fixed status vocabulary, never from page text.
+      if (operation === 'click' || operation === 'hover') {
+        if (typeof result.value !== 'string' || result.value.length > 512 || /[\u0000-\u001f]/.test(result.value)) {
+          throw new Error('Invalid native status');
+        }
+        return result.value + ' Native approval is not verified.';
+      }
       if (operation === 'text') {
         const rendered = renderUntrustedBrowserResult(result.value, 32000);
         return result.value.includes('"truncated":true')
@@ -182,7 +189,7 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       }
       outcome = 'error'; outcomeCode = typeof error?.code === 'string' ? error.code : 'failed';
       // Do not expose credential-provider or transport errors, which could contain secrets.
-      throw new Error('Browser relay request failed; no automatic retry');
+      throw new Error('Browser relay request failed; no automatic retry. Open the Agent browser panel and keep the app in the foreground, then try again.');
     } finally {
       client?.close();
       recordAudit({ ...audit, outcome, code: outcomeCode });

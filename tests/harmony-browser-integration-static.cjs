@@ -25,12 +25,16 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   assert.match(launch, /lstatSync\(file\)/);
   assert.match(launch, /isSymbolicLink\(\)/);
   assert.match(launch, /size > 1024/);
-  assert.match(poll, /!this\.browserHostForeground/);
+  // 后台也轮询 launch：中继关闭后已经打开的浏览器实例可以重连；只有
+  // 需要新开面板的路径才按前台拒绝。
+  assert.doesNotMatch(poll, /!this\.browserHostForeground/);
+  assert.match(launch, /session !== this\.browserSessionId && !this\.browserHostForeground/);
   assert.match(poll, /name !== 'launch-request\.json'/);
   assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
   assert.match(launch, /session !== this\.browserSessionId/);
   assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
-  assert.match(launch, /this\.browserHostForeground && this\.browserSessionId === session &&\s*Date\.now\(\) < deadline && fs\.accessSync\(file\)/);
+  assert.match(launch, /String\(value\) === 'true' && this\.browserSessionId === session &&\s*Date\.now\(\) < deadline && fs\.accessSync\(file\)/);
+  assert.match(launch, /if \(this\.browserHostForeground\) \{ this\.showBrowser = true; \}/);
   assert.doesNotMatch(launch, /browserVisible = true/);
   // The page-side helper only remembers the request. It selects the existing
   // tab after the user has opened the right sidebar, never by expanding it.

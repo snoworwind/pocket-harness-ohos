@@ -895,10 +895,10 @@ export class NativeRuntime {
   private installBrowserPlugin(): void {
     const profile = this.context.filesDir + '/harness-home/profiles/web';
     const patch = profile + '/cordis.patch.yml';
-    const name = '@local/dsh-harmony-browser-v5';
+    const name = '@local/dsh-harmony-browser-v6';
     const dest = profile + '/node_modules/' + name;
-    const marker = '.pocket-harness-browser-v5';
-    const markerContent = 'pocket-harness-browser-v5\n';
+    const marker = '.pocket-harness-browser-v6';
+    const markerContent = 'pocket-harness-browser-v6\n';
     const files: string[] = ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js',
       'observe.js', 'policy.js', 'audit.js', 'launch.js'];
     const row = browserPatchRow(name);

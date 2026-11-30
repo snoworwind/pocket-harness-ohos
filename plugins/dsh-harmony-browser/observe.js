@@ -260,18 +260,24 @@ function inputScriptFor(index, base64, mode) {
     'const current=typeof el.value==="string"?el.value:"";' +
     'const expected=mode==="fill"?text:current+text;' +
     'if(expected.length>4096)return "too_long";' +
+    // maxlength applies to user input, but assigning .value bypasses it. An
+    // agent tool must not stuff an over-long value into a field the page (and
+    // its server) expects to be bounded; truncate here and report it.
+    'let value=expected;' +
+    'try{const ml=Number(el.maxLength);if((tag==="INPUT"||tag==="TEXTAREA")&&Number.isFinite(ml)&&ml>=0&&value.length>ml){' +
+    'value=value.slice(0,ml);if(value.length>0&&/^[\\uD800-\\uDBFF]$/.test(value.charAt(value.length-1)))value=value.slice(0,-1);}}catch(e){}' +
     'const proto=tag==="TEXTAREA"?globalThis.HTMLTextAreaElement.prototype:globalThis.HTMLInputElement.prototype;' +
     'let setter=null;try{const d=Object.getOwnPropertyDescriptor(proto,"value");setter=d&&d.set?d.set:null;}catch(e){setter=null;}' +
     // React/Vue controlled inputs track the native setter, not el.value = x.
     'if(mode==="fill"){if(setter)setter.call(el,"");else el.value="";' +
     'el.dispatchEvent(new Event("input",{bubbles:true,composed:true}));}' +
-    'if(setter)setter.call(el,expected);else el.value=expected;' +
+    'if(setter)setter.call(el,value);else el.value=value;' +
     'el.dispatchEvent(new Event("input",{bubbles:true,composed:true}));' +
     'el.dispatchEvent(new Event("change",{bubbles:true}));' +
     // Read back without echoing field content: only status, never the value.
     'const after=typeof el.value==="string"?el.value:"";' +
-    'if(after===expected)return mode==="fill"?"filled":"typed";' +
-    'if(expected.indexOf(after)===0&&after.length<expected.length)return "truncated";' +
+    'if(after===value)return value.length<expected.length?"truncated":(mode==="fill"?"filled":"typed");' +
+    'if(value.indexOf(after)===0&&after.length<value.length)return "truncated";' +
     'return "rewritten";' +
     '}catch(e){return "error";}})()';
 }
@@ -297,6 +303,17 @@ function pressScriptFor(key) {
     'el.dispatchEvent(new KeyboardEvent("keydown",opts));' +
     'el.dispatchEvent(new KeyboardEvent("keypress",opts));' +
     'el.dispatchEvent(new KeyboardEvent("keyup",opts));' +
+    // Synthetic KeyEvents cannot trigger native default actions. For Tab this
+    // would otherwise claim success while focus never moves, so advance focus
+    // through the document-order focusable list explicitly.
+    'if(key==="Tab"){try{' +
+    'const sel=\'a[href],button,input,textarea,select,[contenteditable="true"],[tabindex]\';' +
+    'const list=Array.prototype.slice.call(document.querySelectorAll(sel));' +
+    'const focusable=list.filter(function(n){try{if(n.disabled||n.hidden||n.tabIndex<0)return false;' +
+    'const r=n.getBoundingClientRect();return r.width>0&&r.height>0;}catch(e){return false;}});' +
+    'if(focusable.length>0){const at=focusable.indexOf(document.activeElement);' +
+    'focusable[(at+1)%focusable.length].focus();}' +
+    '}catch(e){}}' +
     'if(key==="Enter"){let form=null;try{form=el.form||(el.closest?el.closest("form"):null);}catch(e){form=null;}' +
     'if(form&&typeof form.requestSubmit==="function"){form.requestSubmit();return "submitted";}}' +
     'return "pressed";' +
@@ -404,15 +421,20 @@ export function textPage(doc, view, offset, limit) {
   const push = (raw) => {
     const t = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
     if (!t) return;
+    // The page-text budget is a hard bound: once it is reached, offsets at or
+    // beyond it must return an empty window instead of leaking extra text.
+    if (acc >= MAX_TEXT_TOTAL) return;
     const line = t + '\n';
-    if (out.length < limit && acc + line.length > offset) {
+    // A single long text node can span the budget; clamp the line to the
+    // remaining budget so offsets at the cap cannot read past it.
+    const lineLength = Math.min(line.length, MAX_TEXT_TOTAL - acc);
+    if (out.length < limit && acc + lineLength > offset) {
       const start = Math.max(0, offset - acc);
-      const end = safeEnd(line, Math.min(line.length, start + (limit - out.length)));
+      const end = safeEnd(line, Math.min(lineLength, start + (limit - out.length)));
       const from = safeStart(line, start);
       if (from < end) out += line.slice(from, end);
     }
-    acc += line.length;
-    if (acc > MAX_TEXT_TOTAL) acc = MAX_TEXT_TOTAL;
+    acc += lineLength;
   };
   try {
     const root = doc.body;

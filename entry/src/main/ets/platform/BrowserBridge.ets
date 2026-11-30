@@ -51,6 +51,16 @@ interface SnapshotData {
   title: string;
   url: string;
   items: SnapshotItem[];
+  // The page program flags item/node/JSON budget exhaustion; keep that signal
+  // instead of silently presenting a partial view as complete.
+  truncated?: boolean;
+}
+
+interface TextWindow {
+  text?: string;
+  total?: number;
+  offset?: number;
+  truncated?: boolean;
 }
 
 interface ApprovedRequest {
@@ -312,7 +322,7 @@ export class BrowserBridge {
     }
     const raw = await this.control.click(approval.generation, ref);
     const status = decodeActionStatus(raw);
-    if (status !== 'clicked') { throw new Error('Browser click not dispatched: ' + status); }
+    if (status !== 'clicked') { return describeFailure('Click', status); }
     return 'Click dispatched; page reaction, navigation and stability are not confirmed.';
   }
 
@@ -323,7 +333,7 @@ export class BrowserBridge {
     }
     const raw = await this.control.hover(approval.generation, ref);
     const status = decodeActionStatus(raw);
-    if (status !== 'hovered') { throw new Error('Browser hover not dispatched: ' + status); }
+    if (status !== 'hovered') { return describeFailure('Hover', status); }
     // Hover only dispatches synthetic pointer events; it does not move the real
     // cursor, so no menu or popover is guaranteed to have opened.
     return 'Hover dispatched; menu or popover visibility is not confirmed.';
@@ -339,7 +349,28 @@ export class BrowserBridge {
       throw new Error('Browser binding changed');
     }
     if (typeof raw !== 'string' || raw.length > 200000) { throw new Error('Invalid text response'); }
-    return raw;
+    // ArkWeb may hand back the script's JSON string as a JSON-encoded string
+    // (leading quote + escapes). observe() already normalizes this; text must
+    // too, otherwise it reaches the tool double-encoded and the truncation flag
+    // check in the plugin can never match.
+    let decoded: string = raw;
+    if (raw.startsWith('"')) {
+      try { decoded = JSON.parse(raw) as string; } catch (_error) { throw new Error('Invalid text response'); }
+    }
+    if (typeof decoded !== 'string' || decoded.length > 200000) { throw new Error('Invalid text response'); }
+    let data: TextWindow = {};
+    try { data = JSON.parse(decoded) as TextWindow; } catch (_error) { throw new Error('Invalid text response'); }
+    const body = data.text;
+    const total = data.total;
+    const start = data.offset;
+    if (typeof body !== 'string' || body.length > 200000 ||
+      typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || total > 200000 ||
+      typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0 || start > 200000) {
+      throw new Error('Invalid text response');
+    }
+    const envelope: TextWindow = { text: body, total: total, offset: start,
+      truncated: data.truncated === true };
+    return JSON.stringify(envelope);
   }
 
   private async input(ref: string, text: string, mode: string): Promise<string> {
@@ -356,7 +387,7 @@ export class BrowserBridge {
     if (status === 'typed') { return 'Text appended; value matched at read-back. Later page rewrites are not excluded.'; }
     if (status === 'truncated') { return 'Text was truncated by the field (for example maxlength); value length is not reported.'; }
     if (status === 'rewritten') { return 'The page rewrote the value after entry; field content is not reported.'; }
-    throw new Error('Browser input not applied: ' + status);
+    return describeFailure('Input', status);
   }
 
   private async press(key: string): Promise<string> {
@@ -368,7 +399,7 @@ export class BrowserBridge {
     const status = decodeActionStatus(raw);
     if (status === 'pressed') { return 'Key events dispatched; native default actions are not guaranteed.'; }
     if (status === 'submitted') { return 'Key events dispatched and form submission was requested; resulting navigation is not confirmed.'; }
-    throw new Error('Browser key press not applied: ' + status);
+    return describeFailure('Key press', status);
   }
 
   private async select(ref: string, text: string): Promise<string> {
@@ -379,7 +410,7 @@ export class BrowserBridge {
     const raw = await this.control.select(approval.generation, ref, text);
     const status = decodeActionStatus(raw);
     if (status === 'selected') { return 'Option selected and change events dispatched; page reaction is not confirmed.'; }
-    throw new Error('Browser select not applied: ' + status);
+    return describeFailure('Select', status);
   }
 
   private async navigate(action: string): Promise<string> {
@@ -402,8 +433,18 @@ export class BrowserBridge {
       this.control.navigate(approval.generation, action);
     } catch (error) {
       this.resetNavigationState();
+      // 跨 realm 时 instanceof Error 可能为 false，按 message 取原因更稳。
+      let reason = 'unknown';
+      if (error !== null && typeof error === 'object') {
+        const message = (error as Error).message;
+        if (typeof message === 'string') { reason = message; }
+      }
+      // 没有可后退/前进的历史是正常页面状态，不应被当成传输失败而拆掉中继。
+      if (reason === 'Navigation unavailable') {
+        return 'Navigation not submitted: no history entry is available in that direction.';
+      }
       // ArkTS 只允许抛 Error（arkts-limited-throw），保留原始消息便于定位。
-      throw new Error('Navigation submission failed: ' + (error instanceof Error ? error.message : 'unknown'));
+      throw new Error('Navigation submission failed: ' + reason);
     }
     this.armAutoConfirmIfNeeded();
     return 'Navigation submitted; the new document is not loaded or confirmed. Take a fresh snapshot before acting.';
@@ -450,7 +491,10 @@ export class BrowserBridge {
     }
     const title = approval.pageTitle.slice(0, 300);
     const pageUrl = approval.pageUrl.slice(0, 300);
-    let output = JSON.stringify({ untrusted: true, title: title, url: pageUrl, items: items });
+    const pageTruncated = data.truncated === true;
+    let output = JSON.stringify(pageTruncated
+      ? { untrusted: true, title: title, url: pageUrl, items: items, truncated: true }
+      : { untrusted: true, title: title, url: pageUrl, items: items });
     // Bound output without failing an otherwise valid, text-heavy page. Remove
     // complete items only; never emit malformed JSON or conceal truncation.
     if (output.length > 16000) {
@@ -476,7 +520,7 @@ export function isValidRef(ref: string): boolean {
 // Text never travels as source code: it is base64 and only decoded inside the
 // fixed page program. This also bounds the relay frame size.
 export function isValidEncodedText(text: string): boolean {
-  return typeof text === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(text) && text.length <= 1536;
+  return typeof text === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(text) && text.length <= 2048;
 }
 
 export function textLengthOf(text: string): number {
@@ -490,6 +534,29 @@ export function textLengthOf(text: string): number {
 export function signatureOf(operation: string, url: string = '', direction: string = '', ref: string = '',
   text: string = '', key: string = '', action: string = '', offset: string = '', limit: string = ''): string {
   return [operation, url, direction, ref, text, key, action, offset, limit].join('\u0001');
+}
+
+// Page-level refusals are expected outcomes, not transport failures: return a
+// fixed description so the relay stays open. Throwing here made the relay treat
+// the callback as failed, close itself, and surface UNKNOWN to the agent.
+export function describeFailure(action: string, status: string): string {
+  const what = action === 'Input' ? 'Text' : action;
+  switch (status) {
+    case 'stale': return what + ' not applied: the element reference is stale; take a fresh snapshot.';
+    case 'disabled': return what + ' not applied: the element is disabled.';
+    case 'hidden': return what + ' not applied: the element is not visible.';
+    case 'offscreen': return what + ' not applied: the element is outside the viewport.';
+    case 'covered': return what + ' not applied: another element covers it.';
+    case 'readonly': return what + ' not applied: the field is read-only.';
+    case 'not_editable': return what + ' not applied: the element is not a text input or textarea.';
+    case 'too_long': return what + ' not applied: the text is longer than the field accepts.';
+    case 'not_select': return what + ' not applied: the element is not a select.';
+    case 'option_not_found': return what + ' not applied: no option matches the requested value or label.';
+    case 'ambiguous': return what + ' not applied: multiple options match; use the exact value.';
+    case 'no_focus': return what + ' not applied: no element has focus.';
+    case 'error': return what + ' not applied: the page reported an error.';
+    default: return what + ' not applied: the page returned an unrecognized status.';
+  }
 }
 
 // ArkWeb may hand back the script result as a JSON-encoded string. Only the
