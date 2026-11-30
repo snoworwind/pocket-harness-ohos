@@ -18,7 +18,12 @@ assert(!method.includes('existingRow'));
 assert(!method.includes('.includes(candidate)'));
 assert(method.includes("fs.mkdirSync(dest); created = true"));
 assert(!method.includes('removeTree('));
-assert(!method.includes('TRUNC', method.indexOf('if (created)')) || method.indexOf('TRUNC', method.indexOf('if (created)')) > method.indexOf('rewrite.textWithRow'));
+// 升级 HAP 后同名目录已存在：只新建时写文件会让新插件永远装不进去，必须按 rawfile 覆盖。
+assert(method.includes('refreshInstalledBrowserPlugin(dest, marker, markerContent, files, contents)'));
+assert(method.includes('private refreshInstalledBrowserPlugin('));
+assert(method.includes('fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC'));
+assert(method.includes('if (!stale) { return true; }'));
+assert(method.indexOf('fs.OpenMode.TRUNC') > method.indexOf('private refreshInstalledBrowserPlugin('));
 for (const name of ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js', 'observe.js', 'policy.js', 'audit.js', 'launch.js']) assert(method.includes(`'${name}'`));
 assert(method.includes('fs.readTextSync(dest + \'/\' + files[i]) !== contents[i]'));
 assert(method.indexOf('this.writeBrowserPatch(patch, rewrite.textWithRow)') > method.indexOf('!== contents[i]'));
