@@ -19,6 +19,9 @@ source "$ENV_FILE"
 source "$IEC_ROOT/scripts/lib/common.sh"
 
 SHFMT_REF="${SHFMT_REF:-v3.10.0}"
+# Pin the immutable commit behind the tag: a moved tag must not change the
+# source compiled into libshfmtcmd.so (the HAP runs it in the app process).
+SHFMT_COMMIT="${SHFMT_COMMIT:-392da98b03853d889822bc2f62d61f4f92f37fa4}"
 SRC="${SHFMT_SRC:-$IEC_ROOT/thirdparty/sh}"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
 OUT="$OUT_DIR/libshfmtcmd.so"
@@ -31,7 +34,7 @@ command -v "$GO_TOOLCHAIN" >/dev/null 2>&1 || iec_err "Go toolchain not found: $
 "$GO_TOOLCHAIN" tool dist list 2>/dev/null | grep -qx "$GO_OS/arm64" \
 	|| iec_err "Go toolchain has no $GO_OS/arm64 target. Run fetch_go_ohos.sh first."
 
-iec_clone_if_missing "$SRC" "https://github.com/mvdan/sh.git" "$SHFMT_REF"
+iec_clone_if_missing "$SRC" "https://github.com/mvdan/sh.git" "$SHFMT_REF" "$SHFMT_COMMIT"
 mkdir -p "$OUT_DIR"
 
 # Convert main's os.Exit calls to an exit value recovered by the IEC entry.

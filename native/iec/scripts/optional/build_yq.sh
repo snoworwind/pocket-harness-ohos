@@ -17,6 +17,9 @@ source "$ENV_FILE"
 source "$IEC_ROOT/scripts/lib/common.sh"
 
 YQ_REF="${YQ_REF:-v4.44.6}"
+# Pin the immutable commit behind the tag: a moved tag must not change the
+# source compiled into libyqcmd.so (the HAP runs it in the app process).
+YQ_COMMIT="${YQ_COMMIT:-4839dbbf80445070a31c7a9c1055da527db2d5ee}"
 SRC="${YQ_SRC:-$IEC_ROOT/thirdparty/yq}"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
 OUT="$OUT_DIR/libyqcmd.so"
@@ -29,7 +32,7 @@ command -v "$GO_TOOLCHAIN" >/dev/null 2>&1 || iec_err "Go toolchain not found: $
 "$GO_TOOLCHAIN" tool dist list 2>/dev/null | grep -qx "$GO_OS/arm64" \
 	|| iec_err "Go toolchain has no $GO_OS/arm64 target. Run fetch_go_ohos.sh first."
 
-iec_clone_if_missing "$SRC" "https://github.com/mikefarah/yq.git" "$YQ_REF"
+iec_clone_if_missing "$SRC" "https://github.com/mikefarah/yq.git" "$YQ_REF" "$YQ_COMMIT"
 mkdir -p "$OUT_DIR"
 
 # yq's main package is at the repo root (yq.go calls cobra). Patch it the
