@@ -1229,6 +1229,17 @@ export class NativeRuntime {
       // 与插件都要求该目录没有 group/other 权限，否则凭据拒绝发布。每次启动中继
       // 前显式收紧一次，避免“装了新包仍然连不上”的设备状态。
       try { legacyFileIo.chmodSync(base, 0o700); } catch (ignored) { /* 后续自检失败关闭 */ }
+      // 上一个中继随应用被杀时来不及清理 ready.json；relay 用 O_EXCL 发布，
+      // 残留会让新中继启动即退出（表现为桥连上又立刻断开）。没有活动中继时
+      // 这些文件都是残留，先清掉。
+      try { if (fs.accessSync(base + '/ready.json')) { fs.unlinkSync(base + '/ready.json'); } } catch (ignored) {}
+      try {
+        for (const name of fs.listFileSync(base)) {
+          if (name.indexOf('relay-') === 0 || name.indexOf('.ready-') === 0) {
+            try { this.removeTree(base + '/' + name); } catch (ignored) { /* best effort */ }
+          }
+        }
+      } catch (ignored) { /* 目录读取失败时交给 relay 自检 */ }
       // 不复用已有目录或覆盖已有文件；原生安装器检查全部写入及 close。
       fs.mkdirSync(dir);
       created = true;

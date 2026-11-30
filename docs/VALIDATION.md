@@ -2,6 +2,27 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 自动唤起最后的阻塞点：残留 ready.json
+
+预挂载生效后轨迹已经到 `gen=true`，但桥仍然 `bridge=true → false`，且
+`browser-managed/ready.json` 一直是上一次会话留下的旧文件（16:09）。检查
+`relay.cjs` 的 publish：它用 `O_CREAT|O_EXCL` 占住 `ready.json`，旧文件存在
+时新中继发布失败并退出，桥随即关闭；应用重启不会自动删掉这个文件，所以
+每次构建后都会复现。
+
+我先手工删除旧 `ready.json` 与旧 relay 目录，当前 b8cad4d 板上**后台、
+未打开侧栏**直接 `browser_open` 成功，observe 正常，确认了预挂载/后台复用
+链路本身可用。
+
+代码修复：`NativeRuntime.startBrowserRelay()` 在没有活动 `browserRelay`
+时，先清掉 `browser-managed/ready.json` 以及 `relay-*`、`.ready-*` 残留，
+再创建新中继目录。正常退出的清理仍由 relay 自己负责；这层只处理进程被
+杀/应用重启留下的残留。诊断轨迹代码已删除。
+
+验证：`node scripts/test.cjs` 296 项 / 290 通过 / 6 跳过 / 0 失败；
+`tests/native-runtime-relay-factory.cjs` 增加“清理发生在 mkdir 前”的断言。
+未验收：需构建一版确认“杀掉旧中继后不再需要手工清理”。
+
 ## 2026-11-30 后台自动唤起：预挂载隐藏 Web 与关闭保留实例
 
 诊断轨迹确认后台失败的最后一环是 `gen=false`：launch、会话、helper 都正常，

@@ -373,21 +373,6 @@ struct Index {
     }, 500);
   }
 
-  // 临时诊断：记录 launch 处理的关键分支（不含凭据/页面内容），定位自动
-  // 唤起失败；确认稳定后删除。
-  private traceLaunch(message: string): void {
-    try {
-      if (!this.context) { return; }
-      const path = this.context.filesDir + '/browser-launch-trace.log';
-      let previous = '';
-      try { if (fs.accessSync(path)) { previous = fs.readTextSync(path); } } catch (_error) {}
-      if (previous.length > 32768) { previous = ''; }
-      const fd = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(fd.fd, previous + message + '\n');
-      fs.closeSync(fd);
-    } catch (_error) { /* diagnostics must never affect the launch path */ }
-  }
-
   // Same-UID request carries only a session label; it never authorizes an
   // operation. The GUI must still show that session and the normal bridge
   // performs its per-operation page, session and approval checks.
@@ -405,9 +390,6 @@ struct Index {
         try {
           if (this.handleBrowserLaunch(dir + '/' + name, match ? match[1] : '')) { return; }
         } catch (_error) { /* request is incomplete or its owner removed it */ }
-      }
-      if (fs.accessSync(dir) && fs.listFileSync(dir).length > 0) {
-        this.traceLaunch('poll fg=' + String(this.browserHostForeground) + ' bound=' + this.browserSessionId);
       }
     } catch (_error) { /* absent or untrusted directory */ }
   }
@@ -430,8 +412,6 @@ struct Index {
     }
     // 已绑定到别的会话时需要前台才能切换；从未打开过面板（会话为空）时
     // 可以直接创建隐藏实例，后台也允许（自动预设在后台仍可操作）。
-    this.traceLaunch('handle session=' + session + ' bound=' + this.browserSessionId +
-      ' fg=' + String(this.browserHostForeground) + ' deadlineOk=' + String(deadline > now));
     if (session !== this.browserSessionId && this.browserSessionId !== '' &&
       !this.browserHostForeground) { return false; }
     if (id !== this.browserLaunchId) {
@@ -449,42 +429,31 @@ struct Index {
           try { opened = JSON.parse(opened) as string; } catch (_error) { opened = ''; }
         }
         // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话；侧栏
-        // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有任何面板报过
-        // 会话时，直接挂一个隐藏实例（容器 visibility: Hidden），由 Agent
-        // 自己使用；用户之后打开侧栏仍会选中同一个实例。helper 返回 false
-        // 但当前没有别的会话占用浏览器时也允许挂载：会话标签不是鉴权边界。
+        // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有别的会话占用
+        // 浏览器时直接挂隐藏实例（容器 visibility: Hidden），用户之后打开
+        // 侧栏仍会选中同一个实例。helper 返回 false 时不挂载，保留可见会话校验。
         const sessionAvailable = this.browserSessionId === '' || this.browserSessionId === session;
-        this.traceLaunch('js value=' + opened + ' bound=' + this.browserSessionId +
-          ' available=' + String(sessionAvailable) + ' file=' + String(fs.accessSync(file)));
         if (opened === 'true' && Date.now() < deadline && fs.accessSync(file) && sessionAvailable) {
           if (this.browserSessionId === '') {
             this.browserSessionId = session;
             this.browserVisible = false;
-            // 后台也允许挂隐藏实例；BrowserView 的可见性仍由 bounds 决定。
-            this.showBrowser = true;
           }
           this.browserLaunchSession = session;
-          // 挂载隐藏实例不会展开侧栏；后台也需要它存在，否则中继没有可绑定
-          // 的页面，自动预设在后台就永远起不来。可见性仍由 bounds 决定。
+          // 启动时已预挂载；这里再确认一次，后台也不卸载隐藏 Web。
           this.showBrowser = true;
           // 后台时 @Prop 的可见性通知可能来不及到达 BrowserView；直接标记
           // control 可用，让下一次轮询能启动中继。
           try { this.browserControl.setVisible(true); } catch (_error) {}
-          this.traceLaunch('mounted show=' + String(this.showBrowser));
-        } else { this.browserLaunchId = ''; this.traceLaunch('not mounted'); }
+        } else { this.browserLaunchId = ''; }
       }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
       return true;
     }
     if (this.browserAvailable() && this.browserControl.currentGeneration() === null) {
       try { this.browserControl.setVisible(true); } catch (_error) {}
     }
-    this.traceLaunch('start? session=' + session + ' show=' + String(this.showBrowser) +
-      ' available=' + String(this.browserAvailable()) + ' gen=' + String(this.browserControl.currentGeneration() !== null) +
-      ' bridge=' + String(this.browserBridge !== undefined));
     if (this.browserLaunchSession === session && this.browserAvailable() &&
       this.browserControl.currentGeneration() !== null && !this.browserBridge && this.startBrowserAgent()) {
       this.browserLaunchSession = '';
-      this.traceLaunch('started');
     }
     return true;
   }
