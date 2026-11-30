@@ -14,7 +14,7 @@
 - `maxlength=5`：fill 10 字符返回 `truncated`，页面实际长度为 5。已验证。
 - `Tab`：fill 第一格后按 Tab，页面 `document.activeElement` 为第二格。已验证。
 - text 预算边界：offset=200000 返回空串而非多读一段。已验证。
-- `scroll`：当时浏览器 Web 处于 `document.visibilityState=hidden`；`window.scrollTo`、`document.documentElement.scrollTop` 均不生效，无法验证。需要面板实际可见后复测。
+- `scroll`：面板可见（`document.visibilityState=visible`）时 down 400→800、up 800→400 均生效，`scroll` 修复已验证。面板隐藏时 `window.scrollTo` 与 `document.documentElement.scrollTop` 都不生效（ArkWeb 挂起隐藏 Web 的滚动），这是平台行为，不是工具回归。
 
 自动唤起仍然失败。进一步排查：
 - launch JS 只证明“请求来自当前可见会话”；它设置 pending tab 后，用户打开侧栏确实能看到 tab 自动出现，说明 helper 已执行。
