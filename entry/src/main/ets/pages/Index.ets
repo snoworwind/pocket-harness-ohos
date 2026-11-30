@@ -222,7 +222,10 @@ struct Index {
     } catch (_error) { this.stopBrowserAgent('浏览器 Agent 启动失败，授权已取消。'); }
     return false;
   }
-  @State private showBrowser: boolean = false;
+  // 浏览器 Web 在应用启动时就挂载成隐藏实例：应用进入后台后 ArkUI 不会再
+  // 为新挂载的组件做 attach，只有“启动时已在”的实例能在后台继续被 Agent
+  // 使用。显隐仍由 browserBounds 控制，数据在 attach 时清理。
+  @State private showBrowser: boolean = true;
   @State private browserLeft: number = 0;
   @State private browserTop: number = 0;
   @State private browserWidth: number = 0;
@@ -464,10 +467,16 @@ struct Index {
           // 挂载隐藏实例不会展开侧栏；后台也需要它存在，否则中继没有可绑定
           // 的页面，自动预设在后台就永远起不来。可见性仍由 bounds 决定。
           this.showBrowser = true;
+          // 后台时 @Prop 的可见性通知可能来不及到达 BrowserView；直接标记
+          // control 可用，让下一次轮询能启动中继。
+          try { this.browserControl.setVisible(true); } catch (_error) {}
           this.traceLaunch('mounted show=' + String(this.showBrowser));
         } else { this.browserLaunchId = ''; this.traceLaunch('not mounted'); }
       }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });
       return true;
+    }
+    if (this.browserAvailable() && this.browserControl.currentGeneration() === null) {
+      try { this.browserControl.setVisible(true); } catch (_error) {}
     }
     this.traceLaunch('start? session=' + session + ' show=' + String(this.showBrowser) +
       ' available=' + String(this.browserAvailable()) + ' gen=' + String(this.browserControl.currentGeneration() !== null) +

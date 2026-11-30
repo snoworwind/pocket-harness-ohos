@@ -2,6 +2,27 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 诊断轨迹定位：后台无法 attach 隐藏 Web
+
+装上带诊断轨迹的版本后复现，`files/browser-launch-trace.log` 记录：
+
+```
+handle session=... bound=... fg=false deadlineOk=true
+start? show=false available=false gen=false
+js value=true available=true file=true
+mounted show=true
+start? show=true available=true gen=false
+```
+
+说明 launch 请求、会话匹配、helper 返回值都正常，`showBrowser` 也挂载了，但应用在后台时 ArkUI 不会为新挂载的 `BrowserView` 做 attach，`BrowserControl.currentGeneration()` 始终为 null，中继因此从未启动。之前只在 Helper 返回值/前台判断上加固，没有覆盖这一点。
+
+修复：
+- `showBrowser` 初值改为 true：应用启动时就把浏览器 Web 挂成隐藏实例，进入后台后它仍是已 attach 的实例。
+- launch 挂载后直接 `browserControl.setVisible(true)`，并在启动中继前若 `browserAvailable()` 为真而 `generation` 仍为空则再标记一次，避免 @Prop 通知在后台延迟。
+- 可见性与数据清理仍由 `browserBounds`、关闭浏览器和 incognito attach 清理控制。
+
+验证：`node scripts/test.cjs` 295 项 / 289 通过 / 6 跳过 / 0 失败。未验收：需再构建一版，在后台直接调用工具确认中继启动；通过后删除诊断轨迹代码。
+
 ## 2026-11-30 新包真机回归（01a7138）与自动唤起加固
 
 在装上 `01a7138` 的新包上逐项回归，结果：
