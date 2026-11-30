@@ -2,6 +2,14 @@
 
 记录截至 2026-11-30 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-11-30 Agent 浏览器隐藏实例自动唤起
+
+真机复测时发现：应用升级后右侧栏没有打开过浏览器 tab，`browserSessionId` 为空，launch 请求虽然被处理，但 `startBrowserAgent()` 因会话为空一直失败，最终 20 秒超时，工具报 `Browser relay request failed`。文档原本承诺“壳层创建隐藏的浏览器实例”，实现却依赖用户先打开侧栏让 tab 上报 `browserBounds`。
+
+调整：launch 请求通过 `__dshOpenAgentBrowser(session)` 确认会话是当前可见会话后，若还没有任何面板上报过会话，壳层直接设置 `browserSessionId = session` 并挂载 `BrowserView`（`visible:false`，容器 `Visibility.Hidden`），随后由下一次轮询启动中继；用户之后打开右侧栏时页面会选中同一个实例。仍要求前台，避免在无法创建/渲染窗口时静默失败。
+
+验证：`node scripts/test.cjs` 295 项 / 289 通过 / 6 跳过 / 0 失败；`tests/harmony-browser-integration-static.cjs` 增加隐藏实例断言。未验收：需要重新构建 HAP 后确认“不打开侧栏的首次工具调用能直接工作”。
+
 ## 2026-11-30 Agent 浏览器真机复测与七处修复
 
 在一台真机的已安装版本上把 11 个 `browser_*` 工具完整跑了一遍（本地 HTTP 测试页 + 公开站点），随后按代码复核根因。宿主测试全绿，问题都出在宿主测试未覆盖的 ArkWeb/真机分支。

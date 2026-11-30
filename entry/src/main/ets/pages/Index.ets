@@ -417,10 +417,17 @@ struct Index {
       this.browserLaunchSession = '';
       result.then((value: string) => {
         if (this.browserLaunchId !== id) { return; }
-        if (String(value) === 'true' && this.browserSessionId === session &&
-          Date.now() < deadline && fs.accessSync(file)) {
+        // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话；侧栏
+        // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有任何面板报过
+        // 会话时，直接挂一个隐藏实例（容器 visibility: Hidden），由 Agent
+        // 自己使用；用户之后打开侧栏仍会选中同一个实例。
+        if (String(value) === 'true' && Date.now() < deadline && fs.accessSync(file) &&
+          (this.browserSessionId === '' || this.browserSessionId === session)) {
+          if (this.browserSessionId === '') {
+            this.browserSessionId = session;
+            this.browserVisible = false;
+          }
           this.browserLaunchSession = session;
-          // 后台不去展开侧栏，但面板已经存在时可以继续建立中继。
           if (this.browserHostForeground) { this.showBrowser = true; }
         } else { this.browserLaunchId = ''; }
       }).catch(() => { if (this.browserLaunchId === id) { this.browserLaunchId = ''; } });

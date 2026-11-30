@@ -33,7 +33,8 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
   assert.match(launch, /session !== this\.browserSessionId/);
   assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
-  assert.match(launch, /String\(value\) === 'true' && this\.browserSessionId === session &&\s*Date\.now\(\) < deadline && fs\.accessSync\(file\)/);
+  assert.match(launch, /String\(value\) === 'true' && Date\.now\(\) < deadline && fs\.accessSync\(file\) &&\s*\(this\.browserSessionId === '' \|\| this\.browserSessionId === session\)/);
+  assert.match(launch, /if \(this\.browserSessionId === ''\) \{\s*this\.browserSessionId = session;\s*this\.browserVisible = false;/);
   assert.match(launch, /if \(this\.browserHostForeground\) \{ this\.showBrowser = true; \}/);
   assert.doesNotMatch(launch, /browserVisible = true/);
   // The page-side helper only remembers the request. It selects the existing
