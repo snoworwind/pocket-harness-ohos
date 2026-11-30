@@ -205,7 +205,7 @@ export function validateText(text) {
   if (typeof text !== 'string') throw new Error('Invalid text');
   if (text.length > MAX_TEXT) throw new Error('Text too long');
   // Reject C0/C1 controls; newline and tab stay allowed for multi-line fields.
-  if (/[ ---]/.test(text)) throw new Error('Text contains control characters');
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/.test(text)) throw new Error('Text contains control characters');
   return text;
 }
 

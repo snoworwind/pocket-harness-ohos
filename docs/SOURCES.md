@@ -96,9 +96,9 @@
 | `libxzcmd.so` | XZ Utils 5.8.1 | `native/iec/scripts/optional/build_xz.sh` | Public domain / LGPL-2.1+ |
 | `libzstdcmd.so` | zstd 1.5.7 | `native/iec/scripts/optional/build_zstd.sh` | BSD-3-Clause |
 | `libbzip2cmd.so` | bzip2 1.0.8 | `native/iec/scripts/optional/build_bzip2cmd.sh` | bzip2-1.0.8 |
-| `libshfmtcmd.so` | shfmt 3.10.0 | `native/iec/scripts/optional/build_shfmt.sh` | BSD-3-Clause |
-| `libyqcmd.so` | yq 4.44.6 | `native/iec/scripts/optional/build_yq.sh` | MIT |
-| `libbatcmd.so` | bat 0.25.0 | `native/iec/scripts/optional/build_bat.sh` | MIT OR Apache-2.0 |
+| `libshfmtcmd.so` | shfmt 3.10.0（commit `392da98b03853d889822bc2f62d61f4f92f37fa4`） | `native/iec/scripts/optional/build_shfmt.sh` | BSD-3-Clause |
+| `libyqcmd.so` | yq 4.44.6（commit `4839dbbf80445070a31c7a9c1055da527db2d5ee`） | `native/iec/scripts/optional/build_yq.sh` | MIT |
+| `libbatcmd.so` | bat 0.25.0（commit `25f4f96ea3afb6fe44552f3b38ed8b1540ffa1b3`） | `native/iec/scripts/optional/build_bat.sh`，cargo `--locked` | MIT OR Apache-2.0 |
 | `libghcmd.so` | GitHub CLI 源码 | `native/iec/scripts/optional/build_gh.sh`，Go c-shared，入口 `iec_gh_main`；必须用 OpenHarmony Go 工具链（`GOOS=openharmony`，见 `fetch_go_ohos.sh`）产出 TLSDESC，stock Go 的 initial-exec TLS 会被鸿蒙 musl 拒绝 dlopen | MIT / Go BSD-3-Clause |
 | `libgitlfscmd.so` | Git LFS 源码 | `native/iec/scripts/optional/build_gitlfs.sh`，Go c-shared，入口 `iec_gitlfs_main`；同样要求 OpenHarmony Go 工具链（TLSDESC） | MIT / Go BSD-3-Clause |
 

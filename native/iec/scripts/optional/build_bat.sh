@@ -12,6 +12,10 @@ OHOS_TARGET="${OHOS_TARGET:-aarch64-linux-ohos}"
 LIB_ARCH="${LIB_ARCH:-arm64-v8a}"
 RUST_HOME_ROOT="${RUST_HOME_ROOT:-$NATIVE_ROOT}"
 BAT_REF="${BAT_REF:-v0.25.0}"
+# Pin the immutable commit behind the tag; cargo must also honor the lockfile.
+# A moved tag or a drifted dependency tree must not change libbatcmd.so, which
+# ships in the HAP and runs inside the app process.
+BAT_COMMIT="${BAT_COMMIT:-25f4f96ea3afb6fe44552f3b38ed8b1540ffa1b3}"
 SRC="${SRC:-/var/tmp/bat-build/src}"
 BUILD="${BUILD:-/var/tmp/bat-build/build}"
 OUT="${BAT_OUT:-/var/tmp/dsh-bat}"
@@ -19,10 +23,26 @@ export CARGO_HOME="$RUST_HOME_ROOT/cargo"
 export RUSTUP_HOME="$RUST_HOME_ROOT/rustup"
 export PATH="$CARGO_HOME/bin:$PATH"
 
-if [ ! -f "$SRC/Cargo.toml" ]; then
+if [ ! -e "$SRC/.git" ]; then
+	if [ -e "$SRC" ]; then
+		echo "ERROR: $SRC exists but is not a git checkout; remove it to fetch bat $BAT_COMMIT" >&2
+		exit 1
+	fi
 	mkdir -p "$(dirname "$SRC")"
-	git clone --depth 1 --branch "$BAT_REF" https://github.com/sharkdp/bat.git "$SRC"
+	git init -q "$SRC"
+	git -C "$SRC" remote add origin https://github.com/sharkdp/bat.git
+	if ! git -C "$SRC" fetch --depth 1 origin "$BAT_COMMIT" >/dev/null 2>&1; then
+		# Hosts that cannot fetch by SHA fall back to the tag, then verify the
+		# resulting HEAD below instead of trusting the tag.
+		git -C "$SRC" fetch --depth 1 origin "$BAT_REF" \
+			|| { echo "ERROR: cannot fetch bat $BAT_COMMIT" >&2; exit 1; }
+	fi
+	git -C "$SRC" checkout -q --detach FETCH_HEAD \
+		|| { echo "ERROR: cannot checkout bat $BAT_COMMIT" >&2; exit 1; }
 fi
+HEAD="$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)"
+[ "$HEAD" = "$BAT_COMMIT" ] \
+	|| { echo "ERROR: bat checkout is ${HEAD:-unknown}, expected $BAT_COMMIT" >&2; exit 1; }
 SRC="$(cd "$SRC" && pwd)"
 
 rm -rf "$BUILD"; mkdir -p "$BUILD"
@@ -121,7 +141,7 @@ export LIBZ_SYS_STATIC=1
 export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld"
 
 echo "=== cargo build bat ($RUST_TARGET) ==="
-if ! cargo build --release --lib --target "$RUST_TARGET" \
+if ! cargo build --release --lib --target "$RUST_TARGET" --locked \
 	> "$BUILD/cargo.log" 2>&1; then
 	tail -30 "$BUILD/cargo.log" >&2
 	echo "cargo build failed (full log: $BUILD/cargo.log)" >&2

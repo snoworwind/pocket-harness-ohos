@@ -55,3 +55,26 @@ test('common.sh keeps the undefined-wrap guard for future build scripts', () => 
   assert.match(common, /iec_check_no_undefined_wraps\(\)/);
   assert.match(common, /__wrap_/);
 });
+
+// 供应链闸门：新命令也必须按不可变 commit 取源码，而不是跟随可移动的 tag。
+// yq/shfmt 走 common.sh 的 commit 参数；bat 自己管理源码树，同样要核对 HEAD。
+test('yq and shfmt build scripts pin an immutable commit', () => {
+  for (const [file, variable, url, ref] of [
+    ['build_yq.sh', 'YQ_COMMIT', 'mikefarah/yq', 'YQ_REF'],
+    ['build_shfmt.sh', 'SHFMT_COMMIT', 'mvdan/sh', 'SHFMT_REF'],
+  ]) {
+    const text = fs.readFileSync(path.join(scriptsRoot, 'optional', file), 'utf8');
+    assert.match(text, new RegExp(`${variable}="\\$\\{${variable}:-[0-9a-f]{40}\\}"`), `${file} must default to a full commit`);
+    assert.match(text, new RegExp(`iec_clone_if_missing "\\$SRC" "https://github.com/${url}.git" "\\$${ref}" "\\$${variable}"`), `${file} must pass the commit to iec_clone_if_missing`);
+  }
+});
+
+test('bat build script pins the commit and builds with the lockfile', () => {
+  const text = fs.readFileSync(path.join(scriptsRoot, 'optional', 'build_bat.sh'), 'utf8');
+  assert.match(text, /BAT_COMMIT="\$\{BAT_COMMIT:-[0-9a-f]{40}\}"/);
+  assert.match(text, /fetch --depth 1 origin "\$BAT_COMMIT"/);
+  assert.match(text, /\[ "\$HEAD" = "\$BAT_COMMIT" \]/);
+  assert.match(text, /cargo build[^\n]*--locked/);
+  assert.doesNotMatch(text, /git clone --depth 1 --branch/);
+});
+
