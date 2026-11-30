@@ -15,7 +15,10 @@ function load(file, modules) {
   const source = fs.readFileSync(file, 'utf8');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
   const module = { exports: {} };
-  vm.runInNewContext(js, { module, exports: module.exports, setTimeout, clearTimeout,
+  // The bridge arms a retry timer and reports host notices, so the sandbox needs
+  // the same globals the ArkTS runtime provides.
+  vm.runInNewContext(js, { module, exports: module.exports, setTimeout, clearTimeout, setInterval, clearInterval,
+    URL, console,
     require(name) { if (!(name in modules)) throw Error('Unexpected import'); return modules[name]; } });
   return module.exports;
 }
@@ -32,13 +35,15 @@ const { BrowserControl } = controlModule.exports;
 // 会直接 publication unavailable，这些端到端用例只能等在 Linux CI/真机。
 const posixOnly = process.platform === 'win32' ? 'relay publication requires POSIX semantics' : false;
 
-test('real relay dispatches scroll only after native approval and preserves direction', { skip: posixOnly }, async t => {
+test('real relay dispatches scroll under the auto preset and preserves direction', { skip: posixOnly }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-native-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const agent = { id: 'session-native-test' }; const definitions = [], actions = [], approvals = [];
-  let allow = false;
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined }, tools: { register: d => definitions.push(d) } };
+  const agent = { id: 'session-native-test', session: { id: 'session-native-test' } };
+  const definitions = [], actions = [], notices = [];
+  const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
+    get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined,
+    tools: { register: d => definitions.push(d) } };
   const capability = createCredentialProvider(ctx);
   registerRelayTools(ctx, d => d, undefined, capability);
   let processHandle, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
@@ -53,27 +58,30 @@ test('real relay dispatches scroll only after native approval and preserves dire
     observe: generation => ({ generation, title: 'Page', url: 'https://example.test/' }),
     scroll(generation, direction) { actions.push({ generation, direction }); } };
   const bridge = new BrowserBridge(runtime, control, { visibleSessionId: () => agent.id,
-    authorize: async details => { approvals.push(details); return allow; },
+    authorize: async () => { throw Error('the auto preset must not open the dialog'); },
+    automaticApproved: details => { notices.push(details); },
     deliverReady: async () => { readyResolve(); } });
   t.after(() => { try { bridge.stop(); } finally { processHandle?.kill(); if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior; fs.rmSync(root, { recursive: true, force: true }); } });
   bridge.start(); await ready;
   const tool = definitions.find(def => def.name === 'browser_scroll'); assert.ok(tool);
   const signal = new AbortController().signal;
-  await assert.rejects(tool.execute({ direction: 'up' }, { agent, signal }), /no automatic retry/);
-  assert.deepEqual(actions, []); assert.equal(approvals[0].direction, 'up');
-  allow = true;
+  assert.match(await tool.execute({ direction: 'up' }, { agent, signal }), /submitted/i);
   const result = await tool.execute({ direction: 'down' }, { agent, signal });
-  assert.match(result, /submitted/i); assert.deepEqual(actions, [{ generation: 1, direction: 'down' }]);
-  assert.equal(approvals.length, 2); assert.equal(approvals[1].direction, 'down');
-  assert.equal(approvals[1].sessionId, agent.id);
+  assert.match(result, /submitted/i);
+  assert.deepEqual(actions, [{ generation: 1, direction: 'up' }, { generation: 1, direction: 'down' }]);
+  assert.equal(notices.length, 2); assert.equal(notices[1].direction, 'down');
+  assert.equal(notices[1].sessionId, agent.id);
 });
 
 test('real relay requires visible-page confirmation between open and observe', { skip: posixOnly }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-open-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const agent = { id: 'session-open-test' }, definitions = [], approvals = [];
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined }, tools: { register: d => definitions.push(d) } };
+  const agent = { id: 'session-open-test', session: { id: 'session-open-test' } }, definitions = [];
+  let confirmed = 0;
+  const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
+    get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined,
+    tools: { register: d => definitions.push(d) } };
   registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
   let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
@@ -90,25 +98,28 @@ test('real relay requires visible-page confirmation between open and observe', {
     async () => JSON.stringify({ items: [{ type: 'text', text: 'Visible example' }] }));
   control.setVisible(true);
   const bridge = new BrowserBridge(runtime, control, { visibleSessionId: () => agent.id,
-    authorize: async details => { approvals.push(details); return true; },
+    authorize: async () => { throw Error('the auto preset must not open the dialog'); },
+    automaticConfirmed: () => { confirmed++; },
     deliverReady: async () => { readyResolve(); } });
   t.after(() => { try { bridge.stop(); } finally { child?.kill(); if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior; fs.rmSync(root, { recursive: true, force: true }); } });
   bridge.start(); await ready;
   const signal = new AbortController().signal;
   const open = definitions.find(d => d.name === 'browser_open'), observe = definitions.find(d => d.name === 'browser_observe');
   const opened = await open.execute({ url: 'https://example.test/' }, { agent, signal });
-  assert.match(opened, /submitted/i); assert.equal(approvals.length, 1);
-  await assert.rejects(observe.execute({}, { agent, signal }), /no automatic retry/);
-  assert.equal(approvals.length, 1); assert.equal(bridge.confirmCurrentPage(), false);
+  assert.match(opened, /submitted/i);
+  // The page has not reported its end yet, so every later request is refused.
+  await assert.rejects(observe.execute({}, { agent, signal }), /Native browser refused/);
+  assert.equal(confirmed, 0); assert.equal(bridge.confirmCurrentPage(), false);
   control.pageBegin(currentUrl); control.pageEnd(currentUrl);
-  assert.equal(bridge.confirmCurrentPage(), true);
+  // The auto preset rebinds without the native button once the page finishes.
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(confirmed, 1);
   const observed = await observe.execute({}, { agent, signal });
-  assert.match(observed, /Visible example/); assert.equal(approvals.length, 2);
-  assert.equal(approvals[1].operation, 'observe');
+  assert.match(observed, /Visible example/);
 });
 
-test('Auto or full access skips the dialog end-to-end, other presets still ask', { skip: posixOnly }, async t => {
-  for (const [preset, expectDialog, expectAutomatic] of [['auto', false, true], ['danger-full-access', false, true], ['workspace-write', true, false], ['read-only', true, false]]) {
+test('only Auto or full access reaches the relay; stricter presets are refused early', { skip: posixOnly }, async t => {
+  for (const [preset, allowed] of [['auto', true], ['danger-full-access', true], ['workspace-write', false], ['read-only', false]]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-mode-'));
     const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
     const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
@@ -138,12 +149,23 @@ test('Auto or full access skips the dialog end-to-end, other presets still ask',
       automaticApproved: details => { automaticNotices.push(details); },
       deliverReady: async () => { readyResolve(); } });
     try {
-      bridge.start(); await ready;
+      bridge.start();
       const tool = definitions.find(d => d.name === 'browser_scroll');
-      const result = await tool.execute({ direction: 'down' }, { agent, signal: new AbortController().signal });
+      const signal = new AbortController().signal;
+      if (!allowed) {
+        // Refused before a credential is fetched and before any frame reaches
+        // the relay: no dialog, no notice, no scroll.
+        await assert.rejects(tool.execute({ direction: 'down' }, { agent, signal }), /auto or danger-full-access/);
+        assert.equal(dialogs.length, 0, preset + ' never asks the dialog');
+        assert.equal(automaticNotices.length, 0, preset + ' never reaches the bridge');
+        assert.deepEqual(scrolls, [], preset);
+        continue;
+      }
+      await ready;
+      const result = await tool.execute({ direction: 'down' }, { agent, signal });
       assert.match(result, /submitted/i);
-      assert.equal(dialogs.length, expectDialog ? 1 : 0, preset + ' dialog');
-      assert.equal(automaticNotices.length, expectAutomatic ? 1 : 0, preset + ' notice');
+      assert.equal(dialogs.length, 0, preset + ' skips the native dialog');
+      assert.equal(automaticNotices.length, 1, preset + ' notifies the host once');
       assert.deepEqual(scrolls, ['down'], preset);
     } finally {
       bridge.stop(); child?.kill();
@@ -153,12 +175,15 @@ test('Auto or full access skips the dialog end-to-end, other presets still ask',
   }
 });
 
-test('real relay carries fill/press/select/navigate without leaking text to approvals', { skip: posixOnly }, async t => {
+test('real relay carries fill/press/select/navigate without leaking text to host notices', { skip: posixOnly }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-actions-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const agent = { id: 'session-actions-test' }; const definitions = [], actions = [], approvals = [];
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined }, tools: { register: d => definitions.push(d) } };
+  const agent = { id: 'session-actions-test', session: { id: 'session-actions-test' } };
+  const definitions = [], actions = [], notices = [];
+  const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
+    get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined,
+    tools: { register: d => definitions.push(d) } };
   registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
   let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
@@ -179,7 +204,8 @@ test('real relay carries fill/press/select/navigate without leaking text to appr
     async text(generation, offset, limit) { actions.push(['text', offset, limit]); return JSON.stringify({ text: 'readable body', total: 13, offset, truncated: false }); },
     navigate(generation, action) { actions.push(['navigate', action]); } };
   const bridge = new BrowserBridge(runtime, control, { visibleSessionId: () => agent.id,
-    authorize: async details => { approvals.push(details); return true; },
+    authorize: async () => { throw Error('the auto preset must not open the dialog'); },
+    automaticApproved: details => { notices.push(details); },
     deliverReady: async () => { readyResolve(); } });
   t.after(() => { try { bridge.stop(); } finally { child?.kill(); if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior; fs.rmSync(root, { recursive: true, force: true }); } });
   bridge.start(); await ready;
@@ -188,9 +214,9 @@ test('real relay carries fill/press/select/navigate without leaking text to appr
 
   const filled = await call('browser_fill', { ref: 'e1', text: 'sensitive-value' });
   assert.match(filled, /Field filled/);
-  assert.equal(JSON.stringify(approvals).includes('sensitive-value'), false, 'approval payload must not contain text');
-  assert.equal(approvals[0].textLength, Buffer.byteLength('sensitive-value', 'utf8'));
-  assert.equal(approvals[0].ref, 'e1');
+  assert.equal(JSON.stringify(notices).includes('sensitive-value'), false, 'host notice must not contain text');
+  assert.equal(notices[0].textLength, Buffer.byteLength('sensitive-value', 'utf8'));
+  assert.equal(notices[0].ref, 'e1');
 
   assert.match(await call('browser_type', { ref: 'e1', text: ' tail' }), /Text appended/);
   assert.match(await call('browser_press', { key: 'Enter' }), /Key events dispatched/);
@@ -202,7 +228,7 @@ test('real relay carries fill/press/select/navigate without leaking text to appr
   const body = await call('browser_text', { offset: 0, limit: 100 });
   assert.match(body, /UNTRUSTED browser result/);
   assert.match(body, /readable body/);
-  assert.equal(JSON.stringify(approvals).includes('readable body'), false, 'approval payload must not contain page text');
+  assert.equal(JSON.stringify(notices).includes('readable body'), false, 'host notice must not contain page text');
   assert.match(await call('browser_navigate', { action: 'back' }), /fresh snapshot/);
 
   assert.deepEqual(actions, [
@@ -215,7 +241,7 @@ test('real relay carries fill/press/select/navigate without leaking text to appr
     ['text', 0, 100],
     ['navigate', 'back']
   ]);
-  assert.equal(approvals.length, 8, 'every action required its own approval');
+  assert.equal(notices.length, 8, 'every action is announced to the host once');
 
   // Invalid arguments are refused before any relay request is made.
   await assert.rejects(call('browser_press', { key: 'F12' }), /no automatic retry|Unsupported key/);

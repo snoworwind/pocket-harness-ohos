@@ -28,6 +28,9 @@ DSH 引擎 + 原生运行时（同 UID）
   UUID（文档起点注入 `window.__dshNonce`），`DSH_TERM:` 与 `dshNative.put` 的 id
   都校验这个 nonce；`javaScriptProxy.permission` 与 `scriptRules` 只覆盖本地
   origin。下载分片有单分片、单任务总字节、并发任务与超时上限。
+- **Agent 浏览器只在 auto / danger-full-access 预设开放**。`browser_*` 工具先读调用
+  会话的实时预设，其它预设（read-only、workspace-write、custom、读不到权限服务）
+  直接拒绝，既不取凭据也不连中继；开放后每次操作仍由原生桥校验页面/会话绑定。
 - **执行服务校验调用者**。`SO_PEERCRED` 不可用时拒绝请求；TTY 绑定创建者身份，
   非归属者不能改终端属性；延迟 `SIGKILL` 前比对 `/proc/<pid>/stat` 的 `starttime`，
   避免 pid 复用误杀。

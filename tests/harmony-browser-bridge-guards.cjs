@@ -5,6 +5,10 @@
 // *after* the user approves, because the approval dialog can stay open while
 // the world moves underneath it. These tests drive the real relay and the
 // transpiled ArkTS bridge, and change the world from inside authorize().
+//
+// 工具层现在只允许 auto / danger-full-access，这两种预设都走自动放行，不会弹原生
+// 对话框；因此这里绕开插件，用 client-relay 直接说中继协议，专门守住仍然保留的
+// 手动确认路径（纵深防御，预设放宽时才会被用到）。
 // POSIX-only（relay 凭据发布：O_NOFOLLOW/fsync/0600/getuid）：Windows 上整组跳过。
 const test = require('./posix-only.cjs');
 const assert = require('node:assert/strict');
@@ -44,8 +48,7 @@ const { BrowserBridge } = load(at('entry/src/main/ets/platform/BrowserBridge.ets
 });
 
 async function harness(t, options = {}) {
-  const { registerRelayTools } = await import(pathToFileURL(path.join(root, 'plugins/dsh-harmony-browser/index.js')).href);
-  const { createCredentialProvider } = await import(pathToFileURL(path.join(root, 'plugins/dsh-harmony-browser/credential-provider.js')).href);
+  const { connectRelay } = await import(pathToFileURL(path.join(root, 'plugins/dsh-harmony-browser/client-relay.js')).href);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-bridge-guard-'));
   const home = path.join(dir, 'home');
@@ -53,15 +56,12 @@ async function harness(t, options = {}) {
   const prior = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
 
-  const agent = { id: 'session-guard-test' };
-  const definitions = [];
+  const sessionId = 'session-guard-test';
   const actions = [];
   const approvals = [];
-  const ctx = { agents: { get: id => (id === agent.id ? agent : undefined) }, tools: { register: d => definitions.push(d) } };
-  registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
 
   const state = {
-    session: agent.id,
+    session: sessionId,
     title: 'Page',
     url: 'https://example.test/',
     generation: 1
@@ -105,7 +105,9 @@ async function harness(t, options = {}) {
     deliverReady: async () => { readyResolve(); }
   });
 
+  let client;
   t.after(() => {
+    try { client?.close(); } catch {}
     try { bridge.stop(); } finally {
       processHandle?.kill();
       if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior;
@@ -115,53 +117,57 @@ async function harness(t, options = {}) {
 
   bridge.start();
   await ready;
-  const tool = name => definitions.find(d => d.name === name);
-  const signal = new AbortController().signal;
-  return { state, actions, approvals, tool, signal, agent };
+  // The relay publishes its loopback port and one-shot credential here; the
+  // plugin's credential provider is deliberately bypassed with it.
+  const published = JSON.parse(fs.readFileSync(path.join(dir, 'browser-managed', 'ready.json'), 'utf8'));
+  client = await connectRelay({ host: published.host, port: published.port, credential: published.credential, sessionId });
+  return { state, actions, approvals, client, sessionId };
 }
 
 test('a session switch during approval cancels the action', async t => {
   const h = await harness(t, { duringApproval: state => { state.session = 'another-session'; } });
-  await assert.rejects(h.tool('browser_scroll').execute({ direction: 'down' }, { agent: h.agent, signal: h.signal }),
-    /no automatic retry|UNKNOWN/);
+  const result = await h.client.request('scroll', { direction: 'down' });
+  assert.equal(result.ok, false, 'the native side must refuse after the session changed');
+  assert.equal(result.error, 'Denied');
   assert.deepEqual(h.actions, [], 'the scroll must not reach the page after the session changed');
   assert.equal(h.approvals.length, 1, 'the dialog was shown once, then invalidated');
 });
 
 test('a page change during approval cancels the action', async t => {
   const h = await harness(t, { duringApproval: state => { state.url = 'https://evil.test/'; } });
-  await assert.rejects(h.tool('browser_scroll').execute({ direction: 'up' }, { agent: h.agent, signal: h.signal }),
-    /no automatic retry|UNKNOWN/);
+  const result = await h.client.request('scroll', { direction: 'up' });
+  assert.equal(result.ok, false);
   assert.deepEqual(h.actions, [], 'a scroll approved for one page must not run on another');
 });
 
 test('a title change during approval cancels the action', async t => {
   const h = await harness(t, { duringApproval: state => { state.title = 'Totally different page'; } });
-  await assert.rejects(h.tool('browser_click').execute({ ref: 'e0' }, { agent: h.agent, signal: h.signal }),
-    /no automatic retry|UNKNOWN/);
+  const result = await h.client.request('click', { ref: 'e0' });
+  assert.equal(result.ok, false);
   assert.deepEqual(h.actions, [], 'title is part of the approved page identity');
 });
 
 test('a rebind during approval cancels the action', async t => {
   const h = await harness(t, { duringApproval: state => { state.generation += 1; } });
-  await assert.rejects(h.tool('browser_scroll').execute({ direction: 'down' }, { agent: h.agent, signal: h.signal }),
-    /no automatic retry|UNKNOWN/);
+  const result = await h.client.request('scroll', { direction: 'down' });
+  assert.equal(result.ok, false);
   assert.deepEqual(h.actions, [], 'a new browser binding invalidates the approval');
 });
 
 test('each request needs its own approval and runs exactly once', async t => {
   const h = await harness(t);
-  const scroll = h.tool('browser_scroll');
-  await scroll.execute({ direction: 'down' }, { agent: h.agent, signal: h.signal });
-  await scroll.execute({ direction: 'up' }, { agent: h.agent, signal: h.signal });
+  const down = await h.client.request('scroll', { direction: 'down' });
+  const up = await h.client.request('scroll', { direction: 'up' });
+  assert.deepEqual([down.ok, up.ok], [true, true]);
   assert.equal(h.approvals.length, 2, 'no approval is reused between requests');
   assert.deepEqual(h.actions.map(a => a.direction), ['down', 'up'], 'each approved request runs once');
 });
 
 test('a refused approval produces no side effect and no retry', async t => {
   const h = await harness(t, { allow: false });
-  await assert.rejects(h.tool('browser_click').execute({ ref: 'e1' }, { agent: h.agent, signal: h.signal }),
-    /no automatic retry|UNKNOWN/);
+  const result = await h.client.request('click', { ref: 'e1' });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'Denied');
   assert.deepEqual(h.actions, []);
   assert.equal(h.approvals.length, 1);
 });

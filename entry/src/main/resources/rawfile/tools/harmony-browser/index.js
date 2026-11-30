@@ -119,6 +119,17 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       recordAudit({ operation, outcome: 'invalid', code: 'invalid_arguments' });
       throw error;
     }
+    // The isolated browser is only offered under a preset that already permits
+    // unattended tool use: the fixed Auto reviewer or explicit full access.
+    // Every other preset (read-only, workspace-write, custom, or a missing
+    // permission service) is refused here, before a credential is fetched or
+    // the relay is contacted. The native dialog is no longer a fallback for
+    // them, so the tool cannot be used to browse under a stricter preset.
+    if (!browserAutoApprovalAllowed(initialPreset)) {
+      recordAudit({ operation, decision: BrowserDecision.Forbid,
+        reason: 'browser tools require the auto or danger-full-access preset', outcome: 'forbid' });
+      throw new Error('Browser tools require the auto or danger-full-access permission preset; switch this session\'s preset first.');
+    }
     // Codex-style policy gate: a dangerous request is rejected before any
     // credential is fetched or the relay is contacted, so no preset can turn it
     // into a silent allow. The reason is concrete, not a generic denial.
@@ -150,7 +161,17 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       live(agent, signal);
       const result = await client.request(operation, { ...args, signal, getAutoPermission });
       live(agent, signal);
-      if (!result?.ok) throw new Error('Browser relay returned an error; native approval is not verified');
+      if (!result?.ok) {
+        // The native bridge refuses with this fixed status when the page is not
+        // confirmed yet (a navigation is still pending) or the browser/session
+        // is not visible. Naming that branch is safe: it is a constant, never
+        // page content. Without it the caller cannot tell a slow page from a
+        // broken relay.
+        if (result?.error === 'Denied') {
+          throw Object.assign(new Error('Native browser refused: the page is not confirmed yet (wait for it to finish loading, then retry, or tap the confirm-page button in the browser panel) or the browser/session is no longer visible.'), { code: 'denied' });
+        }
+        throw new Error('Browser relay returned an error; native approval is not verified');
+      }
       if (operation === 'scroll') return 'Scroll command submitted; actual scrolling and network quiet are not verified. Native approval is not verified.';
       // click/hover now carry the native outcome (for example a covered click),
       // not a fixed success sentence; the bridge builds these strings from the
@@ -183,6 +204,9 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       }
       return result.value;
     } catch (error) {
+      // A definitive native refusal is not a transport failure: keep its concrete
+      // reason instead of folding it into the generic relay error.
+      if (error?.code === 'denied') { outcome = 'error'; outcomeCode = 'denied'; throw error; }
       if (signal.aborted || error?.code === 'unknown' || error?.code === 'aborted' || error?.code === 'closed' || error?.code === 'connection_failed' || error?.code === 'authentication_failed' || error?.code === 'protocol_error') {
         outcome = 'unknown'; outcomeCode = 'unknown';
         throw Object.assign(new Error('UNKNOWN: browser execution may have occurred; do not automatically retry'), { code: 'unknown' });

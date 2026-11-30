@@ -56,7 +56,9 @@ function setup(authorize = async () => true) {
     visibleSessionId: () => state.session,
     authorize: async details => { state.requests.push(details); return authorize(details); },
     deliverReady: async info => { state.ready = info; },
-    onClosed: () => { state.notifications++; }
+    onClosed: () => { state.notifications++; },
+    automaticConfirmed: () => { state.confirmed = (state.confirmed || 0) + 1; },
+    automaticConfirmationFailed: () => { state.confirmFailures = (state.confirmFailures || 0) + 1; }
   });
   state.bridge = bridge;
   state.send = frame => state.output(JSON.stringify(frame) + '\n');
@@ -323,6 +325,61 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   await request(s, 'au2');
   assert.strictEqual(s.results[s.results.length - 1].ok, true, 'auto-confirmed navigation allows the next action');
   s.bridge.stop();
+
+  // --- 自动确认超时后继续重试：慢页面在失败通知之后加载完仍能恢复 -------------------
+  // The production deadline is 20s/1s; shrink them so the test stays fast. Only
+  // the compiler enforces readonly, so the override is a deliberate test seam.
+  const savedTimeout = BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS;
+  const savedRetry = BrowserBridge.AUTO_CONFIRM_RETRY_MS;
+  try {
+    BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS = 40;
+    BrowserBridge.AUTO_CONFIRM_RETRY_MS = 20;
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'sl1', 'open', 'session1', 'https://slow.test/');
+    // The fast pace is one tick every 250ms, so the notice lands on the first tick.
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.strictEqual(s.confirmFailures, 1, 'a page that is not ready yet is reported once, not repeatedly');
+    await request(s, 'sl2');
+    assert.strictEqual(s.results[s.results.length - 1].ok, false, 'an unconfirmed page is still refused');
+    s.rebindReady = true;
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await request(s, 'sl3');
+    assert.strictEqual(s.results[s.results.length - 1].ok, true, 'the late retry rebinds a slow page instead of staying fused');
+    assert.strictEqual(s.confirmed, 1, 'the host is told once when the page finally confirms');
+    assert.strictEqual(s.confirmFailures, 1);
+    s.bridge.stop();
+
+    // The retry is slow after the notice; a request arriving between ticks must
+    // check once itself instead of reporting a denial.
+    BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS = 20;
+    BrowserBridge.AUTO_CONFIRM_RETRY_MS = 1000000;
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'lz1', 'open', 'session1', 'https://late.test/');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    s.rebindReady = true;
+    await request(s, 'lz2');
+    assert.strictEqual(s.results[s.results.length - 1].ok, true, 'a request confirms a finished page without waiting for the retry');
+    assert.strictEqual(s.confirmed, 1);
+    s.bridge.stop();
+
+    // Manual presets keep the status-quo behaviour: the human button confirms,
+    // and a pending navigation is never confirmed by a request.
+    BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS = 20;
+    BrowserBridge.AUTO_CONFIRM_RETRY_MS = 1000000;
+    s = setup(async () => true); s.automatic = false; await start(s);
+    await request(s, 'mn1', 'open', 'session1', 'https://manual.test/');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    s.rebindReady = true;
+    await request(s, 'mn2');
+    assert.strictEqual(s.results[s.results.length - 1].ok, false, 'manual presets still require the confirm button');
+    assert.strictEqual(s.bridge.confirmCurrentPage(), true);
+    await request(s, 'mn3');
+    assert.strictEqual(s.results[s.results.length - 1].ok, true);
+    s.bridge.stop();
+  } finally {
+    BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS = savedTimeout;
+    BrowserBridge.AUTO_CONFIRM_RETRY_MS = savedRetry;
+  }
 
   // --- 卡住的导航可被新的 open 取代，桥不会永久锁死 ------------------------------
   s = setup(); await start(s);
