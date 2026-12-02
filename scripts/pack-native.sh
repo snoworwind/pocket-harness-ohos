@@ -162,6 +162,16 @@ if [ -f "$SHIP_LIST" ]; then
     || fail "引擎文件清单与依赖树不一致（见上）：重新生成 scripts/engine-ship-files.txt 后重试"
   tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$WORK/ship-files.txt"
   tar -C "$WORK/engine/node_modules" -xzf "$WORK/shipped.tar.gz"
+  if [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
+    [ "$LIB_ARCH" = arm64-v8a ] || fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
+    [ -n "${OFFICE_NATIVE_INSDIR:-}" ] && [ -n "${OFFICE_NATIVE_WORKER:-}" ] \
+      || fail "同时设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER"
+    node "$PROJECT/scripts/engine-patch/libreoffice-ohos.mjs" \
+      "$WORK/engine/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js"
+    python3 "$PROJECT/scripts/stage-libreoffice-ohos.py" "$OFFICE_NATIVE_INSDIR" \
+      "$OFFICE_NATIVE_WORKER" "$WORK/engine/libreoffice" "$PROJECT/entry/libs/$LIB_ARCH"
+    COMMANDS="$COMMANDS"$'\n''dsh-office-worker|libdshoffice.so|iec_libreoffice_main'
+  fi
   cp "$PROJECT/native/terminal-host.cjs" "$WORK/engine/harmony/terminal-host.cjs"
   cp "$PROJECT/native/node-preload.mjs" "$WORK/engine/harmony/node-preload.mjs"
   # @vscode/ripgrep 只是给引擎找 rg 路径的壳；上游包会 require 平台预编译包，

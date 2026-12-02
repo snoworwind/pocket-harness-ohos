@@ -1,6 +1,21 @@
 # 验证说明
 
-记录截至 2026-12-01 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+
+## 2026-12-02 鸿蒙原生 LibreOffice（未打包、未真机验收）
+
+- 随包的 `@deepseek-ai/libreoffice-kit` 版本为 `0.2.3`。Office provider 通过该包完成转换、渲染和重算，编辑入口也在该包内独立解析引擎。鸿蒙运行时的 `--jitless` 不提供 WebAssembly。新版 Linux 原生包依赖 glibc，HarmonyOS NDK 使用 musl。参考 [DeepSeek Kit 引擎列表](https://github.com/deepseek-ai/dsh-libreoffice-kit#engines-and-distribution) 和 [鸿蒙 musl 文档](https://developer.huawei.com/consumer/en/doc/harmonyos-references/musl)。
+- 首选移植基线为 [AirWord 的 Harmony-LibreOffice](https://gitcode.com/Andy88/Harmony-LibreOffice)，已查阅移植提交 `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`。它基于 LibreOffice `4f8889f928840ed79f608083640e178becc96292`，提供 OHOS ARM64 工具链、musl 补丁、启动配置和资源部署配方。`0044-bridges-aarch64-static-vtable-snippets.patch` 用预编译跳板替代 UNO 运行时代码生成，补丁内记录了作者的手机图形界面验证。此处仅核对源码。
+- 在 Linux 或 WSL 中检出上述两个提交，以及 [DeepSeek LibreOffice Kit](https://github.com/deepseek-ai/dsh-libreoffice-kit/tree/103dba4b8ac104f1fed096b6adc534057419f56a) 的 `103dba4b8ac104f1fed096b6adc534057419f56a`。运行 `python3 scripts/prepare-libreoffice-ohos.py <LibreOffice-core> <Harmony-LibreOffice> <dsh-libreoffice-kit>` 应用静态 UNO、musl、禁止外部更新和同步重算补丁。组合补丁已在锁定版本的源文件上验证，静态跳板经 OHOS Clang 22 汇编，`.text` 为 `AX`，长度 `0x60000`。
+- 设置 `OHOS_SDK` 和 `OHOS_LLVM_BIN` 后，运行 `bash scripts/configure-libreoffice-ohos.sh <LibreOffice-core>`。完整源码已在 WSL 中生成宿主和 OHOS ARM64 目标的构建配置，目标启用 headless。宿主工具包括 GNU Make、GCC、Perl `Archive::Zip`、`gperf`、NASM、zip、Meson 和 Ninja，本轮通过临时解包补齐工具，无需系统级安装。
+- 运行 `bash scripts/build-libreoffice-ohos-helper.sh <LibreOffice-core> <dsh-libreoffice-kit> <output-directory>` 可交叉编译 `libdshoffice.so`。本轮已链接出 AArch64 共享库，存在 `iec_libreoffice_main` 动态导出，动态依赖为 `libc++_shared.so` 和 `libc.so`。该库是调用 LibreOffice Core 的 worker，完整 Core 与运行资源仍需构建、打包和真机验证。
+- 新源码树使用 `make -C <LibreOffice-core> build`，由完整目标生成宿主工具并构建基础库。单独运行 `make bridges` 会因这些产物缺失而失败。完整构建发现 `libnumbertext` 需要 SDK libc++ 未导出的 `std::__n1::__hash_memory`。配置脚本复用本项目的 libc++ 兼容实现，并已用实际 OHOS 链接探测验证该符号以 `LOCAL HIDDEN` 解析。
+- 同一 SDK 运行库也缺少 `std::pmr`，源码准备脚本在 OHOS 分支启用 LibreOffice 自带的普通分配器回退。链接器允许 Linux 版本脚本中仅在 glibc 或 libstdc++ 存在的导出项缺失。
+- libtool 会重复传入 libc++ 兼容对象。配置脚本将哈希兼容符号标为弱定义并保持隐藏，增量构建已越过重复符号错误并产出 AArch64 的 `libgcc3_uno.so` 和 `libuno_sal.so.3`。
+- ARM64 原生打包使用 `OFFICE_NATIVE_INSDIR=<LibreOffice-core>/instdir OFFICE_NATIVE_WORKER=<output-directory>/libdshoffice.so bash scripts/pack-native.sh`。使用与仓库当前引擎一致的 DSH 依赖树。打包脚本检查完整的 headless 资源，将共享库放入 HAP 原生库目录，将 `program` 与 `share` 数据放入引擎归档，并通过运行时清单生成 `dsh-office-worker` IEC 启动器。重建时使用干净的原生库打包目录，脚本会拒绝覆盖内容不同的同名依赖。
+- 已用随包的 Kit `0.2.3` 验证 `discoverRuntime()` 选择 IEC 启动器、明确关闭交互式原生预览，并在缺少启动器时报错。字体探针验证了 `/system/fonts` 的查找及每次操作的 Fontconfig 配置。分包检查使用真实 AArch64 ELF 作为测试夹具。已重新交叉编译 worker 并验证 `iec_libreoffice_main` 导出。完整 HAP 与 DOCX、XLSX、PPTX 的端到端验证待运行。
+- 接入应从 AirWord 的 musl 与静态 UNO 补丁开始，结合 [DeepSeek 的 headless 构建和 helper 协议](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/docs/packaging.md)。鸿蒙目标应生成 HAP 内可加载的共享库，通过 IEC `#IECSOv2` 启动，沿用 DSH provider 的协议与路径约束。AirWord 当前配方依赖 Qt 5.15 OHOS 和 macOS 构建机，需另行验证关闭 Qt 后的 headless 目标，以及 libc++ 22 / `__n1` 与随包依赖的兼容性。
+- 首次真机验证从 DSH 的实际入口覆盖 DOCX/XLSX/PPTX 转 PDF、页面渲染、公式重算及中英文字体，并验证取消后 helper 退出。交互式编辑需要单独验证，因为 DeepSeek 的 Linux headless helper 不支持 `openDocument()`。本轮 `hdc` 未列出设备，尚无可验证的 OHOS headless 构建产物。
 
 ## 2026-12-01 内置说明与浏览器文档同步预设收紧
 
