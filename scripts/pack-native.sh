@@ -33,6 +33,11 @@ NODE_VERSION="24.22.1"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
+if [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
+  [ "$LIB_ARCH" = arm64-v8a ] || fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
+  [ -n "${OFFICE_NATIVE_INSDIR:-}" ] && [ -n "${OFFICE_NATIVE_WORKER:-}" ] \
+    || fail "同时设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER"
+fi
 file_size() { stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"; }
 if command -v readelf >/dev/null 2>&1; then
   READELF=readelf
@@ -160,12 +165,16 @@ if [ -f "$SHIP_LIST" ]; then
   node "$PROJECT/scripts/engine-prune/check-ship-list.mjs" \
     "$NATIVE_ROOT/official-engine/node_modules" "$WORK/ship-files.txt" \
     || fail "引擎文件清单与依赖树不一致（见上）：重新生成 scripts/engine-ship-files.txt 后重试"
+  if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
+    # OHOS Node runs jitless and the patched resolver selects the native worker.
+    # Validate the full dependency snapshot first, then omit the WASM binaries.
+    sed -E '/^@deepseek-ai\/libreoffice-kit-wasm\/assets\/dsoffice\.(cjs|data|data\.js\.metadata|wasm)$/d' \
+      "$WORK/ship-files.txt" > "$WORK/ship-files-native.txt"
+    mv -f "$WORK/ship-files-native.txt" "$WORK/ship-files.txt"
+  fi
   tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$WORK/ship-files.txt"
   tar -C "$WORK/engine/node_modules" -xzf "$WORK/shipped.tar.gz"
-  if [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
-    [ "$LIB_ARCH" = arm64-v8a ] || fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
-    [ -n "${OFFICE_NATIVE_INSDIR:-}" ] && [ -n "${OFFICE_NATIVE_WORKER:-}" ] \
-      || fail "同时设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER"
+  if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
     node "$PROJECT/scripts/engine-patch/libreoffice-ohos.mjs" \
       "$WORK/engine/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js"
     python3 "$PROJECT/scripts/stage-libreoffice-ohos.py" "$OFFICE_NATIVE_INSDIR" \

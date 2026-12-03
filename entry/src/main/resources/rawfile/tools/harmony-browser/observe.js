@@ -123,7 +123,8 @@ export function buildObserveScript() {
   // array is best-effort: a hostile page may have frozen or replaced it, in which
   // case clicks report 'stale' rather than acting on an unexpected element.
   const refs = `const refs=[];try{globalThis.${REFS_KEY}=refs;}catch{}const register=(node)=>{const ref='e'+refs.length;refs.push(node);return ref;};`;
-  return `(function(){${constants}${tags}${refs}const observePage=${observePage.toString()};return JSON.stringify(observePage(document,window,register));})()`;
+  const source = observePage.toString().replace(/\r\n/g, '\n');
+  return `(function(){${constants}${tags}${refs}const observePage=${source};return JSON.stringify(observePage(document,window,register));})()`;
 }
 
 // The click program is fixed: the only interpolated value is a bounded integer
@@ -491,5 +492,6 @@ function textScriptFor(offset, limit) {
   // ReferenceError at runtime, not at build time.
   const constants = `const MAX_STRING=${MAX_STRING},MAX_NODES=${MAX_NODES},MAX_DEPTH=${MAX_DEPTH},MAX_TEXT_TOTAL=${MAX_TEXT_TOTAL},MAX_TEXT_WINDOW=${MAX_TEXT_WINDOW};`;
   const tags = `const SKIP=new Set(${JSON.stringify([...SKIP])});`;
-  return `(function(){${constants}${tags}const textPage=${textPage.toString()};return JSON.stringify(textPage(document,window,${offset},${limit}));})()`;
+  const source = textPage.toString().replace(/\r\n/g, '\n');
+  return `(function(){${constants}${tags}const textPage=${source};return JSON.stringify(textPage(document,window,${offset},${limit}));})()`;
 }

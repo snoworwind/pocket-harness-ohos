@@ -1,5 +1,5 @@
 {
-  "version": "0.2.2-rc.5-ae323c962a04",
+  "version": "0.2.2-rc.5-310a043ed680",
   "engineVersion": "0.2.2-rc.5",
   "nodeVersion": "24.22.1",
   "commands": [
@@ -59,6 +59,7 @@
     { "name": "bzcat", "library": "libbzip2cmd.so", "entry": "iec_bzip2_main" },
     { "name": "shfmt", "library": "libshfmtcmd.so", "entry": "iec_shfmt_main" },
     { "name": "yq", "library": "libyqcmd.so", "entry": "iec_yq_main" },
-    { "name": "bat", "library": "libbatcmd.so", "entry": "iec_bat_main" }
+    { "name": "bat", "library": "libbatcmd.so", "entry": "iec_bat_main" },
+    { "name": "dsh-office-worker", "library": "libdshoffice.so", "entry": "iec_libreoffice_main" }
   ]
 }

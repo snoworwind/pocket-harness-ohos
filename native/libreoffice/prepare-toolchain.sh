@@ -44,6 +44,16 @@ mv "$config_site.tmp" "$config_site"
 grep -q '^#define _LIBCPP_ABI_NAMESPACE __n1$' "$config_site" \
   || die "could not switch libc++ to the __n1 ABI namespace"
 
+# The SDK runtime predates libc++'s direct construction of exception_ptr.
+# Use the headers' throw/catch fallback, including for AFDKO's ANTLR runtime.
+for header in __configuration/availability.h __cxx03/__configuration/availability.h; do
+  availability="$TOOLCHAIN_DIR/libcxx22-n1/include/c++/v1/$header"
+  sed -i 's/^#define _LIBCPP_AVAILABILITY_HAS_INIT_PRIMARY_EXCEPTION .*/#define _LIBCPP_AVAILABILITY_HAS_INIT_PRIMARY_EXCEPTION 0/' \
+    "$availability"
+  grep -q '^#define _LIBCPP_AVAILABILITY_HAS_INIT_PRIMARY_EXCEPTION 0$' "$availability" \
+    || die "could not configure the exception_ptr fallback in $header"
+done
+
 # --- clang resource directory overlay ---------------------------------------
 # The OHOS SDK ships compiler-rt objects as clang_rt.crtbegin.o etc. while the
 # upstream driver looks for GCC-style crtbeginS.o; link both into a private
@@ -68,7 +78,7 @@ sysroot="$OHOS_SDK/native/sysroot"
 libdirs="-L$sysroot/usr/lib/aarch64-linux-ohos -L$OHOS_SDK/native/llvm/lib/aarch64-linux-ohos"
 cat > "$TOOLCHAIN_DIR/bin/clang" <<EOF
 #!/bin/sh
-exec "$CLANGXX" -resource-dir="$overlay" $libdirs "\$@"
+exec "$CLANGXX" --driver-mode=gcc -resource-dir="$overlay" $libdirs "\$@"
 EOF
 cat > "$TOOLCHAIN_DIR/bin/clang++" <<EOF
 #!/bin/sh
@@ -87,6 +97,7 @@ probe_dir=$(mktemp -d)
 trap 'rm -rf "$probe_dir"' EXIT
 cat > "$probe_dir/probe.cc" <<'EOF'
 #include <cstddef>
+#include <exception>
 #include <string>
 #include <vector>
 #if !defined(__OHOS__) || _LIBCPP_VERSION / 10000 != 22
@@ -94,9 +105,10 @@ cat > "$probe_dir/probe.cc" <<'EOF'
 #endif
 using std::__n1::size_t;
 std::string probe() { std::vector<int> v{1, 2}; return std::to_string(v[0]); }
+std::exception_ptr probe_exception() { return std::make_exception_ptr(1); }
 EOF
 "$TOOLCHAIN_DIR/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sysroot" \
-  -fPIC -shared -O2 "$probe_dir/probe.cc" -o "$probe_dir/probe.so" -lc++
+  -fPIC -shared -O2 -Wl,--no-undefined "$probe_dir/probe.cc" -o "$probe_dir/probe.so" -lc++
 if command -v file >/dev/null 2>&1; then
   file "$probe_dir/probe.so" | grep -q 'ARM aarch64' \
     || die "probe did not produce an AArch64 shared object"

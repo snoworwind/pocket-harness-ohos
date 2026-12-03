@@ -29144,6 +29144,7 @@ lru-cache/dist/commonjs/package.json
 lru-cache/dist/commonjs/perf.js
 lru-cache/dist/commonjs/react-native/diagnostics-channel.js
 lru-cache/dist/commonjs/react-native/index.js
+lru-cache/dist/commonjs/react-native/index.min.js
 lru-cache/dist/commonjs/react-native/perf.js
 lru-cache/dist/esm/browser/diagnostics-channel.js
 lru-cache/dist/esm/browser/index.js
@@ -29160,6 +29161,7 @@ lru-cache/dist/esm/package.json
 lru-cache/dist/esm/perf.js
 lru-cache/dist/esm/react-native/diagnostics-channel.js
 lru-cache/dist/esm/react-native/index.js
+lru-cache/dist/esm/react-native/index.min.js
 lru-cache/dist/esm/react-native/perf.js
 lru-cache/package.json
 mime-db/LICENSE

@@ -34,6 +34,5 @@ export KIT_REVISION="${KIT_REVISION:-103dba4b8ac104f1fed096b6adc534057419f56a}"
 # export AIRWORD_REPO="https://gitcode.com/Andy88/Harmony-LibreOffice.git"
 # export KIT_REPO="https://github.com/deepseek-ai/dsh-libreoffice-kit.git"
 
-# Optional: build pdfium so the worker can expose dsh_native_pdf_* (page raster)
-# and dsh_native_document_load_bytes (in-memory documents). Adds build time.
-# export LO_ENABLE_PDFIUM=1
+# Set to 0 to omit PDFium and PDF page rasterization.
+export LO_ENABLE_PDFIUM="${LO_ENABLE_PDFIUM:-1}"

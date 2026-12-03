@@ -114,19 +114,23 @@ common=(--without-java --enable-python=no --without-help --without-doxygen
         --without-fonts --with-galleries=no --with-templates=no
         --disable-compiler-plugins --disable-scripting --disable-cups
         --disable-gpgmepp --disable-nss --disable-curl --without-webdav
-        --disable-libcmis --disable-pdfimport --disable-online-update
+        --disable-libcmis --disable-online-update
         --disable-postgresql-sdbc --disable-mariadb-sdbc --disable-firebird-sdbc
         --disable-report-builder --disable-gstreamer-1-0 --disable-avmedia
         --without-system-libs --without-system-fontconfig --without-system-freetype
         --without-system-harfbuzz --without-system-graphite --without-system-cairo)
 
-# Optional: build pdfium so the DeepSeek worker can expose dsh_native_pdf_*.
-if [[ "${LO_ENABLE_PDFIUM:-0}" == 1 ]]; then
-  common+=(--enable-pdfium)
-fi
+# The target worker uses PDFium for page rasterization. Host build tools do not
+# need the PDF stack; use PDFium as the target's only PDF import backend.
+case "${LO_ENABLE_PDFIUM:-1}" in
+  1) pdf=(--enable-pdfimport --enable-pdfium --disable-poppler) ;;
+  0) pdf=(--disable-pdfimport --disable-pdfium --disable-poppler) ;;
+  *) echo "LO_ENABLE_PDFIUM must be 0 or 1" >&2; exit 2 ;;
+esac
 
 # LibreOffice's configure recognizes the musl Linux ABI. Clang still emits OHOS objects.
 build=$(sh ./config.guess)
 exec ./autogen.sh --build="$build" --host=aarch64-unknown-linux-musl --enable-mergelibs=no \
-  "${headless[@]}" "${common[@]}" \
-  "--with-build-platform-configure-options=${headless[*]} ${common[*]}"
+  "--with-theme=colibre colibre_svg colibre_dark colibre_dark_svg" \
+  "${headless[@]}" "${common[@]}" "${pdf[@]}" \
+  "--with-build-platform-configure-options=${headless[*]} ${common[*]} --disable-pdfimport --disable-pdfium --disable-poppler"

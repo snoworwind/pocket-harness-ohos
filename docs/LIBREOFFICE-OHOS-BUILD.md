@@ -2,7 +2,7 @@
 
 把 LibreOffice 交叉编译成 `aarch64-linux-ohos` 的 headless 运行时，供
 `@deepseek-ai/libreoffice-kit` 在 Pocket Harness 里完成 DOCX/XLSX/PPTX 的转换、重算与
-（启用 pdfium 后的）页面渲染。
+通过 PDFium 渲染页面。
 
 > **实验性分支**：LibreOffice 集成还在验证阶段，默认不参与 HAP 构建（只有显式设置
 > `OFFICE_NATIVE_INSDIR`/`OFFICE_NATIVE_WORKER` 才会打包），也尚未在真机上验收。
@@ -99,7 +99,7 @@ export OHOS_SDK="$HOME/ohos-sdk"        # 该目录下应有 native/sysroot
 | `AIRWORD_REPO` / `AIRWORD_REVISION` | gitcode / `3c4c0a9…` | 移植补丁仓库 |
 | `KIT_REPO` / `KIT_REVISION` | GitHub / `103dba4…` | worker 与 core 补丁 |
 | `DOWNLOAD_PROXY` | 空 | 给源码包 URL 加前缀（如 `https://gh-proxy.com`） |
-| `LO_ENABLE_PDFIUM` | `0` | 设 1 时 configure 打开 pdfium |
+| `LO_ENABLE_PDFIUM` | `1` | 默认启用 PDFium 页面渲染，设为 0 可关闭 |
 
 ## 3. 一键构建
 
@@ -143,7 +143,8 @@ bash native/libreoffice/prepare-toolchain.sh
 ```bash
 python3 scripts/prepare-libreoffice-ohos.py \
   "$LO_WORK/src/core" "$LO_WORK/src/airword" "$LO_WORK/src/kit" \
-  --extra-patches native/libreoffice/patches/0001-ohos-build-fixes.patch
+  --extra-patches native/libreoffice/patches/0001-ohos-build-fixes.patch \
+  --extra-patches native/libreoffice/patches/0002-dsh-pdf-rendering.patch
 ```
 
 先应用 AirWord 的静态 UNO 跳板与 musl 修复、kit 的 4 个补丁，再应用本仓库的
@@ -213,21 +214,24 @@ OFFICE_NATIVE_INSDIR=<core>/instdir OFFICE_NATIVE_WORKER=<out>/libdshoffice.so \
   bash scripts/pack-native.sh
 ```
 
+OHOS 目标编译时只生成 VCL 默认的四种 Colibre 图标变体。分包脚本自动排除
+桌面启动脚本、启动画面、调试脚本、桌面快捷方式和 Glade 目录文件。从已有
+Core 构建目录分包时，也会自动过滤多余的主题。启用原生 worker 的 ARM64 包
+在创建引擎归档时自动省略 Kit 的 WebAssembly 引擎文件。
+
 ## 6. 已知限制
 
 | 限制 | 原因 | 影响 |
 | --- | --- | --- |
 | `--disable-nss` | NSS/NSPR/xmlsec 交叉编译成本高，与文档转换无关 | 数字签名/证书不可用；`xmlsecurity` 用 no-op 桩补缺失符号 |
-| `--disable-pdfimport` | 不编 pdfium | `dsh_native_pdf_*`（页面栅格化）与 `dsh_native_document_load_bytes`（内存加载）缺失：**转换可用、渲染不可用** |
 | OAuth2 交互 | 需要浏览器 + libcurl + boost.asio | `OAuth2Request` 为 no-op 桩 |
 | 未真机验收 | 需要 HarmonyOS 设备 | dlopen、字体、取消流程都要装机验证 |
 
-### 开启 PDF 渲染
+### PDF 页面渲染
 
-`LO_ENABLE_PDFIUM=1` 让 configure 打开 pdfium；还需要把 kit 的
-`0030-direct-pdfium-raster.patch` 与 `0089-native-memory-document-load.patch` 移植到
-4f8889f（两者只改 `desktop/source/lib/init.cxx`）——kit 自己 pin 的 core 比 AirWord 的
-基线早 6 周，补丁不能直接套。
+ARM64 目标默认启用 PDFium。源码准备阶段应用 `0002-dsh-pdf-rendering.patch`，
+将 DeepSeek Kit 的 PDF 栅格化和内存文档加载接口移植到锁定的 Core 版本。
+如需关闭 PDF 页面渲染，设置 `LO_ENABLE_PDFIUM=0`。
 
 ## 7. 故障排查
 

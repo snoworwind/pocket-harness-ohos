@@ -63,7 +63,8 @@ fi
 
 run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   "$SRC/core" "$SRC/airword" "$SRC/kit" \
-  --extra-patches "$ROOT/native/libreoffice/patches/0001-ohos-build-fixes.patch"
+  --extra-patches "$ROOT/native/libreoffice/patches/0001-ohos-build-fixes.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0002-dsh-pdf-rendering.patch"
 
 run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
 

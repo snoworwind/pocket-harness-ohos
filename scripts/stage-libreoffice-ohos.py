@@ -3,9 +3,35 @@
 
 import argparse
 import filecmp
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
+
+
+DESKTOP_LAUNCH_FILES = {
+    "gdbtrace", "gengal", "intro-highres.png", "intro.png",
+    "soffice", "uno", "unoinfo", "unopkg",
+}
+
+
+def is_desktop_resource(path):
+    if path.parent == PurePosixPath("program"):
+        return (
+            path.name in DESKTOP_LAUNCH_FILES
+            or path.name.startswith("pagein-")
+            or path.name.endswith("-gdb.py")
+        )
+    if path.parts[:2] == ("share", "xdg"):
+        return path.suffix == ".desktop"
+    if path == PurePosixPath("share/glade/libreoffice-catalog.xml"):
+        return True
+    if path.parent == PurePosixPath("share/config"):
+        # Keep the default light and dark Colibre variants used by VCL.
+        return (
+            path.match("images_*.zip")
+            and not path.match("images_colibre*.zip")
+        )
+    return False
 
 
 def elf_header(path):
@@ -45,7 +71,10 @@ def main():
                 if path.name in libraries or path.parent != program:
                     parser.error(f"unexpected shared library location: {path}")
                 libraries[path.name] = path
-            elif not elf_header(path).startswith(b"\x7fELF"):
+            elif (
+                not is_desktop_resource(PurePosixPath(path.relative_to(args.instdir).as_posix()))
+                and not elf_header(path).startswith(b"\x7fELF")
+            ):
                 resources.append(path)
     for name in ("LICENSE", "LICENSE.html", "NOTICE", "NOTICE.html"):
         notice = args.instdir / name

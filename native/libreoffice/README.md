@@ -47,12 +47,13 @@ $LO_WORK/out/libdshoffice.so  # IEC worker
 | `fetch-sources.sh` | 下载并校验三个源码树 |
 | `prepare-toolchain.sh` | 组装 clang 22 + libc++22(`__n1`) + OHOS sysroot |
 | `patches/0001-ohos-build-fixes.patch` | 本仓库对 LibreOffice 的构建修复 |
+| `patches/0002-dsh-pdf-rendering.patch` | DeepSeek worker 的 PDF 栅格化与内存加载接口 |
 | `env.example.sh` | 全部环境变量与默认值 |
 
 ## 限制
 
-`--disable-nss` 与 `--disable-pdfimport`：转换/重算可用，**页面渲染（pdfium）与内存加载不可用**；
-OAuth2 交互不可用。细节与开启方式见构建手册。
+页面渲染默认使用 PDFium，源码补丁提供内存文档加载接口。
+NSS 已关闭，OAuth2 交互不可用。详见构建手册。
 
 ## 许可证
 
