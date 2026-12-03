@@ -4,6 +4,10 @@
 `@deepseek-ai/libreoffice-kit` 在 Pocket Harness 里完成 DOCX/XLSX/PPTX 的转换、重算与
 （启用 pdfium 后的）页面渲染。
 
+> **实验性分支**：LibreOffice 集成还在验证阶段，默认不参与 HAP 构建（只有显式设置
+> `OFFICE_NATIVE_INSDIR`/`OFFICE_NATIVE_WORKER` 才会打包），也尚未在真机上验收。
+> 本分支不承诺发布资产，合并前需要先完成设备端转换/渲染验证。
+
 本文是从零复现的完整步骤；脚本都在 `native/libreoffice/`，本仓库不包含任何二进制产物。
 
 ## 版本固定

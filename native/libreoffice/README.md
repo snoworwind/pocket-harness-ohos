@@ -4,6 +4,10 @@
 `@deepseek-ai/libreoffice-kit` 在 Pocket Harness 里转换 DOCX/XLSX/PPTX。
 IEC 通过 `libdshoffice.so` 的 `iec_libreoffice_main` 入口启动它。
 
+> **实验性分支**：LibreOffice 集成还在验证阶段，默认不参与 HAP 构建（只有显式设置
+> `OFFICE_NATIVE_INSDIR`/`OFFICE_NATIVE_WORKER` 才会打包），也尚未在真机上验收。
+> 本分支不承诺发布资产，合并前需要先完成设备端转换/渲染验证。
+
 **完整步骤、环境变量、故障排查见 [docs/LIBREOFFICE-OHOS-BUILD.md](../../docs/LIBREOFFICE-OHOS-BUILD.md)。**
 
 ## 版本
