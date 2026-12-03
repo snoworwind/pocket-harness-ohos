@@ -69,7 +69,8 @@ run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   --extra-patches "$ROOT/native/libreoffice/patches/0004-office-load-diagnostics.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0005-ohos-component-library-path.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0006-office-uno-load-diagnostics.patch" \
-  --extra-patches "$ROOT/native/libreoffice/patches/0007-etonyek-ohos-compiler-rt.patch"
+  --extra-patches "$ROOT/native/libreoffice/patches/0007-etonyek-ohos-compiler-rt.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0008-office-frame-loader-diagnostics.patch"
 
 run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
 
