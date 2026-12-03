@@ -42,7 +42,9 @@ function walk(dir, pkg, prefix, out) {
       continue;
     }
     if (entry.name !== 'package.json') {
-      if (SKIP_FILE.test(entry.name)) continue;
+      const officeSkill = pkg === '@deepseek-ai/dsh-skill-office'
+        && rel.startsWith('assets/') && entry.name === 'SKILL.md';
+      if (!officeSkill && SKIP_FILE.test(entry.name)) continue;
       if (SKIP_BINARY.test(entry.name)) continue;
       try { if (!statSync(path).isFile()) continue; } catch { continue; }
     }

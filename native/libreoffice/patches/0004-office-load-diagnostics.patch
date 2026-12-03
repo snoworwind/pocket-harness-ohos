@@ -1,0 +1,80 @@
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -2819,10 +2819,21 @@
+ static LibreOfficeKitDocument* lo_documentLoadWithStream(LibreOfficeKit* pThis, const char* pURL, const char* pOptions,
+     const uno::Reference<io::XInputStream>& xInput)
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const auto traceLoad = [enabled = diagnostics && std::strcmp(diagnostics, "1") == 0](const char* phase)
++    {
++        if (enabled)
++        {
++            std::fprintf(stderr, "officeLoad core %s\n", phase);
++            std::fflush(stderr);
++        }
++    };
+     comphelper::ProfileZone aZone("lo_documentLoadWithOptions");
+ 
++    traceLoad("acquiring-solar-mutex");
+     SolarMutexGuard aGuard;
+ 
++    traceLoad("core-entered");
+     static int nDocumentIdCounter = 0;
+ 
+     LibLibreOffice_Impl* pLib = static_cast<LibLibreOffice_Impl*>(pThis);
+@@ -2845,6 +2856,7 @@
+         return nullptr;
+     }
+ 
++    traceLoad("creating-desktop");
+     uno::Reference<frame::XDesktop2> xComponentLoader = frame::Desktop::create(xContext);
+ 
+     if (!xComponentLoader.is())
+@@ -2931,6 +2943,7 @@
+             if (aFormatter.IsNumberFormat(aMacroSecurityLevel, nFormat, nNumber))
+                 nMacroSecurityLevel = static_cast<int>(nNumber);
+         }
++        traceLoad("setting-macro-security");
+         SvtSecurityOptions::SetMacroSecurityLevel(nMacroSecurityLevel);
+ 
+         OUString aClientVisibleArea = extractParameter(aOptions, u"ClientVisibleArea");
+@@ -2976,6 +2989,7 @@
+             aFilterOptions.getArray()[nCount] = comphelper::makePropertyValue(u"InputStream"_ustr, xInput);
+         }
+ 
++        traceLoad("starting-font-tracking");
+         OutputDevice::StartTrackingFontMappingUse();
+ 
+         if (const char* pExemptVerifyHost = ::getenv("LOK_EXEMPT_VERIFY_HOST"))
+@@ -2983,10 +2997,12 @@
+ 
+         const int nThisDocumentId = nDocumentIdCounter++;
+         comphelper::LibreOfficeKit::setDocId(ViewShellDocId(nThisDocumentId));
++        traceLoad("loading-component");
+         uno::Reference<lang::XComponent> xComponent = xComponentLoader->loadComponentFromURL(
+                                             aURL, u"_blank"_ustr, 0,
+                                             aFilterOptions);
+ 
++        traceLoad("component-returned");
+         assert(!xComponent.is() || pair.second); // concurrent loading of same URL ought to fail
+ 
+         if (!xComponent.is())
+@@ -2998,15 +3014,18 @@
+ 
+         assert(comphelper::LibreOfficeKit::getDocId() == ViewShellDocId(nThisDocumentId) && "incorrect docid set on document");
+ 
++        traceLoad("creating-document-wrapper");
+         LibLODocument_Impl* pDocument = new LibLODocument_Impl(xComponent, nThisDocumentId);
+ 
+         // After loading the document, its initial view is the "current" view.
+         if (pLib->mpCallback)
+         {
++            traceLoad("checking-signature-state");
+             int nState = doc_getSignatureState(pDocument);
+             pLib->mpCallback(LOK_CALLBACK_SIGNATURE_STATUS, OString::number(nState).getStr(), pLib->mpCallbackData);
+         }
+ 
++        traceLoad("finishing-font-tracking");
+         auto aFontMappingUseData = OutputDevice::FinishTrackingFontMappingUse();
+ 
+         if (aFontMappingUseData.size() > 0)

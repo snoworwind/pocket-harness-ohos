@@ -64,7 +64,11 @@ fi
 run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   "$SRC/core" "$SRC/airword" "$SRC/kit" \
   --extra-patches "$ROOT/native/libreoffice/patches/0001-ohos-build-fixes.patch" \
-  --extra-patches "$ROOT/native/libreoffice/patches/0002-dsh-pdf-rendering.patch"
+  --extra-patches "$ROOT/native/libreoffice/patches/0002-dsh-pdf-rendering.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0003-ohos-bootstrap-failure.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0004-office-load-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0005-ohos-component-library-path.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0006-office-uno-load-diagnostics.patch"
 
 run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
 

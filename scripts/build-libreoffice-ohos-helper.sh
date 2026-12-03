@@ -52,6 +52,7 @@ int iec_libreoffice_main(int argc, char **argv)
         return 2;
     const auto libraryDir = fs::path(library.dli_fname).parent_path();
     if (!libraryDir.is_absolute() ||
+        setenv("POCKET_HARNESS_LO_LIBRARY_DIR", pathUtf8(libraryDir).c_str(), 1) != 0 ||
         setenv("POCKET_HARNESS_LO_LIBRARY_URL", fileUrl(pathUtf8(libraryDir)).c_str(), 1) != 0)
         return 2;
     return dsh_native_worker_main(argc, argv);

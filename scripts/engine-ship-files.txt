@@ -19722,6 +19722,10 @@
 @deepseek-ai/dsh-skill-filesystem/package.json
 @deepseek-ai/dsh-skill-office/LICENSE
 @deepseek-ai/dsh-skill-office/README.i18n.yaml
+@deepseek-ai/dsh-skill-office/assets/office-docx/SKILL.md
+@deepseek-ai/dsh-skill-office/assets/office-pptx/SKILL.md
+@deepseek-ai/dsh-skill-office/assets/office-xlsx/SKILL.md
+@deepseek-ai/dsh-skill-office/assets/office/SKILL.md
 @deepseek-ai/dsh-skill-office/lib/index.js
 @deepseek-ai/dsh-skill-office/locale/de.json
 @deepseek-ai/dsh-skill-office/locale/en.json
