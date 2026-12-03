@@ -2,6 +2,15 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-03 鸿蒙原生 LibreOffice 构建成功（未真机验收）
+
+- 在 Ubuntu 22.04 构建机（18 vCPU / 60 GB）上按 `native/libreoffice/build.sh` 的流程完成 LibreOffice 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`）到 `aarch64-linux-ohos` 的交叉编译：`make -C core -j18` 退出码 0，`instdir/program` 184 个 `.so`，`libsofficeapp.so` 为真实 AArch64 共享库。
+- `stage-libreoffice-ohos.py` 产出 223 个 libraries 与 2844 个 resource files，无冲突；`libdshoffice.so` 导出 `iec_libreoffice_main`，只依赖 `libc++_shared.so` 与 `libc.so`。
+- 工具链为 Ubuntu `clang-22` + libc++ 22 头文件（`_LIBCPP_ABI_NAMESPACE __n1`）+ OpenHarmony SDK 6.1.1-LTS sysroot；宿主编译器使用 clang 22，因为 Ubuntu 22.04 的 GCC 11 不满足 LibreOffice 的 GCC ≥ 13 要求。
+- 为让 headless 构建通过，`native/libreoffice/patches/0001-ohos-build-fixes.patch` 修了四处：uui 的 OAuth2 去掉 curl/asio 依赖、freetype 关闭 zlib、test 模块的测试库不参与构建、xmlsecurity 在无 NSS 时用 no-op 桩补符号。
+- 已知限制：`--disable-nss` 与 `--disable-pdfimport`，因此数字签名、`dsh_native_pdf_*`（页面渲染）与 `dsh_native_document_load_bytes`（内存加载）不可用；文档转换与重算可用。
+- **未做真机验证**：HAP 尚未打包安装，DOCX/XLSX/PPTX 转换、字体、取消流程均未在设备上运行。复现步骤见 [LIBREOFFICE-OHOS-BUILD.md](LIBREOFFICE-OHOS-BUILD.md)。
+
 ## 2026-12-02 鸿蒙原生 LibreOffice（未打包、未真机验收）
 
 - 随包的 `@deepseek-ai/libreoffice-kit` 版本为 `0.2.3`。Office provider 通过该包完成转换、渲染和重算，编辑入口也在该包内独立解析引擎。鸿蒙运行时的 `--jitless` 不提供 WebAssembly。新版 Linux 原生包依赖 glibc，HarmonyOS NDK 使用 musl。参考 [DeepSeek Kit 引擎列表](https://github.com/deepseek-ai/dsh-libreoffice-kit#engines-and-distribution) 和 [鸿蒙 musl 文档](https://developer.huawei.com/consumer/en/doc/harmonyos-references/musl)。

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Build the DeepSeek headless worker as an IEC-loadable OHOS ARM64 library.
+#
+# KIT_REVISION overrides the pinned commit; KIT_REVISION= (empty) skips the
+# revision check, which is what a tarball checkout needs.
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -12,11 +15,12 @@ fi
 core=$1
 kit=$2
 out=$3
-kit_revision=103dba4b8ac104f1fed096b6adc534057419f56a
+kit_revision="${KIT_REVISION-103dba4b8ac104f1fed096b6adc534057419f56a}"
 
-if [[ $(git -C "$kit" rev-parse HEAD) != "$kit_revision" ]] ||
-   [[ -n $(git -C "$kit" status --porcelain -- engine) ]]; then
-  echo "Use a clean DeepSeek LibreOfficeKit checkout at $kit_revision" >&2
+if [[ -d "$kit/.git" && -n "$kit_revision" ]] &&
+   { [[ $(git -C "$kit" rev-parse HEAD) != "$kit_revision" ]] ||
+     [[ -n $(git -C "$kit" status --porcelain -- engine) ]]; }; then
+  echo "Use a clean DeepSeek LibreOfficeKit checkout at $kit_revision (set KIT_REVISION= to skip)" >&2
   exit 2
 fi
 

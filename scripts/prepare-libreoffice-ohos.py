@@ -107,16 +107,32 @@ def main():
     parser.add_argument("core", type=Path, help="clean checkout of LibreOffice/core")
     parser.add_argument("airword", type=Path, help="checkout of Andy88/Harmony-LibreOffice")
     parser.add_argument("kit", type=Path, help="checkout of deepseek-ai/dsh-libreoffice-kit")
+    parser.add_argument("--core-revision", default=CORE_REVISION,
+                        help="override the expected LibreOffice commit (tarball checkouts)")
+    parser.add_argument("--airword-revision", default=AIRWORD_REVISION,
+                        help="override the expected Harmony-LibreOffice commit")
+    parser.add_argument("--kit-revision", default=KIT_REVISION,
+                        help="override the expected dsh-libreoffice-kit commit")
+    parser.add_argument("--extra-patches", type=Path, action="append", default=[],
+                        help="additional patch applied after the bundled ones (repeatable)")
     args = parser.parse_args()
 
-    for tree, revision in ((args.core, CORE_REVISION), (args.airword, AIRWORD_REVISION),
-                           (args.kit, KIT_REVISION)):
+    # Tarball checkouts have no git metadata; the caller is responsible for the
+    # revision when they pass --core-revision/--kit-revision.
+    for tree, revision in ((args.core, args.core_revision),
+                           (args.airword, args.airword_revision),
+                           (args.kit, args.kit_revision)):
+        if not (tree / ".git").exists():
+            continue
         head = git(tree, "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip()
         if head != revision:
             parser.error(f"{tree} is at {head}; expected {revision}")
 
-    if git(args.core, "status", "--porcelain", "--untracked-files=no",
-           capture_output=True).stdout or (args.core / ASSEMBLY).exists():
+    if (args.core / ".git").exists() and git(
+            args.core, "status", "--porcelain", "--untracked-files=no",
+            capture_output=True).stdout:
+        parser.error("use a clean LibreOffice checkout")
+    if (args.core / ASSEMBLY).exists():
         parser.error("use a clean LibreOffice checkout")
 
     static_patch = read_patch(args.airword, "patches/core/0044-bridges-aarch64-static-vtable-snippets.patch")
@@ -191,6 +207,10 @@ __vtableSnippetBase:
     git(args.core, "apply", "--check", input=office_patches)
     git(args.core, "apply", *options, input=static_patch)
     git(args.core, "apply", input=office_patches)
+    for patch in args.extra_patches:
+        data = patch.read_bytes().replace(b"\r\n", b"\n")
+        git(args.core, "apply", "--check", input=data)
+        git(args.core, "apply", input=data)
     bridge = args.core / CPP_TO_UNO
     bridge_source = bridge.read_bytes()
     bridge_source = bridge_source.replace(b"#include <cstdlib>", b"#include <cstdio>\n#include <cstdlib>", 1)

@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 # Configure a prepared LibreOffice checkout for headless OHOS ARM64.
+#
+# The script only needs three environment variables:
+#   OHOS_SDK       OpenHarmony SDK root containing native/sysroot
+#   OHOS_LLVM_BIN  clang 22 tools using libc++ 22 with _LIBCPP_ABI_NAMESPACE __n1
+#   PYTHON         optional, Python >= 3.11 used by the build side
+#
+# Host tools are compiled with the local GCC when it is >= 13, otherwise with
+# clang; override with CC_FOR_BUILD/CXX_FOR_BUILD.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -23,10 +31,56 @@ cd "$1"
   exit 2
 }
 
+# LibreOffice's build side needs a Python >= 3.11 interpreter.
+python_bin="${PYTHON:-python3}"
+command -v "$python_bin" >/dev/null 2>&1 || {
+  echo "python3 not found; LibreOffice needs Python >= 3.11 at build time" >&2
+  exit 2
+}
+"$python_bin" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' || {
+  echo "Python >= 3.11 is required for the build side (found $("$python_bin" -V 2>&1)); set PYTHON to a newer interpreter" >&2
+  exit 2
+}
+
+# LibreOffice requires GCC >= 13 for host tools. Older distros can use clang.
+pick_host_compiler() {
+  if [[ -n "${CC_FOR_BUILD:-}" || -n "${CXX_FOR_BUILD:-}" ]]; then
+    : "${CC_FOR_BUILD:?set both CC_FOR_BUILD and CXX_FOR_BUILD}"
+    : "${CXX_FOR_BUILD:?set both CC_FOR_BUILD and CXX_FOR_BUILD}"
+    return
+  fi
+  if command -v gcc >/dev/null 2>&1 && command -v g++ >/dev/null 2>&1; then
+    local version major
+    version=$( (gcc -dumpfullversion 2>/dev/null || gcc -dumpversion) | head -1)
+    major=${version%%.*}
+    if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 13 )); then
+      CC_FOR_BUILD=gcc
+      CXX_FOR_BUILD=g++
+      return
+    fi
+  fi
+  local candidate
+  for candidate in clang++ clang++-22 clang++-21 clang++-20; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      CXX_FOR_BUILD=$candidate
+      CC_FOR_BUILD=${candidate%++}
+      return
+    fi
+  done
+  echo "No host C++ compiler: install GCC >= 13 or clang, or set CC_FOR_BUILD/CXX_FOR_BUILD" >&2
+  exit 2
+}
+pick_host_compiler
+export CC_FOR_BUILD CXX_FOR_BUILD
+echo "Host tools: $CC_FOR_BUILD / $CXX_FOR_BUILD (Python: $python_bin)"
+
 # LibreOffice's Linux symbol maps also list glibc and libstdc++ compatibility
 # exports that do not exist in the OHOS build.
 target_flags="--target=$target --sysroot=$sysroot -fuse-ld=lld -Wl,--undefined-version -Qunused-arguments"
-export CC="$OHOS_LLVM_BIN/clang $target_flags"
+# The OHOS compiler runtime and libc++ live under the SDK, not the clang
+# resource directory; both search paths are required for crt/unwind/libc++.
+target_libs="-L$sysroot/usr/lib/$target -L$OHOS_SDK/native/llvm/lib/$target"
+export CC="$OHOS_LLVM_BIN/clang $target_flags $target_libs"
 abi_object="$PWD/.pocket-harness-libcxx-abi.o"
 # SDK libc++ lacks the hash entry point used by libc++ 22 headers. Embed the
 # same compatibility implementation used by libnode, with local visibility.
@@ -35,13 +89,11 @@ abi_object="$PWD/.pocket-harness-libcxx-abi.o"
   "$project/native/iec/scripts/optional/node-ohos/libcxx_abi_compat.cc" -o "$abi_object"
 # Libtool can repeat compiler-supplied linker inputs when relinking a library.
 "$OHOS_LLVM_BIN/llvm-objcopy" --weaken-symbol=_ZNSt4__n113__hash_memoryEPKvm "$abi_object"
-export CXX="$OHOS_LLVM_BIN/clang++ $target_flags -Wl,$abi_object"
+export CXX="$OHOS_LLVM_BIN/clang++ $target_flags $target_libs -Wl,$abi_object"
 export AR="$OHOS_LLVM_BIN/llvm-ar"
 export NM="$OHOS_LLVM_BIN/llvm-nm"
 export RANLIB="$OHOS_LLVM_BIN/llvm-ranlib"
 export STRIP="$OHOS_LLVM_BIN/llvm-strip"
-export CC_FOR_BUILD="${CC_FOR_BUILD:-gcc}"
-export CXX_FOR_BUILD="${CXX_FOR_BUILD:-g++}"
 export PKG_CONFIG_FOR_BUILD="${PKG_CONFIG_FOR_BUILD:-pkg-config}"
 export PKG_CONFIG_PATH=
 export PKG_CONFIG_LIBDIR="$sysroot/usr/lib/$target/pkgconfig:$sysroot/usr/share/pkgconfig"
@@ -67,6 +119,11 @@ common=(--without-java --enable-python=no --without-help --without-doxygen
         --disable-report-builder --disable-gstreamer-1-0 --disable-avmedia
         --without-system-libs --without-system-fontconfig --without-system-freetype
         --without-system-harfbuzz --without-system-graphite --without-system-cairo)
+
+# Optional: build pdfium so the DeepSeek worker can expose dsh_native_pdf_*.
+if [[ "${LO_ENABLE_PDFIUM:-0}" == 1 ]]; then
+  common+=(--enable-pdfium)
+fi
 
 # LibreOffice's configure recognizes the musl Linux ABI. Clang still emits OHOS objects.
 build=$(sh ./config.guess)

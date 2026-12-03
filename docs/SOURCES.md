@@ -126,6 +126,14 @@
 
 关于 libc++：编译 `libnode.so` 与三个 `.node` 插件用的是 **libc++ 22 的头文件，并把 `_LIBCPP_ABI_NAMESPACE` 设为 `__n1`**（V8 需要 `<ranges>`；随包的 `libc++_shared.so` 只导出 `std::__n1` 符号）。头文件与运行库的命名空间必须一致：用默认 `__1` 头文件编出来的产物，在真机上 `dlopen` 会报 `_ZNSt3__119__shared_weak_count14__release_weakEv: symbol not found`。没有链接任何非官方 libc++ 库文件。
 
+### LibreOffice 运行时（构建产物，不进入版本库）
+
+- 源码：LibreOffice core `4f8889f928840ed79f608083640e178becc96292`，源码包 SHA-256 `bbdf40253c7789cf6847aceb4638cbd4339a12a392ec171fd5972bfd48ef4575`；
+- 移植补丁：Harmony-LibreOffice `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`；worker 与 core 补丁：dsh-libreoffice-kit `103dba4b8ac104f1fed096b6adc534057419f56a`；
+- 本仓库自己的构建修复：`native/libreoffice/patches/0001-ohos-build-fixes.patch`；
+- 工具链与步骤：`native/libreoffice/`，说明见 [LIBREOFFICE-OHOS-BUILD.md](LIBREOFFICE-OHOS-BUILD.md)；
+- 许可证：MPL-2.0（`LICENSES/MPL-2.0.txt`），运行时目录内含 LibreOffice 自带的 `LICENSE`/`NOTICE`。
+
 ## 已知未纳入的组件
 
 - 其余第三方原生库没有随包；后续新增组件同样必须从源码编译，并同步更新本表与 `scripts/audit-sources.sh`。
