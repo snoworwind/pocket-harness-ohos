@@ -27,12 +27,33 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.7.7 | BSD-2-Clause | `LICENSES/libarchive.txt` |
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |
 | ripgrep | 14.1.1 | Unlicense OR MIT | `LICENSES/ripgrep-UNLICENSE.txt`、`LICENSES/ripgrep-MIT.txt` |
+| CPython | 3.12.14，<https://www.python.org> | PSF-2.0 | `LICENSES/Python-PSF.txt` |
+| pip / setuptools / wheel | 24.3.1 / 75.6.0 / 0.45.1，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
+| curl（命令行，`libcurlcmd.so`） | 8.22.0，同 libcurl | curl | `LICENSES/curl.txt` |
+| OpenSSL（命令行，`libopensslcmd.so`） | 3.0.22 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
+| jq / oniguruma | jq 1.7.1 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
+| GNU bc | 1.07.1，<https://ftp.gnu.org/gnu/bc/> | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
+| Dropbear SSH（`ssh`/`scp`/`ssh-keygen` 等） | 源码，<https://github.com/mkj/dropbear> | MIT；libtomcrypt/libtommath 为 public domain | `LICENSES/dropbear.txt`、`LICENSES/libtomcrypt.txt`、`LICENSES/libtommath.txt` |
+| OpenSSH sftp | 9.9p2，<https://www.openssh.com> | BSD-style | `LICENSES/openssh.txt` |
+| less | 668，<https://www.greenwoodsoftware.com/less/> | Less License（BSD 风格） | `LICENSES/less.txt` |
+| GNU Readline / ncurses | 8.2 / 6.4 | GPL-3.0 / MIT-style | `LICENSES/GPL-3.0.txt`、`LICENSES/ncurses.txt` |
+| Vim | 9.1.1000，tiny/small 构建 | Vim License | `LICENSES/vim.txt` |
+| tree | 2.2.1，<https://github.com/Old-Man-Programmer/tree> | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
+| SQLite | 3.50.4 amalgamation | Public domain | `LICENSES/sqlite.txt` |
+| rsync / popt | 3.4.1 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
+| XZ Utils / liblzma | 5.8.1 | Public domain / LGPL-2.1+（liblzma） | `LICENSES/xz.txt` |
+| zstd | 1.5.7，<https://github.com/facebook/zstd> | BSD-3-Clause | `LICENSES/zstd.txt` |
 | bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，`native/iec/thirdparty/bzip2-1.0.8/` | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
 | shfmt | 3.10.0，<https://github.com/mvdan/sh/tree/v3.10.0> | BSD-3-Clause | `LICENSES/shfmt.txt` |
 | yq | 4.44.6，<https://github.com/mikefarah/yq/tree/v4.44.6> | MIT | `LICENSES/yq.txt` |
 | bat | 0.25.0，<https://github.com/sharkdp/bat/tree/v0.25.0> | MIT OR Apache-2.0 | `LICENSES/bat-MIT.txt`、`LICENSES/bat-Apache-2.0.txt` |
+| GitHub CLI（`gh`） | 源码，<https://github.com/cli/cli> | MIT | `LICENSES/gh.txt` |
+| Git LFS | 源码，<https://github.com/git-lfs/git-lfs> | MIT | `LICENSES/git-lfs.txt` |
+| Go runtime（gh/git-lfs 静态链接） | 随 Go 工具链 | BSD-3-Clause | `LICENSES/Go-BSD.txt` |
+| diff / nc / hexdump 命令 | 本仓库 `native/iec/scripts` | MIT | `LICENSE` |
 | libvterm | 随仓库源码 | MIT | `LICENSES/libvterm.txt` |
 | libc++（`libc++_shared.so`） | DevEco Studio SDK 自带 | Apache-2.0 WITH LLVM-exception | `LICENSES/Apache-2.0-LLVM.txt` |
+| LibreOffice（headless 运行时，`libsofficeapp.so` 等） | 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`） | MPL-2.0 | `LICENSES/MPL-2.0.txt`；运行时内另带 LibreOffice 自带的 `LICENSE`/`NOTICE` |
 | IEC / Bettersh / Guncat | 本仓库 `native/iec` | MIT | `native/iec/LICENSE`、`native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
 | node-pty（`pty.node`） | 1.2.0-beta.15 源码 | MIT | 见上游 `LICENSE` |
 | `@deepseek-ai/node-addon-system`（`system.node`） | 官方源码 | BSD-3-Clause | 见上游 `LICENSE` |
@@ -65,6 +86,21 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
 
 GPL-2.0 全文见 `LICENSES/GPL-2.0.txt`。
+
+## LibreOffice 的对应源码
+
+随引擎归档与 HAP 原生库目录分发的 LibreOffice 运行时由 LibreOffice core `4f8889f928840ed79f608083640e178becc96292`
+的源码交叉编译得到：
+
+- 源码包：<https://codeload.github.com/LibreOffice/core/tar.gz/4f8889f928840ed79f608083640e178becc96292>，
+  SHA-256 `bbdf40253c7789cf6847aceb4638cbd4339a12a392ec171fd5972bfd48ef4575`；
+- 应用的上游补丁：Harmony-LibreOffice `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`、
+  dsh-libreoffice-kit `103dba4b8ac104f1fed096b6adc534057419f56a`；
+- 本仓库的 Core 补丁按 `native/libreoffice/build.sh` 应用，worker 和 Kit 改动分别见 `native/libreoffice/worker-ohos.patch` 和 `scripts/engine-patch/libreoffice-ohos.mjs`；
+- 构建步骤：`docs/LIBREOFFICE-OHOS-BUILD.md`；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
 
 ## 对上游 DSH 的修改
 
