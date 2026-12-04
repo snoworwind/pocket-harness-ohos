@@ -63,6 +63,8 @@ node .githooks/secret-scan.mjs --history   # 历史提交 + 提交信息（默�
 SECRET_SCAN_HISTORY_LIMIT=1000 node .githooks/secret-scan.mjs --history
 ```
 
+凭据内容规则支持 UTF-8 和带 BOM 的 UTF-16 文本。扫描也会拦截真机附件的绝对对象路径，以及仓库根下的 `.office-build/` 和 `lo-test/` 本地目录。报告只显示命中位置和规则。
+
 GitHub Actions（`.github/workflows/secret-scan.yml`）也会在 push / pull request 时跑一遍，
 即使本地用 `--no-verify` 绕过，服务端仍会失败。
 

@@ -130,7 +130,7 @@
 
 - 源码：LibreOffice core `4f8889f928840ed79f608083640e178becc96292`，源码包 SHA-256 `bbdf40253c7789cf6847aceb4638cbd4339a12a392ec171fd5972bfd48ef4575`；
 - 移植补丁：Harmony-LibreOffice `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`；worker 与 core 补丁：dsh-libreoffice-kit `103dba4b8ac104f1fed096b6adc534057419f56a`；
-- 本仓库自己的构建修复：`native/libreoffice/patches/0001-ohos-build-fixes.patch`；
+- 本仓库的 Core 补丁按 `native/libreoffice/build.sh` 中的顺序应用。worker 和内嵌 Kit 分别使用 `native/libreoffice/worker-ohos.patch` 和 `scripts/engine-patch/libreoffice-ohos.mjs`；
 - 工具链与步骤：`native/libreoffice/`，说明见 [LIBREOFFICE-OHOS-BUILD.md](LIBREOFFICE-OHOS-BUILD.md)；
 - 许可证：MPL-2.0（`LICENSES/MPL-2.0.txt`），运行时目录内含 LibreOffice 自带的 `LICENSE`/`NOTICE`。
 

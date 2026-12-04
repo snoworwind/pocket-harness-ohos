@@ -39,6 +39,8 @@ function splitZ(buffer) {
 const BLOCKED_PATH_RULES = [
   { name: '签名目录 .sign/', test: (p) => /(^|\/)\.sign\//i.test(p) },
   { name: '本地暂存目录 .local/', test: (p) => /(^|\/)\.local\//i.test(p) },
+  { name: '本地 Office 构建产物', test: (p) => /^\.office-build\//i.test(p) },
+  { name: '真机 Office 复测工作区', test: (p) => /^lo-test\//i.test(p) },
   { name: '签名配置文件', test: (p) => /(^|\/)signing\.(local\.)?(profile|config)\.json5?$/i.test(p) },
   { name: '本地机器配置 local.properties', test: (p) => p === 'local.properties' },
   { name: '根构建配置 build-profile.json5', test: (p) => p === 'build-profile.json5' },
@@ -79,6 +81,7 @@ const SECRET_CONTENT_RULES = [
   { name: 'HuggingFace token', re: /\bhf_[A-Za-z0-9]{30,}\b/ },
   { name: 'SendGrid token', re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/ },
   { name: 'Huawei/其他常见 bearer token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{32,}=*\b/ },
+  { name: '真机附件对象路径', re: /[/]data[/]storage[/]el[12][/][^\s"'<>]*[/]attachments[/]v1[/]objects[/][0-9a-f]{2}[/][0-9a-f]{64}\b/i },
 ];
 
 /**
@@ -122,8 +125,16 @@ function inspect(file, content) {
     if (rule.test(normalized)) issues.push({ file: normalized, rule: rule.name });
   }
   if (content === null || content.length === 0 || content.length > MAX_CONTENT_BYTES) return issues;
-  if (content.indexOf(0) !== -1) return issues; // 二进制只看文件名
-  const text = content.toString('utf8');
+  let text;
+  if (content[0] === 0xff && content[1] === 0xfe) {
+    text = content.subarray(2).toString('utf16le');
+  } else if (content[0] === 0xfe && content[1] === 0xff) {
+    const end = content.length - (content.length % 2);
+    text = Buffer.from(content.subarray(2, end)).swap16().toString('utf16le');
+  } else {
+    if (content.includes(0)) return issues; // 其他二进制只看文件名
+    text = content.toString('utf8');
+  }
   for (const rule of SECRET_CONTENT_RULES) {
     const match = rule.re.exec(text);
     if (match === null) continue;
@@ -171,9 +182,7 @@ function scanCommit(sha, seen, issues) {
   issues.push(...scanCommitMessage(sha));
   let files = [];
   try {
-    files = splitZ(git(['diff-tree', '-r', '-m', '--no-commit-id', '--name-only', '-z', '--diff-filter=ACMR', sha]));
-    // 根提交没有 diff-tree 父节点，退回 ls-tree。
-    if (files.length === 0) files = splitZ(git(['ls-tree', '-r', '--name-only', '-z', sha]));
+    files = splitZ(git(['diff-tree', '--root', '-r', '-m', '--no-commit-id', '--name-only', '-z', '--diff-filter=ACMR', sha]));
   } catch {
     return;
   }

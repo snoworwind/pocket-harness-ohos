@@ -1,12 +1,11 @@
 # 鸿蒙原生 LibreOffice 构建手册
 
 把 LibreOffice 交叉编译成 `aarch64-linux-ohos` 的 headless 运行时，供
-`@deepseek-ai/libreoffice-kit` 在 Pocket Harness 里完成 DOCX/XLSX/PPTX 的转换、重算与
-通过 PDFium 渲染页面。
+`@deepseek-ai/libreoffice-kit` 在 Pocket Harness 里转换文档、渲染页面和单元格区域，
+以及重算工作簿公式。
 
-> **实验性分支**：LibreOffice 集成还在验证阶段，默认不参与 HAP 构建（只有显式设置
-> `OFFICE_NATIVE_INSDIR`/`OFFICE_NATIVE_WORKER` 才会打包），也尚未在真机上验收。
-> 本分支不承诺发布资产，合并前需要先完成设备端转换/渲染验证。
+> **可选 ARM64 功能**。转换、渲染和表格公式重算已通过[真机验收](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过)。
+> 打包时设置 `OFFICE_NATIVE_INSDIR` 和 `OFFICE_NATIVE_WORKER` 以启用 LibreOffice。
 
 本文是从零复现的完整步骤；脚本都在 `native/libreoffice/`，本仓库不包含任何二进制产物。
 
