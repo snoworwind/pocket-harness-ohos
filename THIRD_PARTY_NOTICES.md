@@ -53,6 +53,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | diff / nc / hexdump 命令 | 本仓库 `native/iec/scripts` | MIT | `LICENSE` |
 | libvterm | 随仓库源码 | MIT | `LICENSES/libvterm.txt` |
 | libc++（`libc++_shared.so`） | DevEco Studio SDK 自带 | Apache-2.0 WITH LLVM-exception | `LICENSES/Apache-2.0-LLVM.txt` |
+| LibreOffice（headless 运行时，`libsofficeapp.so` 等） | 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`） | MPL-2.0 | `LICENSES/MPL-2.0.txt`；运行时内另带 LibreOffice 自带的 `LICENSE`/`NOTICE` |
 | IEC / Bettersh / Guncat | 本仓库 `native/iec` | MIT | `native/iec/LICENSE`、`native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
 | node-pty（`pty.node`） | 1.2.0-beta.15 源码 | MIT | 见上游 `LICENSE` |
 | `@deepseek-ai/node-addon-system`（`system.node`） | 官方源码 | BSD-3-Clause | 见上游 `LICENSE` |
@@ -85,6 +86,21 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
 
 GPL-2.0 全文见 `LICENSES/GPL-2.0.txt`。
+
+## LibreOffice 的对应源码
+
+随引擎归档与 HAP 原生库目录分发的 LibreOffice 运行时由 LibreOffice core `4f8889f928840ed79f608083640e178becc96292`
+的源码交叉编译得到：
+
+- 源码包：<https://codeload.github.com/LibreOffice/core/tar.gz/4f8889f928840ed79f608083640e178becc96292>，
+  SHA-256 `bbdf40253c7789cf6847aceb4638cbd4339a12a392ec171fd5972bfd48ef4575`；
+- 应用的上游补丁：Harmony-LibreOffice `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`、
+  dsh-libreoffice-kit `103dba4b8ac104f1fed096b6adc534057419f56a`；
+- 本仓库自己的构建修复：`native/libreoffice/patches/0001-ohos-build-fixes.patch`；
+- 构建步骤：`docs/LIBREOFFICE-OHOS-BUILD.md`；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
 
 ## 对上游 DSH 的修改
 

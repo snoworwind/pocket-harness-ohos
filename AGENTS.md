@@ -204,4 +204,5 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 - [docs/SOURCES.md](docs/SOURCES.md)：二进制来源规则与组件清单。
 - [docs/SECURITY.md](docs/SECURITY.md)：安全边界、同 UID/插件信任模型与接受风险。
 - [docs/X86_64-BUILD.md](docs/X86_64-BUILD.md)：模拟器运行时自行构建。
+- [docs/LIBREOFFICE-OHOS-BUILD.md](docs/LIBREOFFICE-OHOS-BUILD.md)：LibreOffice 鸿蒙 ARM64 运行时的完整构建步骤。
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：许可证与第三方声明。

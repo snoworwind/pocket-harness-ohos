@@ -133,12 +133,23 @@ run(
 );
 
 // ── 构建 ──────────────────────────────────────────────────────────────────
+const harProfile = readFileSync(join(root, 'native', 'iec', 'platform', 'ohos', 'har', 'build-profile.json5'), 'utf8');
+if (/\babiFilters\s*:\s*\[[^\]]*["']arm64-v8a["']/.test(harProfile)) {
+  const manifest = JSON.parse(readFileSync(join(root, 'entry', 'src', 'main', 'resources', 'rawfile', 'tools', 'runtime-manifest.json'), 'utf8'));
+  const hasOfficeLauncher = manifest.commands?.some(command =>
+    command.name === 'dsh-office-worker' && command.library === 'libdshoffice.so' && command.entry === 'iec_libreoffice_main');
+  const officeLibraries = ['libdshoffice.so', 'libsofficeapp.so', 'libpdfiumlo.so'];
+  if (!hasOfficeLauncher || !officeLibraries.every(library => existsSync(join(root, 'entry', 'libs', 'arm64-v8a', library)))) {
+    fail('ARM64 HAP 缺少 LibreOffice 运行时或原生库，请先按 docs/LIBREOFFICE-OHOS-BUILD.md 打包原生运行时');
+  }
+}
 if (flag('clean')) {
   run(nodeBin, [hvigor, '--mode', 'module', '-p', 'module=entry@default', 'clean', '--no-daemon'], 'hvigor clean');
 }
+const hapOptions = flag('ohos-asan') ? ['ohos-debug-asan=true'] : [];
 run(
   nodeBin,
-  [hvigor, '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default', 'assembleHap', '--no-daemon'],
+  [hvigor, '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default', 'assembleHap', ...hapOptions, '--no-daemon'],
   'hvigor assembleHap'
 );
 

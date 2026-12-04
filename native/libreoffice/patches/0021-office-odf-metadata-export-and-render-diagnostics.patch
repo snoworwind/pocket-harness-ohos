@@ -1,0 +1,157 @@
+--- a/xmloff/source/meta/xmlmetae.cxx
++++ b/xmloff/source/meta/xmlmetae.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <i18nlangtag/languagetag.hxx>
+ #include <rtl/ustrbuf.hxx>
+ #include <sal/log.hxx>
+@@ -322,7 +325,17 @@
+         uno::UNO_QUERY);
+     bool bRemovePersonalInfo
+         = SvtSecurityOptions::IsOptionSet(SvtSecurityOptions::EOption::DocWarnRemovePersonalInfo);
+-    if (xSAXable.is() && !bRemovePersonalInfo) {
++    bool bUsePublicProperties = bRemovePersonalInfo || !xSAXable.is();
++#if defined(__OHOS__)
++    // Use the existing property writer in the IEC worker. It avoids the
++    // DOM-to-SAX callback chain implicated in native ODF export failures.
++    bUsePublicProperties |= std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR") != nullptr;
++    if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        diagnostics && std::strcmp(diagnostics, "1") == 0)
++        std::fprintf(stderr, "officeODF meta-export %s\n",
++                     bUsePublicProperties ? "public-properties" : "dom-sax");
++#endif
++    if (!bUsePublicProperties) {
+         ::std::vector< beans::StringPair > namespaces;
+         const SvXMLNamespaceMap & rNsMap(mrExport.GetNamespaceMap());
+         for (sal_uInt16 key = rNsMap.GetFirstKey();
+--- a/xmloff/source/core/xmlexp.cxx
++++ b/xmloff/source/core/xmlexp.cxx
+@@ -1500,8 +1500,14 @@
+         Reference<XDocumentProperties> xDocProps(
+             xDocPropsSupplier->getDocumentProperties());
+         if (!xDocProps.is()) throw;
++        const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++        if (trace)
++            std::fprintf(stderr, "officeODF meta-export updating-generator\n");
+         // update generator here
+         xDocProps->setGenerator(generator);
++        if (trace)
++            std::fprintf(stderr, "officeODF meta-export writing-properties\n");
+         rtl::Reference<SvXMLMetaExport> pMeta = new SvXMLMetaExport(*this, xDocProps);
+         pMeta->Export();
+     } else {
+--- a/oox/source/helper/graphichelper.cxx
++++ b/oox/source/helper/graphichelper.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <oox/helper/graphichelper.hxx>
+ 
+ #include <com/sun/star/awt/Point.hpp>
+@@ -252,10 +255,19 @@
+             pArgs[ 2 ].Value <<= aFilterData;
+         }
+ 
++        const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++        if (trace)
++            std::fprintf(stderr, "officeOOXML graphic-query lazy=%d\n", bLazyLoad);
+         xGraphic = mxGraphicProvider->queryGraphic( aArgs );
+-    }
+-    catch( Exception& )
+-    {
++        if (trace)
++            std::fprintf(stderr, "officeOOXML graphic-returned loaded=%d\n", xGraphic.is());
++    }
++    catch(const Exception& error)
++    {
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++            std::fprintf(stderr, "officeOOXML graphic-exception %s\n", error.Message.toUtf8().getStr());
+     }
+     return xGraphic;
+ }
+--- a/sd/source/filter/xml/sdxmlwrp.cxx
++++ b/sd/source/filter/xml/sdxmlwrp.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <officecfg/Office/Common.hxx>
+ #include <vcl/errinf.hxx>
+ #include <sal/log.hxx>
+@@ -187,6 +190,14 @@
+     DBG_ASSERT(rxContext.is(), "factory missing");
+     DBG_ASSERT(nullptr != pFilterName,"I need a service name for the component!");
+ 
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto traceStream = [&](const char* phase) {
++        if (trace)
++            std::fprintf(stderr, "officeImpressODF %s stream=%s importer=%s\n",
++                         phase, rStreamName.toUtf8().getStr(), pFilterName);
++    };
++    traceStream("creating-importer");
+     SAL_INFO( "sd.filter", "ReadThroughComponent" );
+ 
+     // prepare ParserInputSource
+@@ -217,7 +228,9 @@
+ 
+     // connect model and filter
+     Reference < XImporter > xImporter( xFilter, UNO_QUERY );
++    traceStream("setting-target");
+     xImporter->setTargetDocument( xModelComponent );
++    traceStream("parsing");
+ 
+     // finally, parser the stream
+     SAL_INFO( "sd.filter", "parsing stream" );
+@@ -232,6 +245,7 @@
+             xParser->setDocumentHandler( xDocumentHandler );
+             xParser->parseStream( aParserInput );
+         }
++        traceStream("parse-returned");
+     }
+     catch (const xml::sax::SAXParseException& r)
+     {
+--- a/sc/source/ui/unoobj/docuno.cxx
++++ b/sc/source/ui/unoobj/docuno.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <config_feature_opencl.h>
+ 
+ #include <scitems.hxx>
+@@ -2758,6 +2761,16 @@
+     else
+         nTab = pPrintFuncCache->GetTabForPage(nRenderer);
+ 
++    if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        diagnostics && std::strcmp(diagnostics, "1") == 0)
++    {
++        const Size aUsed = getDataArea(nTab);
++        std::fprintf(stderr, "officeCalcPDF render page=%d sheet=%d pages=%lld used-col=%lld used-row=%lld single=%d\n",
++                     static_cast<int>(nRenderer), static_cast<int>(nTab),
++                     static_cast<long long>(nTotalPages), static_cast<long long>(aUsed.Width()),
++                     static_cast<long long>(aUsed.Height()), bSinglePageSheets);
++    }
++
+     tools::Long nTabStart = pPrintFuncCache->GetTabStart(nTab);
+ 
+     if (nRenderer == nTabStart)

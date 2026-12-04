@@ -55,3 +55,21 @@ test('命中位置带行号', () => {
   assert.equal(issues.length, 1);
   assert.equal(issues[0].line, 3);
 });
+
+test('带 BOM 的 UTF-16 文本按实际行号检查', () => {
+  const text = '\uFEFFline 1\n' + 'AK' + 'IA' + 'ABCDEFGHIJKLMNOP';
+  const le = Buffer.from(text, 'utf16le');
+  for (const encoded of [le, Buffer.from(le).swap16()]) {
+    assert.deepEqual(inspect('config.txt', encoded), [
+      { file: 'config.txt', rule: 'AWS 访问密钥', line: 2 },
+    ]);
+  }
+});
+
+test('真机附件路径和本地 Office 工作目录被拦截', () => {
+  const location = ['/data/storage', 'el2', 'files', 'attachments', 'v1', 'objects', 'ab', 'a'.repeat(64)].join('/');
+  assert.deepEqual(rules(location, 'docs/example.md'), ['真机附件对象路径']);
+  assert.deepEqual(rules('', '.office-build/build.log'), ['本地 Office 构建产物']);
+  assert.deepEqual(rules('', 'lo-test/diag/check.txt'), ['真机 Office 复测工作区']);
+  assert.deepEqual(rules('$DSH_HOME/attachments/v1/objects/<prefix>/<object>'), []);
+});

@@ -1,0 +1,108 @@
+--- a/unoxml/source/dom/documentbuilder.cxx
++++ b/unoxml/source/dom/documentbuilder.cxx
+@@ -347,10 +347,20 @@
+         pContext->_private = this;
+         pContext->sax->error = error_func;
+         pContext->sax->warning = warning_func;
+-        pContext->sax->resolveEntity = resolve_func;
++        int options = 0;
++#if defined(__OHOS__)
++        if (!m_xEntityResolver.is())
++        {
++            // An explicitly disabled resolver means no external entity or DTD I/O.
++            pContext->sax->resolveEntity = nullptr;
++            options = XML_PARSE_NO_XXE | XML_PARSE_NONET;
++        }
++        else
++#endif
++            pContext->sax->resolveEntity = resolve_func;
+ 
+         xmlDocPtr const pDoc = xmlCtxtReadIO(pContext.get(),
+-                xmlIO_read_func, xmlIO_close_func, &c, nullptr, nullptr, 0);
++                xmlIO_read_func, xmlIO_close_func, &c, nullptr, nullptr, options);
+ 
+         if (pDoc == nullptr) {
+             throwEx(pContext.get());
+--- a/sw/source/filter/xml/swxml.cxx
++++ b/sw/source/filter/xml/swxml.cxx
+@@ -21,6 +21,13 @@
+ #include <cstdlib>
+ #include <cstdio>
+ #include <com/sun/star/embed/XStorage.hpp>
++#if defined(__OHOS__)
++#include <com/sun/star/document/XDocumentPropertiesSupplier.hpp>
++#include <com/sun/star/lang/XInitialization.hpp>
++#include <com/sun/star/xml/dom/DocumentBuilder.hpp>
++#include <tools/urlobj.hxx>
++#include <xmloff/xmlmetai.hxx>
++#endif
+ #include <com/sun/star/embed/ElementModes.hpp>
+ #include <comphelper/processfactory.hxx>
+ #include <com/sun/star/xml/sax/InputSource.hpp>
+@@ -151,6 +158,66 @@
+     OSL_ENSURE(rxContext.is(), "factory missing");
+     OSL_ENSURE(nullptr != pFilterName,"I need a service name for the component!");
+ 
++#if defined(__OHOS__)
++    if (std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR")
++        && std::strcmp(pFilterName, "com.sun.star.comp.Writer.XMLOasisMetaImporter") == 0)
++    {
++        const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++        const auto traceMeta = [trace](const char* phase) {
++            if (trace)
++                std::fprintf(stderr, "officeODF meta-dom %s\n", phase);
++        };
++        try
++        {
++            traceMeta("creating-builder");
++            auto xBuilder = xml::dom::DocumentBuilder::create(rxContext);
++            xBuilder->setEntityResolver({});
++            traceMeta("parsing");
++            auto xDocument = xBuilder->parse(xInputStream);
++            traceMeta("initializing-properties");
++            uno::Reference<document::XDocumentPropertiesSupplier> xSupplier(xModelComponent,
++                                                                            UNO_QUERY_THROW);
++            auto xProperties = xSupplier->getDocumentProperties();
++            uno::Reference<lang::XInitialization> xInit(xProperties, UNO_QUERY_THROW);
++            xInit->initialize({ Any(xDocument) });
++
++            uno::Reference<beans::XPropertySet> xInfo;
++            if (rFilterArguments.hasElements())
++                rFilterArguments[0] >>= xInfo;
++            if (xInfo)
++            {
++                OUString sBase;
++                xInfo->getPropertyValue(u"BaseURI"_ustr) >>= sBase;
++                const INetURLObject aBase(sBase);
++                const auto absolute = [&aBase](const OUString& url) {
++                    INetURLObject resolved;
++                    if (!url.isEmpty() && url[0] != '#' && aBase.GetNewAbsURL(url, &resolved))
++                        return resolved.GetMainURL(INetURLObject::DecodeMechanism::ToIUri);
++                    return url;
++                };
++                xProperties->setTemplateURL(absolute(xProperties->getTemplateURL()));
++                xProperties->setAutoloadURL(absolute(xProperties->getAutoloadURL()));
++                SvXMLMetaDocumentContext::setBuildId(xProperties->getGenerator(), xInfo);
++            }
++            traceMeta("returned");
++            return ERRCODE_NONE;
++        }
++        catch (const xml::sax::SAXException&)
++        {
++            traceMeta("invalid-xml");
++            TOOLS_WARN_EXCEPTION("sw", "ODF metadata XML import failed");
++            return bEncrypted ? ERRCODE_SFX_WRONGPASSWORD : ERR_SWG_READ_ERROR;
++        }
++        catch (const uno::Exception&)
++        {
++            traceMeta("failed");
++            TOOLS_WARN_EXCEPTION("sw", "ODF metadata property import failed");
++            return ERR_SWG_READ_ERROR;
++        }
++    }
++#endif
++
+     // prepare ParserInputSource
+     xml::sax::InputSource aParserInput;
+     aParserInput.sSystemId = rName;

@@ -1,0 +1,40 @@
+--- a/sc/source/ui/view/output2.cxx
++++ b/sc/source/ui/view/output2.cxx
+@@ -1852,14 +1852,18 @@
+         bool bFormulaCell = (aCell.getType() == CELLTYPE_FORMULA);
+         if ( bFormulaCell )
+             lcl_CreateInterpretProgress(bProgress, mpDoc, aCell.getFormula());
+-        const bool bHasText = aVars.SetText(aCell);
++        const bool bPatternInvalidated = aVars.SetText(aCell);
+         if (nX == mnX1 && nArrY == 1)
+         {
+             if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+                 diagnostics && std::strcmp(diagnostics, "1") == 0)
+-                std::fprintf(stderr, "officeCalcPaint formatted-first-cell has-text=%d\n", bHasText);
+-        }
+-        if ( bHasText )
++                std::fprintf(stderr, "officeCalcPaint formatted-first-cell length=%d width=%lld height=%lld pattern-invalidated=%d\n",
++                             int(aVars.GetString().getLength()),
++                             static_cast<long long>(aVars.GetTextSize().Width()),
++                             static_cast<long long>(aVars.GetTextSize().Height()),
++                             bPatternInvalidated);
++        }
++        if (bPatternInvalidated)
+             pOldPattern = nullptr;
+         bUseEditEngine = aVars.HasEditCharacters() || (bFormulaCell && aCell.getFormula()->IsMultilineResult());
+     }
+@@ -2312,6 +2316,14 @@
+                     }
+                 }
+ 
++                if (nX == mnX1 && nArrY == 1)
++                {
++                    if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++                        diagnostics && std::strcmp(diagnostics, "1") == 0)
++                        std::fprintf(stderr, "officeCalcPaint submit-first-cell length=%d x=%lld y=%lld hclip=%d vclip=%d metafile=%d\n",
++                                     int(aShort.getLength()), static_cast<long long>(aDrawTextPos.X()),
++                                     static_cast<long long>(aDrawTextPos.Y()), bHClip, bVClip, mbMetaFile);
++                }
+                 if (mbMetaFile || pFmtDevice != mpDev || mfZoomX != mfZoomY)
+                 {
+                     size_t nLen = aShort.getLength();

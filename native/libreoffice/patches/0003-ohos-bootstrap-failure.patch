@@ -1,0 +1,51 @@
+--- a/configmgr/source/components.cxx
++++ b/configmgr/source/components.cxx
+@@ -869,9 +869,19 @@
+ }
+ 
+ void Components::parseModificationLayer(int layer, OUString const & url) {
+-    try {
+-        parseFileLeniently(&parseXcuFile, url, layer, nullptr, nullptr, nullptr);
+-    } catch (css::container::NoSuchElementException &) {
++#if defined(__OHOS__)
++    // An absent user layer is normal for a fresh IEC worker profile.
++    osl::DirectoryItem item;
++    if (osl::DirectoryItem::get(url, item) != osl::FileBase::E_NOENT)
++#endif
++    {
++        try {
++            parseFileLeniently(&parseXcuFile, url, layer, nullptr, nullptr, nullptr);
++            return;
++        } catch (const css::container::NoSuchElementException &) {
++        }
++    }
++    {
+         SAL_INFO(
+             "configmgr", "user registrymodifications.xcu does not (yet) exist");
+         // Migrate old user layer data (can be removed once migration is no
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -8445,6 +8445,9 @@
+     {
+         fprintf(stderr, "Bootstrapping exception '%s'\n",
+                  OUStringToOString(exception.Message, RTL_TEXTENCODING_UTF8).getStr());
++#if defined(__OHOS__)
++        return false;
++#endif
+     }
+ 
+     if (eStage == PRE_INIT)
+@@ -8641,7 +8644,13 @@
+ 
+         if (!lo_initialize(gImpl, install_path, user_profile_url))
+         {
++#if defined(__OHOS__)
++            // IEC uses a one-shot worker. Desktop teardown requires a running VCL.
++            delete gImpl;
++            gImpl = nullptr;
++#else
+             lo_destroy(gImpl);
++#endif
+         }
+     }
+     return static_cast<LibreOfficeKit*>(gImpl);

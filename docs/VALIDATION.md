@@ -1,6 +1,67 @@
 # 验证说明
 
-记录截至 2026-12-01 的验证范围。凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
+
+## 2026-12-05 LibreOffice 文档工具真机验收通过
+
+以下结果来自设备端 Agent 使用正式工具入口执行的回归测试。测试包的运行时版本为 `0.2.2-rc.5-b90fe2588837`。
+
+| 工具 | 真机验收 |
+| --- | --- |
+| `office_render` | XLSX 原生图块正确显示文本和数字。指定第二个工作表及 `A1:B1` 后，输出对应表的数据。DOCX 可单独渲染第 2 页，ODP 的三行项目符号文本完整。 |
+| `office_convert` | PPTX → PDF、DOCX → ODT、XLSX → ODS 均成功。此前也已验证 XLSX 导出的 PDF 可以正确渲染文本和数字。 |
+| `office_recalculate` | XLSX 中 `C1=A1*B1` 重算得到 35。 |
+
+Calc PNG 渲染保留原生图块、选表及区域选择。以下各节保留修复过程中的历史状态。
+
+### 早期诊断与修复记录
+
+- 真机将 Calc 空白问题收窄到 PNG 图块。XLSX 导出的 PDF 经 PDFium 渲染后可见文本和数字。新构建保留 Calc 工作表及单元格区域选择，在确认工作表后直接调用图块绘制，并记录客户端规划、图块参数和绘制完成状态。PNG 仍待真机复测。
+- 最新真机报告确认 Calc 首个单元格在绘制缓存中有数据。旧诊断的 `has-text` 实际记录了 `SetText` 的样式缓存失效标志，无法判断文本是否为空。新版直接记录格式化长度、测量尺寸和文字提交时的坐标及裁剪状态。空白问题待真机复测定位。
+- 设备端复测确认 ODP 可显示项目符号文本，ODP 转 PDF 和 PPTX 成功，PPTX 可转 PDF 并正确渲染文本。
+- Calc 第一行有内容的文件仍输出空白。先前的 `used-row=0` 是有效的零基首行索引。新构建将末行字段明确标为索引，并通过 `officeCalcPaint` 检查首个请求单元格在模型、绘制缓存及文本格式化阶段的状态。Calc 空白问题待定位。
+
+## 2026-12-04 鸿蒙原生 LibreOffice 核心工具真机验收
+
+- 真机确认上游 ODP 样本只有一张幻灯片。导入收到 `draw:page`，但用索引取得的 UNO 页对象为空，正文被跳过。本轮改为从模型页直接查询 `XDrawPage`，并在页对象仍为空时返回导入错误。PPTX 首张幻灯片及母版也改为检查页对象。正文渲染和 PPTX 导入仍待真机复测。
+- 真机报告确认 Impress 元数据导入通过，标准 ODP 的输出仍为空白。本地提供的 `slide_with_text.odp` 的 `content.xml` 确有一张带文本的 `draw:page`。新构建增加 `officeImpressODF` 正文、页事件及模型页映射日志，也记录 `officeOOXML` 图形服务初始化和 `officeCalcPDF` 打印返回页数，均待真机复测。
+- 设备端复测确认 DOCX 转 ODT 和 XLSX 转 ODS 均成功，ODT 正文正确。上游 ODP 样本仍在元数据导入时崩溃，去除 `meta.xml` 后可转换但输出空白。本轮让 Writer、Impress 和 Draw 共用 DOM 元数据导入，并记录 Impress 正文导入后模型中的页数。新版待真机复测。
+- 真机将 ODT/ODS 导出崩溃收窄到 `meta.xml` 导出。新构建在 OHOS worker 使用 LibreOffice 已有的文档属性序列化分支，待真机核对 ODT/ODS 输出和元数据；该分支仅写出公开文档属性。新增 `officeOOXML` 图形查询、`officeCalcPDF` 打印页及数据范围、`officeImpressODF` 分流解析诊断。Impress 可用 LibreOffice Core 的 `sd/qa/unit/data/slide_with_text.odp` 作对照，该样本包含一张带文本的幻灯片。
+- 新构建让 Calc 的工作表切换、几何查询和视口设置使用该文档自己的视图，待真机复测。用 `OFFICE_LOAD_DIAGNOSTICS=1` 运行同一批复现输入，保留 worker 的 stderr。`officeODF` 区分 Writer 流打开、过滤器返回和 UNO 异常；`officePPTX` 区分演示文稿解析、形状、连接器和动画；`officeRender` 区分 Calc 图块和 Impress 的 PDF 导出及 PDFium 绘制。
+- 设备端 Agent 确认按名导出 `Second` 曾静默得到 `First` 的内容。复查源码发现 LOK 通用选项转换丢弃空字段并重新加空格，破坏了 CSV 选表的第 12 字段。新构建对 worker 发出的指定表选项保留原始字符串，并由 Calc 校验工作表索引。真机仍需同时核对 `First` 和 `Second` 的输出内容。
+- 回退隐藏视图激活后，设备端 Agent 确认 DOCX、XLSX、ODT、ODS、ODP 转 PDF 恢复。多表 CSV 的 `First` 已通过，`Second` 仍在选择视图时失败。新构建对指定表直接按索引导出 CSV，并将 Impress 静态渲染改为 PDF 导出加 PDFium，待真机复测。ODF 导出、PPTX 导入和 Calc 渲染仍待修复。
+- 真机确认强制将隐藏视图设为当前视图会抛出 `IllegalArgumentException`，阻断 DOCX、XLSX、ODT、ODS 和 ODP 加载。新构建移除了该步骤，保留隐藏视图加载及其它独立的格式改动。恢复转换仍待真机复测。
+- 设备端 Agent 的格式回归报告确认，带元数据的 ODT 和 ODS 可作为输入；DOCX、XLSX、ODT、ODS 转 PDF 成功，ODT 转 DOCX、ODS 转 XLSX、ODP 转 PPTX 成功。报告仍观察到 ODF 输出失败、PPTX 导入失败、Calc 渲染失败和 ODP 渲染缺内容。若 ODS 样本的 XML 中确实写的是 `of:=A1*B1`，应先用 `of:=[.A1]*[.B1]` 的标准单元格引用复测重算。参见 [OASIS OpenFormula 1.3](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part4-formula.pdf#page=33)。
+- 保留的格式改动包括从文档模型枚举 Calc 工作表名、跳过无时间线 PPTX 幻灯片的动画树创建、将 Office 字节输入暂存为带格式后缀的私有文件，以及记录 ODF 导出过滤器异常。这些改动仍待逐项真机复测。
+
+- 根据设备端 Agent 的测试报告，`office_convert` 已通过 DOCX、XLSX 和最简 ODT 转 PDF、DOCX 转 TXT。DOCX 导出的 PDF 渲染后文字完整。
+- `office_recalculate` 已将测试工作簿中的过期公式结果从 0 更新为 35，`office_render` 已通过 PDF 转 PNG。正式工具路径会为 worker 配置系统字体。
+- 后续真机对照确认，有 `styles.xml`、无 `meta.xml` 的 `nometa.odt` 转换成功。有 `meta.xml` 的 `nostyles.odt` 和 `full2.odt` 都在元数据导入时报 `SIGSEGV`。同一轮报告确认 DOCX 转 PDF、表格重算和渲染仍可用。
+- 新构建改用 DOM 解析 OHOS 转换进程中的 ODT `meta.xml`，再初始化文档属性。新版的转换和元数据保留仍待用上述三个样本真机复测。
+
+## 2026-12-03 鸿蒙原生 LibreOffice 构建成功（未真机验收）
+
+- 在 Ubuntu 22.04 构建机（18 vCPU / 60 GB）上按 `native/libreoffice/build.sh` 的流程完成 LibreOffice 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`）到 `aarch64-linux-ohos` 的交叉编译：`make -C core -j18` 退出码 0，`instdir/program` 184 个 `.so`，`libsofficeapp.so` 为真实 AArch64 共享库。
+- `stage-libreoffice-ohos.py` 产出 223 个 libraries 与 2844 个 resource files，无冲突；`libdshoffice.so` 导出 `iec_libreoffice_main`，只依赖 `libc++_shared.so` 与 `libc.so`。
+- 工具链为 Ubuntu `clang-22` + libc++ 22 头文件（`_LIBCPP_ABI_NAMESPACE __n1`）+ OpenHarmony SDK 6.1.1-LTS sysroot；宿主编译器使用 clang 22，因为 Ubuntu 22.04 的 GCC 11 不满足 LibreOffice 的 GCC ≥ 13 要求。
+- 为让 headless 构建通过，`native/libreoffice/patches/0001-ohos-build-fixes.patch` 修了四处：uui 的 OAuth2 去掉 curl/asio 依赖、freetype 关闭 zlib、test 模块的测试库不参与构建、xmlsecurity 在无 NSS 时用 no-op 桩补符号。
+- 已知限制：`--disable-nss` 与 `--disable-pdfimport`，因此数字签名、`dsh_native_pdf_*`（页面渲染）与 `dsh_native_document_load_bytes`（内存加载）不可用；文档转换与重算可用。
+- **未做真机验证**：HAP 尚未打包安装，DOCX/XLSX/PPTX 转换、字体、取消流程均未在设备上运行。复现步骤见 [LIBREOFFICE-OHOS-BUILD.md](LIBREOFFICE-OHOS-BUILD.md)。
+
+## 2026-12-02 鸿蒙原生 LibreOffice（未打包、未真机验收）
+
+- 随包的 `@deepseek-ai/libreoffice-kit` 版本为 `0.2.3`。Office provider 通过该包完成转换、渲染和重算，编辑入口也在该包内独立解析引擎。鸿蒙运行时的 `--jitless` 不提供 WebAssembly。新版 Linux 原生包依赖 glibc，HarmonyOS NDK 使用 musl。参考 [DeepSeek Kit 引擎列表](https://github.com/deepseek-ai/dsh-libreoffice-kit#engines-and-distribution) 和 [鸿蒙 musl 文档](https://developer.huawei.com/consumer/en/doc/harmonyos-references/musl)。
+- 首选移植基线为 [AirWord 的 Harmony-LibreOffice](https://gitcode.com/Andy88/Harmony-LibreOffice)，已查阅移植提交 `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`。它基于 LibreOffice `4f8889f928840ed79f608083640e178becc96292`，提供 OHOS ARM64 工具链、musl 补丁、启动配置和资源部署配方。`0044-bridges-aarch64-static-vtable-snippets.patch` 用预编译跳板替代 UNO 运行时代码生成，补丁内记录了作者的手机图形界面验证。此处仅核对源码。
+- 在 Linux 或 WSL 中检出上述两个提交，以及 [DeepSeek LibreOffice Kit](https://github.com/deepseek-ai/dsh-libreoffice-kit/tree/103dba4b8ac104f1fed096b6adc534057419f56a) 的 `103dba4b8ac104f1fed096b6adc534057419f56a`。运行 `python3 scripts/prepare-libreoffice-ohos.py <LibreOffice-core> <Harmony-LibreOffice> <dsh-libreoffice-kit>` 应用静态 UNO、musl、禁止外部更新和同步重算补丁。组合补丁已在锁定版本的源文件上验证，静态跳板经 OHOS Clang 22 汇编，`.text` 为 `AX`，长度 `0x60000`。
+- 设置 `OHOS_SDK` 和 `OHOS_LLVM_BIN` 后，运行 `bash scripts/configure-libreoffice-ohos.sh <LibreOffice-core>`。完整源码已在 WSL 中生成宿主和 OHOS ARM64 目标的构建配置，目标启用 headless。宿主工具包括 GNU Make、GCC、Perl `Archive::Zip`、`gperf`、NASM、zip、Meson 和 Ninja，本轮通过临时解包补齐工具，无需系统级安装。
+- 运行 `bash scripts/build-libreoffice-ohos-helper.sh <LibreOffice-core> <dsh-libreoffice-kit> <output-directory>` 可交叉编译 `libdshoffice.so`。本轮已链接出 AArch64 共享库，存在 `iec_libreoffice_main` 动态导出，动态依赖为 `libc++_shared.so` 和 `libc.so`。该库是调用 LibreOffice Core 的 worker，完整 Core 与运行资源仍需构建、打包和真机验证。
+- 新源码树使用 `make -C <LibreOffice-core> build`，由完整目标生成宿主工具并构建基础库。单独运行 `make bridges` 会因这些产物缺失而失败。完整构建发现 `libnumbertext` 需要 SDK libc++ 未导出的 `std::__n1::__hash_memory`。配置脚本复用本项目的 libc++ 兼容实现，并已用实际 OHOS 链接探测验证该符号以 `LOCAL HIDDEN` 解析。
+- 同一 SDK 运行库也缺少 `std::pmr`，源码准备脚本在 OHOS 分支启用 LibreOffice 自带的普通分配器回退。链接器允许 Linux 版本脚本中仅在 glibc 或 libstdc++ 存在的导出项缺失。
+- libtool 会重复传入 libc++ 兼容对象。配置脚本将哈希兼容符号标为弱定义并保持隐藏，增量构建已越过重复符号错误并产出 AArch64 的 `libgcc3_uno.so` 和 `libuno_sal.so.3`。
+- ARM64 原生打包使用 `OFFICE_NATIVE_INSDIR=<LibreOffice-core>/instdir OFFICE_NATIVE_WORKER=<output-directory>/libdshoffice.so bash scripts/pack-native.sh`。使用与仓库当前引擎一致的 DSH 依赖树。打包脚本检查完整的 headless 资源，将共享库放入 HAP 原生库目录，将 `program` 与 `share` 数据放入引擎归档，并通过运行时清单生成 `dsh-office-worker` IEC 启动器。重建时使用干净的原生库打包目录，脚本会拒绝覆盖内容不同的同名依赖。
+- 已用随包的 Kit `0.2.3` 验证 `discoverRuntime()` 选择 IEC 启动器、明确关闭交互式原生预览，并在缺少启动器时报错。字体探针验证了 `/system/fonts` 的查找及每次操作的 Fontconfig 配置。分包检查使用真实 AArch64 ELF 作为测试夹具。已重新交叉编译 worker 并验证 `iec_libreoffice_main` 导出。完整 HAP 与 DOCX、XLSX、PPTX 的端到端验证待运行。
+- 接入应从 AirWord 的 musl 与静态 UNO 补丁开始，结合 [DeepSeek 的 headless 构建和 helper 协议](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/docs/packaging.md)。鸿蒙目标应生成 HAP 内可加载的共享库，通过 IEC `#IECSOv2` 启动，沿用 DSH provider 的协议与路径约束。AirWord 当前配方依赖 Qt 5.15 OHOS 和 macOS 构建机，需另行验证关闭 Qt 后的 headless 目标，以及 libc++ 22 / `__n1` 与随包依赖的兼容性。
+- 首次真机验证从 DSH 的实际入口覆盖 DOCX/XLSX/PPTX 转 PDF、页面渲染、公式重算及中英文字体，并验证取消后 helper 退出。交互式编辑需要单独验证，因为 DeepSeek 的 Linux headless helper 不支持 `openDocument()`。本轮 `hdc` 未列出设备，尚无可验证的 OHOS headless 构建产物。
 
 ## 2026-12-01 内置说明与浏览器文档同步预设收紧
 

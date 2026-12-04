@@ -1,0 +1,121 @@
+--- a/cppuhelper/source/servicemanager.cxx
++++ b/cppuhelper/source/servicemanager.cxx
+@@ -7,6 +7,9 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+  */
+ 
++#include <cstring>
++#include <cstdlib>
++#include <cstdio>
+ #include <sal/config.h>
+ 
+ #include <algorithm>
+@@ -804,6 +807,12 @@
+             "Cannot expand URI" + implementation->uri + ": " + e.Message,
+             static_cast< cppu::OWeakObject * >(this));
+     }
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeUNO factory %s uri=%s\n",
++                     OUStringToOString(implementation->name, RTL_TEXTENCODING_UTF8).getStr(),
++                     OUStringToOString(uri, RTL_TEXTENCODING_UTF8).getStr());
+     cppuhelper::WrapperConstructorFn ctor;
+     css::uno::Reference< css::uno::XInterface > f0;
+     // Special handling of SharedLibrary loader, with support for environment,
+@@ -850,6 +859,8 @@
+             implementation->name, OUString(), uri,
+             css::uno::Reference< css::registry::XRegistryKey >());
+     }
++    if (trace)
++        std::fprintf(stderr, "officeUNO factory-returned %s\n", OUStringToOString(implementation->name, RTL_TEXTENCODING_UTF8).getStr());
+     css::uno::Reference<css::lang::XSingleComponentFactory> f1;
+     css::uno::Reference<css::lang::XSingleServiceFactory> f2;
+     if (!ctor) {
+@@ -1350,9 +1361,15 @@
+ void cppuhelper::ServiceManager::readRdbFile(
+     OUString const & uri, bool optional)
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
+     try {
++        if (trace)
++            std::fprintf(stderr, "officeUNO registry %s\n", OUStringToOString(uri, RTL_TEXTENCODING_UTF8).getStr());
+         Parser(
+             uri, css::uno::Reference< css::uno::XComponentContext >(), &data_);
++        if (trace)
++            std::fprintf(stderr, "officeUNO registry-loaded %s\n", OUStringToOString(uri, RTL_TEXTENCODING_UTF8).getStr());
+     } catch (css::container::NoSuchElementException &) {
+         if (!optional) {
+             throw css::uno::DeploymentException(
+--- a/sal/osl/unx/module.cxx
++++ b/sal/osl/unx/module.cxx
+@@ -17,6 +17,8 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstring>
++#include <cstdio>
+ #include <sal/config.h>
+ 
+ #include <sal/log.hxx>
+@@ -118,7 +120,27 @@
+             }
+         }
+ #endif
++#ifdef __OHOS__
++        const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++        if (trace)
++            std::fprintf(stderr, "officeDlopen open %s\n", pModuleName);
++#endif
+         void* pLib = dlopen(pModuleName, rtld_mode);
++#ifdef __OHOS__
++        if (trace)
++        {
++            if (pLib)
++                std::fprintf(stderr, "officeDlopen loaded %s\n", pModuleName);
++            else
++            {
++                const char* error = dlerror();
++                std::fprintf(stderr, "officeDlopen failed %s: %s\n",
++                             pModuleName, error ? error : "unknown dynamic loader error");
++                return nullptr;
++            }
++        }
++#endif
+ 
+         SAL_WARN_IF(
+             pLib == nullptr, "sal.osl",
+--- a/framework/source/loadenv/loadenv.cxx
++++ b/framework/source/loadenv/loadenv.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstring>
++#include <cstdlib>
++#include <cstdio>
+ #include <loadenv/loadenv.hxx>
+ 
+ #include <loadenv/loadenvexception.hxx>
+@@ -753,6 +756,10 @@
+     aReadLock.clear();
+     // <- SAFE
+ 
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeFilter orcus-probe\n");
+     OUString sType, sFilter;
+ 
+     if (queryOrcusTypeAndFilter(lDescriptor, sType, sFilter) && !sType.isEmpty() && !sFilter.isEmpty())
+@@ -774,6 +781,8 @@
+         xContext->getServiceManager()->createInstanceWithContext(
+             u"com.sun.star.document.TypeDetection"_ustr, xContext),
+         css::uno::UNO_QUERY_THROW);
++    if (trace)
++        std::fprintf(stderr, "officeFilter querying-type\n");
+     sType = xDetect->queryTypeByDescriptor(lDescriptor, true); /*TODO should deep detection be able for enable/disable it from outside? */
+ 
+     // no valid content -> loading not possible

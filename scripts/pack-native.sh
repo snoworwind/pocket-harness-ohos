@@ -33,6 +33,20 @@ NODE_VERSION="24.22.1"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
+if [ "$LIB_ARCH" = arm64-v8a ]; then
+  LO_WORK="${LO_WORK:-$HOME/lo-ohos}"
+  OFFICE_NATIVE_INSDIR="${OFFICE_NATIVE_INSDIR:-$LO_WORK/src/core/instdir}"
+  OFFICE_NATIVE_WORKER="${OFFICE_NATIVE_WORKER:-$LO_WORK/out/libdshoffice.so}"
+  if [ ! -f "$OFFICE_NATIVE_INSDIR/program/libsofficeapp.so" ] || [ ! -f "$OFFICE_NATIVE_WORKER" ]; then
+    fail "ARM64 安装包需要 LibreOffice；先运行 native/libreoffice/build.sh，或设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER 指向已构建产物"
+  fi
+  KIT_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/libreoffice-kit/package.json"
+  if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === "0.2.3" ? 0 : 1)' "$KIT_PACKAGE"; then
+    fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@0.2.3，请更新 official-engine 依赖快照"
+  fi
+elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
+  fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
+fi
 file_size() { stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"; }
 if command -v readelf >/dev/null 2>&1; then
   READELF=readelf
@@ -160,8 +174,22 @@ if [ -f "$SHIP_LIST" ]; then
   node "$PROJECT/scripts/engine-prune/check-ship-list.mjs" \
     "$NATIVE_ROOT/official-engine/node_modules" "$WORK/ship-files.txt" \
     || fail "引擎文件清单与依赖树不一致（见上）：重新生成 scripts/engine-ship-files.txt 后重试"
+  if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
+    # OHOS Node runs jitless and the patched resolver selects the native worker.
+    # Validate the full dependency snapshot first, then omit the WASM binaries.
+    sed -E '/^@deepseek-ai\/libreoffice-kit-wasm\/assets\/dsoffice\.(cjs|data|data\.js\.metadata|wasm)$/d' \
+      "$WORK/ship-files.txt" > "$WORK/ship-files-native.txt"
+    mv -f "$WORK/ship-files-native.txt" "$WORK/ship-files.txt"
+  fi
   tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$WORK/ship-files.txt"
   tar -C "$WORK/engine/node_modules" -xzf "$WORK/shipped.tar.gz"
+  if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
+    node "$PROJECT/scripts/engine-patch/libreoffice-ohos.mjs" \
+      "$WORK/engine/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js"
+    python3 "$PROJECT/scripts/stage-libreoffice-ohos.py" "$OFFICE_NATIVE_INSDIR" \
+      "$OFFICE_NATIVE_WORKER" "$WORK/engine/libreoffice" "$PROJECT/entry/libs/$LIB_ARCH"
+    COMMANDS="$COMMANDS"$'\n''dsh-office-worker|libdshoffice.so|iec_libreoffice_main'
+  fi
   cp "$PROJECT/native/terminal-host.cjs" "$WORK/engine/harmony/terminal-host.cjs"
   cp "$PROJECT/native/node-preload.mjs" "$WORK/engine/harmony/node-preload.mjs"
   # @vscode/ripgrep 只是给引擎找 rg 路径的壳；上游包会 require 平台预编译包，

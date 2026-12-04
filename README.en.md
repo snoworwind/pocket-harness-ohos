@@ -10,11 +10,11 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 | --- | --- |
 | App name | Pocket Harness |
 | Bundle | `com.snoworwind.phoh` |
-| Version | `0.1.1.1` (versionCode 10) |
+| Version | `0.1.2.0` (versionCode 11) |
 | Min / target API | HarmonyOS 5.1.0 (API 18) / API 24 |
 | Engine | `@deepseek-ai/dsh` 0.2.2-rc.5 (web profile) |
-| Runtime | Node 24.22.1 (`--jitless`), Bash 5.3, Git 2.56.0 (with HTTPS), toybox 0.8.14, libarchive 3.7.7, ripgrep 14.1.1, CPython 3.12.14 (with pip), curl 8.22.0, jq 1.7.1, Dropbear SSH, less/Vim, SQLite 3.50.4, rsync 3.4.1, xz 5.8.1, zstd 1.5.7, bzip2, shfmt, yq, bat, gh, Git LFS |
-| Distribution | GitHub Release: unsigned HAP + arm64/x86_64 native libraries (**no AppGallery release is planned for now**) |
+| Runtime | Node 24.22.1 (`--jitless`), Bash 5.3, Git 2.56.0 (with HTTPS), toybox 0.8.14, libarchive 3.7.7, ripgrep 14.1.1, CPython 3.12.14 (with pip), curl 8.22.0, jq 1.7.1, Dropbear SSH, less/Vim, SQLite 3.50.4, rsync 3.4.1, xz 5.8.1, zstd 1.5.7, bzip2, shfmt, yq, bat, gh, Git LFS, LibreOffice (ARM64) |
+| Distribution | GitHub Release: unsigned HAP + ARM64 native libraries (**no AppGallery release is planned for now**) |
 
 > This project is **not intended for Huawei AppGallery** for now. It is distributed only through
 > GitHub Releases as an unsigned HAP plus prebuilt native libraries; users must sign it with their
@@ -45,6 +45,7 @@ The file tab previews Markdown and other text files in place:
 - **Official web GUI**: agent loop, tools, approvals, sessions and workspaces are the upstream engine; the UI is not reimplemented.
 - **Native terminal**: a closable right-sidebar tab with PTY and job control (`Ctrl-Z`, `fg`, `bg`), libvterm rendering, IME-aware layout and orientation support. It starts in the current DSH session's working directory and follows session/workspace switches.
 - **Built-in Git**: `git` and `git-remote-http(s)` are cross-compiled from source into IEC shared libraries and use the app's CA bundle, so `clone`/`fetch`/`push` over HTTPS work without an external toolchain.
+- **LibreOffice tools** (included by default on ARM64): load the `office` skill to convert DOCX/ODT, XLSX/ODS, and PPTX/ODP files, render selected document, slide, or PDF pages, render worksheets by name and A1 range, or recalculate workbook formulas. See the [build guide](docs/LIBREOFFICE-OHOS-BUILD.md) and [device validation](docs/VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过).
 - **Back gesture**: closes overlays in priority order — menu → settings dialog → right sidebar/terminal → left drawer → system. Collapsing the terminal keeps the process running; only the tab's × stops it.
 - **Immersive and system bars**: immersive by default — the window fills the screen, the shell insets content around the camera cutout and gesture bar, and the system bars only appear transiently when swiping down from the top. Turning on "Show system status and navigation bars" in Settings → General → HarmonyOS adaptation shows the status bar and pushes content below it. Both modes keep the full-screen layout, so no system-drawn white strip appears at the bottom.
 - **Attachments**: ArkWeb has no reliable blob-Worker upload path, so a document-start `fetch` hook sends uploads on the main thread; images are identified from file headers and passed through unchanged in an engine without sharp/WASM.
@@ -98,7 +99,9 @@ downloads and builds missing dependencies on the first run. For cross-compiling 
 `OHOS_SDK`, `CLANG` and `JOBS` as shown in `native/iec/scripts/env.sh.example`, and make the SDK's
 `llvm-ar`/`llvm-nm` tools available on `PATH`.
 
-x86_64 emulator: see [docs/X86_64-BUILD.md](docs/X86_64-BUILD.md) and the `setup / node / tools /
+Before first ARM64 packaging, prepare Core and the worker using the [LibreOffice build guide](docs/LIBREOFFICE-OHOS-BUILD.md). The measured signed HAP with LibreOffice is about 679 MB.
+
+For x86_64 emulators, see the [build guide](docs/X86_64-BUILD.md) and the `setup / node / tools /
 bash / addons / rg / pack` phases of `scripts/build-x86-runtime.sh`.
 
 The toolchain, official engine and source caches default to `/var/tmp/deepseek-harmony-native` on the

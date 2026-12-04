@@ -1,0 +1,76 @@
+--- a/sfx2/source/view/frmload.cxx
++++ b/sfx2/source/view/frmload.cxx
+@@ -350,7 +350,20 @@
+     const Reference< XInteractionHandler >
+                               xInteraction = io_rDescriptor.getOrDefault( u"InteractionHandler"_ustr, Reference< XInteractionHandler >() );
+ 
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
+     SfxApplication* app = SfxGetpApp();
++    if (trace)
++        std::fprintf(stderr, "officeFilter descriptor type=%s filter=%s sfx=%s\n",
++                     OUStringToOString(sTypeName, RTL_TEXTENCODING_UTF8).getStr(),
++                     OUStringToOString(sFilterName, RTL_TEXTENCODING_UTF8).getStr(),
++                     app ? "ready" : "missing");
++#if defined(__OHOS__)
++    // The embedded headless path can reach its first document before Sfx
++    // startup. The calling LOK load already holds the VCL SolarMutex.
++    if (!app)
++        app = SfxApplication::GetOrCreate();
++#endif
+     ENSURE_OR_THROW(app, "SfxApplication is not initialized for filter detection");
+     const SfxFilterMatcher& rMatcher = app->GetFilterMatcher();
+     std::shared_ptr<const SfxFilter> pFilter;
+@@ -362,6 +375,10 @@
+     // or search the preferred filter for the detected type ...
+     if ( !pFilter && !sTypeName.isEmpty() )
+         pFilter = rMatcher.GetFilter4EA( sTypeName );
++
++    if (trace)
++        std::fprintf(stderr, "officeFilter name-or-type-match=%s\n",
++                     pFilter ? OUStringToOString(pFilter->GetFilterName(), RTL_TEXTENCODING_UTF8).getStr() : "(none)");
+ 
+     // or use given document service for detection, too
+     if ( !pFilter && !sServiceName.isEmpty() )
+--- a/sfx2/source/bastyp/fltfnc.cxx
++++ b/sfx2/source/bastyp/fltfnc.cxx
+@@ -18,6 +18,9 @@
+  */
+ 
+ 
++#include <cstring>
++#include <cstdlib>
++#include <cstdio>
+ #include <com/sun/star/uno/Exception.hpp>
+ #include <com/sun/star/beans/PropertyValue.hpp>
+ #include <com/sun/star/beans/NamedValue.hpp>
+@@ -757,6 +760,14 @@
+             static constexpr OUStringLiteral sTypeDetection = u"com.sun.star.document.TypeDetection";
+             xFilterCFG.set( xServiceManager->createInstance(  sFilterFactory ), uno::UNO_QUERY );
+             xTypeCFG.set( xServiceManager->createInstance(  sTypeDetection ), uno::UNO_QUERY );
++        }
++
++        const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        if (diagnostics && std::strcmp(diagnostics, "1") == 0)
++        {
++            std::fprintf(stderr, "officeFilter factory=%s detector=%s\n",
++                         xFilterCFG.is() ? "available" : "missing",
++                         xTypeCFG.is() ? "available" : "missing");
+         }
+ 
+         if( xFilterCFG.is() && xTypeCFG.is() )
+@@ -889,7 +889,13 @@
+         aResult = uno::Any();
+     }
+ 
+-    if( !(aResult >>= lFilterProperties) )
++    const bool hasProperties = aResult >>= lFilterProperties;
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    if (diagnostics && std::strcmp(diagnostics, "1") == 0)
++        std::fprintf(stderr, "officeFilter config %s=%s\n",
++                     OUStringToOString(sFilterName, RTL_TEXTENCODING_UTF8).getStr(),
++                     hasProperties ? "readable" : "missing");
++    if (!hasProperties)
+         return;
+ 
+     // collect information to add filter to container

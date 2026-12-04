@@ -100,3 +100,10 @@ entry/src/main/resources/rawfile/harmony/extra-ca.pem
 
 # 本地临时对比/模拟器构建目录，不进入版本库
 .codex-*/
+
+# LibreOffice 本地构建/解包临时目录
+/.office-build/
+
+# Python 字节码
+__pycache__/
+*.pyc

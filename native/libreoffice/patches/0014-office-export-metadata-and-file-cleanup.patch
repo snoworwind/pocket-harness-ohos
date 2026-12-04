@@ -1,0 +1,116 @@
+--- a/sfx2/source/doc/SfxDocumentMetaData.cxx
++++ b/sfx2/source/doc/SfxDocumentMetaData.cxx
+@@ -1001,13 +1001,14 @@
+ // update user-defined meta data in DOM tree
+ void SfxDocumentMetaData::updateUserDefinedAndAttributes(std::unique_lock<std::mutex>& g)
+ {
+-    createUserDefined(g);
+-    const css::uno::Reference<css::beans::XPropertySet> xPSet(m_xUserDefined,
+-            css::uno::UNO_QUERY_THROW);
+-    const std::pair<css::uno::Sequence< OUString>, AttrVector>
+-        udStringsAttrs( propsToStrings(xPSet) );
+-    (void) setMetaList(g, u"meta:user-defined"_ustr, udStringsAttrs.first,
+-            &udStringsAttrs.second);
++    // An untouched property bag has no values to write back to the DOM.
++    if (m_xUserDefined.is()) {
++        const css::uno::Reference<css::beans::XPropertySet> xPSet(m_xUserDefined,
++                css::uno::UNO_QUERY_THROW);
++        const auto udStringsAttrs = propsToStrings(xPSet);
++        (void) setMetaList(g, u"meta:user-defined"_ustr, udStringsAttrs.first,
++                &udStringsAttrs.second);
++    }
+ 
+     // update elements with attributes
+     std::vector<std::pair<OUString, OUString> > attributes;
+@@ -2177,26 +2178,27 @@
+ 
+     rtl::Reference<SfxDocumentMetaData> pNew = createMe(m_xContext);
+ 
+-    // NB: do not copy the modification listeners, only DOM
+-    css::uno::Reference<css::xml::dom::XDocument> xDoc = createDOM();
++    OUString phase = u"sync attributes"_ustr;
+     try {
+         updateUserDefinedAndAttributes(g);
+-        // deep copy of root node
+-        css::uno::Reference<css::xml::dom::XNode> xRoot(
+-            m_xDoc->getDocumentElement(), css::uno::UNO_QUERY_THROW);
+-        css::uno::Reference<css::xml::dom::XNode> xRootNew(
+-            xDoc->importNode(xRoot, true));
+-        xDoc->appendChild(xRootNew);
++        phase = u"clone DOM"_ustr;
++        // Copy the DOM directly, including namespaces, without copying listeners
++        // or reconstructing nodes through UNO importNode and appendChild calls.
++        css::uno::Reference<css::xml::dom::XDocument> xDoc(
++            m_xDoc->cloneNode(true), css::uno::UNO_QUERY_THROW);
+         g.unlock();
++        phase = u"initialize clone"_ustr;
+         std::unique_lock g2(pNew->m_aMutex);
+         pNew->init(g2, xDoc);
+-    } catch (const css::uno::RuntimeException &) {
+-        throw;
+-    } catch (const css::uno::Exception &) {
++    } catch (const css::uno::Exception & error) {
+         css::uno::Any anyEx = cppu::getCaughtException();
++        OUString message = u"SfxDocumentMetaData::createClone ("_ustr + phase
++            + u"): "_ustr + anyEx.getValueTypeName() + u": "_ustr + error.Message;
++        css::lang::IllegalArgumentException argument;
++        if (anyEx >>= argument)
++            message += u" (argument "_ustr + OUString::number(argument.ArgumentPosition) + u")"_ustr;
+         throw css::lang::WrappedTargetRuntimeException(
+-                u"SfxDocumentMetaData::createClone: exception"_ustr,
+-                css::uno::Reference<css::uno::XInterface>(*this), anyEx);
++                message, css::uno::Reference<css::uno::XInterface>(*this), anyEx);
+     }
+     return css::uno::Reference<css::util::XCloneable> (pNew);
+ }
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -1563,26 +1563,32 @@
+ 
+ LibLODocument_Impl::~LibLODocument_Impl()
+ {
+-    if (comphelper::LibreOfficeKit::isForkedChild())
+-    {
+-        // Touch the least memory possible, while trying to avoid leaking files.
+-        SfxBaseModel* pBaseModel = dynamic_cast<SfxBaseModel*>(mxComponent.get());
+-        if (pBaseModel)
+-        {
+-            SfxObjectShell* pObjectShell = pBaseModel->GetObjectShell();
+-            if (pObjectShell)
+-                pObjectShell->InternalCloseAndRemoveFiles();
+-        }
+-        return;
+-    }
+-
+     try
+     {
++        bool bCloseFilesOnly = comphelper::LibreOfficeKit::isForkedChild();
++#if defined(__OHOS__)
++        // Like the forked child, the IEC worker exits after responding.
++        bCloseFilesOnly |= std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR") != nullptr;
++#endif
++        if (bCloseFilesOnly)
++        {
++            // Close streams and release file locks without tearing down the view.
++            if (auto* pModel = dynamic_cast<SfxBaseModel*>(mxComponent.get()))
++                if (auto* pShell = pModel->GetObjectShell())
++                    pShell->InternalCloseAndRemoveFiles();
++            return;
++        }
+         mxComponent->dispose();
+     }
+-    catch (const css::lang::DisposedException&)
+-    {
+-        TOOLS_WARN_EXCEPTION("lok", "failed to dispose document");
++    catch (const css::uno::Exception& error)
++    {
++        std::fprintf(stderr, "officeClose exception: %s\n",
++                     OUStringToOString(error.Message, RTL_TEXTENCODING_UTF8).getStr());
++    }
++    catch (...)
++    {
++        const auto* type = __cxxabiv1::__cxa_current_exception_type();
++        std::fprintf(stderr, "officeClose exception-type %s\n", type ? type->name() : "unknown");
+     }
+ }
+ 

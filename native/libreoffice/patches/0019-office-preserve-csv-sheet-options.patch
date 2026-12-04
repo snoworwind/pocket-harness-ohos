@@ -1,0 +1,49 @@
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -3939,7 +3939,13 @@
+         aSaveMediaDescriptor[u"FilterName"_ustr] <<= aFilterName;
+ 
+         auto aFilteredOptionSeq = comphelper::containerToSequence<OUString>(aFilteredOptionVec);
+-        aFilterOptions = comphelper::string::convertCommaSeparated(aFilteredOptionSeq);
++#if defined(__OHOS__)
++        // CSV uses positional fields. The generic option parser drops empty
++        // fields and inserts spaces, which changes the selected sheet.
++        if (!(sFormat == "csv" && std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR")
++              && aFilterOptions.startsWith("PocketHarnessCsvSheet:")))
++#endif
++            aFilterOptions = comphelper::string::convertCommaSeparated(aFilteredOptionSeq);
+         aSaveMediaDescriptor[MediaDescriptor::PROP_FILTEROPTIONS] <<= aFilterOptions;
+ 
+         comphelper::SequenceAsHashMap aFilterDataMap;
+--- a/sc/source/ui/docshell/docsh.cxx
++++ b/sc/source/ui/docshell/docsh.cxx
+@@ -2554,18 +2554,25 @@
+         }
+ 
+         weld::WaitObject aWait( GetActiveDialogParent() );
++#if defined(__OHOS__)
++        constexpr OUStringLiteral aSheetPrefix = u"PocketHarnessCsvSheet:";
++        const bool bExactSheet = std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR")
++                                && sItStr.startsWith(aSheetPrefix);
++        if (bExactSheet)
++            sItStr = sItStr.copy(aSheetPrefix.getLength());
++#endif
+         ScImportOptions aOptions( sItStr );
+ 
+ #if defined(__OHOS__)
+-        if (aOptions.nSheetToExport > 0 && std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR"))
++        if (bExactSheet)
+         {
+             // The IEC worker requests a single sheet and one exact output path.
+-            const SCTAB nTab = aOptions.nSheetToExport - 1;
+-            if (nTab < m_pDocument->GetTableCount())
++            const sal_Int32 nSheet = aOptions.nSheetToExport;
++            if (nSheet > 0 && nSheet <= m_pDocument->GetTableCount())
+             {
+                 if (SvStream* pStream = rMed.GetOutStream())
+                 {
+-                    AsciiSave(*pStream, aOptions, nTab);
++                    AsciiSave(*pStream, aOptions, static_cast<SCTAB>(nSheet - 1));
+                     bRet = true;
+                 }
+             }

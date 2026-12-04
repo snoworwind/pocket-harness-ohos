@@ -79,7 +79,9 @@ function walk(dir, pkg, rel) {
       files.push(`${pkg}/${relPath}`);
       continue;
     }
-    if (SKIP_FILE.test(entry.name)) continue;
+    const officeSkill = pkg === '@deepseek-ai/dsh-skill-office'
+      && relPath.startsWith('assets/') && entry.name === 'SKILL.md';
+    if (!officeSkill && SKIP_FILE.test(entry.name)) continue;
     if (SKIP_BINARY.test(entry.name)) continue;
     let st;
     try { st = statSync(path); } catch { continue; }

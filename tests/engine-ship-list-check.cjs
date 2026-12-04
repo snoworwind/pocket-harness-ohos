@@ -76,6 +76,24 @@ test('a whole package missing from the list stays out of scope', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('Office SKILL.md is required at runtime while the package README is optional', () => {
+  const { root, modules } = fixture();
+  try {
+    const pkg = '@deepseek-ai/dsh-skill-office';
+    const skill = `${pkg}/assets/office/SKILL.md`;
+    fs.mkdirSync(path.dirname(path.join(modules, skill)), { recursive: true });
+    fs.writeFileSync(path.join(modules, skill), '');
+    fs.writeFileSync(path.join(modules, pkg, 'package.json'), '{}');
+    fs.writeFileSync(path.join(modules, pkg, 'README.md'), '');
+    const entries = [...COMPLETE, `${pkg}/package.json`];
+    const missing = run(modules, entries);
+    assert.equal(missing.status, 1, missing.out);
+    assert.ok(missing.out.includes(skill));
+    const complete = run(modules, [...entries, skill]);
+    assert.equal(complete.status, 0, complete.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a listed package directory that disappeared is reported as stale', () => {
   const { root, modules } = fixture();
   try {

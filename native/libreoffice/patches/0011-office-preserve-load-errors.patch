@@ -1,0 +1,78 @@
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -3938,6 +3938,9 @@
+             aSaveMediaDescriptor[MediaDescriptor::PROP_INTERACTIONHANDLER] <<= uno::Reference<task::XInteractionHandler2>(pInteraction);
+         }
+ 
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++            std::fprintf(stderr, "officeSave store-begin\n");
+         if (bTakeOwnership)
+             xStorable->storeAsURL(aURL, aSaveMediaDescriptor.getAsConstPropertyValueList());
+         else
+@@ -3947,6 +3950,10 @@
+     }
+     catch (const uno::Exception& exception)
+     {
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++            std::fprintf(stderr, "officeSave exception: %s\n",
++                         OUStringToOString(exception.Message, RTL_TEXTENCODING_UTF8).getStr());
+         SetLastExceptionMsg("exception: " + exception.Message);
+     }
+     return false;
+@@ -8719,6 +8726,13 @@
+ 
+ static void lo_destroy(LibreOfficeKit* pThis)
+ {
++#if defined(__OHOS__)
++    // The IEC worker flushes its response and exits the process immediately.
++    // Desktop termination can dispose partially initialized controllers and
++    // mask the original load failure.
++    if (std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR"))
++        return;
++#endif
+     SolarMutexClearableGuard aGuard;
+ 
+     LibLibreOffice_Impl* pLib = static_cast<LibLibreOffice_Impl*>(pThis);
+--- a/sfx2/source/view/frmload.cxx
++++ b/sfx2/source/view/frmload.cxx
+@@ -807,7 +807,11 @@
+             }
+             else
+             {
++                if (trace)
++                    std::fprintf(stderr, "officeFrame import-begin\n");
+                 xLoadable->load( aDescriptor.getPropertyValues() );
++                if (trace)
++                    std::fprintf(stderr, "officeFrame import-returned\n");
+             }
+         }
+         else
+@@ -845,6 +849,8 @@
+         const OUString sViewName( xDoc->GetFactory().GetViewFactory( nViewNo ).GetAPIViewName() );
+ 
+         // plug the document into the frame
++        if (trace)
++            std::fprintf(stderr, "officeFrame creating-document-view\n");
+         Reference<XController2> xController =
+             impl_createDocumentView( xModel, _rTargetFrame, aViewCreationArgs, sViewName );
+ 
+@@ -857,9 +863,15 @@
+ 
+         bLoadSuccess = true;
+     }
+-    catch ( Exception& )
+-    {
++    catch (const Exception& error)
++    {
++        if (trace)
++            std::fprintf(stderr, "officeFrame first-load-exception: %s\n",
++                         OUStringToOString(error.Message, RTL_TEXTENCODING_UTF8).getStr());
+         const Any aError( ::cppu::getCaughtException() );
++        if (trace)
++            std::fprintf(stderr, "officeFrame exception-type: %s\n",
++                         OUStringToOString(aError.getValueTypeName(), RTL_TEXTENCODING_UTF8).getStr());
+         if ( !aDescriptor.getOrDefault( u"Silent"_ustr, false ) )
+             impl_handleCaughtError_nothrow( aError, aDescriptor );
+     }

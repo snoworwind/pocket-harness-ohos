@@ -1,0 +1,80 @@
+--- a/sc/source/ui/unoobj/docuno.cxx
++++ b/sc/source/ui/unoobj/docuno.cxx
+@@ -696,12 +696,8 @@
+ 
+ OUString ScModelObj::getPartName( int nPart )
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
+-    if (!pViewData)
+-        return OUString();
+-
+     OUString sTabName;
+-    pViewData->GetDocument().GetName(nPart, sTabName);
++    pDocShell->GetDocument().GetName(nPart, sTabName);
+     return sTabName;
+ }
+ 
+--- a/oox/source/ppt/slidepersist.cxx
++++ b/oox/source/ppt/slidepersist.cxx
+@@ -236,12 +236,17 @@
+         }
+     }
+ 
++    // Asking a page for its animation node creates an animation tree on demand.
++    // There is no timing data to attach for static slides.
++    if (maTimeNodeList.empty())
++        return;
++
+     Reference< XAnimationNodeSupplier > xNodeSupplier( getPage(), UNO_QUERY);
+     if( !xNodeSupplier.is() )
+         return;
+ 
+     Reference< XAnimationNode > xNode( xNodeSupplier->getAnimationNode() );
+-    if( xNode.is() && !maTimeNodeList.empty() )
++    if( xNode.is() )
+     {
+         SlidePersistPtr pSlidePtr( shared_from_this() );
+         TimeNodePtr pNode(maTimeNodeList.front());
+--- a/xmloff/source/core/xmlexp.cxx
++++ b/xmloff/source/core/xmlexp.cxx
+@@ -21,6 +21,10 @@
+ 
+ #include <memory>
+ #include <sal/config.h>
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <sal/log.hxx>
+ 
+ #include <mutex>
+@@ -767,9 +771,19 @@
+ // XFilter
+ sal_Bool SAL_CALL SvXMLExport::filter( const uno::Sequence< beans::PropertyValue >& aDescriptor )
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeODF export-filter flags=%u\n",
++                     static_cast<unsigned>(mnExportFlags));
++
+     // check for xHandler first... should have been supplied in initialize
+     if( !mxHandler.is() )
++    {
++        if (trace)
++            std::fprintf(stderr, "officeODF export-filter missing XML handler\n");
+         return false;
++    }
+ 
+     try
+     {
+@@ -849,6 +863,9 @@
+         // We must catch exceptions, because according to the
+         // API definition export must not throw one!
+         css::uno::Any ex(cppu::getCaughtException());
++        if (trace)
++            std::fprintf(stderr, "officeODF export-exception %s: %s\n",
++                         ex.getValueTypeName().toUtf8().getStr(), e.Message.toUtf8().getStr());
+         OUString sMessage( ex.getValueTypeName() + ": \"" + e.Message + "\"");
+         if (e.Context.is())
+         {

@@ -1,0 +1,77 @@
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -7732,6 +7732,14 @@
+     xContext = cppu::defaultBootstrap_InitialComponentContext();
+ #else
+     rtl::Bootstrap::setIniFilename(aAppProgramURL + "/" SAL_CONFIGFILE("soffice"));
++#if defined(__OHOS__)
++    if (const char* libUrl = std::getenv("POCKET_HARNESS_LO_LIBRARY_URL"))
++    {
++        const OUString url = OUString::fromUtf8(libUrl);
++        rtl::Bootstrap::set(u"LO_LIB_DIR"_ustr, url);
++        rtl::Bootstrap::set(u"URE_INTERNAL_LIB_DIR"_ustr, url);
++    }
++#endif
+     xContext = cppu::defaultBootstrap_InitialComponentContext();
+ #endif
+ 
+@@ -8661,6 +8669,18 @@
+             gImpl = new LibLibreOffice_Impl();
+         }
+ 
++#if defined(__OHOS__)
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++        {
++            const char* libDir = std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR");
++            const char* libUrl = std::getenv("POCKET_HARNESS_LO_LIBRARY_URL");
++            std::fprintf(stderr, "officeBootstrap program=%s library=%s library-url=%s profile=%s\n",
++                         install_path ? install_path : "", libDir ? libDir : "",
++                         libUrl ? libUrl : "", user_profile_url ? user_profile_url : "");
++            std::fflush(stderr);
++        }
++#endif
+         if (!lo_initialize(gImpl, install_path, user_profile_url))
+         {
+ #if defined(__OHOS__)
+--- a/sal/osl/unx/module.cxx
++++ b/sal/osl/unx/module.cxx
+@@ -32,6 +32,9 @@
+ #include "file_url.hxx"
+ 
+ #include <optional>
++#ifdef __OHOS__
++#include <cstdlib>
++#endif
+ 
+ static std::optional<OString> getModulePathFromAddress(void* address)
+ {
+@@ -93,6 +96,28 @@
+         int rtld_mode =
+             ((nRtldMode & SAL_LOADMODULE_NOW) ? RTLD_NOW : RTLD_LAZY) |
+             ((nRtldMode & SAL_LOADMODULE_GLOBAL) ? RTLD_GLOBAL : RTLD_LOCAL);
++#ifdef __OHOS__
++        // Native libraries live in the HAP while program/ contains the UNO registries.
++        // Redirect only direct shared-library children of this worker's program directory.
++        const char* program = std::getenv("POCKET_HARNESS_LO_PROGRAM_DIR");
++        const char* libraries = std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR");
++        OString redirected;
++        if (program && *program == '/' && libraries && *libraries == '/')
++        {
++            const std::string_view name(pModuleName);
++            const std::string_view root(program);
++            if (name.size() > root.size() && name.starts_with(root) && name[root.size()] == '/')
++            {
++                const auto basename = name.substr(root.size() + 1);
++                if (basename.starts_with("lib") && basename.find('/') == std::string_view::npos
++                    && (basename.ends_with(".so") || basename.find(".so.") != std::string_view::npos))
++                {
++                    redirected = OString::Concat(libraries) + "/" + OString(basename);
++                    pModuleName = redirected.getStr();
++                }
++            }
++        }
++#endif
+         void* pLib = dlopen(pModuleName, rtld_mode);
+ 
+         SAL_WARN_IF(

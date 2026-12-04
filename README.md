@@ -10,10 +10,10 @@
 | --- | --- |
 | 应用名 | Pocket Harness |
 | 包名 | `com.snoworwind.phoh` |
-| 版本 | `0.1.1.1`（versionCode 10） |
+| 版本 | `0.1.2.0`（versionCode 11） |
 | 最低 API | HarmonyOS 5.1.0（API 18），target API 24 |
 | 引擎 | `@deepseek-ai/dsh` 0.2.2-rc.5（web profile） |
-| 运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0（含 HTTPS）、toybox 0.8.14、libarchive 3.7.7、ripgrep 14.1.1、CPython 3.12.14（含 pip）、curl 8.22.0、jq 1.7.1、Dropbear SSH、less/Vim、SQLite 3.50.4、rsync 3.4.1、xz 5.8.1、zstd 1.5.7、bzip2 1.0.8、shfmt、yq、bat、gh、Git LFS |
+| 运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0（含 HTTPS）、toybox 0.8.14、libarchive 3.7.7、ripgrep 14.1.1、CPython 3.12.14（含 pip）、curl 8.22.0、jq 1.7.1、Dropbear SSH、less/Vim、SQLite 3.50.4、rsync 3.4.1、xz 5.8.1、zstd 1.5.7、bzip2 1.0.8、shfmt、yq、bat、gh、Git LFS、LibreOffice（ARM64） |
 | 发布产物 | GitHub Release：未签名 HAP + arm64 原生库（0.1.0.3 起不再发布 x86_64 预编译包；**本项目暂不打算上架华为应用市场**） |
 
 > 本项目**暂不打算上架华为应用市场**，只通过 GitHub Release 分发未签名的 HAP 与预编译原生库；使用者需要自行用调试证书签名后安装。下文的应用包（`.app`）构建步骤仅作为将来可能上架时的参考保留。
@@ -42,6 +42,7 @@
 - **官方 Web GUI**：Agent Loop、工具调用、审批、会话、工作区全部走官方引擎，界面不重写。Web 服务端口跨启动复用（`harness-home/web-port`），重启后能恢复上次会话、侧栏与草稿等客户端设置。
 - **原生终端**：右侧栏可关闭 tab，PTY + 作业控制（`Ctrl-Z`/`fg`/`bg`）、libvterm 绘制、软键盘防遮挡、横竖屏自适应；终端默认进入当前 DSH 会话的工作目录，切换会话/工作区时自动跟随。
 - **内置 Git**：`git` 及 `git-remote-http(s)` 由源码交叉编译成 IEC 共享库，直接使用应用内的 CA bundle，可执行 `clone`/`fetch`/`push` 等 HTTPS 操作。
+- **LibreOffice 文档工具**（ARM64 默认内置）：加载 `office` skill 后，可转换 DOCX/ODT、XLSX/ODS 和 PPTX/ODP，按页渲染文档、幻灯片和 PDF，按表名及 A1 区域渲染表格，并重算工作簿公式。见[构建手册](docs/LIBREOFFICE-OHOS-BUILD.md)和[真机验收](docs/VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过)。
 - **返回手势**：按浮层优先级逐层关闭——菜单 → 设置 → 右侧栏/终端 → 左侧抽屉 → 系统；终端收起时进程继续运行，只有 tab 的 × 才停止。
 - **沉浸式与系统栏**：默认沉浸式——窗口铺满整屏，壳层给前摄挖孔和底部手势条让位，系统栏只在顶部下滑时临时露出；设置 → 通用 → 鸿蒙适配里打开「显示系统状态栏与底部手势条」后显示状态栏、内容下移到状态栏下方。两种模式都保持全屏布局，底部不会出现系统白条。
 - **附件上传**：ArkWeb 没有可靠的 blob Worker 上传通道，改在文档开始时注入 `fetch` 钩子走主线程；图片附件在没有 sharp / WASM 的引擎里按文件头识别、原字节透传。
@@ -119,7 +120,9 @@ Git 目标会把 zlib、PCRE2、OpenSSL、libcurl 静态链接进两个 `.so`，
 复用它在 `native/iec/build/python/deps` 下产出的静态 ncursesw。`gh`、`git-lfs` 用 Go 的
 `-buildmode=c-shared` 交叉编译，需要 Go 1.24+ 并能拉取模块。
 
-x86_64 模拟器：见 [docs/X86_64-BUILD.md](docs/X86_64-BUILD.md)，用 `scripts/build-x86-runtime.sh` 的
+ARM64 首次打包前，按 [LibreOffice 构建手册](docs/LIBREOFFICE-OHOS-BUILD.md) 准备 Core 和 worker。含 LibreOffice 的签名 HAP 实测约 679 MB。
+
+x86_64 模拟器见 [构建手册](docs/X86_64-BUILD.md)，用 `scripts/build-x86-runtime.sh` 的
 `setup / node / tools / bash / addons / rg / pack` 分阶段构建。
 
 工具链、官方引擎与源码缓存默认放在构建机的 `/var/tmp/deepseek-harmony-native`（可用 `NATIVE_BASE` 覆盖）；
@@ -304,6 +307,7 @@ TLS 信任由运行时 CA bundle 决定：启动时把 Mozilla 根证书与可�
 - 文本/分页：`jq`、`diff`、`bc`、`less`、`more`、`vi`、`vim`、`tree`、`hexdump`
 - 归档/数据处理：`xz`、`unxz`、`xzcat`、`lzma`、`unlzma`、`lzcat`、`zstd`、`unzstd`、`zstdcat`、`bzip2`、`bunzip2`、`bzcat`、`sqlite3`
 - 开发工具：`shfmt`、`yq`、`bat`
+- 文档处理（ARM64）：`dsh-office-worker`，由 `office` 技能的文档工具调用
 - 其他：`openssl`、`rsync`
 
 Python 标准库、pip/setuptools/wheel 与 Vim 运行时分别打包为 `python-stdlib.tar`、`vim-runtime.tar.gz`，首次启动时解到运行时目录；`PYTHONHOME`、`VIMRUNTIME` 由 `NativeRuntime` 设置。

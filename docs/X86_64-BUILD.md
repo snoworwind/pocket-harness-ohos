@@ -1,6 +1,6 @@
 # 完整 x86_64 模拟器构建
 
-模拟器使用 x86_64 OHOS ABI。需要重新编译 Node、Bash、toybox、归档工具、ripgrep 和引擎原生插件；仅修改 HAR 的 `abiFilters` 无法启动完整运行时。
+模拟器使用 x86_64 OHOS ABI，安装包不包含 ARM64 LibreOffice。需要重新编译 Node、Bash、toybox、归档工具、ripgrep 和引擎原生插件；仅修改 HAR 的 `abiFilters` 无法启动完整运行时。
 
 ## 构建根
 

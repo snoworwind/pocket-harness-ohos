@@ -1,0 +1,86 @@
+--- a/framework/source/loadenv/loadenv.cxx
++++ b/framework/source/loadenv/loadenv.cxx
+@@ -1162,7 +1162,13 @@
+     OUString sURL = m_aURL.Complete;
+ 
+     // try to locate any interested frame loader
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeFrame creating-loader-instance\n");
+     css::uno::Reference< css::uno::XInterface >                xLoader     = impl_searchLoader();
++    if (trace)
++        std::fprintf(stderr, "officeFrame loader-instance-returned\n");
+     css::uno::Reference< css::frame::XFrameLoader >            xAsyncLoader(xLoader, css::uno::UNO_QUERY);
+     css::uno::Reference< css::frame::XSynchronousFrameLoader > xSyncLoader (xLoader, css::uno::UNO_QUERY);
+ 
+@@ -1186,6 +1192,8 @@
+             // controller.
+             xTargetFrameProps->setPropertyValue(u"URL"_ustr, uno::Any(sURL));
+         }
++        if (trace)
++            std::fprintf(stderr, "officeFrame calling-synchronous-load\n");
+         bool bResult = xSyncLoader->load(lDescriptor, xTargetFrame);
+         // react for the result here, so the outside waiting
+         // code can ask for it later.
+--- a/sfx2/source/view/frmload.cxx
++++ b/sfx2/source/view/frmload.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstring>
++#include <cstdlib>
++#include <cstdio>
+ #include <config_collab.h>
+ 
+ #include <sfx2/app.hxx>
+@@ -619,6 +622,10 @@
+ sal_Bool SAL_CALL SfxFrameLoader_Impl::load( const Sequence< PropertyValue >& rArgs,
+                                              const Reference< XFrame >& _rTargetFrame )
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeFrame sfx-load-entered\n");
+     ENSURE_OR_THROW( _rTargetFrame.is(), "illegal NULL frame" );
+ 
+     SAL_INFO( "sfx.view", "SfxFrameLoader::load" );
+@@ -754,12 +761,21 @@
+                 // Ensure that the current SfxFilter instance is loaded before
+                 // going further.  We don't need to do this for external
+                 // filter providers.
++                if (trace)
++                    std::fprintf(stderr, "officeFrame determining-filter\n");
+                 impl_determineFilter(aDescriptor);
+             }
+ 
+             // create the new doc
+             const OUString sServiceName = aDescriptor.getOrDefault( u"DocumentService"_ustr, OUString() );
++            if (trace)
++                std::fprintf(stderr, "officeFrame creating-model service=%s filter=%s\n",
++                             OUStringToOString(sServiceName, RTL_TEXTENCODING_UTF8).getStr(),
++                             OUStringToOString(aDescriptor.getOrDefault(u"FilterName"_ustr, OUString()),
++                                               RTL_TEXTENCODING_UTF8).getStr());
+             xModel.set( m_aContext->getServiceManager()->createInstanceWithContext(sServiceName, m_aContext), UNO_QUERY_THROW );
++            if (trace)
++                std::fprintf(stderr, "officeFrame model-returned\n");
+ 
+             // load resp. init it
+             const Reference< XLoadable > xLoadable( xModel, UNO_QUERY_THROW );
+@@ -875,7 +891,14 @@
+     css::uno::XComponentContext *context,
+     css::uno::Sequence<css::uno::Any> const &)
+ {
+-    return cppu::acquire(new SfxFrameLoader_Impl(context));
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeFrame constructor-entered\n");
++    auto* loader = cppu::acquire(new SfxFrameLoader_Impl(context));
++    if (trace)
++        std::fprintf(stderr, "officeFrame constructor-returned\n");
++    return loader;
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */

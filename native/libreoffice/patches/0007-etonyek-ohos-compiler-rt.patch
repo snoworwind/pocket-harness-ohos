@@ -1,0 +1,14 @@
+--- a/external/libetonyek/ExternalProject_libetonyek.mk
++++ b/external/libetonyek/ExternalProject_libetonyek.mk
+@@ -47,7 +47,10 @@
+ 			$(if $(verbose),--disable-silent-rules,--enable-silent-rules) \
+ 			$(if $(filter LINUX,$(OS)), \
+ 				'LDFLAGS=-Wl$(COMMA)-z$(COMMA)origin \
+-					-Wl$(COMMA)-rpath$(COMMA)\$$$$ORIGIN') \
++					-Wl$(COMMA)-rpath$(COMMA)\$$$$ORIGIN \
++					$(if $(findstring --target=aarch64-linux-ohos,$(CXX)), \
++						-Wl$(COMMA)$(shell $(CXX) --rtlib=compiler-rt --print-libgcc-file-name) \
++						-Wl$(COMMA)--no-undefined)') \
+ 			CPPFLAGS="$(CPPFLAGS) $(BOOST_CPPFLAGS)" \
+ 			CXXFLAGS="$(gb_CXXFLAGS) $(call gb_ExternalProject_get_build_flags,libetonyek)" \
+ 			LANGTAG_CFLAGS="$(LIBLANGTAG_CFLAGS)" \
