@@ -96,7 +96,7 @@ GPL-2.0 全文见 `LICENSES/GPL-2.0.txt`。
   SHA-256 `bbdf40253c7789cf6847aceb4638cbd4339a12a392ec171fd5972bfd48ef4575`；
 - 应用的上游补丁：Harmony-LibreOffice `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`、
   dsh-libreoffice-kit `103dba4b8ac104f1fed096b6adc534057419f56a`；
-- 本仓库自己的构建修复：`native/libreoffice/patches/0001-ohos-build-fixes.patch`；
+- 本仓库的 Core 补丁按 `native/libreoffice/build.sh` 应用，worker 和 Kit 改动分别见 `native/libreoffice/worker-ohos.patch` 和 `scripts/engine-patch/libreoffice-ohos.mjs`；
 - 构建步骤：`docs/LIBREOFFICE-OHOS-BUILD.md`；
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
 
