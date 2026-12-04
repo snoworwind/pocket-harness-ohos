@@ -73,9 +73,12 @@ test('stale publication and unavailable directory fail closed', async t => {
 });
 test('replacement is preserved and trips publication circuit', async t => {
   const dir = temporaryHome(t), r = publishedChild(path.join(dir, 'home'));
-  t.after(() => r.child.kill()); await r.out();
+  t.after(() => r.child.kill());
+  assert.equal((await r.out())?.type, 'ready');
   const file = path.join(dir, 'browser-managed', 'ready.json');
-  fs.unlinkSync(file); fs.writeFileSync(file, 'replacement', {mode:0o600});
+  const replacement = path.join(path.dirname(file), 'replacement.json');
+  fs.writeFileSync(replacement, 'replacement', {mode:0o600});
+  fs.renameSync(replacement, file);
   assert.notEqual(await r.exit, 0); assert.equal(fs.readFileSync(file, 'utf8'), 'replacement');
 });
 
