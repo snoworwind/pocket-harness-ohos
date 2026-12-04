@@ -33,10 +33,19 @@ NODE_VERSION="24.22.1"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
-if [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
-  [ "$LIB_ARCH" = arm64-v8a ] || fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
-  [ -n "${OFFICE_NATIVE_INSDIR:-}" ] && [ -n "${OFFICE_NATIVE_WORKER:-}" ] \
-    || fail "同时设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER"
+if [ "$LIB_ARCH" = arm64-v8a ]; then
+  LO_WORK="${LO_WORK:-$HOME/lo-ohos}"
+  OFFICE_NATIVE_INSDIR="${OFFICE_NATIVE_INSDIR:-$LO_WORK/src/core/instdir}"
+  OFFICE_NATIVE_WORKER="${OFFICE_NATIVE_WORKER:-$LO_WORK/out/libdshoffice.so}"
+  if [ ! -f "$OFFICE_NATIVE_INSDIR/program/libsofficeapp.so" ] || [ ! -f "$OFFICE_NATIVE_WORKER" ]; then
+    fail "ARM64 安装包需要 LibreOffice；先运行 native/libreoffice/build.sh，或设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER 指向已构建产物"
+  fi
+  KIT_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/libreoffice-kit/package.json"
+  if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === "0.2.3" ? 0 : 1)' "$KIT_PACKAGE"; then
+    fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@0.2.3，请更新 official-engine 依赖快照"
+  fi
+elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
+  fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
 fi
 file_size() { stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"; }
 if command -v readelf >/dev/null 2>&1; then

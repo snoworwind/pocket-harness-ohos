@@ -4,8 +4,8 @@
 `@deepseek-ai/libreoffice-kit` 在 Pocket Harness 里转换文档、渲染页面和单元格区域，
 以及重算工作簿公式。
 
-> **可选 ARM64 功能**。转换、渲染和表格公式重算已通过[真机验收](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过)。
-> 打包时设置 `OFFICE_NATIVE_INSDIR` 和 `OFFICE_NATIVE_WORKER` 以启用 LibreOffice。
+> **ARM64 安装包默认包含 LibreOffice**。转换、渲染和表格公式重算已通过[真机验收](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过)。
+> 默认从 `${LO_WORK:-$HOME/lo-ohos}` 读取 Core 和 worker。x86_64 模拟器包不包含 LibreOffice。
 
 本文是从零复现的完整步骤；脚本都在 `native/libreoffice/`，本仓库不包含任何二进制产物。
 
@@ -230,12 +230,15 @@ $LO_WORK/logs/                    # 每步日志
    `<sysroot>/engine/libreoffice` 与 `<sysroot>/bin/dsh-office-worker`
 4. `node scripts/runtime-manifest.mjs sync` 后 `node scripts/build.mjs --clean`
 
-或在有原生构建产物的机器上直接：
+构建完原生库后，直接运行 `bash scripts/pack-native.sh`。如使用不同的产物目录，可覆盖默认路径：
 
 ```bash
 OFFICE_NATIVE_INSDIR=<core>/instdir OFFICE_NATIVE_WORKER=<out>/libdshoffice.so \
   bash scripts/pack-native.sh
 ```
+
+打包机的 `$NATIVE_ROOT/official-engine/node_modules` 需包含与真机验收一致的
+`@deepseek-ai/libreoffice-kit@0.2.3`。旧的依赖快照请先更新，再按引擎文件清单校验完整性。
 
 OHOS 目标编译时只生成 VCL 默认的四种 Colibre 图标变体。分包脚本自动排除
 桌面启动脚本、启动画面、调试脚本、桌面快捷方式和 Glade 目录文件。从已有
