@@ -167,7 +167,8 @@ python3 scripts/prepare-libreoffice-ohos.py \
   --extra-patches native/libreoffice/patches/0023-office-slide-page-and-print-diagnostics.patch \
   --extra-patches native/libreoffice/patches/0024-office-impress-page-interface.patch \
   --extra-patches native/libreoffice/patches/0025-office-calc-cell-paint-diagnostics.patch \
-  --extra-patches native/libreoffice/patches/0026-office-calc-text-output-diagnostics.patch
+  --extra-patches native/libreoffice/patches/0026-office-calc-text-output-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0027-office-calc-metadata-and-formula-prefix.patch
 ```
 
 先应用 AirWord 的静态 UNO 跳板与 musl 修复、kit 的 4 个补丁，再应用本仓库的

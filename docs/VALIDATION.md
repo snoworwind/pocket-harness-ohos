@@ -14,6 +14,13 @@
 
 Calc PNG 渲染保留原生图块、选表及区域选择。以下各节保留修复过程中的历史状态。
 
+## 2026-12-05 ODS 元数据导入与公式前缀修复（待真机复测）
+
+- 真机报告确认 LibreOffice 生成的 ODS（含 `meta.xml`）在导入阶段失败：普通转换报 `loadComponentFromURL returned an empty reference`，重算时段错误。对照样本去掉 `meta.xml` 后可正常转换，故障点与之前 Writer/Impress 的元数据导入相同：Calc 的 `ScXMLImportWrapper` 仍通过 `com.sun.star.comp.Calc.XMLOasisMetaImporter` 走 SAX 元数据路径。
+- 新构建在 `ImportFromComponent` 中对 Calc 的 OASIS 元数据导入改用 `SvXMLMetaDocumentContext::importPackageMetadata`（DOM 解析后初始化文档属性），与 Writer、Impress、Draw 一致；导入异常返回错误码，不再崩溃。
+- 公式：缺少命名空间声明的 `of:=` / `oooc:=` 前缀此前会被整段当作公式文本，导出时再拼一次前缀，形成 `of:=of:=`。新构建在导入回退分支去掉未解析的字面前缀，并在导出前清理一次，避免写出重复前缀。
+- 待真机复测：`lo_made.ods` 的转换、渲染与重算，以及 `formula.ods` 重算后导出的公式文本。
+
 ### 早期诊断与修复记录
 
 - 真机将 Calc 空白问题收窄到 PNG 图块。XLSX 导出的 PDF 经 PDFium 渲染后可见文本和数字。新构建保留 Calc 工作表及单元格区域选择，在确认工作表后直接调用图块绘制，并记录客户端规划、图块参数和绘制完成状态。PNG 仍待真机复测。
