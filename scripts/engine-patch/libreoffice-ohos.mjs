@@ -1,8 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-const [file] = process.argv.slice(2);
+const [file, mode] = process.argv.slice(2);
 if (!file) throw new Error('Expected the bundled LibreOffice Kit lib/index.js path');
+if (mode !== undefined && mode !== '--render-only') throw new Error('Unknown LibreOffice Kit patch mode');
 const files = [file, join(dirname(file), 'cli.js')];
 const patched = await Promise.all(files.map(patchEntry));
 await Promise.all(files.map((path, index) => writeFile(path, patched[index])));
@@ -15,6 +16,21 @@ async function patchEntry(path) {
     source = source.replace(anchor, () => replacement);
   }
 
+  if (mode !== '--render-only') applyRuntimePatch();
+  replaceOnce('const planned = plan(ready, operation);', `let planned;
+			try {
+				planned = plan(ready, operation);
+			} catch (cause) {
+				if (!engine.headlessOnly || ready.documentType !== "spreadsheet") throw cause;
+				if (cause instanceof ConversionError) throw cause;
+				const message = cause instanceof Error ? cause.message : String(cause);
+				throw new ConversionError("invalid-document", "Calc tile planning failed before any paint request: " + message, { cause });
+			}
+			if (engine.headlessOnly && process.env.OFFICE_LOAD_DIAGNOSTICS === "1" && ready.documentType === "spreadsheet")
+				console.error("officeRender calc-plan regions=" + planned.regions.length);`);
+  return source;
+
+  function applyRuntimePatch() {
   const resolverStart = '\tconst details = platform === "linux" ? report() : {};';
   replaceOnce(resolverStart, `
 	const harmonyRoot = process.env.IEC_SYSROOT;
@@ -41,11 +57,14 @@ ${resolverStart}`);
 	}`);
   const sharedFonts = '\t\t...shared.map((path) => posix.join(path, "fonts")),';
   replaceOnce(sharedFonts, '\t\t...(env.IEC_SYSROOT ? ["/system/fonts"] : []),\n' + sharedFonts);
+  // The OHOS import filters can require a seekable file with a real URL.
+  replaceOnce('if (engine.legacyInputPath) {',
+    'if (engine.legacyInputPath || (engine.headlessOnly && input.format !== "pdf")) {');
   const close = '\t\t\t\t\tif (failure) reject(failure);\n\t\t\t\t\telse resolve(code);';
   replaceOnce(close, close.replace('resolve(code)', 'resolve({ code, exitSignal: signal })'));
   replaceOnce('const code = await new Promise((resolve, reject) => {',
     'const { code, exitSignal } = await new Promise((resolve, reject) => {');
   replaceOnce('invalid response (exit ${code}). ${stderr}',
     'invalid response (${exitSignal ? "signal " + exitSignal : "exit " + code}). ${stderr}');
-  return source;
+  }
 }

@@ -1,0 +1,120 @@
+--- a/sfx2/source/view/frmload.cxx
++++ b/sfx2/source/view/frmload.cxx
+@@ -605,6 +605,10 @@
+         const Reference< XFrame >& i_rFrame, const ::comphelper::NamedValueCollection& i_rViewFactoryArgs,
+         const OUString& i_rViewName )
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeFrame controller-create-begin\n");
+     // let the model create a new controller
+     const Reference< XController2 > xController( i_rModel->createViewController(
+         i_rViewName,
+@@ -612,6 +616,8 @@
+         i_rFrame
+     ), UNO_SET_THROW );
+ 
++    if (trace)
++        std::fprintf(stderr, "officeFrame controller-create-returned\n");
+     // introduce model/view/controller to each other
+     utl::ConnectFrameControllerModel(i_rFrame, xController, i_rModel);
+ 
+@@ -854,6 +860,8 @@
+         Reference<XController2> xController =
+             impl_createDocumentView( xModel, _rTargetFrame, aViewCreationArgs, sViewName );
+ 
++        if (trace)
++            std::fprintf(stderr, "officeFrame view-returned\n");
+         Reference<lang::XInitialization> xInit(xController, UNO_QUERY);
+         if (xInit.is())
+         {
+@@ -861,6 +869,8 @@
+             xInit->initialize(aArgs);
+         }
+ 
++        if (trace)
++            std::fprintf(stderr, "officeFrame load-complete\n");
+         bLoadSuccess = true;
+     }
+     catch (const Exception& error)
+--- a/desktop/source/lib/init.cxx
++++ b/desktop/source/lib/init.cxx
+@@ -7,6 +7,8 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+  */
+ 
++#include <cxxabi.h>
++#include <exception>
+ #include <sfx2/lokhelper.hxx>
+ #include <comphelper/seqstream.hxx>
+ #include <sal/types.h>
+@@ -3129,6 +3131,18 @@
+         pLib->maLastExceptionMsg = exception.Message;
+         TOOLS_INFO_EXCEPTION("lok", "Document can't be loaded");
+     }
++    catch (const std::exception& exception)
++    {
++        pLib->maLastExceptionMsg = "Document load failed: " + OUString::fromUtf8(exception.what());
++        std::fprintf(stderr, "officeLoad exception %s: %s\n", typeid(exception).name(), exception.what());
++    }
++    catch (...)
++    {
++        const auto* type = __cxxabiv1::__cxa_current_exception_type();
++        const char* name = type ? type->name() : "unknown";
++        pLib->maLastExceptionMsg = "Document load exception type: " + OUString::fromUtf8(name);
++        std::fprintf(stderr, "officeLoad exception-type %s\n", name);
++    }
+ 
+     return nullptr;
+ }
+@@ -3946,6 +3960,9 @@
+         else
+             xStorable->storeToURL(aURL, aSaveMediaDescriptor.getAsConstPropertyValueList());
+ 
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++            std::fprintf(stderr, "officeSave store-returned\n");
+         return true;
+     }
+     catch (const uno::Exception& exception)
+--- a/sw/source/filter/xml/swxml.cxx
++++ b/sw/source/filter/xml/swxml.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstring>
++#include <cstdlib>
++#include <cstdio>
+ #include <com/sun/star/embed/XStorage.hpp>
+ #include <com/sun/star/embed/ElementModes.hpp>
+ #include <comphelper/processfactory.hxx>
+@@ -810,6 +813,10 @@
+ 
+     // read storage streams
+ 
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeODF meta-begin\n");
+     // #i103539#: always read meta.xml for generator
+     ErrCodeMsg const nWarn = ReadThroughComponent(
+         xStorage, xModelComp, "meta.xml", xContext,
+@@ -828,12 +835,16 @@
+             aFilterArgs, rName, false );
+     }
+ 
++    if (trace)
++        std::fprintf(stderr, "officeODF styles-begin\n");
+     nRet = ReadThroughComponent(
+         xStorage, xModelComp, "styles.xml", xContext,
+         (bOASIS ? "com.sun.star.comp.Writer.XMLOasisStylesImporter"
+                 : "com.sun.star.comp.Writer.XMLStylesImporter"),
+         aFilterArgs, rName, true );
+ 
++    if (trace)
++        std::fprintf(stderr, "officeODF styles-returned\n");
+     if( !nRet && !(IsOrganizerMode() || m_aOption.IsFormatsOnly()) )
+         nRet = ReadThroughComponent(
+            xStorage, xModelComp, "content.xml", xContext,

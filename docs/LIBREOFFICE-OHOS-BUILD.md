@@ -150,7 +150,25 @@ python3 scripts/prepare-libreoffice-ohos.py \
   --extra-patches native/libreoffice/patches/0005-ohos-component-library-path.patch \
   --extra-patches native/libreoffice/patches/0006-office-uno-load-diagnostics.patch \
   --extra-patches native/libreoffice/patches/0007-etonyek-ohos-compiler-rt.patch \
-  --extra-patches native/libreoffice/patches/0008-office-frame-loader-diagnostics.patch
+  --extra-patches native/libreoffice/patches/0008-office-frame-loader-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0009-guard-filter-initialization.patch \
+  --extra-patches native/libreoffice/patches/0010-office-initialize-sfx-filter-matcher.patch \
+  --extra-patches native/libreoffice/patches/0011-office-preserve-load-errors.patch \
+  --extra-patches native/libreoffice/patches/0012-office-view-and-odf-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0013-office-offscreen-view-connection.patch \
+  --extra-patches native/libreoffice/patches/0014-office-export-metadata-and-file-cleanup.patch \
+  --extra-patches native/libreoffice/patches/0015-odf-sax-attribute-interface.patch \
+  --extra-patches native/libreoffice/patches/0016-office-import-odt-metadata-dom.patch \
+  --extra-patches native/libreoffice/patches/0017-office-hidden-view-and-format-paths.patch \
+  --extra-patches native/libreoffice/patches/0018-office-csv-export-by-sheet-index.patch \
+  --extra-patches native/libreoffice/patches/0019-office-preserve-csv-sheet-options.patch \
+  --extra-patches native/libreoffice/patches/0020-office-local-calc-view-and-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0021-office-odf-metadata-export-and-render-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0022-office-impress-package-metadata-import.patch \
+  --extra-patches native/libreoffice/patches/0023-office-slide-page-and-print-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0024-office-impress-page-interface.patch \
+  --extra-patches native/libreoffice/patches/0025-office-calc-cell-paint-diagnostics.patch \
+  --extra-patches native/libreoffice/patches/0026-office-calc-text-output-diagnostics.patch
 ```
 
 先应用 AirWord 的静态 UNO 跳板与 musl 修复、kit 的 4 个补丁，再应用本仓库的
@@ -231,7 +249,7 @@ Core 构建目录分包时，也会自动过滤多余的主题。启用原生 wo
 | --- | --- | --- |
 | `--disable-nss` | NSS/NSPR/xmlsec 交叉编译成本高，与文档转换无关 | 数字签名/证书不可用；`xmlsecurity` 用 no-op 桩补缺失符号 |
 | OAuth2 交互 | 需要浏览器 + libcurl + boost.asio | `OAuth2Request` 为 no-op 桩 |
-| 未真机验收 | 需要 HarmonyOS 设备 | dlopen、字体、取消流程都要装机验证 |
+| 核心文档工具真机验收 | 已通过 | 转换、按页和按表渲染、表格公式重算见 [验证记录](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过) |
 
 ### PDF 页面渲染
 
@@ -240,6 +258,12 @@ ARM64 目标默认启用 PDFium。源码准备阶段应用 `0002-dsh-pdf-renderi
 如需关闭 PDF 页面渲染，设置 `LO_ENABLE_PDFIUM=0`。
 
 ## 7. 故障排查
+
+如需定位原生内存错误，在独立构建目录设置 `LO_ASAN=1`，从干净的 Core
+源码构建。该选项为 OHOS Core 启用 ASan、调试符号及帧指针，并关闭
+LibreOffice 的运行时分配器优化。打包该构建后，用
+`node scripts/build.mjs --clean --ohos-asan` 生成 ASan 调试 HAP。
+在支持 ASan 的设备上保留 FaultLog 和未剥离的 Core 共享库以便符号化。
 
 | 现象 | 处理 |
 | --- | --- |

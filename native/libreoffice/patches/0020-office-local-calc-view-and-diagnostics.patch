@@ -1,0 +1,266 @@
+--- a/sc/source/ui/unoobj/docuno.cxx
++++ b/sc/source/ui/unoobj/docuno.cxx
+@@ -620,9 +620,15 @@
+     LokControlHandler::paintControlTile(pPage, pDrawView, *pGridWindow, rDevice, aOutputSize, aTileRect);
+ }
+ 
++static ScViewData* getModelViewData(ScDocShell* pDocShell)
++{
++    auto* pView = pDocShell ? pDocShell->GetBestViewShell(false) : nullptr;
++    return pView ? &pView->GetViewData() : nullptr;
++}
++
+ void ScModelObj::setPart( int nPart, bool /*bAllowChangeFocus*/ )
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     if (!pViewData)
+         return;
+ 
+@@ -645,13 +651,13 @@
+ 
+ int ScModelObj::getPart()
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     return pViewData ? pViewData->GetViewShell()->getPart() : 0;
+ }
+ 
+ OUString ScModelObj::getPartInfo( int nPart )
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     if (!pViewData)
+         return OUString();
+     ScDocument& rDocument = pViewData->GetDocument();
+@@ -738,7 +744,7 @@
+ {
+     Size aSize(10, 10); // minimum size
+ 
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     if (!pViewData)
+         return aSize;
+ 
+@@ -781,8 +787,7 @@
+ {
+     Size aSize(1, 1);
+ 
+-    ScViewData* pViewData = ScDocShell::GetViewData();
+-    if (!pViewData || !pDocShell)
++    if (!pDocShell)
+         return aSize;
+ 
+     SCTAB nTab = nPart;
+@@ -1107,7 +1112,7 @@
+ 
+ void ScModelObj::setClientZoom(int nTilePixelWidth_, int nTilePixelHeight_, int nTileTwipWidth_, int nTileTwipHeight_)
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     if (!pViewData)
+         return;
+ 
+@@ -1174,7 +1179,7 @@
+ OString ScModelObj::getSheetGeometryData(bool bColumns, bool bRows, bool bSizes, bool bHidden,
+                                          bool bFiltered, bool bGroups)
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     if (!pViewData)
+         return ""_ostr;
+ 
+@@ -1227,7 +1232,7 @@
+ 
+ void ScModelObj::setClientVisibleArea(const tools::Rectangle& rRectangle)
+ {
+-    ScViewData* pViewData = ScDocShell::GetViewData();
++    ScViewData* pViewData = getModelViewData(pDocShell);
+     if (!pViewData)
+         return;
+ 
+--- a/oox/source/ppt/slidepersist.cxx
++++ b/oox/source/ppt/slidepersist.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <basegfx/matrix/b2dhommatrix.hxx>
+ #include <com/sun/star/drawing/XDrawPage.hpp>
+ #include <com/sun/star/text/XTextRange.hpp>
+@@ -183,10 +186,19 @@
+ 
+ void SlidePersist::createXShapes( XmlFilterBase& rFilterBase )
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto tracePhase = [trace](const char* phase) {
++        if (trace)
++            std::fprintf(stderr, "officePPTX %s\n", phase);
++    };
++
++    tracePhase("text-styles");
+     applyTextStyles( rFilterBase );
+ 
+     Reference< XShapes > xShapes( getPage() );
+     std::vector< oox::drawingml::ShapePtr >& rShapes( maShapesPtr->getChildren() );
++    tracePhase("shapes");
+     oox::drawingml::ShapeIdMap aConnectorShapeMap;
+ 
+     for (auto const& shape : rShapes)
+@@ -209,6 +221,7 @@
+         }
+     }
+ 
++    tracePhase("connectors");
+     if (!aConnectorShapeMap.empty())
+     {
+         for (auto& pIt : aConnectorShapeMap)
+@@ -241,10 +254,12 @@
+     if (maTimeNodeList.empty())
+         return;
+ 
++    tracePhase("animation-supplier");
+     Reference< XAnimationNodeSupplier > xNodeSupplier( getPage(), UNO_QUERY);
+     if( !xNodeSupplier.is() )
+         return;
+ 
++    tracePhase("animation-root");
+     Reference< XAnimationNode > xNode( xNodeSupplier->getAnimationNode() );
+     if( xNode.is() )
+     {
+@@ -253,6 +268,7 @@
+         OSL_ENSURE( pNode, "pNode" );
+ 
+         Reference<XAnimationNode> xDummy;
++        tracePhase("animation-attach");
+         pNode->setNode(rFilterBase, xNode, pSlidePtr, xDummy);
+     }
+ }
+--- a/oox/source/ppt/pptimport.cxx
++++ b/oox/source/ppt/pptimport.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <config_wasm_strip.h>
+ 
+ #include <sal/config.h>
+@@ -82,6 +85,13 @@
+ 
+ bool PowerPointImport::importDocument()
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto tracePhase = [trace](const char* phase) {
++        if (trace)
++            std::fprintf(stderr, "officePPTX %s\n", phase);
++    };
++
+     /*  to activate the PPTX dumper, define the environment variable
+         OOO_PPTXDUMPER and insert the full path to the file
+         file:///<path-to-oox-module>/source/dump/pptxdumper.ini. */
+@@ -100,6 +110,7 @@
+         }
+     }
+ 
++    tracePhase("document-properties");
+     importDocumentProperties();
+ 
+     OUString aFragmentPath = getFragmentPathFromFirstTypeFromOfficeDoc( u"officeDocument" );
+@@ -108,7 +119,9 @@
+     const OUString sPresPropsPath
+         = xPresentationFragmentHandler->getFragmentPathFromFirstTypeFromOfficeDoc(u"presProps");
+ 
++    tracePhase("presentation-fragment");
+     bool bRet = importFragment(xPresentationFragmentHandler);
++    tracePhase("presentation-fragment-returned");
+     if (bRet && !sPresPropsPath.isEmpty())
+     {
+         FragmentHandlerRef xPresPropsFragmentHandler(
+--- a/sw/source/filter/xml/wrtxml.cxx
++++ b/sw/source/filter/xml/wrtxml.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <com/sun/star/embed/XStorage.hpp>
+ #include <com/sun/star/embed/ElementModes.hpp>
+ #include <com/sun/star/beans/PropertyAttribute.hpp>
+@@ -488,6 +491,13 @@
+     const Sequence<Any> & rArguments,
+     const Sequence<beans::PropertyValue> & rMediaDesc )
+ {
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto tracePhase = [trace](const char* phase) {
++        if (trace)
++            std::fprintf(stderr, "officeODF writer %s\n", phase);
++    };
++
+     OSL_ENSURE( m_xStg.is(), "Need storage!" );
+     OSL_ENSURE( nullptr != pStreamName, "Need stream name!" );
+     OSL_ENSURE( nullptr != pServiceName, "Need service name!" );
+@@ -498,6 +508,7 @@
+     try
+     {
+         const OUString sStreamName = OUString::createFromAscii( pStreamName );
++        tracePhase("open-stream");
+         uno::Reference<io::XStream> xStream =
+                 m_xStg->openStreamElement( sStreamName,
+                 embed::ElementModes::READWRITE | embed::ElementModes::TRUNCATE );
+@@ -525,13 +536,19 @@
+         }
+ 
+         // write the stuff
++        tracePhase("write-component");
+         bRet = WriteThroughComponent(
+             xOutputStream, xComponent, rxContext,
+             pServiceName, rArguments, rMediaDesc );
+     }
+-    catch ( uno::Exception& )
+-    {
+-    }
++    catch (const uno::Exception& error)
++    {
++        if (trace)
++            std::fprintf(stderr, "officeODF writer stream=%s exception=%s\n",
++                         pStreamName, error.Message.toUtf8().getStr());
++    }
++    if (trace)
++        std::fprintf(stderr, "officeODF writer stream=%s result=%d\n", pStreamName, bRet);
+ 
+     return bRet;
+ 
+--- a/xmloff/source/core/xmlexp.cxx
++++ b/xmloff/source/core/xmlexp.cxx
+@@ -774,8 +774,8 @@
+     const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+     const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
+     if (trace)
+-        std::fprintf(stderr, "officeODF export-filter flags=%u\n",
+-                     static_cast<unsigned>(mnExportFlags));
++        std::fprintf(stderr, "officeODF export-filter flags=%u stream=%s\n",
++                     static_cast<unsigned>(mnExportFlags), mpImpl->mStreamName.toUtf8().getStr());
+ 
+     // check for xHandler first... should have been supplied in initialize
+     if( !mxHandler.is() )
+@@ -876,6 +876,9 @@
+                   Sequence<OUString>(), sMessage, nullptr );
+     }
+ 
++    if (trace)
++        std::fprintf(stderr, "officeODF export-filter returned flags=%u errors=%u\n",
++                     static_cast<unsigned>(mnExportFlags), static_cast<unsigned>(mnErrorFlags));
+     // return true only if no error occurred
+     return (mnErrorFlags & (SvXMLErrorFlags::DO_NOTHING|SvXMLErrorFlags::ERROR_OCCURRED)) == SvXMLErrorFlags::NO;
+ }

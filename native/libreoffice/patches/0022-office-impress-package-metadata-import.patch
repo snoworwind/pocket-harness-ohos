@@ -1,0 +1,203 @@
+--- a/sw/source/filter/xml/swxml.cxx
++++ b/sw/source/filter/xml/swxml.cxx
+@@ -22,10 +22,6 @@
+ #include <cstdio>
+ #include <com/sun/star/embed/XStorage.hpp>
+ #if defined(__OHOS__)
+-#include <com/sun/star/document/XDocumentPropertiesSupplier.hpp>
+-#include <com/sun/star/lang/XInitialization.hpp>
+-#include <com/sun/star/xml/dom/DocumentBuilder.hpp>
+-#include <tools/urlobj.hxx>
+ #include <xmloff/xmlmetai.hxx>
+ #endif
+ #include <com/sun/star/embed/ElementModes.hpp>
+@@ -170,37 +166,11 @@
+         };
+         try
+         {
+-            traceMeta("creating-builder");
+-            auto xBuilder = xml::dom::DocumentBuilder::create(rxContext);
+-            xBuilder->setEntityResolver({});
+-            traceMeta("parsing");
+-            auto xDocument = xBuilder->parse(xInputStream);
+-            traceMeta("initializing-properties");
+-            uno::Reference<document::XDocumentPropertiesSupplier> xSupplier(xModelComponent,
+-                                                                            UNO_QUERY_THROW);
+-            auto xProperties = xSupplier->getDocumentProperties();
+-            uno::Reference<lang::XInitialization> xInit(xProperties, UNO_QUERY_THROW);
+-            xInit->initialize({ Any(xDocument) });
+-
+             uno::Reference<beans::XPropertySet> xInfo;
+             if (rFilterArguments.hasElements())
+                 rFilterArguments[0] >>= xInfo;
+-            if (xInfo)
+-            {
+-                OUString sBase;
+-                xInfo->getPropertyValue(u"BaseURI"_ustr) >>= sBase;
+-                const INetURLObject aBase(sBase);
+-                const auto absolute = [&aBase](const OUString& url) {
+-                    INetURLObject resolved;
+-                    if (!url.isEmpty() && url[0] != '#' && aBase.GetNewAbsURL(url, &resolved))
+-                        return resolved.GetMainURL(INetURLObject::DecodeMechanism::ToIUri);
+-                    return url;
+-                };
+-                xProperties->setTemplateURL(absolute(xProperties->getTemplateURL()));
+-                xProperties->setAutoloadURL(absolute(xProperties->getAutoloadURL()));
+-                SvXMLMetaDocumentContext::setBuildId(xProperties->getGenerator(), xInfo);
+-            }
+-            traceMeta("returned");
++            SvXMLMetaDocumentContext::importPackageMetadata(xInputStream, xModelComponent,
++                                                           rxContext, xInfo);
+             return ERRCODE_NONE;
+         }
+         catch (const xml::sax::SAXException&)
+--- a/include/xmloff/xmlmetai.hxx
++++ b/include/xmloff/xmlmetai.hxx
+@@ -20,6 +20,9 @@
+ #ifndef INCLUDED_XMLOFF_XMLMETAI_HXX
+ #define INCLUDED_XMLOFF_XMLMETAI_HXX
+ 
++#include <com/sun/star/io/XInputStream.hpp>
++#include <com/sun/star/lang/XComponent.hpp>
++#include <com/sun/star/uno/XComponentContext.hpp>
+ #include <sal/config.h>
+ #include <xmloff/dllapi.h>
+ #include <xmloff/xmlictxt.hxx>
+@@ -54,6 +57,13 @@
+ public:
+     void FinishMetaElement();
+ 
++#if defined(__OHOS__)
++    static void importPackageMetadata(const css::uno::Reference<css::io::XInputStream>& xInputStream,
++        const css::uno::Reference<css::lang::XComponent>& xModelComponent,
++        const css::uno::Reference<css::uno::XComponentContext>& rxContext,
++        const css::uno::Reference<css::beans::XPropertySet>& xInfo);
++#endif
++
+     static void setBuildId(std::u16string_view rGenerator,
+         const css::uno::Reference< css::beans::XPropertySet>& xImportInfo );
+ };
+--- a/xmloff/source/meta/xmlmetai.cxx
++++ b/xmloff/source/meta/xmlmetai.cxx
+@@ -17,6 +17,12 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <com/sun/star/xml/dom/DocumentBuilder.hpp>
++#include <com/sun/star/document/XDocumentPropertiesSupplier.hpp>
++#include <tools/urlobj.hxx>
+ #include <sal/config.h>
+ 
+ #include <string_view>
+@@ -229,6 +235,49 @@
+     return nullptr;
+ }
+ 
++#if defined(__OHOS__)
++void SvXMLMetaDocumentContext::importPackageMetadata(const css::uno::Reference<css::io::XInputStream>& xInputStream,
++        const css::uno::Reference<css::lang::XComponent>& xModelComponent,
++        const css::uno::Reference<css::uno::XComponentContext>& rxContext,
++        const css::uno::Reference<css::beans::XPropertySet>& xInfo)
++{
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto traceMeta = [trace](const char* phase) {
++        if (trace)
++            std::fprintf(stderr, "officeODF meta-dom %s\n", phase);
++    };
++    traceMeta("creating-builder");
++    auto xBuilder = xml::dom::DocumentBuilder::create(rxContext);
++    xBuilder->setEntityResolver({});
++    traceMeta("parsing");
++    auto xDocument = xBuilder->parse(xInputStream);
++    traceMeta("initializing-properties");
++    uno::Reference<document::XDocumentPropertiesSupplier> xSupplier(xModelComponent,
++                                                                    uno::UNO_QUERY_THROW);
++    auto xProperties = xSupplier->getDocumentProperties();
++    uno::Reference<lang::XInitialization> xInit(xProperties, uno::UNO_QUERY_THROW);
++    xInit->initialize({ uno::Any(xDocument) });
++
++    if (xInfo)
++    {
++        OUString sBase;
++        xInfo->getPropertyValue(u"BaseURI"_ustr) >>= sBase;
++        const INetURLObject aBase(sBase);
++        const auto absolute = [&aBase](const OUString& url) {
++            INetURLObject resolved;
++            if (!url.isEmpty() && url[0] != '#' && aBase.GetNewAbsURL(url, &resolved))
++                return resolved.GetMainURL(INetURLObject::DecodeMechanism::ToIUri);
++            return url;
++        };
++        xProperties->setTemplateURL(absolute(xProperties->getTemplateURL()));
++        xProperties->setAutoloadURL(absolute(xProperties->getAutoloadURL()));
++        SvXMLMetaDocumentContext::setBuildId(xProperties->getGenerator(), xInfo);
++    }
++    traceMeta("returned");
++}
++#endif
++
+ void SvXMLMetaDocumentContext::setBuildId(std::u16string_view i_rBuildId, const uno::Reference<beans::XPropertySet>& xImportInfo )
+ {
+     OUString sBuildId;
+--- a/sd/source/filter/xml/sdxmlwrp.cxx
++++ b/sd/source/filter/xml/sdxmlwrp.cxx
+@@ -17,6 +17,7 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <xmloff/xmlmetai.hxx>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -197,6 +198,36 @@
+             std::fprintf(stderr, "officeImpressODF %s stream=%s importer=%s\n",
+                          phase, rStreamName.toUtf8().getStr(), pFilterName);
+     };
++#if defined(__OHOS__)
++    if (std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR")
++        && (std::strcmp(pFilterName, sXML_import_impress_meta_oasis_service) == 0
++            || std::strcmp(pFilterName, sXML_import_draw_meta_oasis_service) == 0))
++    {
++        try
++        {
++            Reference<beans::XPropertySet> xInfo;
++            if (rFilterArguments.hasElements())
++                rFilterArguments[0] >>= xInfo;
++            traceStream("metadata-dom");
++            SvXMLMetaDocumentContext::importPackageMetadata(xInputStream, xModelComponent,
++                                                           rxContext, xInfo);
++            traceStream("metadata-returned");
++            return ERRCODE_NONE;
++        }
++        catch (const xml::sax::SAXException&)
++        {
++            traceStream("metadata-invalid-xml");
++            return bEncrypted ? ErrCodeMsg(ERRCODE_SFX_WRONGPASSWORD) : ErrCodeMsg(SD_XML_READERROR);
++        }
++        catch (const uno::Exception& error)
++        {
++            if (trace)
++                std::fprintf(stderr, "officeImpressODF metadata-exception %s\n",
++                             error.Message.toUtf8().getStr());
++            return SD_XML_READERROR;
++        }
++    }
++#endif
+     traceStream("creating-importer");
+     SAL_INFO( "sd.filter", "ReadThroughComponent" );
+ 
+@@ -638,6 +669,11 @@
+                xStorage, xModelComp, "content.xml", rxContext,
+                pServices->mpContent,
+                aFilterArgs, aName, true );
++
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++            std::fprintf(stderr, "officeImpressODF content-summary pages=%u failed=%d\n",
++                         static_cast<unsigned>(pDoc->GetSdPageCount(PageKind::Standard)), bool(nRet));
+ 
+         if( !nRet )
+         {

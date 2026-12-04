@@ -26,14 +26,19 @@ fi
 
 mkdir -p "$out"
 library=$(mktemp "$out/.libdshoffice.XXXXXX")
-trap 'rm -f -- "$library"' EXIT
+worker_source=$(mktemp -d "$out/.worker-source.XXXXXX")
+project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+trap 'rm -f -- "$library" "$worker_source/worker.cxx"; rmdir -- "$worker_source"' EXIT
+cp "$kit/engine/native/worker.cxx" "$worker_source/worker.cxx"
+sed 's/\r$//' "$project/native/libreoffice/worker-ohos.patch" | patch -d "$worker_source" -p1
 
 "$OHOS_LLVM_BIN/clang++" --target=aarch64-linux-ohos \
   --sysroot="$OHOS_SDK/native/sysroot" -fuse-ld=lld -Qunused-arguments \
   -std=c++17 -O2 -fPIC -fvisibility=hidden -shared \
   -Wl,--no-undefined,-soname,libdshoffice.so \
-  -I"$core/include" -I"$kit/engine/native" -x c++ - -ldl -o "$library" <<'CPP'
+  -I"$core/include" -I"$worker_source" -I"$kit/engine/native" -x c++ - -ldl -o "$library" <<'CPP'
 #include <cstddef>
+#include <cxxabi.h>
 #include <dlfcn.h>
 #if !defined(__OHOS__) || _LIBCPP_VERSION / 10000 != 22
 #error LibreOffice requires OHOS and libc++ 22

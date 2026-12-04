@@ -1,0 +1,224 @@
+--- a/worker.cxx
++++ b/worker.cxx
+@@ -313,12 +313,37 @@
+     auto office = createOffice(request);
+     auto document = loadDocument(request, office.get());
+     if (request.recalculate) dsh::recalculate(office.get(), document.get());
+-    if (request.format == "csv") dsh::selectCsvSheet(office.get(), document.get(), request.sheet.empty() ? nullptr : request.sheet.c_str());
++    std::string csvOptions;
++    if (request.format == "csv") {
++#if defined(__OHOS__)
++        if (document->pClass->getDocumentType(document.get()) != LOK_DOCTYPE_SPREADSHEET)
++            throw std::runtime_error("CSV export requires a spreadsheet");
++        const int count = document->pClass->getParts(document.get());
++        if (request.sheet.empty() && count != 1)
++            throw std::runtime_error("CSV export of a multi-sheet workbook requires --sheet with an exact worksheet name");
++        if (!request.sheet.empty()) {
++            int selected = 0;
++            for (int part = 0; part < count; ++part) {
++                std::unique_ptr<char, decltype(&std::free)> name(
++                    document->pClass->getPartName(document.get(), part), std::free);
++                if (name && request.sheet == name.get()) {
++                    selected = part + 1;
++                    break;
++                }
++            }
++            if (selected == 0) throw std::runtime_error("CSV worksheet was not found");
++            csvOptions = "PocketHarnessCsvSheet:44,34,76,1,,0,false,true,false,false,false," + std::to_string(selected);
++        }
++#else
++        dsh::selectCsvSheet(office.get(), document.get(), request.sheet.empty() ? nullptr : request.sheet.c_str());
++#endif
++    }
+     const auto options = std::string("{\"ReduceImageResolution\":{\"type\":\"boolean\",\"value\":\"true\"},\"MaxImageResolution\":{\"type\":\"long\",\"value\":\"")
+         + std::to_string(request.resolution) + "\"},\"ExportBookmarks\":{\"type\":\"boolean\",\"value\":\"true\"}}";
+     const auto output = fileUrl(request.output);
+     if (!document->pClass->saveAs(document.get(), output.c_str(), request.format.c_str(),
+-        request.format == "pdf" ? options.c_str() : request.format == "txt" ? "UTF8,LF" : nullptr))
++        request.format == "pdf" ? options.c_str() : request.format == "txt" ? "UTF8,LF"
++            : csvOptions.empty() ? nullptr : csvOptions.c_str()))
+         throw std::runtime_error(officeError(office.get()));
+     if (fs::file_size(fs::u8path(request.output)) > request.maxOutput) {
+         fs::remove(fs::u8path(request.output));
+@@ -401,16 +426,51 @@
+ void renderImages(const Request& request, FILE* result)
+ {
+     prepareEnvironment(request);
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto traceRender = [trace](const char* phase) {
++        if (trace) std::fprintf(stderr, "officeRender %s\n", phase);
++    };
++    traceRender("worker-start");
+     auto office = createOffice(request);
+-    const bool pdf = request.inputBytes ? request.inputFormat == "pdf" : fs::u8path(request.input).extension() == ".pdf";
++    bool pdf = request.inputBytes ? request.inputFormat == "pdf" : fs::u8path(request.input).extension() == ".pdf";
+     DocumentPtr document(nullptr, [](LibreOfficeKitDocument* value) { if (value) value->pClass->destroy(value); });
++    std::vector<unsigned char> renderedPdf;
++#if defined(__OHOS__)
++    if (!pdf) {
++        document = loadDocument(request, office.get());
++        if (document->pClass->getDocumentType(document.get()) == LOK_DOCTYPE_PRESENTATION) {
++            // Impress's hidden view may have no drawable slide. Use the print
++            // exporter and the same PDFium raster protocol as PDF input.
++            std::string path = pathUtf8(fs::u8path(request.scratch) / "slides-XXXXXX.pdf");
++            const int fd = mkstemps(path.data(), 4);
++            if (fd < 0) throw std::runtime_error("Cannot create private presentation PDF");
++            close(fd);
++            const auto removeFile = [](const std::string* file) { std::remove(file->c_str()); };
++            const std::unique_ptr<const std::string, decltype(removeFile)> cleanup(&path, removeFile);
++            traceRender("impress-export-pdf");
++            if (!document->pClass->saveAs(document.get(), fileUrl(path).c_str(), "pdf", nullptr))
++                throw std::runtime_error(officeError(office.get()));
++            const auto size = fs::file_size(fs::u8path(path));
++            if (size == 0 || size > request.maxOutput || size > std::numeric_limits<int>::max())
++                throw ConversionError("invalid-output", "Presentation PDF size is outside the worker limits");
++            renderedPdf.resize(static_cast<size_t>(size));
++            std::ifstream input(fs::u8path(path), std::ios::binary);
++            if (!input.read(reinterpret_cast<char*>(renderedPdf.data()), renderedPdf.size()))
++                throw std::runtime_error("Cannot read the presentation PDF");
++            traceRender("impress-pdf-ready");
++            pdf = true;
++        }
++    }
++#endif
+     PdfApi api;
+     void* pdfDocument = nullptr;
+     int documentType = -1;
+     int tileMode = LOK_TILEMODE_RGBA;
+     if (pdf) {
++        traceRender("pdfium-open");
+         api = pdfApi(request);
+-        std::vector<unsigned char> bytes = request.source;
++        auto bytes = renderedPdf.empty() ? request.source : std::move(renderedPdf);
+         if (bytes.empty()) {
+             std::ifstream input(fs::u8path(request.input), std::ios::binary);
+             input.exceptions(std::ios::badbit | std::ios::failbit);
+@@ -431,7 +491,8 @@
+         ready << "]}";
+         line(result, ready.str());
+     } else {
+-        document = loadDocument(request, office.get());
++        if (!document) document = loadDocument(request, office.get());
++        traceRender("initialize-tiles");
+         document->pClass->initializeForRendering(document.get(), "{\".uno:ShowBorderShadow\":{\"type\":\"boolean\",\"value\":\"false\"}}");
+         documentType = document->pClass->getDocumentType(document.get());
+         tileMode = document->pClass->getTileMode(document.get());
+@@ -459,7 +520,14 @@
+             ready << "\"documentType\":\"spreadsheet\",\"sheets\":[";
+             for (int part = 0; part < count; ++part) {
+                 document->pClass->setPart(document.get(), part);
++                traceRender("calc-sheet-info");
++#if defined(__OHOS__)
++                dsh::checkError(office.get());
++                if (document->pClass->getPart(document.get()) != part)
++                    throw std::runtime_error("Could not select the Calc worksheet for geometry");
++#endif
+                 const auto info = takeString(office.get(), document->pClass->getPartInfo(document.get(), part), "Calc returned no sheet metadata");
++                traceRender("calc-sheet-geometry");
+                 const auto geometry = takeString(office.get(), document->pClass->getCommandValues(document.get(), ".uno:SheetGeometryData"), "Calc returned no sheet geometry");
+                 if (part) ready << ',';
+                 ready << "{\"part\":" << part << ",\"info\":" << jsonString(info) << ",\"geometry\":" << jsonString(geometry) << '}';
+@@ -488,17 +556,43 @@
+             throw std::runtime_error("Invalid native raster command");
+         std::vector<unsigned char> pixels(static_cast<size_t>(canvasWidth) * canvasHeight * 4);
+         if (pdf) {
++            traceRender("pdfium-paint");
+             if (!api.paint(pdfDocument, pixels.data(), part, canvasWidth, canvasHeight, x, y, width, height))
+                 throw std::runtime_error("PDFium tile paint failed");
+         } else {
+-            if (part >= 0) document->pClass->setPart(document.get(), part);
++            traceRender("lok-paint");
++#if defined(__OHOS__)
+             if (documentType == LOK_DOCTYPE_SPREADSHEET) {
+-                document->pClass->setClientZoom(document.get(), request.resolution * 15, request.resolution * 15, 21600, 21600);
++                if (part < 0 || part >= document->pClass->getParts(document.get()))
++                    throw std::runtime_error("Invalid Calc worksheet in raster request");
++                document->pClass->setPart(document.get(), part);
++                dsh::checkError(office.get());
++                if (document->pClass->getPart(document.get()) != part)
++                    throw std::runtime_error("Could not select the Calc worksheet for rendering");
++                document->pClass->setClientZoom(document.get(), canvasWidth, canvasHeight, width, height);
+                 document->pClass->setClientVisibleArea(document.get(), x, y, width, height);
++                if (trace)
++                    std::fprintf(stderr, "officeRender calc-paint part=%d canvas=%dx%d twips=%d,%d:%dx%d\n",
++                                 part, canvasWidth, canvasHeight, x, y, width, height);
++                // Calc has already selected its worksheet. The part-tile API
++                // requires an active view ID and can return without painting.
++                document->pClass->paintTile(document.get(), pixels.data(), canvasWidth, canvasHeight, x, y, width, height);
++                dsh::checkError(office.get());
++                if (std::all_of(pixels.begin(), pixels.end(), [](unsigned char byte) { return byte == 0; }))
++                    throw std::runtime_error("Calc did not paint the requested tile");
++                traceRender("calc-paint-returned");
++            } else
++#endif
++            {
++                if (part >= 0) document->pClass->setPart(document.get(), part);
++                if (documentType == LOK_DOCTYPE_SPREADSHEET) {
++                    document->pClass->setClientZoom(document.get(), request.resolution * 15, request.resolution * 15, 21600, 21600);
++                    document->pClass->setClientVisibleArea(document.get(), x, y, width, height);
++                }
++                if (part < 0) document->pClass->paintTile(document.get(), pixels.data(), canvasWidth, canvasHeight, x, y, width, height);
++                else document->pClass->paintPartTile(document.get(), pixels.data(), part, LOK_PARTMODE_SLIDES,
++                    canvasWidth, canvasHeight, x, y, width, height);
+             }
+-            if (part < 0) document->pClass->paintTile(document.get(), pixels.data(), canvasWidth, canvasHeight, x, y, width, height);
+-            else document->pClass->paintPartTile(document.get(), pixels.data(), part, LOK_PARTMODE_SLIDES,
+-                canvasWidth, canvasHeight, x, y, width, height);
+         }
+         const auto path = fs::u8path(request.scratch) / ("tile-" + std::to_string(index) + ".rgba");
+         writePixels(path, pixels);
+@@ -715,6 +809,7 @@
+     if (!result) return 2;
+     FILE* errors = result;
+     int code = 0;
++    std::string stagedInput;
+     try {
+         auto request = parse(args);
+         if (request.inputBytes) {
+@@ -722,6 +817,30 @@
+             std::cin.read(reinterpret_cast<char*>(request.source.data()), static_cast<std::streamsize>(request.source.size()));
+             if (!std::cin) throw std::runtime_error("Truncated document input stream");
+         }
++#if defined(__OHOS__)
++        const std::vector<std::string> pathFormats = {"docx", "odt", "xlsx", "ods", "pptx", "odp"};
++        if (!request.source.empty()
++            && std::find(pathFormats.begin(), pathFormats.end(), request.inputFormat) != pathFormats.end()) {
++            const auto suffix = "." + request.inputFormat;
++            fs::create_directories(fs::u8path(request.profile));
++            std::string path = pathUtf8(fs::u8path(request.profile) / ("office-input-XXXXXX" + suffix));
++            const int fd = mkstemps(path.data(), static_cast<int>(suffix.size()));
++            if (fd < 0) throw std::runtime_error("Cannot create private Office input");
++            stagedInput = std::move(path);
++            FILE* file = fdopen(fd, "wb");
++            if (!file) {
++                close(fd);
++                throw std::runtime_error("Cannot open private Office input");
++            }
++            const auto written = std::fwrite(request.source.data(), 1, request.source.size(), file);
++            const int closeResult = std::fclose(file);
++            if (written != request.source.size() || closeResult != 0)
++                throw std::runtime_error("Cannot write private Office input");
++            request.input = stagedInput;
++            request.source.clear();
++            request.inputBytes = 0;
++        }
++#endif
+         if (request.operation == "edit") errors = stderr;
+         if (request.operation == "render-images") renderImages(request, result);
+         else if (request.operation == "edit") {
+@@ -781,9 +900,13 @@
+         line(errors, std::string("{\"ok\":false,\"code\":\"failed\",\"error\":") + jsonString(error.what()) + '}');
+         code = 1;
+     } catch (...) {
+-        line(errors, "{\"ok\":false,\"code\":\"failed\",\"error\":\"Unknown LibreOfficeKit exception\"}");
++        const auto* type = __cxxabiv1::__cxa_current_exception_type();
++        line(errors, "{\"ok\":false,\"code\":\"failed\",\"error\":"
++            + jsonString(std::string("LibreOfficeKit exception type: ") + (type ? type->name() : "unknown")) + '}');
+         code = 1;
+     }
++    if (!stagedInput.empty())
++        std::remove(stagedInput.c_str());
+     std::fclose(result);
+     std::_Exit(code);
+ }

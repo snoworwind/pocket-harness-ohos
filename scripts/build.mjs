@@ -136,9 +136,10 @@ run(
 if (flag('clean')) {
   run(nodeBin, [hvigor, '--mode', 'module', '-p', 'module=entry@default', 'clean', '--no-daemon'], 'hvigor clean');
 }
+const hapOptions = flag('ohos-asan') ? ['ohos-debug-asan=true'] : [];
 run(
   nodeBin,
-  [hvigor, '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default', 'assembleHap', '--no-daemon'],
+  [hvigor, '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default', 'assembleHap', ...hapOptions, '--no-daemon'],
   'hvigor assembleHap'
 );
 

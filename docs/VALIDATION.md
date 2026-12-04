@@ -2,6 +2,43 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-05 LibreOffice 文档工具真机验收通过
+
+以下结果来自设备端 Agent 使用正式工具入口执行的回归测试。测试包的运行时版本为 `0.2.2-rc.5-b90fe2588837`。
+
+| 工具 | 真机验收 |
+| --- | --- |
+| `office_render` | XLSX 原生图块正确显示文本和数字。指定第二个工作表及 `A1:B1` 后，输出对应表的数据。DOCX 可单独渲染第 2 页，ODP 的三行项目符号文本完整。 |
+| `office_convert` | PPTX → PDF、DOCX → ODT、XLSX → ODS 均成功。此前也已验证 XLSX 导出的 PDF 可以正确渲染文本和数字。 |
+| `office_recalculate` | XLSX 中 `C1=A1*B1` 重算得到 35。 |
+
+Calc PNG 渲染保留原生图块、选表及区域选择。以下各节保留修复过程中的历史状态。
+
+### 早期诊断与修复记录
+
+- 真机将 Calc 空白问题收窄到 PNG 图块。XLSX 导出的 PDF 经 PDFium 渲染后可见文本和数字。新构建保留 Calc 工作表及单元格区域选择，在确认工作表后直接调用图块绘制，并记录客户端规划、图块参数和绘制完成状态。PNG 仍待真机复测。
+- 最新真机报告确认 Calc 首个单元格在绘制缓存中有数据。旧诊断的 `has-text` 实际记录了 `SetText` 的样式缓存失效标志，无法判断文本是否为空。新版直接记录格式化长度、测量尺寸和文字提交时的坐标及裁剪状态。空白问题待真机复测定位。
+- 设备端复测确认 ODP 可显示项目符号文本，ODP 转 PDF 和 PPTX 成功，PPTX 可转 PDF 并正确渲染文本。
+- Calc 第一行有内容的文件仍输出空白。先前的 `used-row=0` 是有效的零基首行索引。新构建将末行字段明确标为索引，并通过 `officeCalcPaint` 检查首个请求单元格在模型、绘制缓存及文本格式化阶段的状态。Calc 空白问题待定位。
+
+## 2026-12-04 鸿蒙原生 LibreOffice 核心工具真机验收
+
+- 真机确认上游 ODP 样本只有一张幻灯片。导入收到 `draw:page`，但用索引取得的 UNO 页对象为空，正文被跳过。本轮改为从模型页直接查询 `XDrawPage`，并在页对象仍为空时返回导入错误。PPTX 首张幻灯片及母版也改为检查页对象。正文渲染和 PPTX 导入仍待真机复测。
+- 真机报告确认 Impress 元数据导入通过，标准 ODP 的输出仍为空白。本地提供的 `slide_with_text.odp` 的 `content.xml` 确有一张带文本的 `draw:page`。新构建增加 `officeImpressODF` 正文、页事件及模型页映射日志，也记录 `officeOOXML` 图形服务初始化和 `officeCalcPDF` 打印返回页数，均待真机复测。
+- 设备端复测确认 DOCX 转 ODT 和 XLSX 转 ODS 均成功，ODT 正文正确。上游 ODP 样本仍在元数据导入时崩溃，去除 `meta.xml` 后可转换但输出空白。本轮让 Writer、Impress 和 Draw 共用 DOM 元数据导入，并记录 Impress 正文导入后模型中的页数。新版待真机复测。
+- 真机将 ODT/ODS 导出崩溃收窄到 `meta.xml` 导出。新构建在 OHOS worker 使用 LibreOffice 已有的文档属性序列化分支，待真机核对 ODT/ODS 输出和元数据；该分支仅写出公开文档属性。新增 `officeOOXML` 图形查询、`officeCalcPDF` 打印页及数据范围、`officeImpressODF` 分流解析诊断。Impress 可用 LibreOffice Core 的 `sd/qa/unit/data/slide_with_text.odp` 作对照，该样本包含一张带文本的幻灯片。
+- 新构建让 Calc 的工作表切换、几何查询和视口设置使用该文档自己的视图，待真机复测。用 `OFFICE_LOAD_DIAGNOSTICS=1` 运行同一批复现输入，保留 worker 的 stderr。`officeODF` 区分 Writer 流打开、过滤器返回和 UNO 异常；`officePPTX` 区分演示文稿解析、形状、连接器和动画；`officeRender` 区分 Calc 图块和 Impress 的 PDF 导出及 PDFium 绘制。
+- 设备端 Agent 确认按名导出 `Second` 曾静默得到 `First` 的内容。复查源码发现 LOK 通用选项转换丢弃空字段并重新加空格，破坏了 CSV 选表的第 12 字段。新构建对 worker 发出的指定表选项保留原始字符串，并由 Calc 校验工作表索引。真机仍需同时核对 `First` 和 `Second` 的输出内容。
+- 回退隐藏视图激活后，设备端 Agent 确认 DOCX、XLSX、ODT、ODS、ODP 转 PDF 恢复。多表 CSV 的 `First` 已通过，`Second` 仍在选择视图时失败。新构建对指定表直接按索引导出 CSV，并将 Impress 静态渲染改为 PDF 导出加 PDFium，待真机复测。ODF 导出、PPTX 导入和 Calc 渲染仍待修复。
+- 真机确认强制将隐藏视图设为当前视图会抛出 `IllegalArgumentException`，阻断 DOCX、XLSX、ODT、ODS 和 ODP 加载。新构建移除了该步骤，保留隐藏视图加载及其它独立的格式改动。恢复转换仍待真机复测。
+- 设备端 Agent 的格式回归报告确认，带元数据的 ODT 和 ODS 可作为输入；DOCX、XLSX、ODT、ODS 转 PDF 成功，ODT 转 DOCX、ODS 转 XLSX、ODP 转 PPTX 成功。报告仍观察到 ODF 输出失败、PPTX 导入失败、Calc 渲染失败和 ODP 渲染缺内容。若 ODS 样本的 XML 中确实写的是 `of:=A1*B1`，应先用 `of:=[.A1]*[.B1]` 的标准单元格引用复测重算。参见 [OASIS OpenFormula 1.3](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part4-formula.pdf#page=33)。
+- 保留的格式改动包括从文档模型枚举 Calc 工作表名、跳过无时间线 PPTX 幻灯片的动画树创建、将 Office 字节输入暂存为带格式后缀的私有文件，以及记录 ODF 导出过滤器异常。这些改动仍待逐项真机复测。
+
+- 根据设备端 Agent 的测试报告，`office_convert` 已通过 DOCX、XLSX 和最简 ODT 转 PDF、DOCX 转 TXT。DOCX 导出的 PDF 渲染后文字完整。
+- `office_recalculate` 已将测试工作簿中的过期公式结果从 0 更新为 35，`office_render` 已通过 PDF 转 PNG。正式工具路径会为 worker 配置系统字体。
+- 后续真机对照确认，有 `styles.xml`、无 `meta.xml` 的 `nometa.odt` 转换成功。有 `meta.xml` 的 `nostyles.odt` 和 `full2.odt` 都在元数据导入时报 `SIGSEGV`。同一轮报告确认 DOCX 转 PDF、表格重算和渲染仍可用。
+- 新构建改用 DOM 解析 OHOS 转换进程中的 ODT `meta.xml`，再初始化文档属性。新版的转换和元数据保留仍待用上述三个样本真机复测。
+
 ## 2026-12-03 鸿蒙原生 LibreOffice 构建成功（未真机验收）
 
 - 在 Ubuntu 22.04 构建机（18 vCPU / 60 GB）上按 `native/libreoffice/build.sh` 的流程完成 LibreOffice 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`）到 `aarch64-linux-ohos` 的交叉编译：`make -C core -j18` 退出码 0，`instdir/program` 184 个 `.so`，`libsofficeapp.so` 为真实 AArch64 共享库。

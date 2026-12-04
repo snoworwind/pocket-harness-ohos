@@ -1,0 +1,116 @@
+--- a/xmloff/source/draw/ximpbody.cxx
++++ b/xmloff/source/draw/ximpbody.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include "ximpbody.hxx"
+ #include <xmloff/xmlnamespace.hxx>
+ #include <xmloff/xmltoken.hxx>
+@@ -433,6 +436,11 @@
+         }
+         case XML_ELEMENT(DRAW, XML_PAGE):
+         {
++            const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++            if (trace)
++                std::fprintf(stderr, "officeImpressODF draw-page index=%d preview=%d\n",
++                             static_cast<int>(GetSdImport().GetNewPageCount()), GetSdImport().IsPreview());
+             // only read the first page in preview mode
+             if( (GetSdImport().GetNewPageCount() == 0) || !GetSdImport().IsPreview() )
+             {
+@@ -441,7 +449,11 @@
+                 uno::Reference< drawing::XDrawPages > xDrawPages(GetSdImport().GetLocalDrawPages(), uno::UNO_QUERY);
+ 
+                 if( !xDrawPages.is() )
++                {
++                    if (trace)
++                        std::fprintf(stderr, "officeImpressODF draw-pages-unavailable\n");
+                     break;
++                }
+ 
+                 if(GetSdImport().GetNewPageCount() + 1 > xDrawPages->getCount())
+                 {
+@@ -455,6 +467,10 @@
+                     aAny >>= xNewDrawPage;
+                 }
+ 
++                if (trace)
++                    std::fprintf(stderr, "officeImpressODF draw-page-model attached=%d model-pages=%d\n",
++                                 xNewDrawPage.is(), static_cast<int>(xDrawPages->getCount()));
++
+                 // increment global import page counter
+                 GetSdImport().IncrementNewPageCount();
+ 
+--- a/xmloff/source/draw/sdxmlimp.cxx
++++ b/xmloff/source/draw/sdxmlimp.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <osl/thread.h>
+ #include <sal/log.hxx>
+ #include <comphelper/sequence.hxx>
+@@ -70,9 +73,12 @@
+ }
+ 
+ css::uno::Reference< css::xml::sax::XFastContextHandler > SdXMLBodyContext_Impl::createFastChildContext(
+-        sal_Int32 /*nElement*/,
++        sal_Int32 nElement,
+         const uno::Reference< xml::sax::XFastAttributeList > & /*xAttrList*/ )
+ {
++    if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        diagnostics && std::strcmp(diagnostics, "1") == 0)
++        std::fprintf(stderr, "officeImpressODF body-child token=%d\n", static_cast<int>(nElement));
+     return new SdXMLBodyContext(GetSdImport());
+ }
+ 
+@@ -125,6 +131,10 @@
+         }
+         case XML_ELEMENT(OFFICE, XML_BODY):
+         {
++            if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++                diagnostics && std::strcmp(diagnostics, "1") == 0)
++                std::fprintf(stderr, "officeImpressODF office-body content-enabled=%d\n",
++                             bool(GetImport().getImportFlags() & SvXMLImportFlags::CONTENT));
+             if( GetImport().getImportFlags() & SvXMLImportFlags::CONTENT )
+             {
+                 // office:body inside office:document
+--- a/oox/source/helper/graphichelper.cxx
++++ b/oox/source/helper/graphichelper.cxx
+@@ -67,7 +67,15 @@
+ {
+     OSL_ENSURE( mxContext.is(), "GraphicHelper::GraphicHelper - missing component context" );
+     if( mxContext.is() )
++    {
++        const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++        if (trace)
++            std::fprintf(stderr, "officeOOXML graphic-provider-create\n");
+         mxGraphicProvider.set( graphic::GraphicProvider::create( mxContext ), uno::UNO_QUERY );
++        if (trace)
++            std::fprintf(stderr, "officeOOXML graphic-provider-returned loaded=%d\n", mxGraphicProvider.is());
++    }
+ 
+     //! TODO: get colors from system
+     maSystemPalette[ XML_3dDkShadow ]               = Color(0x716F64);
+--- a/sc/source/ui/unoobj/docuno.cxx
++++ b/sc/source/ui/unoobj/docuno.cxx
+@@ -2940,7 +2940,10 @@
+     }
+     mnPreviousRenderTab = nTab;
+ 
+-    (void)pPrintFunc->DoPrint( aPage, nTabStart, nDisplayStart, true, nullptr );
++    const auto nPrinted = pPrintFunc->DoPrint( aPage, nTabStart, nDisplayStart, true, nullptr );
++    if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        diagnostics && std::strcmp(diagnostics, "1") == 0)
++        std::fprintf(stderr, "officeCalcPDF print-returned pages=%lld\n", static_cast<long long>(nPrinted));
+ 
+     vcl::PDFExtOutDevData* pPDFData = dynamic_cast<vcl::PDFExtOutDevData*>(pDev->GetExtOutDevData());
+     const bool bFinishTagging(pPDFData && pPDFData->GetIsExportTaggedPDF() && bIsLastPage);

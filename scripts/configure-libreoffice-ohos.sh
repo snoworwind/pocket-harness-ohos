@@ -77,6 +77,15 @@ echo "Host tools: $CC_FOR_BUILD / $CXX_FOR_BUILD (Python: $python_bin)"
 # LibreOffice's Linux symbol maps also list glibc and libstdc++ compatibility
 # exports that do not exist in the OHOS build.
 target_flags="--target=$target --sysroot=$sysroot -fuse-ld=lld -Wl,--undefined-version -Qunused-arguments"
+diagnostics=()
+case "${LO_ASAN:-0}" in
+  0) ;;
+  1)
+    target_flags+=" -fsanitize=address -shared-libsan -fno-omit-frame-pointer"
+    diagnostics+=(--enable-symbols --enable-optimized=debug --disable-runtime-optimizations)
+    ;;
+  *) echo "LO_ASAN must be 0 or 1" >&2; exit 2 ;;
+esac
 # The OHOS compiler runtime and libc++ live under the SDK, not the clang
 # resource directory; both search paths are required for crt/unwind/libc++.
 target_libs="-L$sysroot/usr/lib/$target -L$OHOS_SDK/native/llvm/lib/$target"
@@ -132,5 +141,5 @@ esac
 build=$(sh ./config.guess)
 exec ./autogen.sh --build="$build" --host=aarch64-unknown-linux-musl --enable-mergelibs=no \
   "--with-theme=colibre colibre_svg colibre_dark colibre_dark_svg" \
-  "${headless[@]}" "${common[@]}" "${pdf[@]}" \
+  "${headless[@]}" "${common[@]}" "${pdf[@]}" "${diagnostics[@]}" \
   "--with-build-platform-configure-options=${headless[*]} ${common[*]} --disable-pdfimport --disable-pdfium --disable-poppler"

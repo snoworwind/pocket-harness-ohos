@@ -70,7 +70,25 @@ run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   --extra-patches "$ROOT/native/libreoffice/patches/0005-ohos-component-library-path.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0006-office-uno-load-diagnostics.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0007-etonyek-ohos-compiler-rt.patch" \
-  --extra-patches "$ROOT/native/libreoffice/patches/0008-office-frame-loader-diagnostics.patch"
+  --extra-patches "$ROOT/native/libreoffice/patches/0008-office-frame-loader-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0009-guard-filter-initialization.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0010-office-initialize-sfx-filter-matcher.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0011-office-preserve-load-errors.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0012-office-view-and-odf-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0013-office-offscreen-view-connection.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0014-office-export-metadata-and-file-cleanup.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0015-odf-sax-attribute-interface.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0016-office-import-odt-metadata-dom.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0017-office-hidden-view-and-format-paths.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0018-office-csv-export-by-sheet-index.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0019-office-preserve-csv-sheet-options.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0020-office-local-calc-view-and-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0021-office-odf-metadata-export-and-render-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0022-office-impress-package-metadata-import.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0023-office-slide-page-and-print-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0024-office-impress-page-interface.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0025-office-calc-cell-paint-diagnostics.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0026-office-calc-text-output-diagnostics.patch"
 
 run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
 

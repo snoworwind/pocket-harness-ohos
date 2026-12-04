@@ -1,0 +1,24 @@
+--- a/sfx2/source/bastyp/fltfnc.cxx
++++ b/sfx2/source/bastyp/fltfnc.cxx
+@@ -780,6 +780,8 @@
+     SfxFilterList_Impl* pList = m_rImpl.pList;
+     if ( !pList )
+         pList = pFilterArr;
++    if (!pList)
++        return nullptr;
+ 
+     for (const std::shared_ptr<const SfxFilter>& pFilter : *pList)
+     {
+--- a/sfx2/source/view/frmload.cxx
++++ b/sfx2/source/view/frmload.cxx
+@@ -350,7 +350,9 @@
+     const Reference< XInteractionHandler >
+                               xInteraction = io_rDescriptor.getOrDefault( u"InteractionHandler"_ustr, Reference< XInteractionHandler >() );
+ 
+-    const SfxFilterMatcher& rMatcher = SfxGetpApp()->GetFilterMatcher();
++    SfxApplication* app = SfxGetpApp();
++    ENSURE_OR_THROW(app, "SfxApplication is not initialized for filter detection");
++    const SfxFilterMatcher& rMatcher = app->GetFilterMatcher();
+     std::shared_ptr<const SfxFilter> pFilter;
+ 
+     // get filter by its name directly ...

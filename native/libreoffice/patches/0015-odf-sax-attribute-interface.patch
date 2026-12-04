@@ -1,0 +1,69 @@
+--- a/unoxml/source/dom/saxbuilder.cxx
++++ b/unoxml/source/dom/saxbuilder.cxx
+@@ -243,9 +243,12 @@
+ 
+     void CSAXDocumentBuilder::setElementFastAttributes(const Reference< XElement >& aElement, const Reference< XFastAttributeList >& xAttribs)
+     {
+-        for (auto &it : sax_fastparser::castToFastAttributeList( xAttribs ))
+-        {
+-            sal_Int32 nAttrToken = it.getToken();
++        // The SAX interface accepts attributes supplied by any implementation.
++        // A concrete FastAttributeList downcast is unchecked in release builds.
++        const auto attributes = xAttribs->getFastAttributes();
++        for (const auto& attribute : attributes)
++        {
++            sal_Int32 nAttrToken = attribute.Token;
+             const OUString aAttrPrefix(SvXMLImport::getNamespacePrefixFromToken(nAttrToken, nullptr));
+             const OUString aAttrURI( SvXMLImport::getNamespaceURIFromToken( nAttrToken ) );
+             OUString aAttrQualifiedName( SvXMLImport::getNameFromToken( nAttrToken ) );
+@@ -253,9 +256,9 @@
+                 aAttrQualifiedName = aAttrPrefix + SvXMLImport::aNamespaceSeparator + aAttrQualifiedName;
+ 
+             if ( !aAttrURI.isEmpty() )
+-                aElement->setAttributeNS( aAttrURI, aAttrQualifiedName, it.toString() );
++                aElement->setAttributeNS( aAttrURI, aAttrQualifiedName, attribute.Value );
+             else
+-                aElement->setAttribute( aAttrQualifiedName, it.toString() );
++                aElement->setAttribute( aAttrQualifiedName, attribute.Value );
+         }
+     }
+ 
+--- a/sw/source/filter/xml/swxml.cxx
++++ b/sw/source/filter/xml/swxml.cxx
+@@ -156,6 +156,15 @@
+     aParserInput.sSystemId = rName;
+     aParserInput.aInputStream = xInputStream;
+ 
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    const auto traceStream = [&](const char* phase) {
++        if (trace)
++            std::fprintf(stderr, "officeODF %s stream=%s importer=%s\n", phase,
++                         OUStringToOString(rStreamName, RTL_TEXTENCODING_UTF8).getStr(), pFilterName);
++    };
++
++    traceStream("creating-importer");
+     // get filter
+     const OUString aFilterName(OUString::createFromAscii(pFilterName));
+     uno::Reference< XInterface > xFilter =
+@@ -175,10 +184,12 @@
+         return ERR_SWG_READ_ERROR;
+     }
+ 
++    traceStream("setting-import-target");
+     // connect model and filter
+     uno::Reference < XImporter > xImporter( xFilter, UNO_QUERY );
+     xImporter->setTargetDocument( xModelComponent );
+ 
++    traceStream("parsing");
+     // finally, parse the stream
+     try
+     {
+@@ -191,6 +202,7 @@
+             xParser->setDocumentHandler( xDocumentHandler );
+             xParser->parseStream( aParserInput );
+         }
++        traceStream("parse-returned");
+     }
+     catch( xml::sax::SAXParseException& r)
+     {

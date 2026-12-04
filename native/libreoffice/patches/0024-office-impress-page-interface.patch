@@ -1,0 +1,97 @@
+--- a/sd/inc/unomodel.hxx
++++ b/sd/inc/unomodel.hxx
+@@ -337,6 +337,7 @@
+ {
+ private:
+     SdXImpressDocument* mpModel;
++    SdPage* getModelPageByIndex(sal_Int32 nIndex);
+ 
+ public:
+     SdDrawPagesAccess( SdXImpressDocument&  rMyModel ) noexcept;
+--- a/sd/source/ui/unoidl/unomodel.cxx
++++ b/sd/source/ui/unoidl/unomodel.cxx
+@@ -5168,13 +5168,23 @@
+ 
+ uno::Any SAL_CALL SdDrawPagesAccess::getByIndex( sal_Int32 Index )
+ {
+-    uno::Reference< drawing::XDrawPage > xDrawPage( getDrawPageByIndex(Index) );
++    ::SolarMutexGuard aGuard;
++    SdPage* pPage = getModelPageByIndex(Index);
++    uno::Reference<drawing::XDrawPage> xDrawPage;
++    if (pPage)
++        xDrawPage.set(pPage->getUnoPage(), uno::UNO_QUERY_THROW);
+     return uno::Any(xDrawPage);
+ }
+ 
+ SdGenericDrawPage* SdDrawPagesAccess::getDrawPageByIndex( sal_Int32 Index )
+ {
+     ::SolarMutexGuard aGuard;
++    SdPage* pPage = getModelPageByIndex(Index);
++    return pPage ? dynamic_cast<SdGenericDrawPage*>(pPage->getUnoPage().get()) : nullptr;
++}
++
++SdPage* SdDrawPagesAccess::getModelPageByIndex(sal_Int32 Index)
++{
+ 
+     if( nullptr == mpModel )
+         throw lang::DisposedException();
+@@ -5182,11 +5192,7 @@
+     if( (Index < 0) || (Index >= mpModel->mpDoc->GetSdPageCount( PageKind::Standard ) ) )
+         throw lang::IndexOutOfBoundsException();
+ 
+-    SdPage* pPage = mpModel->mpDoc->GetSdPage( static_cast<sal_uInt16>(Index), PageKind::Standard );
+-    if( pPage )
+-        return dynamic_cast<SdGenericDrawPage*>( pPage->getUnoPage().get() );
+-
+-    return nullptr;
++    return mpModel->mpDoc->GetSdPage(static_cast<sal_uInt16>(Index), PageKind::Standard);
+ }
+ 
+ // XNameAccess
+--- a/xmloff/source/draw/ximpbody.cxx
++++ b/xmloff/source/draw/ximpbody.cxx
+@@ -464,21 +464,16 @@
+                 {
+                     // existing page, use it
+                     uno::Any aAny(xDrawPages->getByIndex(GetSdImport().GetNewPageCount()));
+-                    aAny >>= xNewDrawPage;
++                    xNewDrawPage.set(aAny, uno::UNO_QUERY);
+                 }
+ 
+                 if (trace)
+                     std::fprintf(stderr, "officeImpressODF draw-page-model attached=%d model-pages=%d\n",
+                                  xNewDrawPage.is(), static_cast<int>(xDrawPages->getCount()));
+ 
+-                // increment global import page counter
++                xNewDrawPage.set(xNewDrawPage, uno::UNO_SET_THROW);
+                 GetSdImport().IncrementNewPageCount();
+-
+-                if(xNewDrawPage.is())
+-                {
+-                    // draw:page inside office:body context
+-                    return new SdXMLDrawPageContext(GetSdImport(), xAttrList, xNewDrawPage);
+-                }
++                return new SdXMLDrawPageContext(GetSdImport(), xAttrList, xNewDrawPage);
+             }
+             break;
+         }
+--- a/oox/source/ppt/presentationfragmenthandler.cxx
++++ b/oox/source/ppt/presentationfragmenthandler.cxx
+@@ -297,7 +297,7 @@
+         if( rFilter.getMasterPages().empty() )
+         {
+             nIndex = 0;
+-            xMasterPages->getByIndex( nIndex ) >>= xMasterPage;
++            xMasterPage.set(xMasterPages->getByIndex(nIndex), uno::UNO_QUERY_THROW);
+         }
+         else
+         {
+@@ -637,7 +637,7 @@
+ 
+         if( !nPagesImported )
+         {
+-            xDrawPages->getByIndex( 0 ) >>= xSlide;
++            xSlide.set(xDrawPages->getByIndex(0), uno::UNO_QUERY_THROW);
+             importMasterSlides();
+         }
+         else

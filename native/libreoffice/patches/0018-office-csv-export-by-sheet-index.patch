@@ -1,0 +1,36 @@
+--- a/sc/source/ui/docshell/docsh.cxx
++++ b/sc/source/ui/docshell/docsh.cxx
+@@ -16,6 +16,8 @@
+  *   except in compliance with the License. You may obtain a copy of
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
++
++#include <cstdlib>
+ 
+ #include <sal/config.h>
+ 
+@@ -2554,6 +2556,24 @@
+         weld::WaitObject aWait( GetActiveDialogParent() );
+         ScImportOptions aOptions( sItStr );
+ 
++#if defined(__OHOS__)
++        if (aOptions.nSheetToExport > 0 && std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR"))
++        {
++            // The IEC worker requests a single sheet and one exact output path.
++            const SCTAB nTab = aOptions.nSheetToExport - 1;
++            if (nTab < m_pDocument->GetTableCount())
++            {
++                if (SvStream* pStream = rMed.GetOutStream())
++                {
++                    AsciiSave(*pStream, aOptions, nTab);
++                    bRet = true;
++                }
++            }
++            if (!bRet)
++                SetError(SCERR_EXPORT_DATA);
++        }
++        else
++#endif
+         if (aOptions.nSheetToExport)
+         {
+             // Only from command line --convert-to

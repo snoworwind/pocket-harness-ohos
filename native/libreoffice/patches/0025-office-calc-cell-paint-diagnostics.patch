@@ -1,0 +1,91 @@
+--- a/sc/source/core/data/fillinfo.cxx
++++ b/sc/source/core/data/fillinfo.cxx
+@@ -18,6 +18,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <scitems.hxx>
+ #include <editeng/boxitem.hxx>
+ #include <editeng/lineitem.hxx>
+@@ -382,6 +385,14 @@
+     initRowInfo(this, pRowInfo, rTabInfo.mnArrCapacity, fRowScale, nRow1,
+             nTab, nYExtra, nArrRow, nRow2, aRowLookup);
+     nArrCount = nArrRow;                                      // incl. Dummies
++    const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
++    if (trace)
++        std::fprintf(stderr, "officeCalcPaint fill-info sheet=%d range=%d,%d:%d,%d rows-with-sentinels=%lld first-row-hidden=%d first-row-height=%u cell-type=%d print=%d\n",
++                     int(nTab), int(nCol1), int(nRow1), int(nCol2), int(nRow2),
++                     static_cast<long long>(nArrCount), RowHidden(nRow1, nTab),
++                     unsigned(GetRowHeight(nRow1, nTab)),
++                     int(GetCellType(ScAddress(nCol1, nRow1, nTab))), bPageMode);
+ 
+     // Rotated text...
+ 
+@@ -501,6 +512,10 @@
+                     sc::ParseAllNonEmpty(pThisCol->maCells.begin(), pThisCol->maCells, nRow1, nRow2,
+                                          aFunc);
+ 
++                    if (trace && nCol == nCol1 && nArrCount > 2)
++                        std::fprintf(stderr, "officeCalcPaint cached-first-cell row=%d empty-text=%d type=%d\n",
++                                     int(pRowInfo[1].nRowNo), pRowInfo[1].basicCellInfo(nCol).bEmptyCellText,
++                                     int(pRowInfo[1].cellInfo(nCol).maCell.getType()));
+                     pThisAttrArr = pThisCol->pAttrArray.get();
+                 }
+                 else
+--- a/sc/source/ui/view/output2.cxx
++++ b/sc/source/ui/view/output2.cxx
+@@ -17,6 +17,9 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <scitems.hxx>
+ #include <editeng/eeitem.hxx>
+ 
+@@ -1644,6 +1647,13 @@
+     bool bMergeEmpty = false;
+     const ScCellInfo* pInfo = &pThisRowInfo->cellInfo(nX);
+     bool bEmpty = nX < mnX1 || pThisRowInfo->basicCellInfo(nX).bEmptyCellText;
++    if (nX == mnX1 && nArrY == 1)
++    {
++        if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            diagnostics && std::strcmp(diagnostics, "1") == 0)
++            std::fprintf(stderr, "officeCalcPaint layout-first-cell row=%d empty-text=%d type=%d\n",
++                         int(nY), bEmpty, int(pInfo->maCell.getType()));
++    }
+ 
+     SCCOL nCellX = nX;                  // position where the cell really starts
+     SCROW nCellY = nY;
+@@ -1842,7 +1852,14 @@
+         bool bFormulaCell = (aCell.getType() == CELLTYPE_FORMULA);
+         if ( bFormulaCell )
+             lcl_CreateInterpretProgress(bProgress, mpDoc, aCell.getFormula());
+-        if ( aVars.SetText(aCell) )
++        const bool bHasText = aVars.SetText(aCell);
++        if (nX == mnX1 && nArrY == 1)
++        {
++            if (const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++                diagnostics && std::strcmp(diagnostics, "1") == 0)
++                std::fprintf(stderr, "officeCalcPaint formatted-first-cell has-text=%d\n", bHasText);
++        }
++        if ( bHasText )
+             pOldPattern = nullptr;
+         bUseEditEngine = aVars.HasEditCharacters() || (bFormulaCell && aCell.getFormula()->IsMultilineResult());
+     }
+--- a/sc/source/ui/unoobj/docuno.cxx
++++ b/sc/source/ui/unoobj/docuno.cxx
+@@ -2765,7 +2765,7 @@
+         diagnostics && std::strcmp(diagnostics, "1") == 0)
+     {
+         const Size aUsed = getDataArea(nTab);
+-        std::fprintf(stderr, "officeCalcPDF render page=%d sheet=%d pages=%lld used-col=%lld used-row=%lld single=%d\n",
++        std::fprintf(stderr, "officeCalcPDF render page=%d sheet=%d pages=%lld last-used-col-index=%lld last-used-row-index=%lld single=%d\n",
+                      static_cast<int>(nRenderer), static_cast<int>(nTab),
+                      static_cast<long long>(nTotalPages), static_cast<long long>(aUsed.Width()),
+                      static_cast<long long>(aUsed.Height()), bSinglePageSheets);
