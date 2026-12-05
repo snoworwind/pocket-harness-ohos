@@ -23,6 +23,7 @@
 //
 // 入口 iec_diff_main。
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,6 +54,18 @@ static const char DIFF_USAGE[] =
     "\n"
     "This is a git diff --no-index front end; the output format follows git.\n";
 
+// 先打开再检查同一 fd，避免路径在 stat 与打开之间切换。非阻塞打开防止 FIFO 卡住。
+static FILE* open_regular_file(const char* path, struct stat* st) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    if (fstat(fd, st) == 0 && S_ISREG(st->st_mode)) {
+        FILE* stream = fdopen(fd, "rb");
+        if (stream != NULL) return stream;
+    }
+    close(fd);
+    return NULL;
+}
+
 // 逐字节比较两个普通文件。返回 1 相同 / 0 不同 / -1 无法判断（目录、打开失败等）。
 static int files_identical(const char* a, const char* b) {
     unsigned char ba[65536];
@@ -61,21 +74,23 @@ static int files_identical(const char* a, const char* b) {
     struct stat sb;
     FILE* fa;
     FILE* fb;
-    int same = 1;
+    int same;
 
-    if (stat(a, &sa) != 0 || stat(b, &sb) != 0) return -1;
-    if (!S_ISREG(sa.st_mode) || !S_ISREG(sb.st_mode)) return -1;
-    if (sa.st_size != sb.st_size) return 0;
-    fa = fopen(a, "rb");
-    fb = fopen(b, "rb");
-    if (fa == NULL || fb == NULL) {
-        if (fa != NULL) fclose(fa);
-        if (fb != NULL) fclose(fb);
+    fa = open_regular_file(a, &sa);
+    if (fa == NULL) return -1;
+    fb = open_regular_file(b, &sb);
+    if (fb == NULL) {
+        fclose(fa);
         return -1;
     }
-    for (;;) {
+    same = sa.st_size == sb.st_size;
+    while (same) {
         const size_t na = fread(ba, 1, sizeof ba, fa);
         const size_t nb = fread(bb, 1, sizeof bb, fb);
+        if (ferror(fa) || ferror(fb)) {
+            same = -1;
+            break;
+        }
         if (na != nb || (na > 0 && memcmp(ba, bb, na) != 0)) {
             same = 0;
             break;
