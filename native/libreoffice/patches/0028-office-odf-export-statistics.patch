@@ -1,0 +1,350 @@
+--- a/xmloff/source/core/xmlexp.cxx
++++ b/xmloff/source/core/xmlexp.cxx
+@@ -774,6 +774,9 @@
+     const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+     const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
+     if (trace)
++        std::fprintf(stderr, "officeODF export-context model=%d handler=%d info=%d\n",
++                     int(mxModel.is()), int(mxHandler.is()), int(mxExportInfo.is()));
++    if (trace)
+         std::fprintf(stderr, "officeODF export-filter flags=%u stream=%s\n",
+                      static_cast<unsigned>(mnExportFlags), mpImpl->mStreamName.toUtf8().getStr());
+ 
+@@ -1281,6 +1284,13 @@
+ 
+ ErrCode SvXMLExport::exportDoc( enum ::xmloff::token::XMLTokenEnum eClass )
+ {
++    const char* stageDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool stageTrace = stageDiagnostics && std::strcmp(stageDiagnostics, "1") == 0;
++    const auto stage = [stageTrace](const char* name) {
++        if (stageTrace)
++            std::fprintf(stderr, "officeODF exportDoc stage=%s\n", name);
++    };
++    stage("enter");
+     bool bOwnGraphicResolver = false;
+     bool bOwnEmbeddedResolver = false;
+ 
+@@ -1348,7 +1358,9 @@
+         }
+     }
+ 
++    stage("startDocument");
+     mxHandler->startDocument();
++    stage("startDocument-done");
+ 
+     addChaffWhenEncryptedStorage();
+ 
+@@ -1414,11 +1426,17 @@
+             }
+         }
+ 
++        stage("root-element");
+         SvXMLElementExport aElem( *this, XML_NAMESPACE_OFFICE, eRootService, true, true );
++        stage("root-element-done");
+ 
+         // meta information
+         if( mnExportFlags & SvXMLExportFlags::META )
++        {
++            stage("meta");
+             ImplExportMeta();
++            stage("meta-done");
++        }
+ 
+         // settings
+         if( mnExportFlags & SvXMLExportFlags::SETTINGS )
+@@ -1493,12 +1511,20 @@
+ 
+ void SvXMLExport::ExportMeta_()
+ {
++    const char* metaDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool metaTrace = metaDiagnostics && std::strcmp(metaDiagnostics, "1") == 0;
++    if (metaTrace)
++        std::fprintf(stderr, "officeODF meta-export enter\n");
+     OUString generator( ::utl::DocInfoHelper::GetGeneratorString() );
+     Reference< XDocumentPropertiesSupplier > xDocPropsSupplier(mxModel,
+         UNO_QUERY);
+     if (xDocPropsSupplier.is()) {
++        if (metaTrace)
++            std::fprintf(stderr, "officeODF meta-export supplier\n");
+         Reference<XDocumentProperties> xDocProps(
+             xDocPropsSupplier->getDocumentProperties());
++        if (metaTrace)
++            std::fprintf(stderr, "officeODF meta-export properties=%d\n", int(xDocProps.is()));
+         if (!xDocProps.is()) throw;
+         const char* diagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
+         const bool trace = diagnostics && std::strcmp(diagnostics, "1") == 0;
+@@ -1510,6 +1536,8 @@
+             std::fprintf(stderr, "officeODF meta-export writing-properties\n");
+         rtl::Reference<SvXMLMetaExport> pMeta = new SvXMLMetaExport(*this, xDocProps);
+         pMeta->Export();
++        if (metaTrace)
++            std::fprintf(stderr, "officeODF meta-export returned\n");
+     } else {
+         // office:meta
+         SvXMLElementExport aElem( *this, XML_NAMESPACE_OFFICE, XML_META,
+--- a/xmloff/source/meta/xmlmetae.cxx
++++ b/xmloff/source/meta/xmlmetae.cxx
+@@ -98,6 +98,10 @@
+ 
+ void SvXMLMetaExport::MExport_()
+ {
++    const char* propertyDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool propertyTrace = propertyDiagnostics && std::strcmp(propertyDiagnostics, "1") == 0;
++    if (propertyTrace)
++        std::fprintf(stderr, "officeODF meta-export mexport-enter\n");
+     bool bRemovePersonalInfo = SvtSecurityOptions::IsOptionSet(SvtSecurityOptions::EOption::DocWarnRemovePersonalInfo );
+     bool bRemoveUserInfo = bRemovePersonalInfo && !SvtSecurityOptions::IsOptionSet(SvtSecurityOptions::EOption::DocWarnKeepDocUserInfo);
+ 
+@@ -235,8 +239,12 @@
+     }
+ 
+     //  user defined fields
++    if (propertyTrace)
++        std::fprintf(stderr, "officeODF meta-export user-defined-query\n");
+     uno::Reference< beans::XPropertyAccess > xUserDefined(
+         mxDocProps->getUserDefinedProperties(), uno::UNO_QUERY_THROW);
++    if (propertyTrace)
++        std::fprintf(stderr, "officeODF meta-export user-defined-ok\n");
+     const uno::Sequence< beans::PropertyValue > props =
+         xUserDefined->getPropertyValues();
+     for (const auto& rProp : props) {
+@@ -254,6 +262,8 @@
+         mrExport.Characters( sValueBuffer.makeStringAndClear() );
+     }
+ 
++    if (propertyTrace)
++        std::fprintf(stderr, "officeODF meta-export statistics\n");
+     const uno::Sequence< beans::NamedValue > aDocStatistic =
+             mxDocProps->getDocumentStatistics();
+     // write document statistic if there is any provided
+@@ -321,6 +331,10 @@
+ 
+ void SvXMLMetaExport::Export()
+ {
++    const char* exportDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool exportTrace = exportDiagnostics && std::strcmp(exportDiagnostics, "1") == 0;
++    if (exportTrace)
++        std::fprintf(stderr, "officeODF meta-export write-enter\n");
+     uno::Reference< xml::sax::XSAXSerializable> xSAXable(mxDocProps,
+         uno::UNO_QUERY);
+     bool bRemovePersonalInfo
+--- a/sc/source/filter/xml/xmlexprt.cxx
++++ b/sc/source/filter/xml/xmlexprt.cxx
+@@ -19,6 +19,12 @@
+ 
+ #include <sal/config.h>
+ #include <sal/log.hxx>
++
++#if defined(__OHOS__)
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#endif
+ 
+ #include "xmlexprt.hxx"
+ #include "XMLConverter.hxx"
+@@ -634,12 +640,20 @@
+ 
+ void ScXMLExport::ExportMeta_()
+ {
++    const char* metaDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool metaTrace = metaDiagnostics && std::strcmp(metaDiagnostics, "1") == 0;
++    const auto metaStage = [metaTrace](const char* name) {
++        if (metaTrace)
++            std::fprintf(stderr, "officeODF calc-meta stage=%s\n", name);
++    };
++    metaStage("enter");
+     ScDocument* pDoc = GetDocument();
+     sal_Int32 nCellCount(pDoc ? pDoc->GetCellCount() : 0);
+     SCTAB nTableCount(0);
+     sal_Int32 nShapesCount(0);
+     GetAutoStylePool()->ClearEntries();
+     CollectSharedData(nTableCount, nShapesCount);
++    metaStage("statistics-collected");
+ 
+     uno::Sequence<beans::NamedValue> stats
+     {
+@@ -649,15 +663,21 @@
+     };
+ 
+     // update document statistics at the model
++    metaStage("properties-begin");
+     rtl::Reference<ScModelObj> xSpreadDoc = comphelper::getFromUnoTunnel<ScModelObj>(GetModel());
+     uno::Reference<document::XDocumentProperties> xDocProps(
+         xSpreadDoc->getDocumentProperties());
++    metaStage("properties-obtained");
+     if (xDocProps.is()) {
++        metaStage("set-statistics-begin");
+         xDocProps->setDocumentStatistics(stats);
++        metaStage("set-statistics-done");
+     }
+ 
+     // export document properties
++    metaStage("base-export-begin");
+     SvXMLExport::ExportMeta_();
++    metaStage("base-export-done");
+ }
+ 
+ void ScXMLExport::ExportFontDecls_()
+@@ -5520,6 +5540,13 @@
+ 
+ ErrCode ScXMLExport::exportDoc( enum XMLTokenEnum eClass )
+ {
++#if defined(__OHOS__)
++    const char* calcDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool calcTrace = calcDiagnostics && std::strcmp(calcDiagnostics, "1") == 0;
++    if (calcTrace)
++        std::fprintf(stderr, "officeODF calc-exportDoc enter flags=%u\n",
++                     static_cast<unsigned>(getExportFlags()));
++#endif
+     ScDocument* pDoc = GetDocument();
+     SdrModel* pModel = (nullptr != pDoc) ? pDoc->GetDrawLayer() : nullptr;
+     if (pModel)
+@@ -5574,6 +5601,10 @@
+     }
+ 
+     ErrCode aRetval(SvXMLExport::exportDoc( eClass ));
++#if defined(__OHOS__)
++    if (calcTrace)
++        std::fprintf(stderr, "officeODF calc-exportDoc returned\n");
++#endif
+     if (pModel)
+         pModel->decImportExport();
+     return aRetval;
+--- a/sc/source/filter/xml/xmlwrap.cxx
++++ b/sc/source/filter/xml/xmlwrap.cxx
+@@ -62,6 +62,14 @@
+ #include <sal/log.hxx>
+ #include <comphelper/diagnose_ex.hxx>
+ 
++#if defined(__OHOS__)
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <com/sun/star/xml/sax/SAXException.hpp>
++#include <xmloff/xmlmetai.hxx>
++#endif
++
+ #include <document.hxx>
+ #include <xmlwrap.hxx>
+ #include "xmlimprt.hxx"
+@@ -638,7 +646,21 @@
+         // and the new content could be shorter than the old content. In this case
+         // would not all be over written by the new content and the xml file
+         // would not be valid.
+-        xStream = xStorage->openStreamElement( sName, embed::ElementModes::READWRITE | embed::ElementModes::TRUNCATE );
++        if (const char* d = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            d && std::strcmp(d, "1") == 0)
++            std::fprintf(stderr, "officeODF export-stream open name=%s\n", sName.toUtf8().getStr());
++        try
++        {
++            xStream = xStorage->openStreamElement( sName, embed::ElementModes::READWRITE | embed::ElementModes::TRUNCATE );
++        }
++        catch (const uno::Exception& e)
++        {
++            if (const char* d = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++                d && std::strcmp(d, "1") == 0)
++                std::fprintf(stderr, "officeODF export-stream failed %s: %s\n",
++                             e.Message.toUtf8().getStr());
++            throw;
++        }
+         uno::Reference < beans::XPropertySet > xSet( xStream, uno::UNO_QUERY );
+         if (xSet.is())
+         {
+@@ -649,6 +671,9 @@
+         }
+ 
+         xOut = xStream->getOutputStream();
++        if (const char* d = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++            d && std::strcmp(d, "1") == 0)
++            std::fprintf(stderr, "officeODF export-stream opened out=%d\n", int(xOut.is()));
+     }
+ 
+     // set Base URL
+--- a/sfx2/source/doc/SfxDocumentMetaData.cxx
++++ b/sfx2/source/doc/SfxDocumentMetaData.cxx
+@@ -753,7 +753,9 @@
+     css::uno::Reference<css::xml::dom::XNode> xNode = m_meta.find(name)->second;
+     if (xNode.is()) {
+         css::uno::Reference<css::xml::dom::XElement> xElem(xNode,
+-            css::uno::UNO_QUERY_THROW);
++            css::uno::UNO_QUERY);
++        if (!xElem.is())
++            return OUString();
+         return xElem->getAttributeNS(getNameSpace(i_attr),
+                     getQualifier(i_attr).second);
+     } else {
+@@ -967,13 +969,33 @@
+ SfxDocumentMetaData::updateElement(std::unique_lock<std::mutex>& /*rGuard*/, const OUString& name,
+         std::vector<std::pair<OUString, OUString> >* i_pAttrs)
+ {
++    const char* elementDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++    const bool elementTrace = elementDiagnostics && std::strcmp(elementDiagnostics, "1") == 0;
++    const auto elementStage = [elementTrace](const char* phase, const OUString& qname,
++                                             const css::uno::Reference<css::xml::dom::XNode>& node,
++                                             const css::uno::Reference<css::xml::dom::XNode>& parent) {
++        if (elementTrace)
++            std::fprintf(stderr, "officeODF metadata update phase=%s name=%s node=%d parent=%d\n",
++                         phase, qname.toUtf8().getStr(), int(node.is()), int(parent.is()));
++    };
+     try {
+         // remove old element
+         css::uno::Reference<css::xml::dom::XNode> xNode =
+             m_meta.find(name)->second;
++        elementStage("found", name, xNode, m_xParent);
+         if (xNode.is()) {
+-            m_xParent->removeChild(xNode);
++            try
++            {
++                m_xParent->removeChild(xNode);
++            }
++            catch (const css::uno::Exception & e)
++            {
++                if (elementTrace)
++                    std::fprintf(stderr, "officeODF metadata update remove-failed name=%s message=%s\n",
++                                 name.toUtf8().getStr(), e.Message.toUtf8().getStr());
++            }
+             xNode.clear();
++            elementStage("removed", name, xNode, m_xParent);
+         }
+         // add new element
+         if (nullptr != i_pAttrs) {
+@@ -981,15 +1003,23 @@
+                 m_xDoc->createElementNS(getNameSpace(name), name),
+                     css::uno::UNO_SET_THROW);
+             xNode.set(xElem, css::uno::UNO_QUERY_THROW);
++            elementStage("created", name, xNode, m_xParent);
+             // set attributes
+             for (auto const& elem : *i_pAttrs)
+             {
+                 xElem->setAttributeNS(getNameSpace(elem.first),
+                     elem.first, elem.second);
+             }
++            elementStage("attributes-set", name, xNode, m_xParent);
+             m_xParent->appendChild(xNode);
++            elementStage("appended", name, xNode, m_xParent);
+         }
+         m_meta[name] = std::move(xNode);
++    } catch (const css::uno::RuntimeException & e) {
++        if (elementTrace)
++            std::fprintf(stderr, "officeODF metadata update runtime-exception name=%s message=%s\n",
++                         name.toUtf8().getStr(), e.Message.toUtf8().getStr());
++        throw;
+     } catch (const css::xml::dom::DOMException &) {
+         css::uno::Any anyEx = cppu::getCaughtException();
+         throw css::lang::WrappedTargetRuntimeException(
+@@ -1823,7 +1853,14 @@
+                 }
+             }
+         }
++        const char* statDiagnostics = std::getenv("OFFICE_LOAD_DIAGNOSTICS");
++        const bool statTrace = statDiagnostics && std::strcmp(statDiagnostics, "1") == 0;
++        if (statTrace)
++            std::fprintf(stderr, "officeODF metadata set-statistics attrs=%u\n",
++                         static_cast<unsigned>(attributes.size()));
+         updateElement(g, u"meta:document-statistic"_ustr, &attributes);
++        if (statTrace)
++            std::fprintf(stderr, "officeODF metadata set-statistics done\n");
+     }
+     setModified(true);
+ }

@@ -89,7 +89,8 @@ run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   --extra-patches "$ROOT/native/libreoffice/patches/0024-office-impress-page-interface.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0025-office-calc-cell-paint-diagnostics.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0026-office-calc-text-output-diagnostics.patch" \
-  --extra-patches "$ROOT/native/libreoffice/patches/0027-office-calc-metadata-and-formula-prefix.patch"
+  --extra-patches "$ROOT/native/libreoffice/patches/0027-office-calc-metadata-and-formula-prefix.patch" \
+  --extra-patches "$ROOT/native/libreoffice/patches/0028-office-odf-export-statistics.patch"
 
 run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
 
