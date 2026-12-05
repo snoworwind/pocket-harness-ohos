@@ -1,0 +1,113 @@
+--- a/sc/source/filter/xml/xmlwrap.cxx
++++ b/sc/source/filter/xml/xmlwrap.cxx
+@@ -161,6 +161,31 @@
+         xInfoSet->setPropertyValue( u"StreamName"_ustr, uno::Any( sDocName ) );
+     }
+ 
++#if defined(__OHOS__)
++    // The generic SAX metadata import crashes in SfxDocumentMetaData for some
++    // packages. Writer, Impress and Draw import the metadata stream through
++    // the DOM based helper already; use the same path for Calc.
++    if (std::getenv("POCKET_HARNESS_LO_LIBRARY_DIR")
++        && sComponentName == u"com.sun.star.comp.Calc.XMLOasisMetaImporter"_ustr)
++    {
++        try
++        {
++            SvXMLMetaDocumentContext::importPackageMetadata(
++                aParserInput.aInputStream, xModel, xContext, xInfoSet);
++            return ERRCODE_NONE;
++        }
++        catch (const xml::sax::SAXException&)
++        {
++            return bEncrypted ? ErrCodeMsg(ERRCODE_SFX_WRONGPASSWORD)
++                              : ErrCodeMsg(SCERR_IMPORT_UNKNOWN);
++        }
++        catch (const uno::Exception&)
++        {
++            return ErrCodeMsg(SCERR_IMPORT_UNKNOWN);
++        }
++    }
++#endif
++
+     ErrCodeMsg nReturn = ERRCODE_NONE;
+     rDoc.SetRangeOverflowType(ERRCODE_NONE);   // is modified by the importer if limits are exceeded
+ 
+--- a/sc/source/filter/xml/xmlimprt.cxx
++++ b/sc/source/filter/xml/xmlimprt.cxx
+@@ -1589,10 +1589,15 @@
+         case XML_NAMESPACE_OOOC:
+             rFormulaNmsp.clear();  // remove namespace string for built-in grammar
+             reGrammar = FormulaGrammar::GRAM_PODF;
++            // Repair a formula text that already carries the prefix literally.
++            while (rFormula.startsWith(u"=oooc:="_ustr))
++                rFormula = u"="_ustr + rFormula.subView(7);
+             return;
+         case XML_NAMESPACE_OF:
+             rFormulaNmsp.clear();  // remove namespace string for built-in grammar
+             reGrammar = FormulaGrammar::GRAM_ODFF;
++            while (rFormula.startsWith(u"=of:="_ustr))
++                rFormula = u"="_ustr + rFormula.subView(5);
+             return;
+     }
+ 
+@@ -1632,9 +1637,32 @@
+ 
+     /*  All attempts failed (e.g. no namespace and no leading equality sign, or
+         an invalid namespace prefix), continue with the entire attribute value. */
+-    rFormula = rAttrValue;
++
++    /*  The ODF formula namespace prefixes are sometimes missing from the
++        document namespace declarations. Remove a literal prefix so the formula
++        text does not contain it; otherwise exporting the document adds the
++        prefix a second time ("of:=of:="). */
++    OUString aValue = rAttrValue;
++    bool bStrippedPrefix = false;
++    if (!bRestrictToExternalNmsp && rFormulaNmsp.isEmpty())
++    {
++        while (aValue.startsWith(u"of:="_ustr))
++        {
++            aValue = aValue.subView(3);
++            reGrammar = FormulaGrammar::GRAM_ODFF;
++            bStrippedPrefix = true;
++        }
++        while (aValue.startsWith(u"oooc:="_ustr))
++        {
++            aValue = aValue.subView(5);
++            reGrammar = FormulaGrammar::GRAM_PODF;
++            bStrippedPrefix = true;
++        }
++    }
++    rFormula = aValue;
+     rFormulaNmsp.clear();  // remove any namespace string
+-    reGrammar = eDefaultGrammar;
++    if (!bStrippedPrefix)
++        reGrammar = eDefaultGrammar;
+ }
+ 
+ FormulaError ScXMLImport::GetFormulaErrorConstant( const OUString& rStr ) const
+--- a/sc/source/filter/xml/xmlexprt.cxx
++++ b/sc/source/filter/xml/xmlexprt.cxx
+@@ -3262,6 +3262,23 @@
+                         }
+                         mpCompileFormulaCxt->setODFSavingVersion(getSaneDefaultVersion());
+                         OUString aFormula = pFormulaCell->GetFormula(*mpCompileFormulaCxt);
++                        // A formula imported from a file with an undeclared ODF
++                        // formula prefix can still carry that prefix in its text.
++                        // Remove it before the prefix is added below.
++                        if (mpCompileFormulaCxt->getGrammar() == formula::FormulaGrammar::GRAM_ODFF)
++                        {
++                            while (aFormula.startsWith(u"of:="_ustr))
++                                aFormula = aFormula.subView(3);
++                            while (aFormula.startsWith(u"=of:="_ustr))
++                                aFormula = u"="_ustr + aFormula.subView(5);
++                        }
++                        else
++                        {
++                            while (aFormula.startsWith(u"oooc:="_ustr))
++                                aFormula = aFormula.subView(5);
++                            while (aFormula.startsWith(u"=oooc:="_ustr))
++                                aFormula = u"="_ustr + aFormula.subView(7);
++                        }
+                         sal_uInt16 nNamespacePrefix =
+                             (mpCompileFormulaCxt->getGrammar() == formula::FormulaGrammar::GRAM_ODFF ? XML_NAMESPACE_OF : XML_NAMESPACE_OOOC);
+ 

@@ -14,6 +14,15 @@
 
 Calc PNG 渲染保留原生图块、选表及区域选择。以下各节保留修复过程中的历史状态。
 
+## 2026-12-05 ODS 元数据导入、公式前缀与 ODF 导出修复（真机验收通过）
+
+- 真机报告确认 LibreOffice 生成的 ODS（含 `meta.xml`）在导入阶段失败：普通转换报 `loadComponentFromURL returned an empty reference`，重算时段错误。对照样本去掉 `meta.xml` 后可正常转换，故障点与之前 Writer/Impress 的元数据导入相同：Calc 的 `ScXMLImportWrapper` 仍通过 `com.sun.star.comp.Calc.XMLOasisMetaImporter` 走 SAX 元数据路径。
+- 新构建在 `ImportFromComponent` 中对 Calc 的 OASIS 元数据导入改用 `SvXMLMetaDocumentContext::importPackageMetadata`（DOM 解析后初始化文档属性），与 Writer、Impress、Draw 一致；导入异常返回错误码，不再崩溃。真机复测 `lo_made.ods`、`d_addmeta.ods` 均可正常导入。
+- 公式：缺少命名空间声明的 `of:=` / `oooc:=` 前缀此前会被整段当作公式文本，导出时再拼一次前缀，形成 `of:=of:=`。新构建在导入回退分支去掉未解析的字面前缀，并在导出前清理一次；真机复测重算后导出 XLSX 得到 `35`、公式为 `A1*B1`。
+- 后续回归发现镜像问题：源文件带 `meta:document-statistic` 时，导出回 ODF（ODT/ODS/ODP）失败，`SvXMLExport::filter` 捕获到空消息 `RuntimeException`。阶段诊断显示异常发生在 `exportDoc stage=meta` 之后、`meta-export enter` 之前；逐步构造样本确认 `document-statistic` 是唯一触发元素。
+- 修复：`SfxDocumentMetaData::getMetaAttr` 在节点不是有效元素时返回空串而不是抛异常（覆盖 Writer/Impress 的读取路径）；`updateElement` 删除旧 statistic 节点失败时记录日志并继续重建（覆盖 Calc 的写入路径）。新增 `officeODF exportDoc stage=`、`officeODF calc-meta stage=`、`officeODF metadata update phase=` 阶段日志。
+- 真机复测：`g_meta_stat.ods`、`lo_made.ods`、`i_stat.odt`、`slide_with_text.odp` 导出回 ODF 均成功；重算后输出 ODS 成功，值与公式正确；导出内容保留 `document-statistic` 与 `generator`。
+
 ### 早期诊断与修复记录
 
 - 真机将 Calc 空白问题收窄到 PNG 图块。XLSX 导出的 PDF 经 PDFium 渲染后可见文本和数字。新构建保留 Calc 工作表及单元格区域选择，在确认工作表后直接调用图块绘制，并记录客户端规划、图块参数和绘制完成状态。PNG 仍待真机复测。
