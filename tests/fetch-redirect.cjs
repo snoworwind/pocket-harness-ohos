@@ -284,8 +284,8 @@ function createSelfSignedCert() {
       const httpsPort = await listen(httpsServer);
       servers.push(httpsServer);
       const hitsBefore = targetHits;
-      const previousTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-      process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+      const request = https.request;
+      https.request = (url, options, callback) => request(url, { ...options, ca: tls.cert }, callback);
       try {
         await assert.rejects(
           fetch('https://127.0.0.1:' + httpsPort + '/downgrade', {
@@ -296,8 +296,7 @@ function createSelfSignedCert() {
         assert.strictEqual(targetHits, hitsBefore, '降级目标的明文服务不应收到任何请求');
         pass('HTTPS → HTTP downgrade rejected end-to-end (self-signed cert)');
       } finally {
-        if (previousTls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-        else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previousTls;
+        https.request = request;
       }
     }
 
