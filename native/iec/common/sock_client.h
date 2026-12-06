@@ -10,8 +10,8 @@
 #define SOCK_VERSION   1
 #define SOCK_OP_ERROR  0xFFFFFFFFu
 
-/* Maximum fds a single reply may carry. */
-#define SOCK_MAX_FDS   8
+/* Maximum fds a single request or reply may carry (must match kMaxFds). */
+#define SOCK_MAX_FDS   32
 
 typedef struct {
     int      fd;

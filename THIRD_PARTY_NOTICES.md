@@ -15,7 +15,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
 | `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：返回手势状态、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
-| GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，未打补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
+| GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含 `native/patches/bash-5.3-fifo-enoent.patch` | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.0，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
 | OpenSSL（静态链接进 `libgit-remote-http.so`） | 3.0.22，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | libcurl（静态链接进 `libgit-remote-http.so`） | 8.22.0，<https://curl.se/download/curl-8.22.0.tar.gz> | curl | `LICENSES/curl.txt` |
@@ -33,6 +33,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | OpenSSL（命令行，`libopensslcmd.so`） | 3.0.22 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | jq / oniguruma | jq 1.7.1 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
 | GNU bc | 1.07.1，<https://ftp.gnu.org/gnu/bc/> | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
+| GNU grep（`grep`/`egrep`/`fgrep`，`libgrepcmd.so`，静态链 PCRE2） | 3.12，<https://ftp.gnu.org/gnu/grep/grep-3.12.tar.xz>，未打补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt`、`LICENSES/pcre2.txt` |
 | Dropbear SSH（`ssh`/`scp`/`ssh-keygen` 等） | 源码，<https://github.com/mkj/dropbear> | MIT；libtomcrypt/libtommath 为 public domain | `LICENSES/dropbear.txt`、`LICENSES/libtomcrypt.txt`、`LICENSES/libtommath.txt` |
 | OpenSSH sftp | 9.9p2，<https://www.openssh.com> | BSD-style | `LICENSES/openssh.txt` |
 | less | 668，<https://www.greenwoodsoftware.com/less/> | Less License（BSD 风格） | `LICENSES/less.txt` |
@@ -64,7 +65,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 ## GNU Bash 的对应源码
 
-分发的 `libbash.so` 由 GNU Bash 5.3 的**原样源码**交叉编译得到，没有修改上游源码：
+分发的 `libbash.so` 由 GNU Bash 5.3 源码叠加仓库内最小补丁（`native/patches/bash-5.3-fifo-enoent.patch`，使未打开读取端而被回收的 FIFO 进程替换静默退出）交叉编译得到：
 
 - 源码包：<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，构建脚本会记录其 SHA-256；
 - 编译参数与工具链见本仓库 `native/build-bash.sh`；

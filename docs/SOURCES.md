@@ -48,6 +48,7 @@
 | Vim 源码包 | 9.1.1000（commit 归档） | `9eac83abda00a15712e67ebb2073a0b74bd37a431ed93ebba510c1b6896c0793` | <https://github.com/vim/vim/tree/ebea31e454b9a1731cde845226f2c28ca5c097b1> |
 | rsync | 3.4.1 | `2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52` | <https://download.samba.org/pub/rsync/src/> |
 | bc | 1.07.1 | `62adfca89b0a1c0164c2cdca59ca210c1d44c3ffc46daf9931cf4942664cb02a` | <https://ftp.gnu.org/gnu/bc/> |
+| GNU grep | 3.12 | `2649b27c0e90e632eadcd757be06c6e9a4f48d941de51e7c0f83ff76408a07b9` | <https://ftp.gnu.org/gnu/grep/> |
 | tree 源码包 | 2.2.1（commit 归档） | `6daa27cd1f01f1b2d806f1c71b3cb78f896987e197d4215ea834f09373ff5fdf` | <https://github.com/Old-Man-Programmer/tree/tree/d501b58ff9cbfd64272c8cbcad0bda36a3fada06> |
 | OpenSSH sftp | 9.9p2 | `91aadb603e08cc285eddf965e1199d02585fa94d994d6cae5b41e1721e215673` | <https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/> |
 | readline | 8.2 | `3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35` | <https://ftp.gnu.org/gnu/readline/> |
@@ -68,7 +69,7 @@
 | 包里文件 | 上游源码 | 本机怎么来的 | 许可 |
 | --- | --- | --- | --- |
 | `libnode.so` | Node.js v24.22.1 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译，`llvm-strip --strip-unneeded` | MIT |
-| `libbash.so` | GNU Bash 5.3（ftp.gnu.org） | `native/build-bash.sh`，`--host=aarch64-linux-ohos` | GPL-3.0 |
+| `libbash.so` | GNU Bash 5.3（ftp.gnu.org） | `native/build-bash.sh`，`--host=aarch64-linux-ohos`，`bash_cv_dev_fd=absent` + `bash_cv_sys_named_pipes=present`，叠加 `native/patches/bash-5.3-fifo-enoent.patch` | GPL-3.0 |
 | `libtoybox.so` | toybox 0.8.14 | `native/iec/scripts/build_toybox.sh` | BSD |
 | `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.7.7 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 不再依赖不存在的 `bzip2` 命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
 | `libarchive.so.13` | libarchive 3.7.7 | 同上脚本的 `--enable-shared` 产物（链 `fs/shim.c`，只依赖 `libc.so`）；`scripts/pack-native.sh` 复制进 `entry/libs`，供 `archive_extract.cpp` 在运行期 `dlopen` 解包引擎与 npm | BSD-2-Clause |
@@ -85,6 +86,7 @@
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |
 | `libbccmd.so` | GNU bc 1.07.1 | `native/iec/scripts/optional/build_bc.sh` | GPL-3.0 |
+| `libgrepcmd.so` | GNU grep 3.12（静态链 PCRE2 10.49） | `native/iec/scripts/optional/build_grep.sh`，入口 `iec_grep_main` / `iec_egrep_main` / `iec_fgrep_main` | GPL-3.0；静态依赖见 `LICENSES/pcre2.txt` |
 | `libnc.so`、`libhexdump.so`、`libdiff.so` | 本仓库 `native/iec/scripts/optional/cmd_*.c` | `native/iec/scripts/build_extra_commands.sh` | MIT |
 | `libdropbear.so` | Dropbear SSH（含 bundled libtomcrypt/libtommath） | `native/iec/scripts/optional/build_dropbear.sh`，入口 `iec_dropbear_main`，按 argv[0] 提供 ssh/scp/ssh-keygen 等 | MIT / public domain |
 | `libsftpcmd.so` | OpenSSH 9.9p2 sftp | `native/iec/scripts/optional/build_sftp.sh`，入口 `iec_sftp_main` | BSD-style |

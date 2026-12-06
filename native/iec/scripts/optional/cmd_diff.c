@@ -54,8 +54,10 @@ static const char DIFF_USAGE[] =
     "\n"
     "This is a git diff --no-index front end; the output format follows git.\n";
 
-// 先打开再检查同一 fd，避免路径在 stat 与打开之间切换。非阻塞打开防止 FIFO 卡住。
+// 先 stat 确认是普通文件再打开，避免对 FIFO 进程替换执行无谓 open/close 触发写端 EPIPE；
+// 打开后再 fstat 同一 fd 防 TOCTOU。
 static FILE* open_regular_file(const char* path, struct stat* st) {
+    if (stat(path, st) != 0 || !S_ISREG(st->st_mode)) return NULL;
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
     if (fd < 0) return NULL;
     if (fstat(fd, st) == 0 && S_ISREG(st->st_mode)) {

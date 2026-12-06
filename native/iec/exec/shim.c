@@ -13,6 +13,7 @@
 #include "constant.h"
 #include "intercept.h"
 #include "rpc.h"
+#include "sock_client.h"
 #include "sock_operation.h"
 
 #include <errno.h>
@@ -414,7 +415,7 @@ static int exec_common(enum CallMethod method, const char *file,
      * Small requests (the overwhelming case) still use the stack buffer; one
      * that does not fit is allocated to size, up to a hard ceiling. */
     enum { EXEC_REQ_STACK = 32768, EXEC_REQ_MAX = 1 << 20,
-           EXEC_FLAG_WAIT = 1, EXEC_FLAG_STDIO = 2, EXEC_STDIO_FDS = 3,
+           EXEC_FLAG_WAIT = 1, EXEC_FLAG_STDIO = 2, EXEC_MAX_SCAN_FD = 4096,
            EXEC_PID_REPLY = 4, EXEC_FAIL_REPLY = 8 };
     uint8_t stack_req[EXEC_REQ_STACK];
     uint8_t *req = stack_req;
@@ -422,9 +423,10 @@ static int exec_common(enum CallMethod method, const char *file,
     int req_heap = 0;
     uint8_t answer[EXEC_FAIL_REPLY];      /* the larger of the two OP_EXECUTE answers */
     uint32_t answer_len;
-    int send_fds[EXEC_STDIO_FDS];
-    uint32_t targets[EXEC_STDIO_FDS];
+    int send_fds[SOCK_MAX_FDS];
+    uint32_t targets[SOCK_MAX_FDS];
     int nfds = 0, fd;
+    long max_fd;
     size_t off, argc = 0, envc = 0, i, len;
     char *const *env;                     /* the environment the request carries */
     char cwd[PATH_MAX];                   /* and the directory it is started in */
@@ -458,12 +460,20 @@ static int exec_common(enum CallMethod method, const char *file,
     kept = kept_mask(env);
     for (i = 0; i < (size_t)KEPT_COUNT; i++) kept_n += (kept >> i) & 1u;
 
-    /* The child is started on the server, so our own stdio -- the terminal this
-     * exec was called from -- has to travel with the request; without it the
-     * child writes to whatever the server was started with. A closed fd is
-     * skipped, which is what the target list is for. */
+    /* The child is started on the server, so our own stdio -- and any open
+     * non-CLOEXEC descriptors above stderr (such as shell redirections `3<file`
+     * or process-substitution pipes) -- have to travel with the request. */
     for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
         if (fcntl(fd, F_GETFD) < 0) continue;
+        send_fds[nfds] = fd;
+        targets[nfds] = (uint32_t)fd;
+        nfds++;
+    }
+    max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd < 0 || max_fd > EXEC_MAX_SCAN_FD) max_fd = EXEC_MAX_SCAN_FD;
+    for (fd = STDERR_FILENO + 1; fd < (int)max_fd && nfds < SOCK_MAX_FDS; fd++) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags < 0 || (flags & FD_CLOEXEC) != 0) continue;
         send_fds[nfds] = fd;
         targets[nfds] = (uint32_t)fd;
         nfds++;
@@ -572,8 +582,12 @@ static int exec_common(enum CallMethod method, const char *file,
 
     /* A program is running on the server, so this call succeeds from here on: what
      * is left is to take that program's place, which never returns. Close the
-     * descriptors execve would have closed first; see close_cloexec_fds(). */
+     * descriptors execve would have closed first, and drop our own copies of
+     * forwarded extra fds (> stderr) so the stand-in does not keep pipes open. */
     close_cloexec_fds();
+    for (i = 0; i < (size_t)nfds; i++) {
+        if (targets[i] > (uint32_t)STDERR_FILENO) close(send_fds[i]);
+    }
     become_stand_in(iec_get32(answer));
 
 too_long:

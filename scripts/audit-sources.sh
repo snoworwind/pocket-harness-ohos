@@ -29,7 +29,7 @@ find "$WA/libs" -name '*.so*' -printf '%f %s\n' 2>/dev/null | sort
 
 echo
 echo '=== 2. 预期集合核对 ==='
-EXPECTED='libnode.so libpython.so libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so libiec_server.so libncploader.so libdsh_terminal.so libc++_shared.so'
+EXPECTED='libnode.so libpython.so libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so libgrepcmd.so libiec_server.so libncploader.so libdsh_terminal.so libc++_shared.so'
 for name in $EXPECTED; do
   if [ -f "$WA/libs/arm64-v8a/$name" ]; then echo "ok   $name"; else echo "MISS $name"; fi
 done

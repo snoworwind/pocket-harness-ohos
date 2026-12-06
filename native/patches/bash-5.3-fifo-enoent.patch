@@ -1,0 +1,12 @@
+--- a/subst.c
++++ b/subst.c
+@@ -6526,6 +6526,8 @@
+   /* Open the named pipe in the child. */
+   fd = open (pathname, open_for_read_in_child ? O_RDONLY : O_WRONLY);
+   if (fd < 0)
+     {
++      if (errno == ENOENT)
++	exit (0);
+       /* Two separate strings for ease of translation. */
+       if (open_for_read_in_child)
+ 	sys_error (_("cannot open named pipe %s for reading"), pathname);

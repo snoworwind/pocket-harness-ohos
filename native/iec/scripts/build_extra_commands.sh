@@ -29,7 +29,7 @@ CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld"
 rm -rf "$BUILD"
 mkdir -p "$BUILD" "$OUT_DIR"
 
-SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE -I "$IEC_ROOT" -I "$IEC_ROOT/common")
+SHIM_CFLAGS=(-O2 -fPIC -ffile-prefix-map="$IEC_ROOT=." -ffile-prefix-map="$HOME=/build" -DINT_WARP -D_GNU_SOURCE -I "$IEC_ROOT" -I "$IEC_ROOT/common")
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN -c "$IEC_ROOT/fs/shim.c" -o "$BUILD/iec_fs_shim.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/exec/shim.c" -o "$BUILD/iec_exec_shim.o"
@@ -58,11 +58,12 @@ build_cmd() {
 	local name="$1" src="$2" entry="$3"
 	local out="$OUT_DIR/lib${name}.so"
 	local obj="$BUILD/${name}.o"
-	$CC_TARGET -O2 -fPIC -D_GNU_SOURCE -I "$IEC_ROOT" -I "$IEC_ROOT/common" \
+	$CC_TARGET -O2 -fPIC -ffile-prefix-map="$IEC_ROOT=." -ffile-prefix-map="$HOME=/build" -D_GNU_SOURCE -I "$IEC_ROOT" -I "$IEC_ROOT/common" \
 		-c "$IEC_ROOT/scripts/optional/$src" -o "$obj"
 	$CC_TARGET -shared -o "$out" "$obj" "${SHIM_OBJS[@]}" \
 		-Wl,-soname,"lib${name}.so" -Wl,-Bsymbolic-functions \
 		"${WRAP_FLAGS[@]}" -lpthread -ldl -lm
+	"$CLANG_DIR/llvm-strip" --strip-unneeded "$out"
 	"$CLANG_DIR/llvm-nm" -D --defined-only "$out" | grep " ${entry}$" >/dev/null \
 		|| iec_err "$name: entry $entry is not exported"
 	"$CLANG_DIR/llvm-readelf" -d "$out" | grep -E 'NEEDED|SONAME' >&2 || true

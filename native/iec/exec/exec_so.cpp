@@ -166,6 +166,25 @@ pid_t SpawnSo(const SpawnRequest& req) {
     argv.push_back(nullptr);
     envp.push_back(nullptr);
 
+#if defined(__OHOS__)
+    // Update musl's __progname from the launched argv[0]: without execve(),
+    // musl keeps the host app's process name (nd.phoh), causing gnulib tools
+    // like GNU grep to print the app suffix in --version and error messages.
+    if (argc > 0 && argv[0] != nullptr && argv[0][0] != '\0') {
+        extern char* __progname;
+        const char* slash = strrchr(argv[0], '/');
+        __progname = const_cast<char*>(slash ? slash + 1 : argv[0]);
+    }
+#elif defined(__GLIBC__)
+    if (argc > 0 && argv[0] != nullptr && argv[0][0] != '\0') {
+        extern char* program_invocation_name;
+        extern char* program_invocation_short_name;
+        program_invocation_name = argv[0];
+        const char* slash = strrchr(argv[0], '/');
+        program_invocation_short_name = const_cast<char*>(slash ? slash + 1 : argv[0]);
+    }
+#endif
+
     if (!req.cwd.empty() && chdir(req.cwd.c_str()) != 0) {
         static const char msg[] = "[exec] chdir failed, started in default path\n";
         if (write(STDERR_FILENO, msg, sizeof msg - 1)) {}

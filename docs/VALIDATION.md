@@ -2,6 +2,14 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-06 GNU grep、Bash FIFO 进程替换与 IEC extra_fds 真机验收通过
+
+- 针对 Issue #17（toybox `grep` 在 BRE 顶层 `\|`/`\+`/`\?` 静默不匹配、以及 `diff <(echo a) <(echo a)` 报 `/dev/fd` `Permission denied`）完成了全链路修复与真机多轮验收（运行时版本 `0.2.2-rc.5-ab246471b4a5`）：
+  - **GNU grep 3.12 + PCRE2（`libgrepcmd.so`）**：替换 `grep`/`egrep`/`fgrep` 启动器；真机 11/11 用例通过（BRE 顶层 `\|` / `\+` / `\?`、`\(...\)`、ERE、`-P` 零宽断言、`--color=never`、`egrep`/`fgrep` 无弃用告警且 stderr 0 字节、无匹配 rc=1）；修复 `spawnSo` 下 OHOS `__progname` 同步，使 `grep --version` 正确输出 `grep (GNU grep) 3.12`；`toybox` 其余命令不受影响。
+  - **Bash FIFO 进程替换与 `diff`**：`native/build-bash.sh` 禁用 `HAVE_DEV_FD` 并启用命名管道，`cmd_diff.c` 对非普通文件跳过 `open_regular_file` 避免 `-s` 触发 EPIPE；真机 `diff <(echo a) <(echo a)`、`diff <(echo a) <(echo b)`、`diff -s`、`cat <(...)`、`comm`、`> >(...)` 7/7 通过。
+  - **IEC `extra_fds`（`fd > 2`）与宿主机 fd 清理**：`exec/shim.c` 与 `exec/exec_server.cpp` 支持转发非 `FD_CLOEXEC` 额外 fd，并将非 `execve` 子进程中 `[3, 1024)` 原本打开的宿主机 fd 替换为 `FD_CLOEXEC` `/dev/null` 占位符（`[1024, 4096)` 直接关闭），同时避免 `libffrt` / HiTrace 在 `fork` 后把 `/dev/ffts` 或 66 字节 `ffrt_hcs` 控制块写入 shell 管道；真机 1~6 级管道全部输出精确 4 字节且无 `ffrt_hcs` 污染，`exec 58<f; cat <&58` 6/6 稳定通过。
+  - **FIFO 冗余告警清理**：[bash-5.3-fifo-enoent.patch](../native/patches/bash-5.3-fifo-enoent.patch)（当 `echo <(echo a)` 等用法在读取前回收 FIFO 时静默 `exit(0)`）真机复测通过：`echo <(echo a)` 连续 8/8 次 stderr 为 0 字节（`rc=0`，路径落在 `$TMPDIR/sh-np.*`）；全量 34/34 核心用例 + 10/10 回归项全绿，无失败项、无遗留告警。
+
 ## 2026-12-05 LibreOffice 文档工具真机验收通过
 
 以下结果来自设备端 Agent 使用正式工具入口执行的回归测试。测试包的运行时版本为 `0.2.2-rc.5-b90fe2588837`。

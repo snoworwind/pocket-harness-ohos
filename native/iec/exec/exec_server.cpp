@@ -279,32 +279,48 @@ constexpr int kTempFdFloor = 10;
 // FD_CLOEXEC on the new fd, which is POSIX behaviour -- and that is exactly what
 // the child wants, so nothing has to clear or set it by hand here.
 bool InstallInheritedFds(const SpawnRequest& req) {
-    const size_t n = req.stdio_fds.size();
+    InheritedFd all[kMaxFds];
+    size_t n = 0;
+    for (const InheritedFd& fd : req.stdio_fds) {
+        if (n >= static_cast<size_t>(kMaxFds)) return false;
+        all[n++] = fd;
+    }
+    for (const InheritedFd& fd : req.extra_fds) {
+        if (n >= static_cast<size_t>(kMaxFds)) return false;
+        all[n++] = fd;
+    }
+
     int temp[kMaxFds];
+    int temp_floor = kTempFdFloor;
     size_t i, j;
 
-    for (i = 0; i < n; i++) temp[i] = -1;
+    for (i = 0; i < n; i++) {
+        temp[i] = -1;
+        if (all[i].target_fd >= temp_floor) temp_floor = all[i].target_fd + 1;
+    }
 
     // dup2(src, tgt) closes tgt before it duplicates onto it, so an entry whose
     // source is also the target of another entry would lose that source before it
     // is used: with {5 -> 0, 0 -> 1}, the first dup2 destroys the fd the second
-    // one is supposed to read. The traffic this shim sends cannot look like that
-    // -- the sources are the descriptors recvmsg() just installed in the server,
-    // far above the 0/1/2 targets -- but the mapping arrives in a request, so it
-    // is checked instead of assumed: a source that some other entry targets is
-    // duplicated to a free high fd first, and the targets are then filled from
-    // the copies.
+    // one is supposed to read. Move any conflicting source above every target
+    // first, then fill all targets from the copies.
     for (i = 0; i < n; i++) {
         for (j = 0; j < n; j++)
-            if (j != i && req.stdio_fds[j].target_fd == req.stdio_fds[i].source_fd) break;
+            if (j != i && all[j].target_fd == all[i].source_fd) break;
         if (j == n) continue;
-        temp[i] = fcntl(req.stdio_fds[i].source_fd, F_DUPFD, kTempFdFloor);
+        temp[i] = fcntl(all[i].source_fd, F_DUPFD, temp_floor);
         if (temp[i] < 0) return false;
     }
 
     for (i = 0; i < n; i++) {
-        int source = temp[i] >= 0 ? temp[i] : req.stdio_fds[i].source_fd;
-        if (dup2(source, req.stdio_fds[i].target_fd) < 0) return false;
+        int source = temp[i] >= 0 ? temp[i] : all[i].source_fd;
+        if (source == all[i].target_fd) {
+            // recvmsg() installed source with MSG_CMSG_CLOEXEC, and dup2(fd, fd)
+            // is a POSIX no-op that leaves FD_CLOEXEC set. Clear it explicitly.
+            if (fcntl(source, F_SETFD, 0) < 0) return false;
+        } else {
+            if (dup2(source, all[i].target_fd) < 0) return false;
+        }
     }
 
     // Each target holds its own copy of the descriptor now, so the temporary
@@ -560,7 +576,7 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
     
     if (requested == PrimaryLaunchKind::kNcp ||
         (requested == PrimaryLaunchKind::kAuto && Caps().ncp == 1 &&
-         !g_ncp_refused.load())) {
+         req->extra_fds.empty() && !g_ncp_refused.load())) {
         req->prikind = PrimaryLaunchKind::kNcp;
         std::string ncp_error;
         const pid_t pid = SpawnNcp(*req, kind, &ncp_error);
@@ -640,13 +656,45 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
         // socket; its tty shim supplies the equivalent session operations.
         if (req->controlling_tty) {
             ioctl(STDIN_FILENO, TIOCSCTTY, 0);
-            // dlopen does not close CLOEXEC descriptors. In particular, keeping
-            // a master/server socket in this child prevents PTY hangup forever.
-            // A plain close() loop rather than opendir()/readdir(): this is the
-            // child of a fork and the directory calls allocate, which is not
-            // async-signal-safe. The bound matches the janitor's.
-            for (int fd = STDERR_FILENO + 1; fd < 4096; fd++) close(fd);
         }
+        // dlopen does not close CLOEXEC descriptors: every non-exec child would
+        // otherwise inherit hundreds of host/app fds (HAP, ArkWeb DBs, eventpoll,
+        // timerfd, server sockets). Meanwhile, HarmonyOS libraries (libffrt,
+        // HiTrace) keep hardcoded fd numbers in globals and close/write to them
+        // on subsequent fork()s (e.g. fd 3 -> /dev/ffts or 66-byte ffrt_hcs
+        // records). Replace every open parent fd in [3, 1024) with an O_CLOEXEC
+        // /dev/null placeholder (and close [1024, 4096)) so leaked host objects
+        // are closed, libffrt writes go harmlessly to /dev/null, pipe()/open()
+        // skip those slots, and exec/shim.c ignores them due to FD_CLOEXEC.
+        int devnull = -1;
+        if (kind != LaunchKind::kExec) {
+            devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+            if (devnull >= 0 && devnull < 1024) {
+                int hi = fcntl(devnull, F_DUPFD_CLOEXEC, 1024);
+                if (hi >= 0) {
+                    close(devnull);
+                    devnull = hi;
+                }
+            }
+        }
+        for (int fd = STDERR_FILENO + 1; fd < 4096; fd++) {
+            if (fd == devnull) continue;
+            bool keep = false;
+            for (const InheritedFd& extra : req->extra_fds) {
+                if (extra.target_fd == fd) { keep = true; break; }
+            }
+            if (keep) continue;
+            if (devnull >= 0 && fd < 1024 && fcntl(fd, F_GETFD) >= 0) {
+                if (dup2(devnull, fd) >= 0) {
+                    fcntl(fd, F_SETFD, FD_CLOEXEC);
+                } else {
+                    close(fd);
+                }
+            } else {
+                close(fd);
+            }
+        }
+        if (devnull >= 0) close(devnull);
         StartByKind(kind, *req);
     }
 
@@ -1039,16 +1087,26 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
     off = 20 + (size_t)fd_count * 4;
     for (uint32_t i = 0; i < fd_count; i++) {
         uint32_t target = get32(b + 20 + (size_t)i * 4);
-        // Only the three standard descriptors are inherited for now. A target
-        // beyond them would need a launch path that does not exist yet, and
-        // taking the entry while ignoring it would silently drop what the caller
-        // asked for, so an unknown target is an invalid request.
-        if (target > STDERR_FILENO) {
+        if (target >= 4096) {
             Logger::GetInstance()->LogE(
-                "[exec] fd target %u is not a standard descriptor", target);
-            return refuse("descriptor target is not one of 0/1/2");
+                "[exec] fd target %u is out of range", target);
+            return refuse("descriptor target is out of range");
         }
-        sr.stdio_fds.push_back(InheritedFd{req.fds[i], static_cast<int>(target)});
+        bool dup_target = false;
+        for (const InheritedFd& existing : sr.stdio_fds)
+            if (static_cast<uint32_t>(existing.target_fd) == target) dup_target = true;
+        for (const InheritedFd& existing : sr.extra_fds)
+            if (static_cast<uint32_t>(existing.target_fd) == target) dup_target = true;
+        if (dup_target) {
+            Logger::GetInstance()->LogE(
+                "[exec] duplicate fd target %u", target);
+            return refuse("duplicate descriptor target");
+        }
+        if (target <= STDERR_FILENO) {
+            sr.stdio_fds.push_back(InheritedFd{req.fds[i], static_cast<int>(target)});
+        } else {
+            sr.extra_fds.push_back(InheritedFd{req.fds[i], static_cast<int>(target)});
+        }
     }
 
     // Walks one NUL-terminated string. The length is checked as it goes, so a
@@ -1120,6 +1178,8 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
 
     std::string fd_map;
     for (const InheritedFd& fd : sr.stdio_fds)
+        fd_map += " " + std::to_string(fd.source_fd) + "->" + std::to_string(fd.target_fd);
+    for (const InheritedFd& fd : sr.extra_fds)
         fd_map += " " + std::to_string(fd.source_fd) + "->" + std::to_string(fd.target_fd);
     Logger::GetInstance()->LogI(
         "[exec] file=%s cwd=%s flags=0x%x method=%d caller=%d argc=%u envc=%u fds=%zu%s",

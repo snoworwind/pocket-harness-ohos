@@ -1,5 +1,5 @@
 {
-  "version": "0.2.2-rc.5-afa789875f64",
+  "version": "0.2.2-rc.5-ab246471b4a5",
   "engineVersion": "0.2.2-rc.5",
   "nodeVersion": "24.22.1",
   "commands": [
@@ -60,6 +60,9 @@
     { "name": "shfmt", "library": "libshfmtcmd.so", "entry": "iec_shfmt_main" },
     { "name": "yq", "library": "libyqcmd.so", "entry": "iec_yq_main" },
     { "name": "bat", "library": "libbatcmd.so", "entry": "iec_bat_main" },
+    { "name": "grep", "library": "libgrepcmd.so", "entry": "iec_grep_main" },
+    { "name": "egrep", "library": "libgrepcmd.so", "entry": "iec_egrep_main" },
+    { "name": "fgrep", "library": "libgrepcmd.so", "entry": "iec_fgrep_main" },
     { "name": "dsh-office-worker", "library": "libdshoffice.so", "entry": "iec_libreoffice_main" }
   ]
 }

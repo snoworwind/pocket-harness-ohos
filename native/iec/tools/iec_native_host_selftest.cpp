@@ -544,6 +544,193 @@ void TestPyRunnerLimits() {
           "py_runner 文件 stdin 形态仍被接受");
 }
 
+void TestExtraFds() {
+    auto build_exec_req = [](const std::vector<uint32_t>& targets,
+                             const std::string& file,
+                             const std::vector<std::string>& argv) {
+        std::vector<uint8_t> buf;
+        auto put32_be = [&](uint32_t v) {
+            uint8_t b[4];
+            iec_put32(b, v);
+            buf.insert(buf.end(), b, b + 4);
+        };
+        auto put_cstr = [&](const std::string& s) {
+            buf.insert(buf.end(), s.begin(), s.end());
+            buf.push_back('\0');
+        };
+        put32_be(1u | (targets.empty() ? 0u : 2u));  // WAIT | STDIO
+        put32_be(static_cast<uint32_t>(CALL_EXECVP));
+        put32_be(static_cast<uint32_t>(argv.size()));
+        put32_be(0u);  // envc
+        put32_be(static_cast<uint32_t>(targets.size()));
+        for (uint32_t t : targets) put32_be(t);
+        put_cstr(file);
+        put_cstr("");  // cwd = inherit
+        for (const std::string& a : argv) put_cstr(a);
+        return buf;
+    };
+
+    // 1) 正向：转发额外 fd（目标 58），子进程 `sh -c 'cat <&58'` 能读出完整内容。
+    {
+        int in_pipe[2] = {-1, -1};
+        int out_pipe[2] = {-1, -1};
+        Check(pipe(in_pipe) == 0 && pipe(out_pipe) == 0, "extra_fds 创建管道");
+        if (in_pipe[0] >= 0 && out_pipe[0] >= 0) {
+            const char msg[] = "extra-fd-58-ok\n";
+            (void)!write(in_pipe[1], msg, sizeof msg - 1);
+            close(in_pipe[1]);
+            in_pipe[1] = -1;
+
+            int fds[2] = {out_pipe[1], in_pipe[0]};
+            std::vector<uint8_t> req = build_exec_req(
+                {1u, 58u}, "/bin/cat", {"cat", "/proc/self/fd/58"});
+            uint8_t ans[8] = {};
+            uint32_t ans_len = 0;
+            int rc = iec_rpc_call_fds(EXEC_SOCK_PATH, OP_EXECUTE,
+                                      req.data(), static_cast<uint32_t>(req.size()),
+                                      fds, 2, ans, sizeof ans, &ans_len);
+            close(in_pipe[0]);
+            close(out_pipe[1]);
+            Check(rc == 0 && ans_len == 4, "extra_fds 转发请求被接受");
+            if (rc == 0 && ans_len == 4) {
+                uint32_t rpid = iec_get32(ans);
+                uint8_t wreq[4];
+                iec_put32(wreq, rpid);
+                for (int tries = 0; tries < 200; tries++) {
+                    uint8_t wans[8] = {};
+                    uint32_t wlen = 0;
+                    if (iec_rpc_call(EXEC_SOCK_PATH, OP_WAIT, wreq, 4,
+                                     wans, sizeof wans, &wlen) == 0 &&
+                        wlen >= 8 && iec_get32(wans) == 1) {
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            }
+            char buf[64] = {};
+            ssize_t got = read(out_pipe[0], buf, sizeof buf - 1);
+            close(out_pipe[0]);
+            std::string output = got > 0 ? std::string(buf, static_cast<size_t>(got)) : "";
+            Check(output == "extra-fd-58-ok\n",
+                  "子进程从继承的 fd 58 读出预期数据（实际: " + output + "）");
+        }
+    }
+
+    // 2) 重复 target fd 必须拒绝。
+    {
+        int p[2] = {-1, -1};
+        if (pipe(p) == 0) {
+            int fds[2] = {p[0], p[0]};
+            std::vector<uint8_t> req = build_exec_req({10u, 10u}, "/bin/true", {"true"});
+            uint8_t ans[8] = {};
+            uint32_t ans_len = 0;
+            int rc = iec_rpc_call_fds(EXEC_SOCK_PATH, OP_EXECUTE,
+                                      req.data(), static_cast<uint32_t>(req.size()),
+                                      fds, 2, ans, sizeof ans, &ans_len);
+            close(p[0]);
+            close(p[1]);
+            Check(rc != 0 || ans_len == 0 || (ans_len >= 8 && iec_get32(ans) == 0),
+                  "重复的 target fd 被服务端拒绝");
+        }
+    }
+
+    // 3) 越界 target fd（>= 4096）必须拒绝。
+    {
+        int p[2] = {-1, -1};
+        if (pipe(p) == 0) {
+            int fds[1] = {p[0]};
+            std::vector<uint8_t> req = build_exec_req({5000u}, "/bin/true", {"true"});
+            uint8_t ans[8] = {};
+            uint32_t ans_len = 0;
+            int rc = iec_rpc_call_fds(EXEC_SOCK_PATH, OP_EXECUTE,
+                                      req.data(), static_cast<uint32_t>(req.size()),
+                                      fds, 1, ans, sizeof ans, &ans_len);
+            close(p[0]);
+            close(p[1]);
+            Check(rc != 0 || ans_len == 0 || (ans_len >= 8 && iec_get32(ans) == 0),
+                  "越界的 target fd (>= 4096) 被服务端拒绝");
+        }
+    }
+
+    // 4) 非控制终端子进程（controlling_tty=false）也不得继承服务端或测试进程里的多余 fd。
+    {
+        int out_pipe[2] = {-1, -1};
+        if (pipe(out_pipe) == 0) {
+            int fds[1] = {out_pipe[1]};
+            std::vector<uint8_t> req = build_exec_req(
+                {1u}, "/bin/sh", {"sh", "-c", "ls /proc/self/fd | wc -l"});
+            uint8_t ans[8] = {};
+            uint32_t ans_len = 0;
+            int rc = iec_rpc_call_fds(EXEC_SOCK_PATH, OP_EXECUTE,
+                                      req.data(), static_cast<uint32_t>(req.size()),
+                                      fds, 1, ans, sizeof ans, &ans_len);
+            close(out_pipe[1]);
+            if (rc == 0 && ans_len == 4) {
+                uint32_t rpid = iec_get32(ans);
+                uint8_t wreq[4];
+                iec_put32(wreq, rpid);
+                for (int tries = 0; tries < 200; tries++) {
+                    uint8_t wans[8] = {};
+                    uint32_t wlen = 0;
+                    if (iec_rpc_call(EXEC_SOCK_PATH, OP_WAIT, wreq, 4,
+                                     wans, sizeof wans, &wlen) == 0 &&
+                        wlen >= 8 && iec_get32(wans) == 1) {
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            }
+            char buf[64] = {};
+            ssize_t got = read(out_pipe[0], buf, sizeof buf - 1);
+            close(out_pipe[0]);
+            int fd_count = got > 0 ? std::atoi(buf) : -1;
+            Check(fd_count > 0 && fd_count <= 8,
+                  "非终端子进程没有继承多余 fd（/proc/self/fd 数量=" +
+                      std::to_string(fd_count) + "）");
+        }
+    }
+
+    // 5) 非终端子进程内的管道（两段及三段 `printf ... | cat | cat`）在清理宿主机 fd 后仍正常工作。
+    {
+        for (const char* cmd : {"printf 'pipe-ok\\n' | cat",
+                                "printf 'pipe-ok\\n' | cat | cat"}) {
+            int out_pipe[2] = {-1, -1};
+            if (pipe(out_pipe) == 0) {
+                int fds[1] = {out_pipe[1]};
+                std::vector<uint8_t> req = build_exec_req(
+                    {1u}, "/bin/sh", {"sh", "-c", cmd});
+                uint8_t ans[8] = {};
+                uint32_t ans_len = 0;
+                int rc = iec_rpc_call_fds(EXEC_SOCK_PATH, OP_EXECUTE,
+                                          req.data(), static_cast<uint32_t>(req.size()),
+                                          fds, 1, ans, sizeof ans, &ans_len);
+                close(out_pipe[1]);
+                if (rc == 0 && ans_len == 4) {
+                    uint32_t rpid = iec_get32(ans);
+                    uint8_t wreq[4];
+                    iec_put32(wreq, rpid);
+                    for (int tries = 0; tries < 200; tries++) {
+                        uint8_t wans[8] = {};
+                        uint32_t wlen = 0;
+                        if (iec_rpc_call(EXEC_SOCK_PATH, OP_WAIT, wreq, 4,
+                                         wans, sizeof wans, &wlen) == 0 &&
+                            wlen >= 8 && iec_get32(wans) == 1) {
+                            break;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                }
+                char buf[64] = {};
+                ssize_t got = read(out_pipe[0], buf, sizeof buf - 1);
+                close(out_pipe[0]);
+                std::string output = got > 0 ? std::string(buf, static_cast<size_t>(got)) : "";
+                Check(output == "pipe-ok\n",
+                      std::string("非终端子进程管道输出正常 [") + cmd + "]（实际: " + output + "）");
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -589,6 +776,7 @@ int main(int argc, char** argv) {
     }
 
     TestCwdValidation();
+    TestExtraFds();
 
     // The tty ownership check needs the real service too, and it runs after the
     // cwd cases so a failure there cannot leave pty descriptors behind.

@@ -13,7 +13,7 @@
 | 版本 | `0.1.2.0`（versionCode 11） |
 | 最低 API | HarmonyOS 5.1.0（API 18），target API 24 |
 | 引擎 | `@deepseek-ai/dsh` 0.2.2-rc.5（web profile） |
-| 运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0（含 HTTPS）、toybox 0.8.14、libarchive 3.7.7、ripgrep 14.1.1、CPython 3.12.14（含 pip）、curl 8.22.0、jq 1.7.1、Dropbear SSH、less/Vim、SQLite 3.50.4、rsync 3.4.1、xz 5.8.1、zstd 1.5.7、bzip2 1.0.8、shfmt、yq、bat、gh、Git LFS、LibreOffice（ARM64） |
+| 运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0（含 HTTPS）、GNU grep 3.12（含 PCRE2）、toybox 0.8.14、libarchive 3.7.7、ripgrep 14.1.1、CPython 3.12.14（含 pip）、curl 8.22.0、jq 1.7.1、Dropbear SSH、less/Vim、SQLite 3.50.4、rsync 3.4.1、xz 5.8.1、zstd 1.5.7、bzip2 1.0.8、shfmt、yq、bat、gh、Git LFS、LibreOffice（ARM64） |
 | 发布产物 | GitHub Release：未签名 HAP + arm64 原生库（0.1.0.3 起不再发布 x86_64 预编译包；**本项目暂不打算上架华为应用市场**） |
 
 > 本项目**暂不打算上架华为应用市场**，只通过 GitHub Release 分发未签名的 HAP 与预编译原生库；使用者需要自行用调试证书签名后安装。下文的应用包（`.app`）构建步骤仅作为将来可能上架时的参考保留。
@@ -96,6 +96,7 @@ bash native/iec/scripts/optional/build_sftp.sh     # sftp
 bash native/iec/scripts/optional/build_jq.sh       # jq
 bash native/iec/scripts/build_extra_commands.sh    # diff/nc/hexdump
 bash native/iec/scripts/optional/build_bc.sh       # bc
+bash native/iec/scripts/optional/build_grep.sh     # GNU grep / egrep / fgrep（含 PCRE2）
 bash native/iec/scripts/optional/build_less.sh     # less/more
 bash native/iec/scripts/optional/build_vim.sh      # vi/vim + runtime
 bash native/iec/scripts/optional/build_gh.sh       # gh（Go c-shared）
