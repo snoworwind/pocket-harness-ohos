@@ -947,3 +947,21 @@ bash native/iec/scripts/test_iec_native_host.sh   # 45 + 15 项，含 sidecar/�
 - 严格清单模式下 HAP 构建与签名通过。打开签名 HAP 核对了内置清单、7 个 arm64 库和第三方声明。
 - 设备端未验收。待验证升级后首次解包、浏览器 Agent 端到端流程，以及新增命令和 GNU Make 子命令在应用终端的实际执行。
 - 产物：arm64 签名 HAP 构建成功；x86 隔离测试包构建并在模拟器安装。x86 仍缺 `libpython`、`libgit`、`libcurlcmd`、`libjqcmd`、`libghcmd` 等 18 个命令库，构建脚本包含 aarch64 汇编/硬编码，本轮未完成 x86 移植；该限制不影响 arm64 发布包，也不影响本轮浏览器验证。
+
+### 2026-12-06 原生图片附件插件（harmony_image.node）
+
+为补齐 `--jitless` 下纯 JS 附件兜底缺失的完整解码校验、EXIF 自动旋转、8-bit sRGB 归一化、元数据剥离与预算压缩能力，新增纯 C N-API v9 原生插件 `@pocket-harness/harmony-image`（`native/image-addon/`，静态链接 `zlib 1.3.1`、`libjpeg-turbo 3.2.1`、`libpng 1.6.59`、`libwebp 1.6.0`、`stb`）。
+
+- **构建与 ELF 审计**：
+  - WSL 宿主机版：`bash native/image-addon/build.sh --host` 编出 `harmony_image.node`（`1,912,704` B，0 警告）。
+  - OHOS ARM64 版：`bash native/image-addon/build.sh` 交叉编译出 `harmony_image.node`（`1,469,280` B）；`llvm-readelf` 核对 `Machine: AArch64`、`NEEDED` 仅含 `libc.so`（无 `libc++_shared.so` / 无 `std::__1`）、`GNU_RELRO`、`BIND_NOW`、`GNU_STACK RW`（NX）与 `__stack_chk_fail` 全满足。
+- **宿主机回归测试**：
+  - WSL 宿主 Node 下运行 `tests/harmony-image-addon.cjs` + `tests/attachment-pure-js.cjs`：**15/15 通过**（覆盖 PNG/16-bit PNG/灰度/tEXt/RGBA WebP/EXIF Orientation=6 自动旋转/GIF 动图、截断流拒绝、超限降采样、`[85, 75, 60]` 质量梯队压缩及无插件时纯 JS 退回）。
+  - Windows 上 `node scripts/test.cjs`：**243 通过 / 64 跳过 / 0 失败**（POSIX 用例与缺宿主 `.node` 用例按设计跳过）；`test-fetch-polyfill`、`fetch-redirect`、`runtime-manifest check`、`secrets:scan` 均通过。
+- **完整运行时与 HAP 打包**：
+  - 运行 `bash scripts/pack-native.sh` 重打 `official-engine.tar.gz`（`88,406,066` B，包含 `harmony_image.node` 与更新后的 `attachment-pure-js.epilogue.js`），`runtime-manifest.json` 同步为 `0.2.2-rc.5-b0330ccd1f2b`（61 个命令）；`node scripts/build.mjs --clean` 成功产出 `entry-default-signed.hap`（`680,264,145` B）。
+- **真机已验证**：
+  - `hdc install -r entry-default-signed.hap` 覆盖安装并重启应用；
+  - 上传手机竖拍原图（`3072×4096` JPEG）后，在设备端核查 `$DSH_HOME/attachments/v1/objects/` 规范化副本：尺寸按 4 MP 像素预算精确降采样为 **`1773×2364`（4,191,372 px）**，体积 **`349,896` B**，格式 `JPEG Baseline (SOF0)` 8-bit YCbCr 4:2:0（仅 JFIF 1.01），`APP1/EXIF`、`XMP`、`ICC` 及 `Orientation` 标签全部清除且方向已固化为竖向。
+- **真机未验收**：
+  - 透明 PNG 转 WebP、动图 GIF 首帧归一化、截断/损坏图片拦截已在 WSL 宿主机单测通过，真机界面端尚未逐项复测。
