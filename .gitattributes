@@ -3,6 +3,7 @@
 .githooks/pre-push text eol=lf
 .githooks/*.mjs text eol=lf
 *.sh text eol=lf
+entry/src/main/resources/rawfile/tools/runtime-manifest.json text eol=lf
 
 # GitHub 的语言统计由 Linguist 决定，而 GitHub 当前部署的发行版还不认识 .ets：
 # ArkTS 曾加入 v9.4.0 后回滚，直到 v9.7.0 仍未收录，未覆盖时 ArkTS 源码会被完全排除在统计外。
