@@ -59,6 +59,11 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | node-pty（`pty.node`） | 1.2.0-beta.15 源码 | MIT | 见上游 `LICENSE` |
 | `@deepseek-ai/node-addon-system`（`system.node`） | 官方源码 | BSD-3-Clause | 见上游 `LICENSE` |
 | `@deepseek-ai/dsh-node-addon-require-builtin` | 官方源码 | MIT | 见上游 `LICENSE` |
+| `@pocket-harness/harmony-image`（`harmony_image.node`） | 本仓库 `native/image-addon/`（静态链入下列图像库与 `zlib 1.3.1`） | MIT | `LICENSE` |
+| `libjpeg-turbo`（静态链入 `harmony_image.node`） | 3.2.1，<https://github.com/libjpeg-turbo/libjpeg-turbo> | IJG / BSD-3-Clause / Zlib | `LICENSES/libjpeg-turbo.txt` |
+| `libpng`（静态链入 `harmony_image.node`） | 1.6.59，<https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/> | libpng-2.0 | `LICENSES/libpng.txt` |
+| `libwebp`（静态链入 `harmony_image.node`） | 1.6.0，<https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz> | BSD-3-Clause | `LICENSES/libwebp.txt` |
+| `stb`（`stb_image.h` / `stb_image_resize2.h`，编入 `harmony_image.node`） | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799`，<https://github.com/nothings/stb> | MIT OR Unlicense | `LICENSES/stb.txt` |
 | `@vscode/ripgrep` 兼容包 | 本工程重写 | MIT | `LICENSE` |
 | Mozilla CA 根证书集（`cacert.pem`） | Mozilla，纯数据 | MPL-2.0（数据本身为公开证书） | <https://www.mozilla.org/MPL/2.0/> |
 | 可选附加 CA（`extra-ca.pem`） | 用户自行提供（不随仓库分发） | 由提供者负责 | 用于会拦截 HTTPS 的开发环境 |

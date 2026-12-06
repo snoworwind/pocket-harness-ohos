@@ -109,6 +109,13 @@ cat > "$ADDON_STAGE/node_modules/@deepseek-ai/node-addon-system-linux-$ADDON_ARC
 }
 EOF
 
+if [ "${BUILD_IMAGE_ADDON:-1}" = "1" ]; then
+  echo '=== harmony-image（图片解码/EXIF旋转/缩放/编码 N-API 插件）==='
+  PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+  NATIVE_ROOT="$NATIVE_ROOT" ADDON_STAGE="$ADDON_STAGE" \
+    bash "$PROJECT_ROOT/native/image-addon/build.sh"
+fi
+
 echo '=== 结果 ==='
 find "$ADDON_STAGE/node_modules" -name '*.node' -o -name 'package.json' | sed "s|$ADDON_STAGE/||"
 echo "ADDONS_READY $ADDON_STAGE"

@@ -1,0 +1,7 @@
+{
+  "name": "@pocket-harness/harmony-image",
+  "version": "0.1.0",
+  "description": "Lightweight N-API v9 image decode/resize/encode addon for Pocket Harness (libjpeg-turbo + libpng + libwebp + stb).",
+  "main": "./index.cjs",
+  "license": "MIT"
+}
