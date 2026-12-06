@@ -74,6 +74,18 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 
+## GNU grep 的对应源码
+
+分发的 `libgrepcmd.so` 由 GNU grep 3.12 的**原样源码**交叉编译得到，没有修改上游源码：
+
+- 源码包：<https://ftp.gnu.org/gnu/grep/grep-3.12.tar.xz>，SHA-256 `2649b27c0e90e632eadcd757be06c6e9a4f48d941de51e7c0f83ff76408a07b9`；
+- 编译脚本与入口封装见本仓库 `native/iec/scripts/optional/build_grep.sh` 与 `native/iec/scripts/optional/grep_entry.c`；
+- 同时静态链接的依赖源码：PCRE2（许可证原文见 `LICENSES/pcre2.txt`）；
+- 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
+
 ## GNU Git 的对应源码
 
 分发的 `libgit.so` 与 `libgit-remote-http.so` 由 GNU Git 2.56.0 的**原样源码**交叉编译得到，

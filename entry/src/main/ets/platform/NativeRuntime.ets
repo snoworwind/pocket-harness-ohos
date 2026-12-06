@@ -988,14 +988,20 @@ export class NativeRuntime {
     const dest = this.context.filesDir + '/notices';
     const files: string[] = [
       'THIRD_PARTY_NOTICES.md',
-      'LICENSES/Apache-2.0-LLVM.txt', 'LICENSES/Artistic-2.0.txt', 'LICENSES/DSH-MIT.txt',
-      'LICENSES/GPL-2.0.txt', 'LICENSES/GPL-3.0.txt', 'LICENSES/libarchive.txt',
-      'LICENSES/libvterm.txt', 'LICENSES/Node-MIT.txt', 'LICENSES/ripgrep-MIT.txt',
-      'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/toybox.txt',
-      'LICENSES/Apache-2.0-OpenSSL.txt', 'LICENSES/curl.txt', 'LICENSES/pcre2.txt',
-      'LICENSES/zlib.txt', 'LICENSES/bzip2.txt',
-      'LICENSES/shfmt.txt', 'LICENSES/yq.txt',
-      'LICENSES/bat-MIT.txt', 'LICENSES/bat-Apache-2.0.txt'
+      'LICENSES/Apache-2.0-LLVM.txt', 'LICENSES/Apache-2.0-OpenSSL.txt', 'LICENSES/Artistic-2.0.txt',
+      'LICENSES/DSH-MIT.txt', 'LICENSES/GPL-2.0.txt', 'LICENSES/GPL-3.0.txt',
+      'LICENSES/Go-BSD.txt', 'LICENSES/MPL-2.0.txt', 'LICENSES/Node-MIT.txt',
+      'LICENSES/Python-PSF.txt', 'LICENSES/bat-Apache-2.0.txt', 'LICENSES/bat-MIT.txt',
+      'LICENSES/bzip2.txt', 'LICENSES/curl.txt', 'LICENSES/dropbear.txt',
+      'LICENSES/gh.txt', 'LICENSES/git-lfs.txt', 'LICENSES/jq.txt',
+      'LICENSES/less.txt', 'LICENSES/libarchive.txt', 'LICENSES/libtomcrypt.txt',
+      'LICENSES/libtommath.txt', 'LICENSES/libvterm.txt', 'LICENSES/ncurses.txt',
+      'LICENSES/oniguruma.txt', 'LICENSES/openssh.txt', 'LICENSES/pcre2.txt',
+      'LICENSES/pip.txt', 'LICENSES/popt.txt', 'LICENSES/ripgrep-MIT.txt',
+      'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/rsync.txt', 'LICENSES/setuptools.txt',
+      'LICENSES/shfmt.txt', 'LICENSES/sqlite.txt', 'LICENSES/toybox.txt',
+      'LICENSES/tree.txt', 'LICENSES/vim.txt', 'LICENSES/wheel.txt',
+      'LICENSES/xz.txt', 'LICENSES/yq.txt', 'LICENSES/zlib.txt', 'LICENSES/zstd.txt'
     ];
     try {
       this.ensureDir(dest);
