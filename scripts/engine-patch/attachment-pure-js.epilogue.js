@@ -2,20 +2,77 @@
 // 追加在 @deepseek-ai/dsh-attachment-local/lib/index.js 末尾，由
 // scripts/engine-patch/attachment-pure-js.mjs 在打包时应用。
 //
-// 为什么需要：随包引擎按设计不含任何原生二进制（ship-from-dump.mjs 会剔掉
-// prebuilds/ 与 *.node/*.so），而 ArkWeb 侧 Node 以 --jitless --no-expose-wasm
-// 运行，sharp 的 WASM 兜底也起不来。附件包的入场校验、规范化和请求投影每一步
-// 都 requireSharp()，所以图片附件必然失败。
-//
-// 这里的降级策略（与 issue #1 的方案 B.2 一致）：
-//   * 只解析文件头（PNG IHDR / JPEG SOFn / WebP VP8X|VP8|VP8L / GIF LSD）；
-//   * 跳过 sharp 的完整解码与重编码，原字节透传；
-//   * 透传的上限由附件包的 maxImageBytes / maxImagePixels / maxImageDimension 把关；
-//   * 代价：不做 EXIF 旋转、2048² 降采样与 8-bit sRGB 归一化，超大图也不会缩。
+// 优先级：
+//   1. 首选随包编译的纯 C N-API v9 原生插件 @pocket-harness/harmony-image
+//      （libjpeg-turbo + libpng + libwebp + stb_image GIF + stb_image_resize2），
+//      完整实现全解码校验、EXIF 自动旋转、8-bit sRGB 归一化、元数据剥离与
+//      [85, 75, 60] 质量梯队预算压缩；
+//   2. 若原生插件不可用（如宿主测试沙箱或未构建插件的环境），自动降级到
+//      纯 JS 文件头解析 + 原字节透传，保证无回归。
 //
 // 以「重新赋值函数声明」的方式覆盖实现，不重写原文件：函数声明是模块级可变绑定，
-// 模块内其它函数（inspectMetadata / prepareImageFile / readImageFile / ...）
-// 调用时读到的就是新实现，升级引擎时只要这些名字还在即可继续生效。
+// 模块内其它函数调用时读到的就是新实现。
+
+let __phImageAddonCache = void 0;
+function __phLoadImageAddon() {
+	if (__phImageAddonCache !== void 0) return __phImageAddonCache;
+	try {
+		const target = typeof process !== "undefined" && process.env && process.env.PH_HARMONY_IMAGE_ADDON
+			? process.env.PH_HARMONY_IMAGE_ADDON
+			: "@pocket-harness/harmony-image";
+		const loader = createLazyRequire(target, import.meta.url);
+		const mod = loader();
+		if (mod && typeof mod.probe === "function" && typeof mod.decodeVerify === "function" && typeof mod.transform === "function") {
+			__phImageAddonCache = mod;
+			return mod;
+		}
+	} catch (error) {
+		// 原生插件未安装或平台不匹配时退回纯 JS 头解析 + 透传。
+	}
+	__phImageAddonCache = null;
+	return null;
+}
+
+function __phMapAddonError(error, fallbackCode) {
+	if (error instanceof AttachmentError) return error;
+	const code = error && typeof error.code === "string" ? error.code : "";
+	if (code === "IMAGE_TOO_MANY_PIXELS" || code === "IMAGE_DIMENSION_TOO_LARGE" || code === "INVALID_IMAGE" || code === "ATTACHMENT_WRITE_FAILED") {
+		return new AttachmentError(error.message || "Image operation failed.", code, { cause: error });
+	}
+	return new AttachmentError(
+		fallbackCode === "ATTACHMENT_WRITE_FAILED"
+			? "Image could not be converted to the normalized 8-bit sRGB form."
+			: "Unsupported or malformed image data.",
+		fallbackCode,
+		{ cause: error }
+	);
+}
+
+function __phEncodedAlphaIsCompatible(sourceHasAlpha, output) {
+	return sourceHasAlpha === void 0 || output.hasAlpha === sourceHasAlpha || sourceHasAlpha && !output.hasAlpha && output.mediaType === "image/webp";
+}
+
+function __phCanPassThroughNormalization(detected, bytes, policy) {
+	return detected.mediaType !== "image/gif"
+		&& !detected.animated
+		&& !detected.carriesMetadata
+		&& detected.depth === "uchar"
+		&& detected.space === "srgb"
+		&& bytes <= policy.maxBytes
+		&& detected.width * detected.height <= policy.maxPixels
+		&& Math.max(detected.width, detected.height) <= policy.maxDimension;
+}
+
+function __phInitialDimensions(detected, policy) {
+	const budgeted = requestImageDimensions(detected.width, detected.height, policy.maxPixels);
+	const longEdge = Math.max(budgeted.width, budgeted.height);
+	if (longEdge <= policy.maxDimension) return budgeted;
+	const scale = policy.maxDimension / longEdge;
+	return {
+		width: Math.max(1, Math.floor(budgeted.width * scale)),
+		height: Math.max(1, Math.floor(budgeted.height * scale))
+	};
+}
 
 function __phAscii(data, start, length) {
 	let out = "";
@@ -258,15 +315,72 @@ async function __phImageHeaderFacts(data, limits) {
 }
 
 probeImage = async function probeImage(data) {
+	const addon = __phLoadImageAddon();
+	if (addon !== null) {
+		try {
+			return await addon.probe(data);
+		} catch (error) {
+			throw __phMapAddonError(error, "INVALID_IMAGE");
+		}
+	}
 	return __phImageHeaderFacts(data);
 };
 
 detectImage = async function detectImage(data, limits) {
+	const addon = __phLoadImageAddon();
+	if (addon !== null) {
+		try {
+			return await addon.decodeVerify(data, limits);
+		} catch (error) {
+			throw __phMapAddonError(error, "INVALID_IMAGE");
+		}
+	}
 	return __phImageHeaderFacts(data, limits);
 };
 
-// 无编码器：不再重编码、降采样或做 EXIF 旋转，直接保存原始字节。
-normalizeImage = async function normalizeImage(data, detected) {
+normalizeImage = async function normalizeImage(data, detected, policy) {
+	const addon = __phLoadImageAddon();
+	if (addon !== null) {
+		if (__phCanPassThroughNormalization(detected, data.byteLength, policy)) {
+			return {
+				data,
+				mediaType: detected.mediaType,
+				width: detected.width,
+				height: detected.height
+			};
+		}
+		try {
+			const { width, height } = __phInitialDimensions(detected, policy);
+			const transformed = await addon.transform(data, {
+				maxWidth: width,
+				maxHeight: height,
+				rotateExif: true,
+				hasAlpha: Boolean(detected.hasAlpha),
+				qualities: [85, 75, 60],
+				maxBytes: policy.maxBytes
+			});
+			const verified = await detectImage(transformed.data);
+			const expectedAlpha = detected.mediaType === "image/gif" ? void 0 : detected.hasAlpha;
+			if (
+				verified.mediaType !== transformed.mediaType ||
+				verified.width !== transformed.width ||
+				verified.height !== transformed.height ||
+				verified.animated ||
+				verified.carriesMetadata ||
+				verified.depth !== "uchar" ||
+				verified.space !== "srgb" ||
+				!__phEncodedAlphaIsCompatible(expectedAlpha, verified)
+			) {
+				throw new AttachmentError(
+					"Image normalization did not produce a single-frame 8-bit sRGB image with matching metadata.",
+					"ATTACHMENT_WRITE_FAILED"
+				);
+			}
+			return transformed;
+		} catch (error) {
+			throw __phMapAddonError(error, "ATTACHMENT_WRITE_FAILED");
+		}
+	}
 	return {
 		data,
 		mediaType: detected.mediaType,
@@ -275,8 +389,31 @@ normalizeImage = async function normalizeImage(data, detected) {
 	};
 };
 
-// 请求投影同样透传：目标尺寸/字节预算由上层路由决定，这里不再二次编码。
-createRequestImage = async function createRequestImage(attachment) {
+createRequestImage = async function createRequestImage(attachment, target, hasAlpha) {
+	const addon = __phLoadImageAddon();
+	if (addon !== null) {
+		if (
+			target.width >= attachment.ref.width &&
+			target.height >= attachment.ref.height &&
+			attachment.data.byteLength <= target.maxBytes
+		) {
+			return {
+				data: attachment.data,
+				mediaType: attachment.ref.mediaType,
+				width: attachment.ref.width,
+				height: attachment.ref.height
+			};
+		}
+		const byWidth = attachment.ref.width >= attachment.ref.height;
+		return addon.transform(attachment.data, {
+			maxWidth: byWidth ? target.width : 0,
+			maxHeight: byWidth ? 0 : target.height,
+			rotateExif: false,
+			hasAlpha: Boolean(hasAlpha),
+			qualities: [85, 75, 60],
+			maxBytes: target.maxBytes
+		});
+	}
 	return {
 		data: attachment.data,
 		mediaType: attachment.ref.mediaType,

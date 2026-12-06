@@ -38,6 +38,10 @@
 | 组件 | 版本/归档 | 固定 SHA-256 | 来源 |
 | --- | --- | --- | --- |
 | zlib | 1.3.1 | `9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23` | <https://github.com/madler/zlib/releases/tag/v1.3.1> |
+| libjpeg-turbo | 3.2.1 | `c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f` | <https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.1> |
+| libpng | 1.6.59 | `d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389` | <https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/> |
+| libwebp | 1.6.0 | `e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564` | <https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz> |
+| stb (`stb_image.h` / `stb_image_resize2.h`) | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020` / `771c1eb7193fe0682f7cadd6040e906ce625d32cba311e2274c6b09a2875179e` | <https://github.com/nothings/stb/tree/6b5799bae8a1fe3792691ef4b72ae26434c3e799> |
 | bzip2 | 1.0.8 | `ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269` | <https://sourceware.org/pub/bzip2/> |
 | XZ Utils | 5.8.1 | `507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543` | <https://tukaani.org/xz/> |
 | curl | 8.22.0 | `d54dd598bf05927a726deb38df31c6a255ba83ff1de57c5d1464dac3ed8f44a1` | <https://curl.se/download/curl-8.22.0.tar.gz> |
@@ -78,6 +82,7 @@
 | `require_builtin.node` | `github.com/deepseek-ai/dsh-node-addon-require-builtin`（DeepSeek 官方，master 分支源码） | `native/toolchain/build-addons.sh`，NAPI_VERSION=9 | MIT |
 | `system.node` | `@deepseek-ai/node-addon-system` 包内 `src/flock.c`（DeepSeek 官方） | 同上脚本编译 | BSD-3-Clause |
 | `pty.node` | node-pty 1.2.0-beta.15 源码里的 `src/unix/pty.cc`（微软，MIT） | `native/toolchain/build-addons.sh` 用 OHOS 工具链 + node-addon-api 编译成 NAPI 插件，加载路径为 `node-pty/build/Release/pty.node` | MIT |
+| `harmony_image.node` | 本仓库 `native/image-addon/`（静态链接 zlib 1.3.1 + libjpeg-turbo 3.2.1 + libpng 1.6.59 + libwebp 1.6.0 + stb） | `native/image-addon/build.sh`（经 `build-addons.sh` 触发），纯 C NAPI_VERSION=9（仅依赖 `libc.so`），由 `attachment-pure-js.epilogue.js` 优先加载 | MIT / IJG / BSD-3-Clause / libpng-2.0 / Zlib |
 | `librg.so` | ripgrep 14.1.1 源码（crates.io） | `scripts/rg/build-ripgrep.sh`，cargo 目标 `aarch64-unknown-linux-ohos`，编译成导出 `iec_rg_main` 的 cdylib；入口用启动器传入的 `_argc/_argv` 重建参数（dlopen 后 `std::env::args()` 拿到的是宿主 argv，会导致 `rg` 永远“没有 pattern”），`llvm-strip --strip-unneeded` 后 4.9 MB | Unlicense OR MIT |
 | `libgit.so` | Git 2.56.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2/OpenSSL/libcurl 成共享库；只导出 `iec_git_main` | GPL-2.0 |
 | `libgit-remote-http.so` | Git 2.56.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/OpenSSL/zlib | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/Apache-2.0-OpenSSL.txt`、`LICENSES/zlib.txt` |
