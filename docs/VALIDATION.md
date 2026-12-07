@@ -2,12 +2,12 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
-## 2026-12-06 ArkWeb 7.0 侧栏 PDF.js 6 兼容垫片（issue #20，宿主测试通过 / 真机未验收）
+## 2026-12-07 ArkWeb 7.0 侧栏 PDF.js 6 兼容垫片（issue #20，真机验收通过）
 
 - **问题**：ArkWeb 7.0（Chrome/144 内核）缺少 ES2026 的 `Map/WeakMap.prototype.getOrInsert{,Computed}`（Chrome 145）与 `Math.sumPrecise`（Chrome 147），导致随包引擎内置的 PDF.js 6 现代构建在渲染 `.pdf` 及 LibreOffice 转出的 `.docx`/`.pptx` 时在 `WorkerTransport#cacheSimpleMethod` 等处抛出 `TypeError`，侧栏全部空白。
 - **修复**：在 [Index.ets](../entry/src/main/ets/pages/Index.ets) 的 `javaScriptOnDocumentStart` 首位注入特征探测垫片 `WEB_COMPAT_DOCUMENT_SCRIPT`，补齐上述五个内置方法并包装同源 `Worker`（含 `blob:` module/classic Worker 及建后立即 `revokeObjectURL` 场景），使主线程与 Worker realm 在入口脚本执行前均具备对应实现；Chrome 147+ 原生全部支持时整体为 no-op。同步更新 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [resource-url-shim.cjs](../tests/resource-url-shim.cjs)，新增多 realm 回归测试 [web-compat-shim.cjs](../tests/web-compat-shim.cjs) 并接入 [test.cjs](../scripts/test.cjs)。
 - **宿主验证**：`node scripts/test.cjs` 316 项用例中 306 通过 / 0 失败 / 10 跳过（因 clean checkout 无 `official-engine.tar.gz` 跳过，其中 `tests/web-compat-shim.cjs` 9 项、`tests/resource-url-shim.cjs` 6 项全通）；`node scripts/test-fetch-polyfill.cjs`（19 项）、`node tests/fetch-redirect.cjs`（12 项）、`node --test tests/secret-scan.cjs`（9 项）、`npm run secrets:scan`、`node .githooks/secret-scan.mjs --history`、`node scripts/runtime-manifest.mjs check` 均通过。
-- **未验收**：真机 ArkWeb 7.0 侧栏实际渲染 `.pdf` / `.docx` / `.pptx` 尚未在真机或 HAP 构建环境跑通（本环境无 DevEco Studio / OHOS 设备）。
+- **真机验收**：执行 `node scripts/build.mjs --clean` 构建干净签名版 HAP（运行时清单版本 `0.2.2-rc.5-b0330ccd1f2b`）并通过 `hdc install -r` 覆盖安装至真机，实测确认侧栏已可正常渲染。
 
 ## 2026-12-06 GNU grep、Bash FIFO 进程替换与 IEC extra_fds 真机验收通过
 
