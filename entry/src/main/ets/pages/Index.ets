@@ -17,6 +17,85 @@ import { IMMERSIVE_TOP_GAP, avoidAreaBottom, setSystemBarVisible } from '../plat
 // 页面里的终端入口把 location.hash 改成 #dshterm，原生轮询 controller.getUrl() 读取，
 // 不依赖 javascriptProxy 注册，避免桥上偶发失效。
 
+// ArkWeb 7.0（Chrome/144 内核）缺少 ES2026 的 Map/WeakMap.prototype.getOrInsert{,Computed}
+// （Chrome 145）与 Math.sumPrecise（Chrome 147）。随包引擎带的 PDF.js 6 现代构建会在
+// 渲染期（WorkerTransport#cacheSimpleMethod、CanvasPattern、字形度量与 XFA 布局）直接
+// 触发 TypeError，导致侧栏预览 docx/pptx/PDF 空白（issue #20）。这里在文档起点按特征探测
+// 补齐缺失内置方法；若主线程需要补丁，同时包装同源 Worker（含 blob: module Worker）以保证
+// Worker realm 在入口脚本执行前先安装同一份 polyfill。Chrome 147+ 原生已支持时整体为 no-op。
+const WEB_COMPAT_DOCUMENT_SCRIPT: string =
+  "(function(){try{(function installCompat(g){'use strict';" +
+  "if(!g||g.__dshWebCompatShim){return;}g.__dshWebCompatShim=true;" +
+  "var Obj=g.Object,TypeErr=g.TypeError,RangeErr=g.RangeError,M=g.Map,WM=g.WeakMap," +
+  "MathObj=g.Math,Sym=g.Symbol,Num=g.Number,J=g.JSON,Refl=g.Reflect,Prox=g.Proxy;" +
+  "var def=function(obj,key,fn){Obj.defineProperty(obj,key,{value:fn,writable:true,enumerable:false,configurable:true});};" +
+  "var needed=false;" +
+  "var mp=M&&M.prototype;" +
+  "if(mp){var mHas=mp.has,mGet=mp.get,mSet=mp.set;" +
+  "if(typeof mHas==='function'&&typeof mGet==='function'&&typeof mSet==='function'){" +
+  "if(typeof mp.getOrInsert!=='function'){needed=true;def(mp,'getOrInsert',function getOrInsert(key,value){if(mHas.call(this,key)){return mGet.call(this,key);}mSet.call(this,key,value);return value;});}" +
+  "if(typeof mp.getOrInsertComputed!=='function'){needed=true;def(mp,'getOrInsertComputed',function getOrInsertComputed(key,callback){var has=mHas.call(this,key);if(typeof callback!=='function'){throw new TypeErr('callback is not a function');}if(has){return mGet.call(this,key);}var k=key===0?0:key;var val=callback(k);mSet.call(this,k,val);return val;});}" +
+  "}}" +
+  "var wmp=WM&&WM.prototype;" +
+  "if(wmp){var wmHas=wmp.has,wmGet=wmp.get,wmSet=wmp.set;" +
+  "if(typeof wmHas==='function'&&typeof wmGet==='function'&&typeof wmSet==='function'){" +
+  "var weakKey=function(k){return(typeof k==='object'&&k!==null)||typeof k==='function'||(typeof k==='symbol'&&(!Sym||typeof Sym.keyFor!=='function'||Sym.keyFor(k)===undefined));};" +
+  "if(typeof wmp.getOrInsert!=='function'){needed=true;def(wmp,'getOrInsert',function getOrInsert(key,value){if(wmHas.call(this,key)){return wmGet.call(this,key);}wmSet.call(this,key,value);return value;});}" +
+  "if(typeof wmp.getOrInsertComputed!=='function'){needed=true;def(wmp,'getOrInsertComputed',function getOrInsertComputed(key,callback){var has=wmHas.call(this,key);if(!weakKey(key)){throw new TypeErr('Invalid value used as weak map key');}if(typeof callback!=='function'){throw new TypeErr('callback is not a function');}if(has){return wmGet.call(this,key);}var val=callback(key);wmSet.call(this,key,val);return val;});}" +
+  "}}" +
+  "if(MathObj&&typeof MathObj.sumPrecise!=='function'){needed=true;" +
+  "var B=MathObj.pow(2,1023),HB=MathObj.pow(2,1022),abs=MathObj.abs,MINV=Num.MIN_VALUE;" +
+  "var addTo=function(p,x,useOv,ovRef){if(useOv){if(x>=B){x-=B;ovRef[0]+=1;}else if(x<=-B){x+=B;ovRef[0]-=1;}}var i=0;for(var j=0;j<p.length;j++){var y=p[j];if(abs(x)<abs(y)){var t=x;x=y;y=t;}var hi=x+y;var lo=y-(hi-x);if(lo!==0){p[i++]=lo;}if(useOv){if(hi>=B){hi-=B;ovRef[0]+=1;}else if(hi<=-B){hi+=B;ovRef[0]-=1;}}x=hi;}p.length=i;if(x!==0){p.push(x);}};" +
+  "var roundP=function(p){var n=p.length,hi=0;if(n>0){hi=p[--n];while(n>0){var x=hi,y=p[--n];hi=x+y;var lo=y-(hi-x);if(lo!==0){if(n>0&&((lo<0&&p[n-1]<0)||(lo>0&&p[n-1]>0))){var y2=lo*2,x2=hi+y2;if(y2===x2-hi){hi=x2;}}break;}}}return hi;};" +
+  "def(MathObj,'sumPrecise',function sumPrecise(items){" +
+  "if(items===null||items===undefined){throw new TypeErr('Cannot convert undefined or null to object');}" +
+  "var state=0,count=0,ovRef=[0],partials=[];" +
+  "for(var n of items){count+=1;if(count>=9007199254740992){throw new RangeErr('Too many items in Math.sumPrecise');}if(typeof n!=='number'){throw new TypeErr('Math.sumPrecise requires numbers');}if(state===4){continue;}if(n!==n){state=4;continue;}if(n===Infinity){state=state===3?4:2;continue;}if(n===-Infinity){state=state===2?4:3;continue;}if(state===2||state===3){continue;}if(n===0&&1/n<0){continue;}state=1;if(n!==0){addTo(partials,n,true,ovRef);}}" +
+  "if(state===4){return NaN;}if(state===2){return Infinity;}if(state===3){return -Infinity;}if(state===0){return -0;}" +
+  "if(partials.length>1){var old=partials;partials=[];for(var k=0;k<old.length;k++){addTo(partials,old[k],true,ovRef);}}" +
+  "var ov=ovRef[0];" +
+  "if(ov===1&&partials.length>0&&partials[partials.length-1]<0){ov=0;addTo(partials,HB,false,ovRef);addTo(partials,HB,false,ovRef);}" +
+  "else if(ov===-1&&partials.length>0&&partials[partials.length-1]>0){ov=0;addTo(partials,-HB,false,ovRef);addTo(partials,-HB,false,ovRef);}" +
+  "if(ov===0){var res=roundP(partials);return res===0?0:res;}" +
+  "if(ov>=3){return Infinity;}if(ov<=-3){return -Infinity;}" +
+  "var scaled=[];addTo(scaled,ov*(B*0.25),false,ovRef);" +
+  "for(var m=0;m<partials.length;m++){var v=partials[m],sv=v*0.25;addTo(scaled,sv!==0?sv:(v>0?MINV:-MINV),false,ovRef);}" +
+  "return roundP(scaled)*4;" +
+  "});}" +
+  "if(needed){try{" +
+  "var NativeWorker=g.Worker,UrlCtor=g.URL,BlobCtor=g.Blob;" +
+  "if(typeof NativeWorker==='function'&&UrlCtor&&typeof UrlCtor.createObjectURL==='function'&&typeof UrlCtor.revokeObjectURL==='function'&&typeof BlobCtor==='function'&&Prox&&Refl){" +
+  "var origCreate=UrlCtor.createObjectURL,origRevoke=UrlCtor.revokeObjectURL;" +
+  "var blobMap=new M(),cleanupMap=new WM(),polyfillUrl='';" +
+  "var getPolyfillUrl=function(){if(!polyfillUrl){polyfillUrl=origCreate.call(UrlCtor,new BlobCtor(['('+installCompat.toString()+')(globalThis);'],{type:'text/javascript'}));}return polyfillUrl;};" +
+  "def(UrlCtor,'createObjectURL',function createObjectURL(obj){var out=origCreate.apply(this,arguments);try{if(obj instanceof BlobCtor){var t=String(obj.type||'').toLowerCase();if(t===''||t.indexOf('javascript')>=0||t.indexOf('ecmascript')>=0){if(blobMap.size>=256){var oldest=blobMap.keys().next();if(!oldest.done){blobMap.delete(oldest.value);}}blobMap.set(out,obj);}}}catch(e){}return out;});" +
+  "def(UrlCtor,'revokeObjectURL',function revokeObjectURL(u){try{blobMap.delete(String(u));}catch(e){}return origRevoke.apply(this,arguments);});" +
+  "if(NativeWorker.prototype&&typeof NativeWorker.prototype.terminate==='function'){var origTerminate=NativeWorker.prototype.terminate;def(NativeWorker.prototype,'terminate',function terminate(){var clean=cleanupMap.get(this);if(clean){cleanupMap.delete(this);clean();}return origTerminate.apply(this,arguments);});}" +
+  "g.Worker=new Prox(NativeWorker,{construct:function(target,args,newTarget){" +
+  "if(!args||args.length===0){return Refl.construct(target,args,newTarget);}" +
+  "var rawUrl=args[0],parsed;" +
+  "try{var base=(g.document&&g.document.baseURI)||(g.location&&g.location.href)||'';parsed=base?new UrlCtor(String(rawUrl),base):new UrlCtor(String(rawUrl));}catch(e){return Refl.construct(target,args,newTarget);}" +
+  "var proto=String(parsed.protocol||'').toLowerCase();" +
+  "var locOrigin=(g.location&&g.location.origin)||'';" +
+  "var sameOrigin=locOrigin!==''&&locOrigin!=='null'&&parsed.origin===locOrigin;" +
+  "if((proto!=='http:'&&proto!=='https:'&&proto!=='blob:')||!sameOrigin){return Refl.construct(target,args,newTarget);}" +
+  "var targetUrl=parsed.href,clonedUrl='';" +
+  "if(proto==='blob:'){var srcBlob=blobMap.get(targetUrl);if(srcBlob){clonedUrl=origCreate.call(UrlCtor,srcBlob);targetUrl=clonedUrl;}}" +
+  "var pUrl=getPolyfillUrl(),isModule=!!(args[1]&&args[1].type==='module');" +
+  "var revokeLines='try{URL.revokeObjectURL(self.location.href);}catch(e){}'+(clonedUrl?'try{URL.revokeObjectURL('+J.stringify(clonedUrl)+');}catch(e){}':'');" +
+  "var wrapperCode=isModule?'import '+J.stringify(pUrl)+';import '+J.stringify(targetUrl)+';'+revokeLines:'importScripts('+J.stringify(pUrl)+','+J.stringify(targetUrl)+');'+revokeLines;" +
+  "var wrappedUrl=origCreate.call(UrlCtor,new BlobCtor([wrapperCode],{type:'text/javascript'}));" +
+  "var cleaned=false,cleanup=function(){if(cleaned){return;}cleaned=true;try{origRevoke.call(UrlCtor,wrappedUrl);}catch(e){}if(clonedUrl){try{origRevoke.call(UrlCtor,clonedUrl);}catch(e){}}};" +
+  "var nextArgs=[wrappedUrl];for(var ai=1;ai<args.length;ai++){nextArgs.push(args[ai]);}" +
+  "var worker;try{worker=Refl.construct(target,nextArgs,newTarget);}catch(err){cleanup();throw err;}" +
+  "cleanupMap.set(worker,cleanup);" +
+  "if(typeof worker.addEventListener==='function'){var onDone=function(){cleanupMap.delete(worker);cleanup();};try{worker.addEventListener('message',onDone,{once:true});worker.addEventListener('error',onDone,{once:true});}catch(e){}}" +
+  "return worker;" +
+  "}});" +
+  "}}catch(e){}}" +
+  "})(typeof globalThis!=='undefined'?globalThis:window);}catch(e){}})();";
+// __WEB_COMPAT_SHIM_END__
+
 // 附件上传的默认通道是 blob: Worker（dsh-client-file-upload 的 workerTransport），
 // ArkWeb 对「blob URL 建 Worker + 立刻 revokeObjectURL」这条链路不可靠，表现为
 // 任何附件都停在上传失败。客户端 FileUploadRuntime 构造时会读 globalThis.__DSH_FILE_UPLOAD__，
@@ -1322,6 +1401,7 @@ struct Index {
           // scriptRules 只给本地 origin，不再用 '*'：预览/内置浏览器里的第三方页面
           // 不应拿到壳层注入的桥与 nonce。
           .javaScriptOnDocumentStart([
+            { script: WEB_COMPAT_DOCUMENT_SCRIPT, scriptRules: this.documentScriptRules() },
             { script: RESOURCE_URL_DOCUMENT_SCRIPT, scriptRules: this.documentScriptRules() },
             { script: UPLOAD_DOCUMENT_SCRIPT, scriptRules: this.documentScriptRules() },
             { script: this.bridgeDocumentScript(), scriptRules: this.documentScriptRules() }
