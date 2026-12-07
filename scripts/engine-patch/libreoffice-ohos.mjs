@@ -52,11 +52,35 @@ ${resolverStart}`);
   const fontProfile = 'async function prepareNativeFontProfile(profile, substitutions) {';
   replaceOnce(fontProfile, `${fontProfile}
 	if (process.env.IEC_SYSROOT) {
-		await writeFile(join(profile, "fonts.conf"),
-			"<?xml version='1.0'?><fontconfig><dir>/system/fonts</dir></fontconfig>\\n", { flag: "wx", mode: 384 });
+		await writeFile(join(profile, "fonts.conf"), buildOhosFontconfigXml(process.env), { flag: "wx", mode: 384 });
 	}`);
   const sharedFonts = '\t\t...shared.map((path) => posix.join(path, "fonts")),';
-  replaceOnce(sharedFonts, '\t\t...(env.IEC_SYSROOT ? ["/system/fonts"] : []),\n' + sharedFonts);
+  replaceOnce(sharedFonts,
+    '\t\t...(env.IEC_SYSROOT ? ["/system/fonts", posix.join(env.IEC_SYSROOT, "engine", "libreoffice", "share", "fonts")] : []),\n' +
+    '\t\t...(env.DSH_HOME ? [posix.join(env.DSH_HOME, "fonts")] : []),\n' +
+    sharedFonts);
+  replaceOnce(fontProfile, `function buildOhosFontconfigXml(env) {
+	const escapeXml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\\"", "&quot;").replaceAll("'", "&apos;");
+	const dirs = ["/system/fonts", posix.join(env.IEC_SYSROOT, "engine", "libreoffice", "share", "fonts")];
+	if (env.DSH_HOME) dirs.push(posix.join(env.DSH_HOME, "fonts"));
+	const aliases = [
+		[["Calibri"], ["Carlito", "HarmonyOS Sans SC", "sans-serif"]],
+		[["Arial", "Helvetica", "Segoe UI", "Tahoma", "Verdana"], ["Liberation Sans", "HarmonyOS Sans SC", "sans-serif"]],
+		[["Microsoft YaHei", "微软雅黑", "SimHei", "黑体", "DengXian", "等线", "PingFang SC"], ["HarmonyOS Sans SC", "Noto Sans CJK SC", "sans-serif"]],
+		[["Cambria"], ["Caladea", "HarmonyOS Sans SC", "serif"]],
+		[["Times New Roman", "Times", "Georgia"], ["Liberation Serif", "HarmonyOS Sans SC", "serif"]],
+		[["SimSun", "宋体", "NSimSun", "新宋体", "FangSong", "仿宋", "KaiTi", "楷体"], ["Noto Serif CJK SC", "HarmonyOS Sans SC", "serif"]],
+		[["Consolas", "Courier New", "Courier", "Menlo", "Monaco"], ["Liberation Mono", "monospace"]],
+		[["Symbol", "Wingdings", "Webdings"], ["OpenSymbol"]]
+	];
+	const dirXml = dirs.map((dir) => \`<dir>\${escapeXml(dir)}</dir>\`).join("");
+	const aliasXml = aliases.flatMap(([families, prefers]) => {
+		const prefer = prefers.map((name) => \`<family>\${escapeXml(name)}</family>\`).join("");
+		return families.map((family) => \`<alias><family>\${escapeXml(family)}</family><prefer>\${prefer}</prefer></alias>\`);
+	}).join("");
+	return \`<?xml version='1.0'?><fontconfig>\${dirXml}\${aliasXml}</fontconfig>\\n\`;
+}
+${fontProfile}`);
   // The OHOS import filters can require a seekable file with a real URL.
   replaceOnce('if (engine.legacyInputPath) {',
     'if (engine.legacyInputPath || (engine.headlessOnly && input.format !== "pdf")) {');

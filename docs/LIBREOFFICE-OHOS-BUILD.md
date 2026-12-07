@@ -112,16 +112,18 @@ bash native/libreoffice/build.sh
 
 `build.sh` 依次执行下面 7 步，日志写入 `$LO_WORK/logs/`。分步排查时可以单独执行。
 
-### 3.1 拉取源码
+### 3.1 拉取源码与字体
 
 ```bash
 bash native/libreoffice/fetch-sources.sh
+bash native/libreoffice/fetch-fonts.sh
 ```
 
 - LibreOffice core 用 codeload tarball 下载并**校验 sha256**；
 - Harmony-LibreOffice 从 gitcode 拉取，kit 从 GitHub 拉取（两者需要真实 git 历史，
   因为打补丁脚本用 `git show` 读补丁）；
-- 已下载的源码用 `$LO_WORK/src/core/.lo-source-revision` 标记复用。
+- 已下载的源码用 `$LO_WORK/src/core/.lo-source-revision` 标记复用；
+- `fetch-fonts.sh` 下载并校验开源度量兼容字体（Carlito、Caladea、Liberation Fonts）并从 Core 复制 `opens___.ttf`（OpenSymbol）到 `$LO_WORK/fonts/`。
 
 ### 3.2 组装工具链
 
@@ -207,11 +209,13 @@ bash scripts/build-libreoffice-ohos-helper.sh \
 ```bash
 python3 scripts/stage-libreoffice-ohos.py \
   "$LO_WORK/src/core/instdir" "$LO_WORK/out/libdshoffice.so" \
-  "$LO_WORK/stage/runtime" "$LO_WORK/stage/libraries"
+  "$LO_WORK/stage/runtime" "$LO_WORK/stage/libraries" \
+  --fonts-dir "$LO_WORK/fonts"
 ```
 
 把 HAP 原生库目录用的 `.so` 与引擎归档用的资源分开，并把 `unorc`/`fundamentalrc`
-的库路径改成运行时注入的 `$POCKET_HARNESS_LO_LIBRARY_URL`。
+的库路径改成运行时注入的 `$POCKET_HARNESS_LO_LIBRARY_URL`；`--fonts-dir` 会把精简内置字体放入 `share/fonts/truetype/`。
+运行时还会通过 `libreoffice-ohos.mjs` 写入 Fontconfig 别名映射，并挂载 `/system/fonts`、随包字体目录与持久化的 `$DSH_HOME/fonts` 用户字体目录。
 
 ## 4. 产物
 
