@@ -43,6 +43,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("instdir", "worker", "runtime", "libraries"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--fonts-dir", type=Path, default=None,
+                        help="optional directory of bundled truetype/opentype fonts to stage into share/fonts/truetype")
     args = parser.parse_args()
     program = args.instdir / "program"
     share = args.instdir / "share"
@@ -109,7 +111,25 @@ def main():
         shutil.copy2(path, destination)
     for name, config in configs.items():
         (args.runtime / "program" / name).write_bytes(config)
-    print(f"Staged LibreOffice with {len(libraries)} libraries and {len(resources)} resource files.")
+    font_count = 0
+    fonts_dest = args.runtime / "share" / "fonts" / "truetype"
+    if args.fonts_dir is not None:
+        if not args.fonts_dir.is_dir():
+            parser.error(f"expected a fonts directory: {args.fonts_dir}")
+        fonts_dest.mkdir(parents=True, exist_ok=True)
+        for path in sorted(args.fonts_dir.iterdir()):
+            if not path.is_file():
+                continue
+            if path.suffix.lower() in {".ttf", ".otf", ".ttc"} or path.name.upper().startswith(("LICENSE", "COPYING", "OFL")):
+                shutil.copy2(path, fonts_dest / path.name)
+                if path.suffix.lower() in {".ttf", ".otf", ".ttc"}:
+                    font_count += 1
+    opensymbol = args.instdir.parent / "extras" / "source" / "truetype" / "symbol" / "opens___.ttf"
+    if opensymbol.is_file() and not (fonts_dest / "opens___.ttf").exists():
+        fonts_dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(opensymbol, fonts_dest / "opens___.ttf")
+        font_count += 1
+    print(f"Staged LibreOffice with {len(libraries)} libraries, {len(resources)} resource files, and {font_count} font files.")
 
 
 if __name__ == "__main__":

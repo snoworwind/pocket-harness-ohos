@@ -2,6 +2,21 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-07 LibreOffice 度量兼容字体、Fontconfig 别名与 `$DSH_HOME/fonts` 真机验收通过
+
+- **改动**：
+  - [fetch-fonts.sh](../native/libreoffice/fetch-fonts.sh) 按 SHA-256 校验拉取开源度量兼容字体（Carlito、Caladea、Liberation Fonts 2.1.5），并由 [stage-libreoffice-ohos.py](../scripts/stage-libreoffice-ohos.py) 与 [pack-native.sh](../scripts/pack-native.sh) 连同 Core 自带的 `opens___.ttf` 打入引擎归档；同步更新 [SOURCES.md](SOURCES.md)、[LIBREOFFICE-OHOS-BUILD.md](LIBREOFFICE-OHOS-BUILD.md) 及两份 `THIRD_PARTY_NOTICES.md`。
+  - [libreoffice-ohos.mjs](../scripts/engine-patch/libreoffice-ohos.mjs) 在每次操作生成的 `fonts.conf` 中挂载 `/system/fonts`、随包字体目录与 `$DSH_HOME/fonts`，并补充常见 Office 西文/中文/符号字体 `<alias>` 映射；[NativeRuntime.ets](../entry/src/main/ets/platform/NativeRuntime.ets) 启动时自动创建 `harness-home/fonts`。
+  - 新增宿主测试 [libreoffice-font-patch.cjs](../tests/libreoffice-font-patch.cjs) 并接入 [test.cjs](../scripts/test.cjs)。
+- **真机验收**（分支 `feat/libreoffice-fonts` 提交 `522b794`，运行时版本 `0.2.2-rc.5-21d096ba4797`）：
+  - **随包字体落盘**：`$IEC_SYSROOT/engine/libreoffice/share/fonts/truetype/` 下包含 Carlito 4 个字重、Caladea 4 个、Liberation Sans/Serif/Mono 各 4 个及 `opens___.ttf`，共 21 个 TTF。
+  - **PDF 内嵌字体核实（`/BaseFont`）**：`Calibri` 替换为 `Carlito`（常规/粗体/斜体/粗斜体四字重全中）、`Arial` 替换为 `LiberationSans`（粗体 `LiberationSans-Bold`）、`Times New Roman` 替换为 `LiberationSerif`、`Cambria` 替换为 `Caladea-Regular`、`Courier New` 替换为 `LiberationMono`、`Symbol` 替换为 `OpenSymbol`。
+  - **Fontconfig 别名表**：运行时实时生成的 `fonts.conf` 包含 `/system/fonts`、随包字体目录与 `$DSH_HOME/fonts` 三个 `<dir>` 及完整 `<alias>` 表；7 种别名测试样本全部解析到 Liberation Sans/Serif/Mono，未回退到 DejaVu 或其它字体。
+  - **`$DSH_HOME/fonts` 用户目录**：将 Carlito 改名为 `DshTest` 放入 `$DSH_HOME/fonts` 后，转换出的 PDF 中出现 `BAAAAA+DshTest`，Fontconfig 扫描生效。
+  - **中文回退链**：宋体、微软雅黑、黑体、等线、楷体、仿宋均正常渲染为 `HarmonyOSSansSC` / `NotoSerifCJKsc`，无方框、无缺字。
+  - **预期遗留行为**：`office` 工具仍会输出 `Fonts not installed and substituted: Calibri, Arial, …`（客户端按原字体名判断的提示，实际字形已完成度量兼容替换）；`Symbol` 替换同时命中上游 `fc_local.conf` 的 match 规则与新增 `<alias>`。
+- **宿主验证**：`node scripts/test.cjs` 317 项中 307 通过 / 10 跳过 / 0 失败（Windows 上 253 通过 / 64 跳过 / 0 失败），其中 [libreoffice-font-patch.cjs](../tests/libreoffice-font-patch.cjs) 通过；`npm run secrets:scan` 与 `node scripts/runtime-manifest.mjs check` 通过。
+
 ## 2026-12-07 ArkWeb 7.0 侧栏 PDF.js 6 兼容垫片（issue #20，真机验收通过）
 
 - **问题**：ArkWeb 7.0（Chrome/144 内核）缺少 ES2026 的 `Map/WeakMap.prototype.getOrInsert{,Computed}`（Chrome 145）与 `Math.sumPrecise`（Chrome 147），导致随包引擎内置的 PDF.js 6 现代构建在渲染 `.pdf` 及 LibreOffice 转出的 `.docx`/`.pptx` 时在 `WorkerTransport#cacheSimpleMethod` 等处抛出 `TypeError`，侧栏全部空白。

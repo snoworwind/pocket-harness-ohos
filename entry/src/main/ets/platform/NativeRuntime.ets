@@ -186,6 +186,8 @@ export class NativeRuntime {
     this.ensureDir(this.root + '/home');
     this.ensureDir(this.root + '/tmp');
     this.ensureDir(this.context.filesDir + '/harness-home');
+    // 持久化用户字体目录（$DSH_HOME/fonts），供 LibreOffice/Fontconfig 跨版本复用。
+    this.ensureDir(this.context.filesDir + '/harness-home/fonts');
     this.installBuiltinAgents();
     this.ensureDir(this.context.filesDir + '/home');
     this.ensureDir(this.context.filesDir + '/home/.ssh');

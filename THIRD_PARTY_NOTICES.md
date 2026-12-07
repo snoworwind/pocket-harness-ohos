@@ -66,6 +66,8 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | `stb`（`stb_image.h` / `stb_image_resize2.h`，编入 `harmony_image.node`） | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799`，<https://github.com/nothings/stb> | MIT OR Unlicense | `LICENSES/stb.txt` |
 | `@vscode/ripgrep` 兼容包 | 本工程重写 | MIT | `LICENSE` |
 | Mozilla CA 根证书集（`cacert.pem`） | Mozilla，纯数据 | MPL-2.0（数据本身为公开证书） | <https://www.mozilla.org/MPL/2.0/> |
+| Carlito / Caladea / Liberation Fonts（Office 度量兼容字体） | LibreOffice 外部字体包（`fetch-fonts.sh` SHA-256 校验） | SIL OFL 1.1 | 随引擎归档附带对应 `LICENSE`/`COPYING`/`OFL` |
+| OpenSymbol（`opens___.ttf`） | LibreOffice Core `extras/source/truetype/symbol/` | MPL-2.0 | `LICENSES/MPL-2.0.txt` |
 | 可选附加 CA（`extra-ca.pem`） | 用户自行提供（不随仓库分发） | 由提供者负责 | 用于会拦截 HTTPS 的开发环境 |
 
 ## GNU Bash 的对应源码
@@ -115,6 +117,7 @@ GPL-2.0 全文见 `LICENSES/GPL-2.0.txt`。
 - 应用的上游补丁：Harmony-LibreOffice `3c4c0a9a2b79879704d6f7ba1b40c3b05ad6a93c`、
   dsh-libreoffice-kit `103dba4b8ac104f1fed096b6adc534057419f56a`；
 - 本仓库的 Core 补丁按 `native/libreoffice/build.sh` 应用，worker 和 Kit 改动分别见 `native/libreoffice/worker-ohos.patch` 和 `scripts/engine-patch/libreoffice-ohos.mjs`；
+- 随包开源字体（Carlito、Caladea、Liberation Fonts，SIL OFL 1.1）由 `native/libreoffice/fetch-fonts.sh` 校验下载，OpenSymbol（`opens___.ttf`）来自 Core 源码树；
 - 构建步骤：`docs/LIBREOFFICE-OHOS-BUILD.md`；
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
 

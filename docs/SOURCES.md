@@ -57,6 +57,9 @@
 | OpenSSH sftp | 9.9p2 | `91aadb603e08cc285eddf965e1199d02585fa94d994d6cae5b41e1721e215673` | <https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/> |
 | readline | 8.2 | `3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35` | <https://ftp.gnu.org/gnu/readline/> |
 | OpenSSL | 3.0.22（commit 归档） | commit `a279090b9cd6b682a5a178410765a63e619fa2d9` / `c0c35e149509a7aa9ea5671227da699d0d1636f088e00cb2ff31aea6feda391f` | <https://github.com/openssl/openssl/tree/a279090b9cd6b682a5a178410765a63e619fa2d9> |
+| Carlito（字体数据，SIL OFL 1.1） | 20130920 | `4bd12b6cbc321c1cf16da76e2c585c925ce956a08067ae6f6c64eff6ccfdaf5a` | <https://dev-www.libreoffice.org/src/c74b7223abe75949b4af367942d96c7a-crosextrafonts-carlito-20130920.tar.gz> |
+| Caladea（字体数据，SIL OFL 1.1） | 20130214 | `c48d1c2fd613c9c06c959c34da7b8388059e2408d2bb19845dc3ed35f76e4d09` | <https://dev-www.libreoffice.org/src/368f114c078f94214a308a74c7e991bc-crosextrafonts-20130214.tar.gz> |
+| Liberation Fonts（字体数据，SIL OFL 1.1） | 2.1.5 | `7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0` | <https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz> |
 
 引擎与 npm 归档的完整性：
 

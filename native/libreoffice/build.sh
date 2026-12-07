@@ -51,6 +51,9 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 2; 
 
 if [[ "${SKIP_SOURCES:-0}" != 1 ]]; then
   run fetch-sources bash "$ROOT/native/libreoffice/fetch-sources.sh"
+  run fetch-fonts bash "$ROOT/native/libreoffice/fetch-fonts.sh"
+elif [[ ! -f "$LO_WORK/fonts/.lo-fonts-ready" ]]; then
+  run fetch-fonts bash "$ROOT/native/libreoffice/fetch-fonts.sh"
 fi
 
 if [[ "${SKIP_TOOLCHAIN:-0}" != 1 ]]; then
@@ -108,8 +111,13 @@ if [[ -f "$SRC/core/instdir/program/libsofficeapp.so" ]]; then
     bash "$ROOT/scripts/build-libreoffice-ohos-helper.sh" "$SRC/core" "$SRC/kit" "$OUT"
   rm -rf "$STAGE"
   mkdir -p "$STAGE"
-  run stage "$PYTHON" "$ROOT/scripts/stage-libreoffice-ohos.py" \
+  stage_args=(
     "$SRC/core/instdir" "$OUT/libdshoffice.so" "$STAGE/runtime" "$STAGE/libraries"
+  )
+  if [[ -d "$LO_WORK/fonts" ]]; then
+    stage_args+=(--fonts-dir "$LO_WORK/fonts")
+  fi
+  run stage "$PYTHON" "$ROOT/scripts/stage-libreoffice-ohos.py" "${stage_args[@]}"
   echo "runtime:   $STAGE/runtime"
   echo "libraries: $STAGE/libraries"
   echo "worker:    $OUT/libdshoffice.so"

@@ -189,8 +189,14 @@ if [ -f "$SHIP_LIST" ]; then
   if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
     node "$PROJECT/scripts/engine-patch/libreoffice-ohos.mjs" \
       "$WORK/engine/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js"
+    STAGE_FONT_ARGS=()
+    OFFICE_NATIVE_FONTS="${OFFICE_NATIVE_FONTS:-${LO_WORK:-$HOME/lo-ohos}/fonts}"
+    if [ -d "$OFFICE_NATIVE_FONTS" ]; then
+      STAGE_FONT_ARGS=(--fonts-dir "$OFFICE_NATIVE_FONTS")
+    fi
     python3 "$PROJECT/scripts/stage-libreoffice-ohos.py" "$OFFICE_NATIVE_INSDIR" \
-      "$OFFICE_NATIVE_WORKER" "$WORK/engine/libreoffice" "$PROJECT/entry/libs/$LIB_ARCH"
+      "$OFFICE_NATIVE_WORKER" "$WORK/engine/libreoffice" "$PROJECT/entry/libs/$LIB_ARCH" \
+      "${STAGE_FONT_ARGS[@]}"
     COMMANDS="$COMMANDS"$'\n''dsh-office-worker|libdshoffice.so|iec_libreoffice_main'
   fi
   cp "$PROJECT/native/terminal-host.cjs" "$WORK/engine/harmony/terminal-host.cjs"
