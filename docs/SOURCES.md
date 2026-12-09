@@ -24,6 +24,13 @@
 | lxml | 6.2.1 | `6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6` | <https://pypi.org/pypi/lxml/6.2.1/json> |
 | python-docx | 1.2.0 | `3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7` | <https://pypi.org/pypi/python-docx/1.2.0/json> |
 | typing-extensions | 4.16.0 | `481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8` | <https://pypi.org/pypi/typing-extensions/4.16.0/json> |
+| FreeType（Python `Pillow` 依赖） | 2.13.3 | `0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289` | <https://downloads.sourceforge.net/project/freetype/freetype2/2.13.3/freetype-2.13.3.tar.xz> |
+| Pillow | 13.0.0 | `cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510` | <https://pypi.org/pypi/pillow/13.0.0/json> |
+| openpyxl | 3.1.5 | `5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2` | <https://pypi.org/pypi/openpyxl/3.1.5/json> |
+| et_xmlfile | 2.0.0 | `7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa` | <https://pypi.org/pypi/et-xmlfile/2.0.0/json> |
+| XlsxWriter | 3.3.5 | `655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e` | <https://pypi.org/pypi/XlsxWriter/3.3.5/json> |
+| python-pptx | 1.0.2 | `160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba` | <https://pypi.org/pypi/python-pptx/1.0.2/json> |
+| pypdf | 7.3.1 | `2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3` | <https://pypi.org/pypi/pypdf/7.3.1/json> |
 | libarchive 源码包 | 3.7.7 | `879acd83c3399c7caaee73fe5f7418e06087ab2aaf40af3e99b9e29beb29faee` | <https://libarchive.org/downloads/libarchive-3.7.7.tar.xz.sums.txt> |
 | zstd 源码包 | 1.5.7 | `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3` | <https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz.sha256> |
 | git | 2.56.0 | commit `a018953688f1b10bddf91bff8747068f5f4746a4` | <https://api.github.com/repos/git/git/commits/v2.56.0> |
@@ -94,7 +101,7 @@
 | `librg.so` | ripgrep 14.1.1 源码（crates.io） | `scripts/rg/build-ripgrep.sh`，cargo 目标 `aarch64-unknown-linux-ohos`，编译成导出 `iec_rg_main` 的 cdylib；入口用启动器传入的 `_argc/_argv` 重建参数（dlopen 后 `std::env::args()` 拿到的是宿主 argv，会导致 `rg` 永远“没有 pattern”），`llvm-strip --strip-unneeded` 后 4.9 MB | Unlicense OR MIT |
 | `libgit.so` | Git 2.56.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2/OpenSSL/libcurl 成共享库；只导出 `iec_git_main` | GPL-2.0 |
 | `libgit-remote-http.so` | Git 2.56.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/OpenSSL/zlib | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/Apache-2.0-OpenSSL.txt`、`LICENSES/zlib.txt` |
-| `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
+| `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，`Pillow`（`_imaging`/`_imagingft`/`_imagingmath`/`_imagingmorph`/`_webp`）静态链入 `libjpeg.a`/`libwebp*.a`/`libfreetype.a`，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`/`Pillow`/`openpyxl`/`et_xmlfile`/`XlsxWriter`/`python-pptx`/`pypdf`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
 | `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl 静态库 | curl |
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |

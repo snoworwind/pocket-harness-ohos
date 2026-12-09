@@ -2,6 +2,15 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-09 完整 Python 文档/图像处理库（未真机验收）与已知问题
+
+- **改动**：
+  - 新增 [build_pillow_deps.sh](../native/iec/scripts/optional/build_pillow_deps.sh) 静态编译 `libjpeg-turbo 3.2.1`、`libwebp 1.6.0` 与 `FreeType 2.13.3`，并在 [build_python.sh](../native/iec/scripts/optional/build_python.sh) 中将 `Pillow 13.0.0` C 扩展（`_imaging`、`_imagingft`、`_imagingmath`、`_imagingmorph`、`_webp`）静态编入 `libpython.so`、修复 `libffi` 无 `makeinfo` 时的构建（`MAKEINFO=true`），同时将 `openpyxl 3.1.5`、`et_xmlfile 2.0.0`、`XlsxWriter 3.3.5`、`python-pptx 1.0.2`、`pypdf 7.3.1` 打入 `python-stdlib.tar`。
+  - 同步更新 [SOURCES.md](SOURCES.md)、[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)、内置 [AGENTS.md](../entry/src/main/resources/rawfile/agents/AGENTS.md) 与根目录 [AGENTS.md](../AGENTS.md)。
+- **宿主验证**：`node scripts/runtime-manifest.mjs check`（`0.2.2-rc.5-b0fab53749ae`）、`node scripts/test.cjs`（317 项中 253 通过 / 64 跳过 / 0 失败）、`npm run secrets:scan` 通过；`node scripts/build.mjs --clean --strict-runtime-manifest` 构建成功并已 `hdc install -r` 覆盖安装至真机。
+- **未验收**：`openpyxl`、`XlsxWriter`、`python-pptx`、`pypdf` 与 `Pillow` 尚未在真机终端完成功能回归。
+- **已知问题（`.xlsx` 图表）**：带图表的 `.xlsx` 执行 `office_recalculate` 可能失败，且 `office_render` 默认按单元格 `dataArea` 裁剪不含浮动图表、无头模式下 `chart2` 图表无法渲染；需重算公式时建议先拆出纯数据表。
+
 ## 2026-12-09 内置 python-docx 与静态 lxml 真机验收通过
 
 - **改动**：

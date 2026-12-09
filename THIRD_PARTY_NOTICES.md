@@ -34,6 +34,13 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | lxml（C 扩展静态编入 `libpython.so`，纯 Python 部分随标准库分发） | 6.2.1，<https://pypi.org/project/lxml/> | BSD-3-Clause | `LICENSES/lxml.txt` |
 | python-docx（随 Python 标准库分发） | 1.2.0，<https://pypi.org/project/python-docx/> | MIT | `LICENSES/python-docx.txt` |
 | typing_extensions（随 Python 标准库分发） | 4.16.0，<https://pypi.org/project/typing-extensions/> | PSF-2.0 | `LICENSES/typing_extensions.txt` |
+| FreeType（静态链接进 `libpython.so`） | 2.13.3，<https://freetype.org> | FTL / GPL-2.0+ | `LICENSES/freetype.txt` |
+| Pillow（C 扩展静态编入 `libpython.so`，纯 Python 部分随标准库分发；链入 `libjpeg-turbo`/`libwebp`/`FreeType`/`zlib`） | 13.0.0，<https://pypi.org/project/pillow/> | MIT-CMU | `LICENSES/pillow.txt` |
+| openpyxl（随 Python 标准库分发） | 3.1.5，<https://pypi.org/project/openpyxl/> | MIT | `LICENSES/openpyxl.txt` |
+| et_xmlfile（随 Python 标准库分发） | 2.0.0，<https://pypi.org/project/et-xmlfile/> | MIT | `LICENSES/et_xmlfile.txt` |
+| XlsxWriter（随 Python 标准库分发） | 3.3.5，<https://pypi.org/project/XlsxWriter/> | BSD-2-Clause | `LICENSES/xlsxwriter.txt` |
+| python-pptx（随 Python 标准库分发） | 1.0.2，<https://pypi.org/project/python-pptx/> | MIT | `LICENSES/python-pptx.txt` |
+| pypdf（随 Python 标准库分发） | 7.3.1，<https://pypi.org/project/pypdf/> | BSD-3-Clause | `LICENSES/pypdf.txt` |
 | curl（命令行，`libcurlcmd.so`） | 8.22.0，同 libcurl | curl | `LICENSES/curl.txt` |
 | OpenSSL（命令行，`libopensslcmd.so`） | 3.0.22 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | jq / oniguruma | jq 1.7.1 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |

@@ -28,9 +28,14 @@
 - 先用 `skill` 加载 `office`。`office_convert` 转格式，`office_recalculate` 重算表格公式，`office_render` 输出页面、幻灯片或工作表图像，也可直接渲染 PDF。
 - 输入放在工作区。按工具返回的路径和说明保存结果，再从工作区交付。
 - ARM64 安装包内置这些工具。正式任务通过上述工具调用，它们会为原生 worker 配置系统字体。若失败，记录工具返回的错误和失败步骤。
+- 已知限制：带图表的 `.xlsx` 执行 `office_recalculate` 可能失败，且 `office_render` 默认按数据区裁剪不含浮动图表、图表暂无法渲染；需重算公式时先拆出纯数据表再重算。
 
-## Python Word（python-docx）
+## Python 文档与图像处理库
 
-- Python 3.12 运行时已内置 `python-docx`（`docx`）与静态编译的 `lxml`（`etree`、`_elementpath`、`builder`、`objectify`、`sax`，底层链入 `libxml2`/`libxslt`）。
-- 可直接在脚本或终端命令中 `import docx` / `from lxml import etree` 创建、读取和编辑 `.docx` 文档，无需再执行 `pip install python-docx` 或 `lxml`。
-- 需要将生成的 `.docx` 转为 PDF 或页面图片预览时，可配合 `office_convert` / `office_render` 使用。注意 `~/`（`$HOME`）与当前工作区不是同一目录，`office_convert` / `office_render` 只读取工作区内文件，脚本生成的 `.docx` 请直接写到工作区（当前工作目录）下。
+- Python 3.12 运行时已内置以下包与原生扩展，可直接在脚本或终端命令中 `import` 使用，无需再执行 `pip install`：
+  - **Word**：`python-docx`（`import docx`）
+  - **Excel**：`openpyxl`（读写 `.xlsx`）、`XlsxWriter`（生成 `.xlsx`）与 `et_xmlfile`
+  - **PowerPoint**：`python-pptx`（`import pptx`）
+  - **PDF**：`pypdf`（拆分、合并、文本/元数据提取）
+  - **XML / 图像**：静态编译的 `lxml`（`etree`、`_elementpath`、`builder`、`objectify`、`sax`，底层链入 `libxml2`/`libxslt`）与 `Pillow`（`from PIL import Image, ImageDraw, ImageFont`，支持 JPEG/PNG/WebP 与 FreeType 字体）
+- 需要将生成的 `.docx` / `.xlsx` / `.pptx` / `.pdf` 转为 PDF 或页面图片预览时，可配合 `office_convert` / `office_render` / `office_recalculate` 使用。注意 `~/`（`$HOME`）与当前工作区不是同一目录，`office_*` 工具只读取工作区内文件，脚本生成的产物请直接写到工作区（当前工作目录）下。
