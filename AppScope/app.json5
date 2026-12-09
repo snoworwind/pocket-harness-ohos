@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.snoworwind.phoh",
     "vendor": "independent",
-    "versionCode": 11,
-    "versionName": "0.1.2.0",
+    "versionCode": 12,
+    "versionName": "0.1.2.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

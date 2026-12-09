@@ -50,6 +50,9 @@ source "$IEC_ROOT/scripts/lib/common.sh"
 PY_VER="${PY_VER:-3.12.14}"
 PY_SERIES="${PY_VER%.*}"
 RL_VER="${RL_VER:-8.2}"
+LXML_VER="${LXML_VER:-6.2.1}"
+DOCX_VER="${DOCX_VER:-1.2.0}"
+TYPING_EXT_VER="${TYPING_EXT_VER:-4.16.0}"
 PY_URL="https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tar.xz"
 # 官方 SHA-256：https://www.python.org/downloads/release/python-31214/
 PY_SHA256="$(iec_sha_or IEC_PYTHON_SHA256 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a)"
@@ -59,6 +62,12 @@ RL_URLS=(
 	"https://ftp.gnu.org/gnu/readline/readline-$RL_VER.tar.gz"
 	"https://mirrors.tuna.tsinghua.edu.cn/gnu/readline/readline-$RL_VER.tar.gz"
 )
+LXML_URL="${LXML_URL:-https://files.pythonhosted.org/packages/7c/b6/bf9f4746ced527642368ca56a9afe7f8c640fbf672c0f3d64d90f3d4a11f/lxml-$LXML_VER.tar.gz}"
+LXML_SHA256="$(iec_sha_or IEC_LXML_SHA256 6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6)"
+DOCX_URL="${DOCX_URL:-https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-$DOCX_VER-py3-none-any.whl}"
+DOCX_SHA256="$(iec_sha_or IEC_DOCX_SHA256 3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7)"
+TYPING_EXT_URL="${TYPING_EXT_URL:-https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-$TYPING_EXT_VER-py3-none-any.whl}"
+TYPING_EXT_SHA256="$(iec_sha_or IEC_TYPING_EXT_SHA256 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8)"
 
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 BUILD="${IEC_PYTHON_BUILD:-$IEC_ROOT/build/python}"
@@ -144,6 +153,8 @@ iec_log "host python = $HOST_PY ($("$HOST_PY" -V 2>&1))"
 	|| "$IEC_ROOT/scripts/optional/build_bzip2.sh"
 OPENSSL_DIR="${OPENSSL_DIR:-$IEC_OPENSSL_DIR}"
 [ -f "$OPENSSL_DIR/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
+[ -f "$IEC_DEPS_LIB/libxml2.a" ] && [ -f "$IEC_DEPS_LIB/libxslt.a" ] && [ -f "$IEC_DEPS_LIB/libexslt.a" ] \
+	|| "$IEC_ROOT/scripts/optional/build_libxslt.sh"
 
 FFI_LIB_DIR="$IEC_DEPS_LIB"
 FFI_INC_DIR="$IEC_DEPS_INC"
@@ -264,7 +275,7 @@ if [ -f "$BLD/Makefile" ]; then
 	configured_prefix="$(sed -n 's/^prefix[[:space:]]*=[[:space:]]*//p' "$BLD/Makefile" | head -1)"
 	[ -n "$configured_prefix" ] && PREFIX="$configured_prefix"
 fi
-PY_CFLAGS="-fPIC -D__MUSL__=1 -O2 -Wno-unknown-warning-option \
+PY_CFLAGS="-fPIC -D__MUSL__=1 -O2 -ffile-prefix-map=$IEC_ROOT=. -Wno-unknown-warning-option \
 -Wno-unused-result -Wno-deprecated-declarations -Wno-sign-compare \
 -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-unreachable-code \
 -Wno-implicit-function-declaration -Wno-error=implicit-function-declaration"
@@ -375,7 +386,7 @@ case "$LINK_CMD" in
 esac
 LINK_CMD="$(printf '%s' "$LINK_CMD" | sed -E "s#-o (\./)?python(\.exe)?#-shared -o \"$OUT\"#")"
 
-SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE
+SHIM_CFLAGS=(-O2 -fPIC -ffile-prefix-map="$IEC_ROOT=." -DINT_WARP -D_GNU_SOURCE
 	-I "$IEC_ROOT" -I "$IEC_ROOT/common")
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN \
@@ -387,7 +398,7 @@ $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/compat/exit_wrap.c" -o "$BUILD/iec_
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/scripts/optional/python-ohos/iec_pip_entry.c" \
 	-o "$BUILD/iec_pip_entry.o"
 
-LOADER_CXXFLAGS=(-O2 -fPIC -fno-exceptions -fno-rtti -fno-threadsafe-statics
+LOADER_CXXFLAGS=(-O2 -fPIC -ffile-prefix-map="$IEC_ROOT=." -fno-exceptions -fno-rtti -fno-threadsafe-statics
 	-I "$IEC_ROOT" -I "$IEC_ROOT/loader")
 $CXX_TARGET "${LOADER_CXXFLAGS[@]}" -c "$IEC_ROOT/loader/elf_dl.cpp" -o "$BUILD/iec_elf_dl.o"
 $CXX_TARGET "${LOADER_CXXFLAGS[@]}" -c "$IEC_ROOT/loader/loader.cpp" -o "$BUILD/iec_loader.o"
@@ -410,15 +421,67 @@ for name in "${WRAPS[@]}"; do
 	WRAP_FLAGS+=("-Wl,--wrap=$name")
 done
 
+# ── 4.5 static lxml extensions ────────────────────────────────────────────
+LXML_TAR="$SOURCE_CACHE/lxml-$LXML_VER.tar.gz"
+LXML_SRC="$SOURCE_CACHE/lxml-$LXML_VER"
+if [ ! -f "$LXML_SRC/src/lxml/etree.c" ]; then
+	iec_fetch_verified "$LXML_URL" "$LXML_TAR" "$LXML_SHA256" "lxml $LXML_VER"
+	rm -rf "$LXML_SRC"
+	mkdir -p "$LXML_SRC"
+	tar -xzf "$LXML_TAR" -C "$LXML_SRC" --strip-components=1
+fi
+[ -f "$LXML_SRC/src/lxml/etree.c" ] || iec_err "lxml etree.c not found in $LXML_SRC"
+
+LXML_CFLAGS=($PY_CFLAGS -I"$PY_SRC/Include" -I"$BLD"
+	-I"$LXML_SRC/src" -I"$LXML_SRC/src/lxml" -I"$LXML_SRC/src/lxml/includes"
+	-I"$IEC_DEPS_INC/libxml2" -I"$IEC_DEPS_INC")
+LXML_OBJS=()
+LXML_MODS=(etree _elementpath builder objectify sax)
+for mod in "${LXML_MODS[@]}"; do
+	iec_log "compile lxml.$mod"
+	$CC_TARGET "${LXML_CFLAGS[@]}" -c "$LXML_SRC/src/lxml/$mod.c" -o "$BUILD/lxml_$mod.o"
+	LXML_OBJS+=("$BUILD/lxml_$mod.o")
+done
+
+"$HOST_PY" - "$BLD/Modules/config.c" "$BUILD/config.c.orig" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+
+p = Path(sys.argv[1])
+orig = Path(sys.argv[2])
+if not orig.exists():
+    shutil.copy2(p, orig)
+text = orig.read_text()
+mods = ["etree", "_elementpath", "builder", "objectify", "sax"]
+decls = "\n".join(f"extern PyObject* PyInit_{m}(void);" for m in mods)
+entries = "\n".join(f'    {{"lxml.{m}", PyInit_{m}}},' for m in mods)
+anchor = "struct _inittab _PyImport_Inittab[] = {"
+assert anchor in text, f"missing {anchor} in {p}"
+text = text.replace(anchor, decls + "\n\n" + anchor, 1)
+end_anchor = "    {0, 0}"
+assert end_anchor in text, f"missing {end_anchor} in {p}"
+text = text.replace(end_anchor, entries + "\n" + end_anchor, 1)
+p.write_text(text)
+PY
+make -C "$BLD" Modules/config.o > "$BUILD/py-config-o.log" 2>&1 \
+	|| { tail -20 "$BUILD/py-config-o.log" >&2; iec_err "Modules/config.o rebuild failed"; }
+
 ( cd "$BLD" && eval "$LINK_CMD \
 	\"$BUILD/iec_tty_shim.o\" \"$BUILD/iec_fs_shim.o\" \
 	\"$BUILD/iec_exec_shim.o\" \"$BUILD/iec_rpc.o\" \"$BUILD/iec_sock_client.o\" \
 	\"$BUILD/iec_exit_wrap.o\" \"$BUILD/iec_pip_entry.o\" \
 	\"$BUILD/iec_elf_dl.o\" \"$BUILD/iec_loader.o\" \
 	\"$BUILD/iec_guest_switch.o\" \"$BUILD/iec_tlsdesc.o\" \"$BUILD/iec_dlopen_wrap.o\" \
+	${LXML_OBJS[*]} \
+	-L\"$IEC_DEPS_LIB\" -lxslt -lexslt -lxml2 -lz -lm \
 	-Wl,-soname,libpython.so -Wl,-Bsymbolic-functions -Wl,-z,now \
 	-Wl,--wrap=dlopen -Wl,--wrap=dlsym -Wl,--wrap=dlclose \
 	${WRAP_FLAGS[*]}" ) || iec_err "libpython.so link failed"
+
+cp -f "$BUILD/config.c.orig" "$BLD/Modules/config.c"
+make -C "$BLD" Modules/config.o > "$BUILD/py-config-o-restore.log" 2>&1 \
+	|| { tail -20 "$BUILD/py-config-o-restore.log" >&2; iec_err "Modules/config.o restore failed"; }
 [ -f "$OUT" ] || iec_err "no output at $OUT"
 
 "$NM" -D "$OUT" | grep -E ' (T|W) Py_BytesMain$' >/dev/null \
@@ -536,6 +599,45 @@ if [ ! -d "$PIP_SITE/pip" ]; then
 	done
 fi
 [ -d "$PIP_SITE/pip" ] || iec_err "pip is not present in site-packages"
+
+# Bundle lxml (pure-Python tree + static builtin shims), typing_extensions and python-docx.
+iec_log "stage lxml $LXML_VER, typing_extensions $TYPING_EXT_VER, python-docx $DOCX_VER"
+rm -rf "$PIP_SITE/lxml" "$PIP_SITE"/lxml-*.dist-info
+mkdir -p "$PIP_SITE/lxml" "$PIP_SITE/lxml-$LXML_VER.dist-info"
+( cd "$LXML_SRC/src/lxml" && find . -type f -name '*.py' -o -type f -name '*.xsl' -o -type f -name '*.rng' -o -type f -name '*.dtd' | \
+	while IFS= read -r rel; do
+		mkdir -p "$PIP_SITE/lxml/$(dirname "$rel")"
+		cp -f "$rel" "$PIP_SITE/lxml/$rel"
+	done )
+for mod in "${LXML_MODS[@]}"; do
+	cat > "$PIP_SITE/lxml/$mod.py" <<'PYSHIM'
+import _imp
+import importlib.machinery
+import sys
+
+_spec = importlib.machinery.ModuleSpec(__name__, importlib.machinery.BuiltinImporter)
+_mod = _imp.create_builtin(_spec)
+if _mod is None:
+    raise ImportError(f"builtin module {__name__!r} not found")
+_mod.__file__ = __file__
+_mod.__package__ = __package__
+sys.modules[__name__] = _mod
+_imp.exec_builtin(_mod)
+PYSHIM
+done
+cat > "$PIP_SITE/lxml-$LXML_VER.dist-info/METADATA" <<EOF
+Metadata-Version: 2.1
+Name: lxml
+Version: $LXML_VER
+EOF
+
+TYPING_EXT_WHL="$SOURCE_CACHE/typing_extensions-$TYPING_EXT_VER-py3-none-any.whl"
+DOCX_WHL="$SOURCE_CACHE/python_docx-$DOCX_VER-py3-none-any.whl"
+iec_fetch_verified "$TYPING_EXT_URL" "$TYPING_EXT_WHL" "$TYPING_EXT_SHA256" "typing_extensions $TYPING_EXT_VER"
+iec_fetch_verified "$DOCX_URL" "$DOCX_WHL" "$DOCX_SHA256" "python-docx $DOCX_VER"
+unzip -qo "$TYPING_EXT_WHL" -d "$PIP_SITE" || iec_err "failed to unpack $TYPING_EXT_WHL"
+unzip -qo "$DOCX_WHL" -d "$PIP_SITE" || iec_err "failed to unpack $DOCX_WHL"
+[ -d "$PIP_SITE/docx" ] || iec_err "docx is not present in site-packages"
 
 find "$RT_ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 # `lib` carries the <sysroot>/lib/pythonX.Y compatibility link created above. It has

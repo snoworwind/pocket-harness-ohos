@@ -28,3 +28,9 @@
 - 先用 `skill` 加载 `office`。`office_convert` 转格式，`office_recalculate` 重算表格公式，`office_render` 输出页面、幻灯片或工作表图像，也可直接渲染 PDF。
 - 输入放在工作区。按工具返回的路径和说明保存结果，再从工作区交付。
 - ARM64 安装包内置这些工具。正式任务通过上述工具调用，它们会为原生 worker 配置系统字体。若失败，记录工具返回的错误和失败步骤。
+
+## Python Word（python-docx）
+
+- Python 3.12 运行时已内置 `python-docx`（`docx`）与静态编译的 `lxml`（`etree`、`_elementpath`、`builder`、`objectify`、`sax`，底层链入 `libxml2`/`libxslt`）。
+- 可直接在脚本或终端命令中 `import docx` / `from lxml import etree` 创建、读取和编辑 `.docx` 文档，无需再执行 `pip install python-docx` 或 `lxml`。
+- 需要将生成的 `.docx` 转为 PDF 或页面图片预览时，可配合 `office_convert` / `office_render` 使用。注意 `~/`（`$HOME`）与当前工作区不是同一目录，`office_convert` / `office_render` 只读取工作区内文件，脚本生成的 `.docx` 请直接写到工作区（当前工作目录）下。

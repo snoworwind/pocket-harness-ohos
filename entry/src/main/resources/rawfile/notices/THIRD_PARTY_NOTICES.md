@@ -29,6 +29,11 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | ripgrep | 14.1.1 | Unlicense OR MIT | `LICENSES/ripgrep-UNLICENSE.txt`、`LICENSES/ripgrep-MIT.txt` |
 | CPython | 3.12.14，<https://www.python.org> | PSF-2.0 | `LICENSES/Python-PSF.txt` |
 | pip / setuptools / wheel | 24.3.1 / 75.6.0 / 0.45.1，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
+| libxml2（静态链接进 `libpython.so`） | 2.13.6，<https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.tar.xz> | MIT | `LICENSES/libxml2.txt` |
+| libxslt / libexslt（静态链接进 `libpython.so`） | 1.1.42，<https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.tar.xz> | MIT | `LICENSES/libxslt.txt` |
+| lxml（C 扩展静态编入 `libpython.so`，纯 Python 部分随标准库分发） | 6.2.1，<https://pypi.org/project/lxml/> | BSD-3-Clause | `LICENSES/lxml.txt` |
+| python-docx（随 Python 标准库分发） | 1.2.0，<https://pypi.org/project/python-docx/> | MIT | `LICENSES/python-docx.txt` |
+| typing_extensions（随 Python 标准库分发） | 4.16.0，<https://pypi.org/project/typing-extensions/> | PSF-2.0 | `LICENSES/typing_extensions.txt` |
 | curl（命令行，`libcurlcmd.so`） | 8.22.0，同 libcurl | curl | `LICENSES/curl.txt` |
 | OpenSSL（命令行，`libopensslcmd.so`） | 3.0.22 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | jq / oniguruma | jq 1.7.1 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
