@@ -53,6 +53,12 @@ RL_VER="${RL_VER:-8.2}"
 LXML_VER="${LXML_VER:-6.2.1}"
 DOCX_VER="${DOCX_VER:-1.2.0}"
 TYPING_EXT_VER="${TYPING_EXT_VER:-4.16.0}"
+PILLOW_VER="${PILLOW_VER:-13.0.0}"
+OPENPYXL_VER="${OPENPYXL_VER:-3.1.5}"
+ET_XMLFILE_VER="${ET_XMLFILE_VER:-2.0.0}"
+XLSXWRITER_VER="${XLSXWRITER_VER:-3.3.5}"
+PPTX_VER="${PPTX_VER:-1.0.2}"
+PYPDF_VER="${PYPDF_VER:-7.3.1}"
 PY_URL="https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tar.xz"
 # 官方 SHA-256：https://www.python.org/downloads/release/python-31214/
 PY_SHA256="$(iec_sha_or IEC_PYTHON_SHA256 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a)"
@@ -68,6 +74,18 @@ DOCX_URL="${DOCX_URL:-https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5
 DOCX_SHA256="$(iec_sha_or IEC_DOCX_SHA256 3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7)"
 TYPING_EXT_URL="${TYPING_EXT_URL:-https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-$TYPING_EXT_VER-py3-none-any.whl}"
 TYPING_EXT_SHA256="$(iec_sha_or IEC_TYPING_EXT_SHA256 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8)"
+PILLOW_URL="${PILLOW_URL:-https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-$PILLOW_VER.tar.gz}"
+PILLOW_SHA256="$(iec_sha_or IEC_PILLOW_SHA256 cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510)"
+OPENPYXL_URL="${OPENPYXL_URL:-https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-$OPENPYXL_VER-py2.py3-none-any.whl}"
+OPENPYXL_SHA256="$(iec_sha_or IEC_OPENPYXL_SHA256 5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2)"
+ET_XMLFILE_URL="${ET_XMLFILE_URL:-https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-$ET_XMLFILE_VER-py3-none-any.whl}"
+ET_XMLFILE_SHA256="$(iec_sha_or IEC_ET_XMLFILE_SHA256 7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa)"
+XLSXWRITER_URL="${XLSXWRITER_URL:-https://files.pythonhosted.org/packages/a8/30/c896baec721610b0c594ff3660387c21227c8fa0ed05610cae036c90447e/xlsxwriter-$XLSXWRITER_VER-py3-none-any.whl}"
+XLSXWRITER_SHA256="$(iec_sha_or IEC_XLSXWRITER_SHA256 655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e)"
+PPTX_URL="${PPTX_URL:-https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-$PPTX_VER-py3-none-any.whl}"
+PPTX_SHA256="$(iec_sha_or IEC_PPTX_SHA256 160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba)"
+PYPDF_URL="${PYPDF_URL:-https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-$PYPDF_VER-py3-none-any.whl}"
+PYPDF_SHA256="$(iec_sha_or IEC_PYPDF_SHA256 2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3)"
 
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 BUILD="${IEC_PYTHON_BUILD:-$IEC_ROOT/build/python}"
@@ -155,6 +173,8 @@ OPENSSL_DIR="${OPENSSL_DIR:-$IEC_OPENSSL_DIR}"
 [ -f "$OPENSSL_DIR/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
 [ -f "$IEC_DEPS_LIB/libxml2.a" ] && [ -f "$IEC_DEPS_LIB/libxslt.a" ] && [ -f "$IEC_DEPS_LIB/libexslt.a" ] \
 	|| "$IEC_ROOT/scripts/optional/build_libxslt.sh"
+[ -f "$IEC_DEPS_LIB/libjpeg.a" ] && [ -f "$IEC_DEPS_LIB/libwebp.a" ] && [ -f "$IEC_DEPS_LIB/libfreetype.a" ] \
+	|| "$IEC_ROOT/scripts/optional/build_pillow_deps.sh"
 
 FFI_LIB_DIR="$IEC_DEPS_LIB"
 FFI_INC_DIR="$IEC_DEPS_INC"
@@ -193,9 +213,9 @@ ensure_libffi() {
 			CC="$CC_TARGET" AR="$AR" RANLIB="$RANLIB" CFLAGS="-O2 -fPIC" \
 			> configure.log 2>&1 ) \
 		|| iec_err "libffi configure failed"
-	make -C "$bld" -j"$JOBS" > "$BUILD/libffi-make.log" 2>&1 \
+	make -C "$bld" -j"$JOBS" MAKEINFO=true > "$BUILD/libffi-make.log" 2>&1 \
 		|| iec_err "libffi make failed"
-	make -C "$bld" install > "$BUILD/libffi-install.log" 2>&1 \
+	make -C "$bld" install MAKEINFO=true > "$BUILD/libffi-install.log" 2>&1 \
 		|| iec_err "libffi install failed"
 }
 if ! ensure_libffi; then
@@ -443,6 +463,59 @@ for mod in "${LXML_MODS[@]}"; do
 	LXML_OBJS+=("$BUILD/lxml_$mod.o")
 done
 
+# ── 4.6 static Pillow extensions ──────────────────────────────────────────
+PILLOW_TAR="$SOURCE_CACHE/pillow-$PILLOW_VER.tar.gz"
+PILLOW_SRC="$SOURCE_CACHE/pillow-$PILLOW_VER"
+if [ ! -f "$PILLOW_SRC/src/_imaging.c" ]; then
+	iec_fetch_verified "$PILLOW_URL" "$PILLOW_TAR" "$PILLOW_SHA256" "pillow $PILLOW_VER"
+	rm -rf "$PILLOW_SRC"
+	mkdir -p "$PILLOW_SRC"
+	tar -xzf "$PILLOW_TAR" -C "$PILLOW_SRC" --strip-components=1
+fi
+[ -f "$PILLOW_SRC/src/_imaging.c" ] || iec_err "pillow _imaging.c not found in $PILLOW_SRC"
+
+PIL_CFLAGS=($PY_CFLAGS -I"$PY_SRC/Include" -I"$BLD"
+	-I"$PILLOW_SRC/src" -I"$PILLOW_SRC/src/libImaging"
+	-I"$IEC_DEPS_INC" -I"$IEC_DEPS_INC/freetype2"
+	-DHAVE_LIBJPEG -DHAVE_LIBZ -DPILLOW_VERSION="\"$PILLOW_VER\"")
+PIL_OBJS=()
+PIL_IMAGING_SRCS=(_imaging decode encode map display outline path
+	libImaging/Access libImaging/AlphaComposite libImaging/Arrow libImaging/Resample
+	libImaging/Reduce libImaging/Bands libImaging/BcnDecode libImaging/BcnEncode
+	libImaging/BitDecode libImaging/Blend libImaging/Chops libImaging/ColorLUT
+	libImaging/Convert libImaging/ConvertYCbCr libImaging/Copy libImaging/Crop
+	libImaging/Dib libImaging/Draw libImaging/Effects libImaging/EpsEncode
+	libImaging/Fill libImaging/Filter libImaging/FliDecode libImaging/Geometry
+	libImaging/GetBBox libImaging/GifDecode libImaging/GifEncode libImaging/HexDecode
+	libImaging/Histo libImaging/JpegDecode libImaging/JpegEncode libImaging/Matrix
+	libImaging/Mode libImaging/ModeFilter libImaging/Negative libImaging/Offset
+	libImaging/Pack libImaging/PackDecode libImaging/Palette libImaging/Paste
+	libImaging/Quant libImaging/QuantOctree libImaging/QuantHash libImaging/QuantHeap
+	libImaging/PcdDecode libImaging/PcxDecode libImaging/PcxEncode libImaging/Point
+	libImaging/RankFilter libImaging/RawDecode libImaging/RawEncode libImaging/Storage
+	libImaging/SgiRleDecode libImaging/SunRleDecode libImaging/TgaRleDecode
+	libImaging/TgaRleEncode libImaging/Unpack libImaging/UnpackYCC
+	libImaging/UnsharpMask libImaging/XbmDecode libImaging/XbmEncode
+	libImaging/ZipDecode libImaging/ZipEncode libImaging/TiffDecode
+	libImaging/Jpeg2KDecode libImaging/Jpeg2KEncode libImaging/BoxBlur
+	libImaging/QuantPngQuant libImaging/codec_fd)
+iec_log "compile PIL._imaging"
+for src in "${PIL_IMAGING_SRCS[@]}"; do
+	obj="$BUILD/pil_${src//\//_}.o"
+	$CC_TARGET "${PIL_CFLAGS[@]}" -c "$PILLOW_SRC/src/$src.c" -o "$obj"
+	PIL_OBJS+=("$obj")
+done
+PIL_SINGLE_MODS=(_imagingft _imagingmath _imagingmorph _webp)
+for mod in "${PIL_SINGLE_MODS[@]}"; do
+	iec_log "compile PIL.$mod"
+	EXTRA_PIL_FLAGS=()
+	if [ "$mod" = "_webp" ]; then
+		EXTRA_PIL_FLAGS+=(-DImagingSectionEnter=PillowWebp_ImagingSectionEnter -DImagingSectionLeave=PillowWebp_ImagingSectionLeave)
+	fi
+	$CC_TARGET "${PIL_CFLAGS[@]}" "${EXTRA_PIL_FLAGS[@]}" -c "$PILLOW_SRC/src/$mod.c" -o "$BUILD/pil_$mod.o"
+	PIL_OBJS+=("$BUILD/pil_$mod.o")
+done
+
 "$HOST_PY" - "$BLD/Modules/config.c" "$BUILD/config.c.orig" <<'PY'
 from pathlib import Path
 import shutil
@@ -453,9 +526,16 @@ orig = Path(sys.argv[2])
 if not orig.exists():
     shutil.copy2(p, orig)
 text = orig.read_text()
-mods = ["etree", "_elementpath", "builder", "objectify", "sax"]
-decls = "\n".join(f"extern PyObject* PyInit_{m}(void);" for m in mods)
-entries = "\n".join(f'    {{"lxml.{m}", PyInit_{m}}},' for m in mods)
+lxml_mods = ["etree", "_elementpath", "builder", "objectify", "sax"]
+pil_mods = ["_imaging", "_imagingft", "_imagingmath", "_imagingmorph", "_webp"]
+decls = "\n".join(
+    [f"extern PyObject* PyInit_{m}(void);" for m in lxml_mods]
+    + [f"extern PyObject* PyInit_{m}(void);" for m in pil_mods]
+)
+entries = "\n".join(
+    [f'    {{"lxml.{m}", PyInit_{m}}},' for m in lxml_mods]
+    + [f'    {{"PIL.{m}", PyInit_{m}}},' for m in pil_mods]
+)
 anchor = "struct _inittab _PyImport_Inittab[] = {"
 assert anchor in text, f"missing {anchor} in {p}"
 text = text.replace(anchor, decls + "\n\n" + anchor, 1)
@@ -473,8 +553,9 @@ make -C "$BLD" Modules/config.o > "$BUILD/py-config-o.log" 2>&1 \
 	\"$BUILD/iec_exit_wrap.o\" \"$BUILD/iec_pip_entry.o\" \
 	\"$BUILD/iec_elf_dl.o\" \"$BUILD/iec_loader.o\" \
 	\"$BUILD/iec_guest_switch.o\" \"$BUILD/iec_tlsdesc.o\" \"$BUILD/iec_dlopen_wrap.o\" \
-	${LXML_OBJS[*]} \
-	-L\"$IEC_DEPS_LIB\" -lxslt -lexslt -lxml2 -lz -lm \
+	${LXML_OBJS[*]} ${PIL_OBJS[*]} \
+	-L\"$IEC_DEPS_LIB\" -lxslt -lexslt -lxml2 \
+	-lfreetype -lwebpmux -lwebpdemux -lwebp -lsharpyuv -ljpeg -lz -lm \
 	-Wl,-soname,libpython.so -Wl,-Bsymbolic-functions -Wl,-z,now \
 	-Wl,--wrap=dlopen -Wl,--wrap=dlsym -Wl,--wrap=dlclose \
 	${WRAP_FLAGS[*]}" ) || iec_err "libpython.so link failed"
@@ -638,6 +719,53 @@ iec_fetch_verified "$DOCX_URL" "$DOCX_WHL" "$DOCX_SHA256" "python-docx $DOCX_VER
 unzip -qo "$TYPING_EXT_WHL" -d "$PIP_SITE" || iec_err "failed to unpack $TYPING_EXT_WHL"
 unzip -qo "$DOCX_WHL" -d "$PIP_SITE" || iec_err "failed to unpack $DOCX_WHL"
 [ -d "$PIP_SITE/docx" ] || iec_err "docx is not present in site-packages"
+
+# Bundle Pillow (pure-Python PIL tree + static builtin shims) and pure-Python office/PDF packages.
+iec_log "stage pillow $PILLOW_VER, openpyxl $OPENPYXL_VER, XlsxWriter $XLSXWRITER_VER, python-pptx $PPTX_VER, pypdf $PYPDF_VER"
+rm -rf "$PIP_SITE/PIL" "$PIP_SITE"/pillow-*.dist-info
+mkdir -p "$PIP_SITE/PIL" "$PIP_SITE/pillow-$PILLOW_VER.dist-info"
+( cd "$PILLOW_SRC/src/PIL" && find . -type f -name '*.py' | \
+	while IFS= read -r rel; do
+		mkdir -p "$PIP_SITE/PIL/$(dirname "$rel")"
+		cp -f "$rel" "$PIP_SITE/PIL/$rel"
+	done )
+for mod in _imaging _imagingft _imagingmath _imagingmorph _webp; do
+	cat > "$PIP_SITE/PIL/$mod.py" <<'PYSHIM'
+import _imp
+import importlib.machinery
+import sys
+
+_spec = importlib.machinery.ModuleSpec(__name__, importlib.machinery.BuiltinImporter)
+_mod = _imp.create_builtin(_spec)
+if _mod is None:
+    raise ImportError(f"builtin module {__name__!r} not found")
+_mod.__file__ = __file__
+_mod.__package__ = __package__
+sys.modules[__name__] = _mod
+_imp.exec_builtin(_mod)
+PYSHIM
+done
+cat > "$PIP_SITE/pillow-$PILLOW_VER.dist-info/METADATA" <<EOF
+Metadata-Version: 2.1
+Name: pillow
+Version: $PILLOW_VER
+EOF
+
+ET_XMLFILE_WHL="$SOURCE_CACHE/et_xmlfile-$ET_XMLFILE_VER-py3-none-any.whl"
+OPENPYXL_WHL="$SOURCE_CACHE/openpyxl-$OPENPYXL_VER-py2.py3-none-any.whl"
+XLSXWRITER_WHL="$SOURCE_CACHE/xlsxwriter-$XLSXWRITER_VER-py3-none-any.whl"
+PPTX_WHL="$SOURCE_CACHE/python_pptx-$PPTX_VER-py3-none-any.whl"
+PYPDF_WHL="$SOURCE_CACHE/pypdf-$PYPDF_VER-py3-none-any.whl"
+iec_fetch_verified "$ET_XMLFILE_URL" "$ET_XMLFILE_WHL" "$ET_XMLFILE_SHA256" "et_xmlfile $ET_XMLFILE_VER"
+iec_fetch_verified "$OPENPYXL_URL" "$OPENPYXL_WHL" "$OPENPYXL_SHA256" "openpyxl $OPENPYXL_VER"
+iec_fetch_verified "$XLSXWRITER_URL" "$XLSXWRITER_WHL" "$XLSXWRITER_SHA256" "XlsxWriter $XLSXWRITER_VER"
+iec_fetch_verified "$PPTX_URL" "$PPTX_WHL" "$PPTX_SHA256" "python-pptx $PPTX_VER"
+iec_fetch_verified "$PYPDF_URL" "$PYPDF_WHL" "$PYPDF_SHA256" "pypdf $PYPDF_VER"
+for whl in "$ET_XMLFILE_WHL" "$OPENPYXL_WHL" "$XLSXWRITER_WHL" "$PPTX_WHL" "$PYPDF_WHL"; do
+	unzip -qo "$whl" -d "$PIP_SITE" || iec_err "failed to unpack $whl"
+done
+[ -d "$PIP_SITE/openpyxl" ] && [ -d "$PIP_SITE/pptx" ] && [ -d "$PIP_SITE/pypdf" ] \
+	|| iec_err "openpyxl / pptx / pypdf missing in site-packages"
 
 find "$RT_ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 # `lib` carries the <sysroot>/lib/pythonX.Y compatibility link created above. It has

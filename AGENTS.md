@@ -50,6 +50,7 @@ node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配
 
 - 从 Windows 仓库同步源码到 Linux 构建树时**必须转成 LF**；不要把 Windows 生成的 `build-cmake/` 带过去。
 - 单个命令库：`bash native/iec/scripts/optional/build_<tool>.sh`（如 `build_git.sh`、`build_gitlfs.sh`、`build_gh.sh`、`build_python.sh`）；ripgrep 用 `bash scripts/rg/build-ripgrep.sh`，node-pty 用 `bash scripts/pty/build-node-pty.sh`。
+  - `build_python.sh` 依赖宿主同版本 `python3.12`（系统默认非 3.12 时通过 `HOST_PYTHON=/path/to/python3.12` 指定）；它会自动按需调用 `build_libxslt.sh`（含 `build_libxml2.sh`）与 `build_pillow_deps.sh`，将 `lxml`、`Pillow` 静态编入 `libpython.so` 并打包 `python-docx`、`openpyxl`、`et_xmlfile`、`XlsxWriter`、`python-pptx`、`pypdf` 等到 `python-stdlib.tar`，无需单独运行子依赖脚本。若构建树位于 `/home/<user>/...`，注意 `IEC_OPENSSL_DIR` 需避开 `/home/*/build/openssl`（如设为 `/tmp/iec-openssl`），否则 `build_openssl.sh` 会判定嵌入了构建机路径。
 - 打包回仓库：`bash scripts/pack-native.sh`（缺库会失败；`--partial` 仅用于分阶段验证），它会把 `.so` 复制到 `entry/libs/<abi>/`、复制运行时归档并调用 `runtime-manifest.mjs sync`。
 - 运行时清单版本由**实际随包字节**计算，禁止手改 `runtime-manifest.json` 的 `version`。哈希只在构建时临时算、不落盘：`build.mjs` 每次构建前自动 sync，`pack-native.sh` 末尾也会 sync；发布构建加 `--strict-runtime-manifest` 会在清单与归档不一致时直接失败。改原生库或壳层插件不需要 sync：`.so` 直接从 HAP 加载、插件随 rawfile 分发，都不在摘要域里；`pack-native.sh` 也不再把这些插件打进引擎归档。
 
@@ -98,6 +99,7 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 - stdlib 在 `<sysroot>/python/lib/python3.12`，`PYTHONHOME=<sysroot>/python`。
 - `python-stdlib.tar` 必须包含 `lib/python3.12 -> ../python/lib/python3.12` 兼容链接（设备上落成 `.IEC_SYMLINK`），否则 venv 删掉 `PYTHONHOME` 后找不到 stdlib。
 - `venv` 的 CLI 默认必须是复制而不是符号链接（`build_python.sh` 同时改 `EnvBuilder` 默认与 `use_symlinks`）；`_bz2` 缺失视为构建失败。
+- 第三方 C 扩展（当前为 `lxml`、`Pillow`）必须静态编入 `libpython.so` 并注册进 `_PyImport_Inittab`，再通过 `site-packages/lxml/*.py` 与 `PIL/*.py` 的 `_imp.create_builtin` / `_imp.exec_builtin` 垫片加载；底层 `libxml2`/`libxslt`/`libjpeg-turbo`/`libwebp`/`FreeType` 均以 `.a` 静态链入 `libpython.so`，不要在 `entry/libs/` 新增独立 `.so` 或向 `python-stdlib.tar` 放入 `.so`。
 
 ### 3.5 其它不可回退点
 
@@ -192,6 +194,7 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 - `gh` 少数非 git 的直接 `exec.Command` 路径（`gh cs ssh`、内置 pager、扩展安装等）尚未接入执行桥；git 子命令已验证可用。
 - 应用市场分发暂不计划；release 签名 HAP 不能 `hdc install`。
 - 后台保活仍用 LOCATION 连续任务（隐私取舍有意保留，见 `docs/SECURITY.md`）；`auto` 预设默认不注册，需 `harmony-native.json` 显式开启 autoReview。
+- 带图表的 `.xlsx` 在 `office_recalculate`（`DoHardRecalc` + `saveAs("xlsx")` 联动 `chart2`/`embeddedobj`）下可能失败，且 `office_render` 默认按 `dataArea`（仅单元格数据区）裁剪不含浮动图表、无头模式下 `chart2` 图表也无法渲染；需要重算公式时应先用 `openpyxl` 拆出纯数据表，待后续针对 `chart2` 无头链路专项修复。
 - 宿主测试不是全平台可跑：`mailbox`/`mailbox-v2`/`relay`/`credential-provider`/`bridge-guards`/`integration`/`harmony-browser-credentials` 依赖只读 fd 上的 `fsync`、符号/硬链接、`0600` 与 `process.getuid`。它们统一用 `tests/posix-only.cjs` 作入口：Windows 上整组 skip 并写明原因，Linux/CI/设备照旧执行。Windows 上 `node scripts/test.cjs` 是 216 通过 / 60 跳过 / 0 失败；新增这类用例时请用同一个入口，不要用裸 `node:test`。
 
 ---
