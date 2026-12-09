@@ -9,7 +9,25 @@
   - 同步更新 [SOURCES.md](SOURCES.md)、[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)、内置 [AGENTS.md](../entry/src/main/resources/rawfile/agents/AGENTS.md) 与根目录 [AGENTS.md](../AGENTS.md)。
 - **宿主验证**：`node scripts/runtime-manifest.mjs check`（`0.2.2-rc.5-b0fab53749ae`）、`node scripts/test.cjs`（317 项中 253 通过 / 64 跳过 / 0 失败）、`npm run secrets:scan` 通过；`node scripts/build.mjs --clean --strict-runtime-manifest` 构建成功并已 `hdc install -r` 覆盖安装至真机。
 - **未验收**：`openpyxl`、`XlsxWriter`、`python-pptx`、`pypdf` 与 `Pillow` 尚未在真机终端完成功能回归。
-- **已知问题（`.xlsx` 图表）**：带图表的 `.xlsx` 执行 `office_recalculate` 可能失败，且 `office_render` 默认按单元格 `dataArea` 裁剪不含浮动图表、无头模式下 `chart2` 图表无法渲染；需重算公式时建议先拆出纯数据表。
+- **已知问题（原生图表全格式不可用）**：见下节真机对照测试；带图表的 `docx`/`ods` 直接失败，`xlsx`/`pptx` 图表空白，`xlsx`/`ods` `office_recalculate` 失败。
+
+## 2026-12-09 LibreOffice 图表对照真机测试（xlsx / pptx / docx / ods）
+
+真机端对四种格式分别构建了“带图表”与“不带图表（对照）”样本，所有不带图表的对照组全部通过，带图表样本均存在问题并表现为两类失败模式：
+
+| 格式 | 操作 | 带图表 | 不带图表（对照） |
+| --- | --- | --- | --- |
+| `xlsx` | `recalculate` | 失败 | 通过 |
+| `xlsx` | `convert` → PDF / `render` | 整体成功但图表区域纯白（1,248,156 像素中非白像素为 0） | 通过 |
+| `pptx` | `convert` → PDF / `render` | 整体成功但图表区域纯白 | 通过 |
+| `docx` | `convert` → PDF / `render` | 直接失败 | 通过 |
+| `ods` | `recalculate` / `convert` → PDF / `render` | 直接失败 | 通过 |
+
+- **失败特征**：
+  - `xlsx` / `pptx`：图表作为包内独立部件（`xl/charts`、`ppt/charts`）引用时，导入/导出可通过，但无头绘制阶段不渲染图表内容（静默空白）。
+  - `docx` / `ods`：以嵌入式对象引用（`word/charts`、`draw:object` / `Object 1/`）时，在导入/处理阶段即直接报错。
+- **说明与混淆因素**：`docx` 与 `ods` 样本为脚本手工构造；其中 `docx` 图表 XML 已按完整规范重写（含 `numCache`、双轴、`axId` 配对）仍失败，而同结构无图表版本正常，尚未用桌面 Office 导出的真实带图表 `docx` 作最终交叉确认。
+- **当前绕过方案**：需要保留图表视觉展示时，用 `Pillow` 生成静态图片插入（Word / PPT / Excel 均可正常转 PDF 与渲染）；`xlsx` 仅需公式重算时可先剥离图表、`office_recalculate` 后再加回。
 
 ## 2026-12-09 内置 python-docx 与静态 lxml 真机验收通过
 
