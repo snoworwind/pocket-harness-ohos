@@ -2,6 +2,19 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-09 内置 python-docx 与静态 lxml 真机验收通过
+
+- **改动**：
+  - 新增 [build_libxml2.sh](../native/iec/scripts/optional/build_libxml2.sh) 与 [build_libxslt.sh](../native/iec/scripts/optional/build_libxslt.sh)，交叉编译静态 `libxml2` `2.13.6` 与 `libxslt`/`libexslt` `1.1.42`（开启 `-ffile-prefix-map` 清理构建路径，`libxml2` 设 `--sysconfdir=/etc`）。
+  - 更新 [build_python.sh](../native/iec/scripts/optional/build_python.sh)：将 `lxml` `6.2.1` 的 C 扩展（`etree`、`_elementpath`、`builder`、`objectify`、`sax`）静态编入 `libpython.so` 并注册进 `_PyImport_Inittab`，将纯 Python 树、内置模块垫片、`typing_extensions` `4.16.0` 与 `python-docx` `1.2.0` 打入 `python-stdlib.tar`；同步更新 [SOURCES.md](SOURCES.md) 与内置 [AGENTS.md](../entry/src/main/resources/rawfile/agents/AGENTS.md)，应用版本升至 `0.1.2.1`（`versionCode` 12）。
+- **真机验收**（应用版本 `0.1.2.1`，运行时版本 `0.2.2-rc.5-de37b5f50c7b`）：
+  - **版本**：`python-docx` `1.2.0` / Python `3.12.14`。
+  - **文档生成与格式**：`Document()`、`add_heading` / `add_paragraph`、标题样式（`Title`、`Heading 1`）、行内格式（加粗、斜体、14pt、RGB 红色）、`List Number` 自动编号（`1./2./3.`）、3×3 `Table Grid` 表格（表头加粗、单元格文本）、中文与 `w:eastAsia` 显式字体设置均正常生效。
+  - **回读校验**：12 段落、1 表格的文本与样式全部读回一致。
+  - **LibreOffice 渲染**：`office_render` 成功输出 1 页图像，标题下划线、红色 14pt、编号列表与表格边框排版正确；`Microsoft YaHei` / `Courier` 未安装时使用回退字体渲染，不影响 `python-docx` 本身（如需精确字体外观需在 `$DSH_HOME/fonts` 放入对应字体）。
+  - **路径注意事项**：`~`（`$HOME`）与默认工作区（如 `$HOME/default`）不是同一目录，`office_render` 等文档工具仅读取工作区内文件，生成的 `.docx` 需落在工作区当前目录下。
+- **宿主验证**：`node scripts/runtime-manifest.mjs check`（`0.2.2-rc.5-de37b5f50c7b`）、`node scripts/test.cjs`（317 项中 253 通过 / 64 跳过 / 0 失败）、`npm run secrets:scan` 通过；`node scripts/build.mjs --clean` 构建签名 HAP 成功。
+
 ## 2026-12-07 LibreOffice 度量兼容字体、Fontconfig 别名与 `$DSH_HOME/fonts` 真机验收通过
 
 - **改动**：

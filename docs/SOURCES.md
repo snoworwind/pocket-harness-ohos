@@ -19,6 +19,11 @@
 | --- | --- | --- | --- |
 | Node.js 源码包 | v24.22.1（与随包 `libnode.so` 一致） | `001773d9bd53fbd27a25efd42aa6a9693ebfe500998ca9bec635e9b6ee79bc91` | <https://nodejs.org/dist/v24.22.1/SHASUMS256.txt> |
 | CPython 源码包 | 3.12.14 | `5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a` | <https://www.python.org/downloads/release/python-31214/> |
+| libxml2（Python `lxml` 依赖） | 2.13.6 | `f453480307524968f7a04ec65e64f2a83a825973bcd260a2e7691be82ae70c96` | <https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.sha256sum> |
+| libxslt（Python `lxml` 依赖） | 1.1.42 | `85ca62cac0d41fc77d3f6033da9df6fd73d20ea2fc18b0a3609ffb4110e1baeb` | <https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.sha256sum> |
+| lxml | 6.2.1 | `6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6` | <https://pypi.org/pypi/lxml/6.2.1/json> |
+| python-docx | 1.2.0 | `3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7` | <https://pypi.org/pypi/python-docx/1.2.0/json> |
+| typing-extensions | 4.16.0 | `481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8` | <https://pypi.org/pypi/typing-extensions/4.16.0/json> |
 | libarchive 源码包 | 3.7.7 | `879acd83c3399c7caaee73fe5f7418e06087ab2aaf40af3e99b9e29beb29faee` | <https://libarchive.org/downloads/libarchive-3.7.7.tar.xz.sums.txt> |
 | zstd 源码包 | 1.5.7 | `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3` | <https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz.sha256> |
 | git | 2.56.0 | commit `a018953688f1b10bddf91bff8747068f5f4746a4` | <https://api.github.com/repos/git/git/commits/v2.56.0> |
@@ -89,7 +94,7 @@
 | `librg.so` | ripgrep 14.1.1 源码（crates.io） | `scripts/rg/build-ripgrep.sh`，cargo 目标 `aarch64-unknown-linux-ohos`，编译成导出 `iec_rg_main` 的 cdylib；入口用启动器传入的 `_argc/_argv` 重建参数（dlopen 后 `std::env::args()` 拿到的是宿主 argv，会导致 `rg` 永远“没有 pattern”），`llvm-strip --strip-unneeded` 后 4.9 MB | Unlicense OR MIT |
 | `libgit.so` | Git 2.56.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2/OpenSSL/libcurl 成共享库；只导出 `iec_git_main` | GPL-2.0 |
 | `libgit-remote-http.so` | Git 2.56.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/OpenSSL/zlib | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/Apache-2.0-OpenSSL.txt`、`LICENSES/zlib.txt` |
-| `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，标准库保留 `ensurepip` 并补 `_bundled` pip wheel（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
+| `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
 | `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl 静态库 | curl |
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |
