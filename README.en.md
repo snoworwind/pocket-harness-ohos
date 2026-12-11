@@ -30,7 +30,7 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 
 - **Official Web GUI**: agent loop, tool calls, approvals, sessions and workspaces run on the upstream engine, with port reuse and client state restoration across launches.
 - **Native terminal**: closable right-sidebar PTY tab with job control (`Ctrl-Z`, `fg`, `bg`), libvterm rendering, and automatic working-directory tracking.
-- **Built-in toolchain**: cross-compiled CLI tools and Python 3.12 runtime; ARM64 ships LibreOffice tools (`office` skill) by default.
+- **Built-in toolchain**: cross-compiled CLI tools and Python 3.12 runtime; ARM64 ships LibreOffice tools (`office` skill) by default, plus an isolated ArkWeb Agent browser (`dsh-harmony-browser`, available under `auto` / `danger-full-access` presets).
 - **HarmonyOS integration**: priority-based back gesture, immersive/system bar toggle, selection quote positioning, main-thread attachment upload hook, and native image processing (`harmony_image.node`).
 - **No-JIT & TLS trust**: pure-JS `fetch` polyfill for `--jitless` Node; full TLS verification with Mozilla roots plus optional `extra-ca.pem`.
 
@@ -38,7 +38,7 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 
 ```text
 entry/src/main/ets/   ArkTS shell, Web container, libvterm terminal view & runtime manager
-plugins/              DSH plugins (terminal integration, HarmonyOS adaptation, etc.)
+plugins/              DSH plugins (terminal, Agent browser, HarmonyOS adaptation)
 native/               IEC execution core, libvterm terminal, Node/addon cross-build scripts
 scripts/              HAP build, native packaging, runtime manifest & test scripts
 docs/                 Architecture, validation records, provenance & security docs
@@ -81,7 +81,7 @@ npm run secrets:scan                   # secret scan
 
 ## Known Limitations
 
-- First launch or runtime manifest changes unpack the engine, Python and Vim archives; subsequent cold starts take ~11–15 s.
+- First launch or runtime manifest changes unpack the runtime archives; subsequent cold starts take ~11–15 s.
 - `dsh web` binds `127.0.0.1` only; OS-level process sandboxing (bwrap / Landlock) is unavailable on HarmonyOS, so boundaries rely on permission presets and tool switches.
 - No on-device `make`/`cc`/`gcc`; pip/npm packages with native extensions must be prebuilt on a build host.
 - Background keep-alive uses a location continuous task (requires approximate-location permission; denying it only affects background survival).

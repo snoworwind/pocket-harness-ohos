@@ -30,7 +30,7 @@
 
 - **官方 Web GUI**：Agent Loop、工具调用、审批、会话与工作区全部走官方引擎，端口跨启动复用并恢复客户端状态。
 - **原生终端**：右侧栏可关闭 PTY 终端，支持作业控制（`Ctrl-Z`/`fg`/`bg`）、libvterm 绘制及工作目录随会话自动跟随。
-- **内置工具链**：交叉编译原生命令行工具与 Python 3.12 运行时；ARM64 默认内置 LibreOffice 文档工具（`office` skill）。
+- **内置工具链**：交叉编译原生命令行工具与 Python 3.12 运行时；ARM64 默认内置 LibreOffice 文档工具（`office` skill），并提供隔离 ArkWeb 的 Agent 浏览器（`dsh-harmony-browser`，`auto` / `danger-full-access` 预设可用）。
 - **鸿蒙交互适配**：按浮层优先级响应返回手势、沉浸式/系统栏切换、选区引用避让、主线程附件上传及原生图片处理（`harmony_image.node`）。
 - **无 JIT 与 TLS 信任**：注入纯 JS `fetch` 补丁适配 `--jitless` Node；使用 Mozilla 根证书 + 可选 `extra-ca.pem` 校验 TLS。
 
@@ -38,7 +38,7 @@
 
 ```text
 entry/src/main/ets/   ArkTS 壳层、Web 容器、libvterm 终端视图与运行时管理
-plugins/              DSH 侧插件（终端集成、鸿蒙适配等）
+plugins/              DSH 侧插件（终端集成、Agent 浏览器、鸿蒙适配）
 native/               IEC 执行核、libvterm 终端、Node/原生插件交叉编译脚本
 scripts/              HAP 构建、原生打包、运行时清单校验与测试脚本
 docs/                 架构说明、真机验收、组件来源与安全边界文档
@@ -81,7 +81,7 @@ npm run secrets:scan                   # 敏感信息扫描
 
 ## 已知边界
 
-- 首次安装或运行时版本变化需解包引擎、Python 与 Vim 运行时；之后冷启动约 11–15 秒。
+- 首次安装或运行时版本变化需解包运行时资源；之后冷启动约 11–15 秒。
 - `dsh web` 仅监听 `127.0.0.1`；进程级沙箱（bwrap / Landlock）在鸿蒙不可用，能力边界依赖 permission preset 与工具开关。
 - 设备端无 `make`/`cc`/`gcc`，带原生扩展的 pip/npm 包需在构建机预编译。
 - 后台保活采用定位连续任务（需授权模糊定位，拒绝仅影响后台存活）。
