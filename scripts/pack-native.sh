@@ -254,6 +254,14 @@ EOF
     || fail "附件图片纯 JS 降级补丁应用失败"
   note "附件图片降级补丁已应用"
 
+  node "$PROJECT/scripts/engine-patch/dedup-zod.mjs" "$WORK/engine" \
+    || fail "嵌套 zod 去重失败"
+  note "嵌套 zod 去重已应用"
+
+  node "$PROJECT/scripts/engine-patch/boot-perf-cache.mjs" "$WORK/engine" \
+    || fail "引擎启动缓存补丁应用失败"
+  note "引擎启动缓存补丁已应用"
+
   printf '{"name":"deepseek-harmony-engine","private":true,"version":"%s"}\n' "$ENGINE_VERSION" \
     > "$WORK/engine/package.json"
 
