@@ -58,7 +58,7 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 | 覆盖升级后 manifest 版本未变且校验通过 | 复用已有运行时，跳过解包 |
 | 普通冷启动 | 「正在启动本地运行时…」→「正在启动官方 Web 服务」→「正在恢复上次会话与工作区…」，首个会话挂载后显示界面 |
 
-此前真机测得普通冷启动到可用约 **11–15 秒**。首次安装和运行时版本变化还要解包引擎、npm、Python 标准库和 Vim，这部分时间单独统计。Node CPU profile 曾显示 `process.report.getReport()` 占约 32 秒，短路后 `/api/session/create` 从 32.4 秒降到约 0.3 秒。
+Mate 80 Pro Max 真机实测普通冷启动（不含首次解包或运行时变化重解压）到可用约 **6 秒**（此前测得约 **11–15 秒**）。首次安装和运行时版本变化还要解包引擎、npm、Python 标准库和 Vim，这部分时间单独统计。Node CPU profile 曾显示 `process.report.getReport()` 占约 32 秒，短路后 `/api/session/create` 从 32.4 秒降到约 0.3 秒。
 
 ### 运行时版本自动化
 

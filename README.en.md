@@ -82,7 +82,7 @@ npm run secrets:scan                   # secret scan
 
 ## Known Limitations
 
-- The app unpacks the runtime on first launch, when the runtime version changes, or if installation checks fail. Updates limited to native libraries (including the terminal) or shell plugins can reuse the existing runtime. Earlier device tests measured cold starts of about 11–15 s. See the [validation notes](docs/VALIDATION.md) for current test coverage.
+- The app unpacks the runtime on first launch, when the runtime version changes, or if installation checks fail. Updates limited to native libraries (including the terminal) or shell plugins can reuse the existing runtime. Measured normal cold start (excluding unpacking) on Mate 80 Pro Max is about 6 s (down from 11–15 s previously); see the [validation notes](docs/VALIDATION.md) for current test coverage.
 - `dsh web` binds `127.0.0.1` only; OS-level process sandboxing (bwrap / Landlock) is unavailable on HarmonyOS, so boundaries rely on permission presets and tool switches.
 - No on-device `make`/`cc`/`gcc`; pip/npm packages with native extensions must be prebuilt on a build host.
 - Background keep-alive uses a location continuous task (requires approximate-location permission; denying it only affects background survival).
