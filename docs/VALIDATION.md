@@ -2,6 +2,33 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-13 运行时解包加速与 zstd 压缩（0.1.2.3 真机解包已验证）
+
+### 构建与包体（已验证）
+
+| ARM64 构建产物 | 优化前（0.1.2.2） | 优化后（0.1.2.3） |
+| --- | ---: | ---: |
+| 未签名 HAP | 640,997,942 B（611.30 MiB） | 620,332,392 B（591.60 MiB） |
+| 4 个运行时归档合计 | 91.95 MB（gzip） | 68.19 MB（zstd -15） |
+
+- `build_libarchive.sh` 新增 `-ffile-prefix-map` 清理构建路径，在 WSL 重编 `libarchive.so.13` 及相关命令库（静态编入 `libzstd`、`libz`、`libbz2`），审计 5 个 `.so` 构建机路径泄露为 0。
+- `archive_extract.cpp` 改用 `libarchive` 仅做流式解压与 tar 头解析，直接 POSIX 写盘（含 `DirCache` 与 OHOS `.IEC_SYMLINK` 标记），绕过 `archive_write_disk` 经 `fs/shim.c` 产生的数百万次多余 `lstat`/`chmod`/`utimensat`。
+- `napi_init.cpp` 对 `STORE` rawfile 使用 `OH_ResourceManager_GetRawFileDescriptor` + 页对齐 `mmap` 零拷贝读取（带 `ReadRawFile` 回退），`EnsureDirs` 增加 `stat` 快速路径，`WriteFile` 改用 `fchmod`。
+- `NativeRuntime.ets` 4 个归档改 `Promise.all` 并行解包，并将启动器/证书/预加载/`toybox` 准备与解包并发重叠；`writeInstalled` 并行计算哈希；旧目录清理改原子改名 + 后台切片删除（`retireRuntimeTree`）。
+- 4 个运行时归档保留原文件名无损转压为 `zstd -15`（逐字节 `cmp` 校验通过），运行时清单更新为 `0.2.2-rc.5-8e1e5ca42124`，应用版本升至 `0.1.2.3`（14）。
+
+### 宿主回归（已验证）
+
+- Windows 主测试集通过 263 项（含新增 `retireRuntimeTree` 用例、`attachment-pure-js` 兼容 zstd 归档），跳过 64 项 POSIX 用例，失败 0 项。
+- `scripts/test-fetch-polyfill.cjs`、`tests/fetch-redirect.cjs`、`scripts/runtime-manifest.mjs check`、`npm run secrets:scan`、`node scripts/build.mjs --clean --strict-runtime-manifest` 全部通过。
+
+### 真机验收（已验证）
+
+- 覆盖安装 `0.1.2.3`（14）签名包成功（保留应用数据），首次启动自动触发 `0.2.2-rc.5-8e1e5ca42124` 完整重解包。
+- **真机实测解包耗时：3.27 秒**（首文件写入 `01:02:21.865` → 末文件写入 `01:02:25.133`，总计 `3.268 s`）。
+  - 规模：29,555 个文件 / 322.5 MB；吞吐：**98.7 MB/s、9,044 文件/秒**。
+  - 对比上一版（zstd 与解包优化前：25,978 个文件 / 49.0 秒，10.6 MB/s、530 文件/秒）：耗时缩短 **45.7 秒（快约 15 倍）**，吞吐提升约 **9.3 倍**。
+
 ## 2026-12-12 运行时压缩与终端优化（覆盖安装与真机冷启动已验证，CPU/内存基准未复测）
 
 ### 构建与包体（已验证）
