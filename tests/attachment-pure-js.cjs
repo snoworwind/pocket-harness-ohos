@@ -110,8 +110,21 @@ test('upload hook does not retry after abort, and surfaces the retry failure', a
 });
 
 // ── 引擎补丁：从实际归档里取出 attachment-local，打补丁后按模块语义执行 ────────
+function decompressArchive(bytes) {
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    return zlib.gunzipSync(bytes);
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd) {
+    if (typeof zlib.zstdDecompressSync === 'function') {
+      return zlib.zstdDecompressSync(bytes);
+    }
+    return require('node:child_process').execFileSync('zstd', ['-dc'], { input: bytes, maxBuffer: 512 * 1024 * 1024 });
+  }
+  return bytes;
+}
+
 function readTarFile(archive, wantedSuffix) {
-  const raw = zlib.gunzipSync(fs.readFileSync(archive));
+  const raw = decompressArchive(fs.readFileSync(archive));
   let offset = 0;
   while (offset + 512 <= raw.length) {
     const header = raw.subarray(offset, offset + 512);

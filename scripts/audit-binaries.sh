@@ -26,7 +26,7 @@ EXPECTED='./node_modules/@deepseek-ai/node-addon-system-linux-arm64/bin/gnu/syst
 ./node_modules/node-pty/build/Release/pty.node'
 
 echo '=== 1. 引擎归档里的二进制 ==='
-ACTUAL=$(tar -tzf "$T" | grep -E '\.(node|so|dll|exe|dylib|a|lib|wasm)$' | sort)
+ACTUAL=$(tar -tf "$T" | grep -E '\.(node|so|dll|exe|dylib|a|lib|wasm)$' | sort)
 echo "$ACTUAL" | sed 's/^/  /'
 echo
 echo '=== 2. 与预期比对 ==='
@@ -40,7 +40,7 @@ fi
 echo
 echo '=== 3. npm 归档里的二进制 ==='
 if [ -f "$N" ]; then
-  BIN=$(tar -tzf "$N" | grep -E '\.(node|so|dll|exe|dylib)$' || true)
+  BIN=$(tar -tf "$N" | grep -E '\.(node|so|dll|exe|dylib)$' || true)
   [ -z "$BIN" ] && echo '  （无）' || echo "$BIN" | sed 's/^/  /'
 else
   echo '  MISS npm.tar.gz（构建产物）'
@@ -49,7 +49,7 @@ fi
 echo
 echo '=== 4. 引擎归档内的 ELF 加固 ==='
 if [ -n "$READELF" ]; then
-  tar -xzf "$T" -C "$WA" >/dev/null 2>&1 || true
+  tar -xf "$T" -C "$WA" >/dev/null 2>&1 || true
   found=0
   while IFS= read -r rel; do
     [ -n "$rel" ] || continue

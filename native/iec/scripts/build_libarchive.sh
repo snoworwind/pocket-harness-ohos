@@ -74,6 +74,7 @@ AR="${AR:-$CLANG_DIR/llvm-ar}"
 RANLIB="${RANLIB:-$CLANG_DIR/llvm-ranlib}"
 NM="${NM:-$CLANG_DIR/llvm-nm}"
 READELF="${READELF:-$CLANG_DIR/llvm-readelf}"
+PREFIX_MAP_FLAGS=(-ffile-prefix-map="$IEC_ROOT=/iec" -ffile-prefix-map="$SRC=/src" -ffile-prefix-map="$BUILD=/build")
 
 [ -f "$IEC_DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
 [ -f "$IEC_DEPS_LIB/libbz2.a" ] && [ -f "$IEC_DEPS_INC/bzlib.h" ] \
@@ -105,7 +106,7 @@ SHARED_FLAG=(--disable-shared)
 iec_log "configure libarchive $VER (static, zlib+bz2+lzma+zstd, shared=$SHARED)"
 ( cd "$BUILD" && \
 	CC="$CC_TARGET" AR="$AR" RANLIB="$RANLIB" \
-	CFLAGS="-O2 -fPIC -D__MUSL__ -DOHOS_NDK -I$IEC_DEPS_INC" \
+	CFLAGS="-O2 -fPIC -D__MUSL__ -DOHOS_NDK ${PREFIX_MAP_FLAGS[*]} -I$IEC_DEPS_INC" \
 	CPPFLAGS="-I$IEC_DEPS_INC" \
 	LDFLAGS="-fuse-ld=lld --target=$TARGET --sysroot=$SYSROOT -L$IEC_DEPS_LIB" \
 	PKG_CONFIG_LIBDIR="$IEC_DEPS_LIB/pkgconfig:$IEC_DEPS_DIR/usr/lib/pkgconfig" \
@@ -152,7 +153,7 @@ for name in "${FS_WRAPS[@]}"; do
 done
 
 FS_SO_OBJ="$BUILD/fs_shim_so.o"
-$CC_TARGET -O2 -fPIC -DINT_WARP -D_GNU_SOURCE \
+$CC_TARGET -O2 -fPIC -DINT_WARP -D_GNU_SOURCE "${PREFIX_MAP_FLAGS[@]}" \
 	-I "$IEC_ROOT" -I "$IEC_ROOT/common" \
 	-c "$IEC_ROOT/fs/shim.c" -o "$FS_SO_OBJ" \
 	|| iec_err "fs shim for libarchive.so failed to compile"
@@ -195,7 +196,7 @@ if [ "$CLI" = "1" ]; then
 	mkdir -p "$SHIM_BUILD" "$HAR_LIBS"
 
 	iec_log "build command shims for libarchive front ends"
-	SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE
+	SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE "${PREFIX_MAP_FLAGS[@]}"
 		-I "$IEC_ROOT" -I "$IEC_ROOT/common")
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$SHIM_BUILD/tty.o"
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN \
@@ -219,7 +220,7 @@ if [ "$CLI" = "1" ]; then
 		WRAP_FLAGS+=("-Wl,--wrap=$name")
 	done
 
-	FRONT_CFLAGS=(-O2 -fPIC -DHAVE_CONFIG_H -DLIBARCHIVE_STATIC -D_GNU_SOURCE
+	FRONT_CFLAGS=(-O2 -fPIC -DHAVE_CONFIG_H -DLIBARCHIVE_STATIC -D_GNU_SOURCE "${PREFIX_MAP_FLAGS[@]}"
 		-I "$SRC" -I "$BUILD" -I "$SRC/libarchive" -I "$SRC/libarchive_fe"
 		-I "$IEC_DEPS_INC")
 

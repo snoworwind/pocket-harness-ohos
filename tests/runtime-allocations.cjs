@@ -215,3 +215,42 @@ test('maintenance runs once after UI readiness and is cancelled when the server 
   tasks.get(id)();
   assert.deepEqual(events, ['notices', 'prune']);
 });
+
+test('retireRuntimeTree renames stale runtime for sliced pruning and falls back on rename failure', () => {
+  const renamed = [];
+  let allowRename = true;
+  let exists = true;
+  const host = loadMethod('platform/NativeRuntime', 'private retireRuntimeTree(', {
+    fs: {
+      accessSync: () => exists,
+      renameSync(from, to) {
+        if (!allowRename) throw new Error('EXDEV');
+        renamed.push([from, to]);
+      },
+    },
+  });
+  const removed = [];
+  let sliced = 0;
+  Object.assign(host, {
+    context: { filesDir: '/sandbox/files' },
+    pruneQueue: [],
+    pruneTimer: -1,
+    pruneSlice() { sliced++; },
+    removeTree(p) { removed.push(p); },
+  });
+  host.retireRuntimeTree('/sandbox/files/runtime-1');
+  assert.equal(renamed.length, 1);
+  assert.equal(renamed[0][0], '/sandbox/files/runtime-1');
+  assert.ok(renamed[0][1].startsWith('/sandbox/files/runtime-stale-'));
+  assert.deepEqual(host.pruneQueue, [renamed[0][1]]);
+  assert.equal(sliced, 1);
+  assert.deepEqual(removed, []);
+
+  allowRename = false;
+  host.retireRuntimeTree('/sandbox/files/runtime-2');
+  assert.deepEqual(removed, ['/sandbox/files/runtime-2']);
+
+  exists = false;
+  host.retireRuntimeTree('/sandbox/files/runtime-3');
+  assert.equal(removed.length, 1);
+});
