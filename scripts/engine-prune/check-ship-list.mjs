@@ -21,7 +21,7 @@ if (!nodeModules || !listPath) {
 
 const SKIP_FILE = /\.(d\.ts|d\.mts|d\.cts|map|ts|cts|mts|md|pdb)$/;
 const SKIP_DIR = /(^|\/)prebuilds(\/|$)/;
-const SKIP_BINARY = /\.(node|so|so\.\d+|dylib|dll|exe|a)$/;
+const SKIP_BINARY = /\.(node|so|so(?:\.\d+)+|dylib|dll|exe|a)$/;
 
 const listed = readFileSync(listPath, 'utf8').split('\n').map(line => line.replace(/\r$/, '')).filter(Boolean);
 const byPackage = new Map();

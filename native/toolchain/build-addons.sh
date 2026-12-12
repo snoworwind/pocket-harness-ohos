@@ -16,7 +16,8 @@ NATIVE_ROOT="${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}"
 ADDON_SRC="${ADDON_SRC:-/var/tmp/dsh-require-builtin}"
 ADDON_STAGE="${ADDON_STAGE:-$NATIVE_ROOT/addon-stage}"
 SYSTEM_PKG="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/node-addon-system"
-NODE_SRC="$NATIVE_ROOT/node-v24.22.1"
+source "$(dirname "$0")/../iec/scripts/lib/node-version.sh"
+NODE_SRC="${IEC_NODE_SRC:-$NATIVE_ROOT/node-v$NODE_VERSION}"
 CC="$NATIVE_ROOT/compiler/bin/clang"
 CXX="$NATIVE_ROOT/compiler/bin/clang++"
 SYSROOT="$NATIVE_ROOT/sdk/native/sysroot"
@@ -77,12 +78,9 @@ case "$product_strings" in
 esac
 
 echo '=== node-pty（交互式终端）==='
-PTY_SRC="$NATIVE_ROOT/official-engine/node_modules/node-pty"
-"$CXX" $TARGET --sysroot="$SYSROOT" -O2 -fPIC -shared -std=c++17 -pthread \
-  -DNAPI_VERSION=9 -DNAPI_CPP_EXCEPTIONS \
-  -I "$NAPI_API" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
-  -o "$BUILD/pty.node" "$PTY_SRC/src/unix/pty.cc" -lutil
-echo "pty.node $(stat -c%s "$BUILD/pty.node") 字节"
+PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+NATIVE_ROOT="$NATIVE_ROOT" ADDON_STAGE="$ADDON_STAGE" PTY_TARGET="${TARGET#--target=}" PTY_OUT="$BUILD" NAPI_DIR="$NAPI_API" NODE_SRC="$NODE_SRC" \
+  bash "$PROJECT_ROOT/scripts/pty/build-node-pty.sh"
 
 # 运行时会按 napi-v9 + 平台后缀找本地构建产物，gnu/musl 两套都放一份。
 for libc in musl gnu; do
@@ -111,7 +109,6 @@ EOF
 
 if [ "${BUILD_IMAGE_ADDON:-1}" = "1" ]; then
   echo '=== harmony-image（图片解码/EXIF旋转/缩放/编码 N-API 插件）==='
-  PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
   NATIVE_ROOT="$NATIVE_ROOT" ADDON_STAGE="$ADDON_STAGE" \
     bash "$PROJECT_ROOT/native/image-addon/build.sh"
 fi

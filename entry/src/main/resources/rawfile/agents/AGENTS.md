@@ -25,10 +25,10 @@
 
 ## LibreOffice 文档工具
 
-- 先用 `skill` 加载 `office`。`office_convert` 转格式，`office_recalculate` 重算表格公式，`office_render` 输出页面、幻灯片或工作表图像，也可直接渲染 PDF。
+- 先用 `skill` 加载 `office`。`document_convert` 转格式，`document_recalculate` 重算表格公式，`document_render` 输出页面、幻灯片或工作表图像，也可直接渲染 PDF。
 - 输入放在工作区。按工具返回的路径和说明保存结果，再从工作区交付。
 - ARM64 安装包内置这些工具。正式任务通过上述工具调用，它们会为原生 worker 配置系统字体。若失败，记录工具返回的错误和失败步骤。
-- 已知限制：原生图表不可用——`docx`/`ods` 含图表会直接失败，`xlsx`/`pptx` 转换或渲染时图表空白，`xlsx`/`ods` 带图表 `office_recalculate` 失败；需要图表请用 `Pillow` 生成静态图插入（`xlsx` 仅重算公式可先剥离图表再加回）。
+- 已知限制：原生图表不可用——`docx`/`ods` 含图表会直接失败，`xlsx`/`pptx` 转换或渲染时图表空白，`xlsx`/`ods` 带图表 `document_recalculate` 失败；需要图表请用 `Pillow` 生成静态图插入（`xlsx` 仅重算公式可先剥离图表再加回）。
 
 ## Python 文档与图像处理库
 
@@ -38,4 +38,4 @@
   - **PowerPoint**：`python-pptx`（`import pptx`）
   - **PDF**：`pypdf`（拆分、合并、文本/元数据提取）
   - **XML / 图像**：静态编译的 `lxml`（`etree`、`_elementpath`、`builder`、`objectify`、`sax`，底层链入 `libxml2`/`libxslt`）与 `Pillow`（`from PIL import Image, ImageDraw, ImageFont`，支持 JPEG/PNG/WebP 与 FreeType 字体）
-- 需要将生成的 `.docx` / `.xlsx` / `.pptx` / `.pdf` 转为 PDF 或页面图片预览时，可配合 `office_convert` / `office_render` / `office_recalculate` 使用。注意 `~/`（`$HOME`）与当前工作区不是同一目录，`office_*` 工具只读取工作区内文件，脚本生成的产物请直接写到工作区（当前工作目录）下。
+- 需要将生成的 `.docx` / `.xlsx` / `.pptx` / `.pdf` 转为 PDF 或页面图片预览时，可配合 `document_convert` / `document_render` / `document_recalculate` 使用。注意 `~/`（`$HOME`）与当前工作区不是同一目录，`document_*` 工具只读取工作区内文件，脚本生成的产物请直接写到工作区（当前工作目录）下。

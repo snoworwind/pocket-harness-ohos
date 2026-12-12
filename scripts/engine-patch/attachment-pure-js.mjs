@@ -6,15 +6,14 @@
 // 背景见 attachment-pure-js.epilogue.js 和 issue #1：鸿蒙上没有 sharp 原生模块，
 // 也没有可用的 WASM，图片附件的入场校验/规范化/请求投影都会直接失败。
 //
-// 应用方式是「在文件末尾追加一段重新赋值函数声明的脚本」，而不是改写原实现：
-// 引擎升级后只要这几个函数还叫原名，补丁就继续有效；名字变了会直接报错而不是
-// 悄悄生成一个没打上补丁的归档。
+// RC.1 的请求投影由上游控制取消、尺寸重试和硬上限，只替换 sharp 编码调用。
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PATCH_MARKER = '/* pocket-harness-ohos: attachment pure-JS fallback v1 */';
+const PATCH_MARKER = '/* pocket-harness-ohos: attachment pure-JS fallback v2 */';
+const REQUEST_ENCODER = 'await encodeFirstWithinLimit(encodingLadder(pipeline(attachment, dimensions), hasAlpha), target.imageTargetBytes)';
 const REPLACED_FUNCTIONS = ['probeImage', 'detectImage', 'normalizeImage', 'createRequestImage', 'ensureDurableDirectory'];
 
 /**
@@ -34,6 +33,10 @@ export function applyAttachmentPatch(source) {
   if (!/\bexport\s*\{/.test(source)) {
     throw new Error('attachment patch: no export block found; not an ES module we recognize');
   }
+  if (source.split(REQUEST_ENCODER).length !== 2 || !source.includes('candidate.data.byteLength <= target.maxImageBytes')) {
+    throw new Error('attachment patch: request image encoder or byte limits changed');
+  }
+  source = source.replace(REQUEST_ENCODER, 'await __phEncodeRequest(attachment, dimensions, hasAlpha, target)');
   const epilogue = readFileSync(join(here, 'attachment-pure-js.epilogue.js'), 'utf8');
   if (!epilogue.includes(PATCH_MARKER)) {
     throw new Error('attachment patch: epilogue is missing its marker');

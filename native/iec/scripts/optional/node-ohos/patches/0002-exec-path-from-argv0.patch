@@ -1,6 +1,6 @@
 --- a/src/env.cc
 +++ b/src/env.cc
-@@ -624,6 +624,20 @@
+@@ -935,6 +935,20 @@
    char exec_path_buf[2 * PATH_MAX];
    size_t exec_path_len = sizeof(exec_path_buf);
    std::string exec_path;
@@ -20,4 +20,4 @@
 +#endif
    if (uv_exepath(exec_path_buf, &exec_path_len) == 0) {
      exec_path = std::string(exec_path_buf, exec_path_len);
-   } else if (argv.size() > 0) {
+   } else if (!argv.empty()) {

@@ -20,9 +20,11 @@ NM="${NM:-$NATIVE_ROOT/official-engine/node_modules}"
 NODE="${NODE:-$NATIVE_ROOT/host-node/bin/node}"
 [ -x "$NODE" ] || NODE=node
 OUT="${OUT:-$PROJECT/scripts/engine-ship-files.txt}"
-DUMP=/tmp/engine-dump-all.yml
+
 
 if [ "$#" -ge 2 ]; then
+  DUMP=$(mktemp)
+  trap 'rm -f "$DUMP"' EXIT
   cat "$1" "$2" > "$DUMP"
 elif [ -f /tmp/dump-all.yml ]; then
   DUMP=/tmp/dump-all.yml

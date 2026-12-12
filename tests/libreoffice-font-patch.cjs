@@ -21,9 +21,8 @@ async function resolveEngine() {
 }
 
 function options() {
-\treturn {
-\t\tnativePreview: engine.backend === "native" && !engine.legacyInputPath,
-\t};
+\tconst nativePreview = engine.backend === "native" && !platformTarget()?.startsWith("linux-");
+\treturn { nativePreview };
 }
 
 function nativeEnvironment(profile, programDirectory, source = process.env, platform = process.platform) {
@@ -41,15 +40,22 @@ function platformFontDirectories(env = process.env) {
 \t])];
 }
 
-async function prepareNativeFontProfile(profile, substitutions) {
+async function prepareNativeFontProfile(profile, substitutions, platform = process.platform) {
+\tif (platform === "linux") await writeFile(join(profile, "fonts.conf"), nativeFontConfig(substitutions), { flag: "wx", mode: 384 });
 \tconst escape = (value) => value;
 \treturn { profile, substitutions, escape };
 }
 
-async function runNative(engine, input) {
-\tif (engine.legacyInputPath) {
-\t\treturn input;
-\t}
+function nativeInputArgs(bytes, format) {
+\treturn ["--input-bytes", String(bytes.byteLength), "--input-format", format];
+}
+async function render(engine, source, operation, profile, signal) {
+\tconst child = spawnNative(engine.executable, [...nativeInputArgs(source, operation.extension),]);
+\tchild.stdin.write(source);
+}
+async function runNative(engine, input, profile, signal) {
+\tconst child = spawnNative(engine.executable, [...nativeInputArgs(input.bytes, input.format),]);
+\tchild.stdin.end(input.bytes);
 \tconst planned = plan(ready, operation);
 \tconst code = await new Promise((resolve, reject) => {
 \t\t\t\t\tif (failure) reject(failure);
@@ -60,7 +66,7 @@ async function runNative(engine, input) {
 `;
 }
 
-test('libreoffice-ohos.mjs injects bundled fonts, $DSH_HOME/fonts, and Fontconfig aliases', () => {
+test('LibreOffice Kit 0.2.5 uses OHOS fonts, seekable Office files and PDF stdin', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lo-font-patch-'));
   try {
     const libDir = join(dir, 'lib');
@@ -79,6 +85,23 @@ test('libreoffice-ohos.mjs injects bundled fonts, $DSH_HOME/fonts, and Fontconfi
       assert.match(patched, /function buildOhosFontconfigXml\(env\)/);
       assert.match(patched, /engine", "libreoffice", "share", "fonts"/);
       assert.match(patched, /env\.DSH_HOME/);
+      assert.equal(patched.match(/writeFile\(join\(profile, "fonts.conf"\)/g).length, 1);
+      assert.match(patched, /if \(transport.bytes\) child.stdin.write\(transport.bytes\)/);
+      assert.match(patched, /child.stdin.end\(transport.bytes\)/);
+      const transport = { join, writes: [] };
+      transport.writeFile = (...args) => transport.writes.push(args);
+      vm.runInNewContext(patched.replace(/^import .*$/gm, ''), transport);
+      const bytes = Buffer.from('test');
+      const signal = new AbortController().signal;
+      const prepare = format => transport.prepareOhosInput({ headlessOnly: true }, bytes, format, dir, signal);
+      assert.equal((await prepare('pdf')).bytes, bytes);
+      assert.equal(transport.writes.length, 0);
+      const input = await prepare('xlsx');
+      assert.deepEqual([...input.args], ['--input-path', join(dir, 'source.xlsx')]);
+      assert.equal(input.bytes, undefined);
+      assert.equal(transport.writes[0][1], bytes);
+      assert.equal(transport.writes[0][2].flag, 'wx');
+      await assert.rejects(prepare('../file'), /Invalid document format/);
 
       const fnMatch = patched.match(/function buildOhosFontconfigXml\(env\) \{[\s\S]*?\n\}/);
       assert.ok(fnMatch, 'buildOhosFontconfigXml function should be present');

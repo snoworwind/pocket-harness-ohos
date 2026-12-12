@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# 用宿主 Node 验证裁剪后的引擎树能否解析 sdk profile（插件表完整、无缺包）。
-# 只跑 --dump-config，不启动 Agent、不加载 OHOS 的 .node 插件。
-set -uo pipefail
+# Resolve the shipped plugin configuration in a fresh profile. Do not load OHOS addons.
+set -euo pipefail
 R="${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}"
 P="$(cd "$(dirname "$0")/.." && pwd)"
-W=/var/tmp/engine-dump-check
-rm -rf "$W"; mkdir -p "$W/engine" "$W/home"
-tar -C "$W/engine" -xzf "$P/entry/src/main/resources/rawfile/tools/official-engine.tar.gz"
-export DSH_HOME="$W/home"
-export PATH="$R/host-node/bin:$PATH"
-NODE="${NODE:-node}"
-echo "node: $($NODE -v)"
-cd "$W/engine" || exit 1
-"$NODE" node_modules/@deepseek-ai/dsh/lib/bin.js --profile sdk --dump-config > "$W/dump.yml" 2> "$W/dump.err"
-echo "exit=$?"
-echo "dump lines: $(wc -l < "$W/dump.yml")"
-echo '=== 前 12 行 ==='
-head -12 "$W/dump.yml"
-echo '=== 错误输出（截断）==='
-head -12 "$W/dump.err"
+profile="${1:-sdk}"
+case "$profile" in sdk|web) ;; *) echo "expected sdk or web" >&2; exit 2;; esac
+NODE="${NODE:-$R/host-node/bin/node}"
+archive="${ENGINE_ARCHIVE:-$P/entry/src/main/resources/rawfile/tools/official-engine.tar.gz}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/engine" "$work/home"
+# GNU tar detects both legacy gzip and the current zstd streams on read.
+tar -xf "$archive" -C "$work/engine"
+dump() {
+  ( cd "$1" && DSH_HOME="$work/home/$2" "$NODE" --jitless \
+      node_modules/@deepseek-ai/dsh/lib/bin.js --profile "$profile" --dump-config ) > "$work/$2.yml"
+  grep -q "name: '@deepseek-ai/dsh-" "$work/$2.yml"
+}
+dump "$work/engine" shipped
+echo "$profile: $(grep -c "name: '" "$work/shipped.yml") entries"
+if [ -d "$R/official-engine/node_modules" ]; then
+  dump "$R/official-engine" full
+  diff -u "$work/full.yml" "$work/shipped.yml"
+  echo "$profile matches the full dependency tree"
+fi

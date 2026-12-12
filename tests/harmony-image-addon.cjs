@@ -53,9 +53,9 @@ function loadEpilogueWithAddon(addonPath) {
       throw new Error('unexpected module: ' + id);
     };
     async function syncDirectory() {}
-    let probeImage, detectImage, normalizeImage, createRequestImage, ensureDurableDirectory;
+    let probeImage, detectImage, normalizeImage, ensureDurableDirectory;
     ${epilogue}
-    return { probeImage, detectImage, normalizeImage, createRequestImage, addon: __phLoadImageAddon() };
+    return { probeImage, detectImage, normalizeImage, encodeRequest: __phEncodeRequest, addon: __phLoadImageAddon() };
   `);
   return factory(require, addonPath);
 }
@@ -303,7 +303,7 @@ function gifAnimDetMedia(gifAnim) {
   return (gifAnim[19 + 3] & 0x01) !== 0 ? 'image/webp' : 'image/jpeg';
 }
 
-test('createRequestImage downscales and compresses along quality ladder', { skip: addonSkip }, async () => {
+test('request encoder uses the current retry dimensions and preferred byte target', { skip: addonSkip }, async () => {
   const api = loadEpilogueWithAddon(hostAddonPath);
   const big = makePng(320, 160);
   const norm = await api.normalizeImage(big, await api.detectImage(big), { maxPixels: 1_000_000, maxDimension: 1000, maxBytes: 1_000_000 });
@@ -312,19 +312,15 @@ test('createRequestImage downscales and compresses along quality ladder', { skip
     ref: { mediaType: norm.mediaType, width: norm.width, height: norm.height },
   };
 
-  // Fits within target -> passthrough
-  const fit = await api.createRequestImage(attachment, { width: 400, height: 400, maxBytes: 1_000_000 }, false);
-  assert.equal(fit.data, norm.data);
-
-  // Exceeds target dimensions -> resizes along long edge
-  const shrunk = await api.createRequestImage(attachment, { width: 100, height: 100, maxBytes: 64 * 1024 }, false);
+  const target = { width: 400, height: 400, imageTargetBytes: 64 * 1024, maxImageBytes: 100_000 };
+  const shrunk = await api.encodeRequest(attachment, { width: 100, height: 50 }, false, target);
   assert.equal(shrunk.width, 100);
   assert.equal(shrunk.height, 50);
   assert.equal(shrunk.mediaType, 'image/jpeg');
   assert.ok(shrunk.data.byteLength <= 64 * 1024);
 
   // Tight byte budget forces re-encode even without resizing
-  const tight = await api.createRequestImage(attachment, { width: 400, height: 400, maxBytes: 100 }, false);
+  const tight = await api.encodeRequest(attachment, norm, false, { ...target, imageTargetBytes: 100 });
   assert.equal(tight.width, 320);
   assert.equal(tight.height, 160);
   assert.ok(tight.data.byteLength < norm.data.byteLength || tight.data.byteLength <= 100 || tight.mediaType === 'image/jpeg');

@@ -2,11 +2,20 @@
 set -euo pipefail
 ROOT=${NATIVE_BASE:-/var/tmp/deepseek-harmony-native}
 PROJECT=${PROJECT:-"$(cd "$(dirname "$0")/../.." && pwd)"}
-while [ ! -x "$ROOT/sdk/native/llvm/bin/clang" ]; do sleep 2; done
+source "$PROJECT/native/iec/scripts/lib/node-version.sh"
+[ -x "$ROOT/sdk/native/llvm/bin/clang" ] || { echo "Missing OHOS SDK in $ROOT/sdk" >&2; exit 1; }
 mkdir -p "$ROOT/iec" "$ROOT/compiler/bin" "$ROOT/logs"
-if [ ! -f "$ROOT/iec/scripts/optional/build_node.sh" ]; then
-  (cd "$PROJECT/native/iec" && tar --exclude=build --exclude=thirdparty/node* -cf - .) | (cd "$ROOT/iec" && tar -xf -)
-fi
+# Keep the Linux build tree in sync even when upgrading an existing checkout.
+(
+  cd "$PROJECT/native/iec"
+  find common compat exec fs loader misc tty scripts/lib scripts/optional/node-ohos \
+    scripts/env.sh.example scripts/optional/{build_node.sh,node_relink.py,ninja_dedup.py} \
+    -type f ! -path '*/__pycache__/*' -print0 |
+    while IFS= read -r -d '' file; do
+      mkdir -p "$ROOT/iec/$(dirname "$file")"
+      sed 's/\r$//' "$file" > "$ROOT/iec/$file"
+    done
+)
 export LD_LIBRARY_PATH="$ROOT/llvm22/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 RESOURCE="$ROOT/llvm22/usr/lib/clang/22"
 # libc++ 头文件必须是 libc++ 22（V8 需要 std::ranges / std::views），但 ABI 命名空间
@@ -36,23 +45,10 @@ export OHOS_SDK="$ROOT/sdk"
 export CLANG="$ROOT/compiler/bin/clang" CLANG_DIR="$ROOT/compiler/bin" CLANGXX="$ROOT/compiler/bin/clang++"
 export HOST_CC=gcc HOST_CXX=g++ HOST_AR=ar HOST_NM=nm HOST_READELF=readelf
 export JOBS=${JOBS:-12}
-export IEC_NODE_SRC="$ROOT/node-v24.22.1" IEC_NODE_TARBALL="$ROOT/downloads/node-v24.22.1.tar.gz"
-export IEC_NODE_BUILD="$ROOT/iec/build/node24"
-NODE_SHA=$(grep ' node-v24.22.1.tar.gz$' "$ROOT/downloads/SHASUMS256.txt" | cut -d' ' -f1)
-python3 - "$ROOT/iec/scripts/optional/build_node.sh" "$NODE_SHA" <<'PY'
-import sys
-p=sys.argv[1]
-s=open(p).read().replace('NODE_VER="v22.19.0"','NODE_VER="v24.22.1"').replace('4cea680423f98abc6a2a5ca127fb34c5f6586c24217f57749be6ea886c9be9a6',sys.argv[2])
-open(p,'w').write(s)
-PY
-python3 - "$ROOT/iec/scripts/optional/node-ohos/iec_node_entry.cc" <<'PY'
-import sys
-p=sys.argv[1]
-s=open(p).read().replace('parts.push_back("--no-expose-wasm");','parts.push_back("--wasm-jitless");')
-open(p,'w').write(s)
-PY
+export IEC_NODE_SRC="$ROOT/node-v$NODE_VERSION" IEC_NODE_TARBALL="$ROOT/downloads/node-v$NODE_VERSION.tar.gz"
+export IEC_NODE_BUILD="$ROOT/iec/build/node$NODE_VERSION"
 # 注意：scripts/patch-v8-drumbrake.sh 是实验性的。当前 V8 快照里的 DrumBrake
 # 源码落后于 V8 的 API（50 处编译错误），打开后无法通过编译，因此默认不启用。
 "$CLANG" --target=aarch64-linux-ohos --sysroot="$OHOS_SDK/native/sysroot" -v -x c -o "$ROOT/probe.so" -shared - <<< 'int main(void){return 0;}' > "$ROOT/logs/compiler-probe.log" 2>&1
-bash "$ROOT/iec/scripts/optional/build_node.sh" "${1:-build}" > "$ROOT/logs/node24.log" 2>&1
-echo NODE24_BUILD_COMPLETE
+bash "$ROOT/iec/scripts/optional/build_node.sh" "${1:-build}" > "$ROOT/logs/node$NODE_VERSION.log" 2>&1
+echo "Node $NODE_VERSION build complete"

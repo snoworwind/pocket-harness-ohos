@@ -45,15 +45,14 @@ async function patchEntry(path) {
 		return { backend: "native", root, programDirectory, executable, headlessOnly: true };
 	}
 ${resolverStart}`);
-  replaceOnce('nativePreview: engine.backend === "native" && !engine.legacyInputPath,',
-    'nativePreview: engine.backend === "native" && !engine.legacyInputPath && !engine.headlessOnly,');
+  replaceOnce('const nativePreview = engine.backend === "native" &&',
+    'const nativePreview = engine.backend === "native" && !engine.headlessOnly &&');
   replaceOnce('if (platform === "linux") env.LD_LIBRARY_PATH = programDirectory;',
     'if (platform === "linux" && !source.IEC_SYSROOT) env.LD_LIBRARY_PATH = programDirectory;');
-  const fontProfile = 'async function prepareNativeFontProfile(profile, substitutions) {';
-  replaceOnce(fontProfile, `${fontProfile}
-	if (process.env.IEC_SYSROOT) {
-		await writeFile(join(profile, "fonts.conf"), buildOhosFontconfigXml(process.env), { flag: "wx", mode: 384 });
-	}`);
+  const fontProfile = 'async function prepareNativeFontProfile(profile, substitutions, platform = process.platform) {';
+  // 0.2.5 writes fonts.conf itself with O_EXCL. Select its contents in place.
+  replaceOnce('if (platform === "linux") await writeFile(join(profile, "fonts.conf"), nativeFontConfig(substitutions), {',
+    'if (process.env.IEC_SYSROOT || platform === "linux") await writeFile(join(profile, "fonts.conf"), process.env.IEC_SYSROOT ? buildOhosFontconfigXml(process.env) : nativeFontConfig(substitutions), {');
   const sharedFonts = '\t\t...shared.map((path) => posix.join(path, "fonts")),';
   replaceOnce(sharedFonts,
     '\t\t...(env.IEC_SYSROOT ? ["/system/fonts", posix.join(env.IEC_SYSROOT, "engine", "libreoffice", "share", "fonts")] : []),\n' +
@@ -82,8 +81,26 @@ ${resolverStart}`);
 }
 ${fontProfile}`);
   // The OHOS import filters can require a seekable file with a real URL.
-  replaceOnce('if (engine.legacyInputPath) {',
-    'if (engine.legacyInputPath || (engine.headlessOnly && input.format !== "pdf")) {');
+  const inputArgs = 'function nativeInputArgs(bytes, format) {';
+  replaceOnce(inputArgs, `async function prepareOhosInput(engine, bytes, format, profile, signal) {
+	if (!engine.headlessOnly || format === "pdf") return { args: nativeInputArgs(bytes, format), bytes };
+	if (!/^[a-z0-9]+$/i.test(format)) throw new TypeError("Invalid document format");
+	const path = join(profile, "source." + format);
+	await writeFile(path, bytes, { flag: "wx", mode: 384, signal });
+	signal.throwIfAborted();
+	return { args: ["--input-path", path] };
+}
+${inputArgs}`);
+  for (const [args, write] of [['input.bytes, input.format', 'end(input.bytes)'], ['source, operation.extension', 'write(source)']]) {
+    const anchor = `...nativeInputArgs(${args}),`;
+    const spawn = 'const child = spawnNative(engine.executable, [';
+    const start = source.lastIndexOf(spawn, source.indexOf(anchor));
+    if (start < 0) throw new Error(`LibreOffice Kit input transport changed: ${args}`);
+    source = source.slice(0, start) + `const transport = await prepareOhosInput(engine, ${args}, profile, signal);\n\t\t` + source.slice(start);
+    replaceOnce(anchor, '...transport.args,');
+    replaceOnce(`child.stdin.${write};`, write.startsWith('end') ?
+      'child.stdin.end(transport.bytes);' : 'if (transport.bytes) child.stdin.write(transport.bytes);');
+  }
   const close = '\t\t\t\t\tif (failure) reject(failure);\n\t\t\t\t\telse resolve(code);';
   replaceOnce(close, close.replace('resolve(code)', 'resolve({ code, exitSignal: signal })'));
   replaceOnce('const code = await new Promise((resolve, reject) => {',
