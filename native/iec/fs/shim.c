@@ -52,6 +52,7 @@
 #include "intercept.h"
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -92,6 +93,57 @@
 // now", it is just a conservative heuristic.
 // Non-box64 builds set it too (no readers; the compiler may warn set-but-unused, which is harmless).
 static int g_marker_seen = 0;
+static unsigned long g_simlink_gen = 1;
+static int g_chmod_emulated = 0;
+
+static inline void simlink_bump_gen(void) {
+    __atomic_fetch_add(&g_simlink_gen, 1UL, __ATOMIC_RELEASE);
+}
+
+static int path_in_sysroot(const char* path) {
+    const char* root = getenv("IEC_SYSROOT");
+    if (!root || !*root || !path || path[0] != '/') return 0;
+    size_t rlen = strlen(root);
+    while (rlen > 1 && root[rlen - 1] == '/') rlen--;
+    if (strncmp(path, root, rlen) != 0) return 0;
+    return path[rlen] == '\0' || path[rlen] == '/';
+}
+
+// Cache negative is_simlink() results only for immutable runtime paths (IEC_SYSROOT
+// and its strict ancestor prefixes like /data, /data/storage/...) so external
+// processes creating links in user workspaces are never masked.
+static int simlink_cacheable(const char* path, size_t plen) {
+    const char* root = getenv("IEC_SYSROOT");
+    if (!root || !*root || !path || path[0] != '/' || plen == 0) return 0;
+    size_t rlen = strlen(root);
+    while (rlen > 1 && root[rlen - 1] == '/') rlen--;
+    if (plen <= rlen) {
+        return strncmp(root, path, plen) == 0 &&
+               (root[plen] == '\0' || root[plen] == '/');
+    }
+    return strncmp(path, root, rlen) == 0 && path[rlen] == '/';
+}
+
+#define IEC_NEG_CACHE_SLOTS 256
+#define IEC_NEG_CACHE_PATH  256
+
+struct iec_neg_slot {
+    unsigned long gen;
+    uint64_t hash;
+    uint16_t len;
+    char path[IEC_NEG_CACHE_PATH];
+};
+
+static uint64_t iec_fnv1a(const char* s, size_t n) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < n; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static __thread struct iec_neg_slot tl_neg_cache[IEC_NEG_CACHE_SLOTS];
 
 // ─────────────────────────── obtaining the real implementations ───────────────────────────
 //
@@ -351,6 +403,22 @@ static int is_simlink(const char* path, char* marker, size_t markersz) {
             g_marker_seen = 1;
             return 1;
         }
+        return 0;
+    }
+
+    size_t plen = strlen(path);
+    int cacheable = (plen < IEC_NEG_CACHE_PATH) && simlink_cacheable(path, plen);
+    unsigned long gen = 0;
+    uint64_t h = 0;
+    struct iec_neg_slot* slot = NULL;
+    if (cacheable) {
+        gen = __atomic_load_n(&g_simlink_gen, __ATOMIC_ACQUIRE);
+        h = iec_fnv1a(path, plen);
+        slot = &tl_neg_cache[h & (IEC_NEG_CACHE_SLOTS - 1)];
+        if (slot->gen == gen && slot->hash == h && slot->len == (uint16_t)plen &&
+            memcmp(slot->path, path, plen) == 0) {
+            return 0;
+        }
     }
 
     char m[IEC_BUF];
@@ -365,6 +433,12 @@ static int is_simlink(const char* path, char* marker, size_t markersz) {
         strcpy(marker, m);
         g_marker_seen = 1;
         return 1;
+    }
+    if (cacheable && slot && errno == ENOENT) {
+        slot->gen = gen;
+        slot->hash = h;
+        slot->len = (uint16_t)plen;
+        memcpy(slot->path, path, plen);
     }
     return 0;
 }
@@ -584,6 +658,21 @@ static const struct { const char* from; const char* to_rel; } kPathMap[] = {
      * This entry covers all of /usr/...; it is the coarsest, hence last. */
     { "/usr", "usr" },
 };
+
+static int path_needs_rewrite(const char* path) {
+    if (!path) return 0;
+    if (strcmp(path, IEC_EXE_PATH) == 0 && getenv("IEC_GUEST_EXE")) return 1;
+    const char* root = getenv("IEC_SYSROOT");
+    if (!root || !*root) return 0;
+    for (size_t i = 0; i < sizeof kPathMap / sizeof kPathMap[0]; i++) {
+        size_t n = strlen(kPathMap[i].from);
+        if (strncmp(path, kPathMap[i].from, n) == 0 &&
+            (path[n] == '\0' || path[n] == '/')) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static const char* map_path(const char* path, char* buf, size_t bufsz) {
     const char* root = getenv("IEC_SYSROOT");
@@ -827,6 +916,7 @@ static int do_symlink(int dirfd, const char* target, const char* linkpath) {
     }
     close(fd);
     g_marker_seen = 1;
+    simlink_bump_gen();
     return 0;
 }
 
@@ -966,6 +1056,7 @@ static int write_chmod_marker(const char* path, mode_t mode) {
         off += w;
     }
     if (close(fd) != 0) return -1;
+    __atomic_store_n(&g_chmod_emulated, 1, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -978,6 +1069,10 @@ static void remove_chmod_marker(const char* path) {
 
 static void apply_chmod_marker(const char* path, struct stat* st) {
     if (!st || S_ISLNK(st->st_mode)) return;
+    if (__atomic_load_n(&g_chmod_emulated, __ATOMIC_ACQUIRE) == 0 &&
+        path_in_sysroot(path)) {
+        return;
+    }
     mode_t mode;
     if (!read_chmod_marker(path, &mode)) return;
     st->st_mode = (st->st_mode & ~(mode_t)07777) | mode;
@@ -1031,6 +1126,11 @@ static void apply_chmod_marker_at(int dirfd, const char* path, int changed,
                                   const char* resolved, struct stat* st) {
     if (changed) {
         apply_chmod_marker(resolved, st);
+        return;
+    }
+    if (dirfd == AT_FDCWD && path[0] == '/' &&
+        __atomic_load_n(&g_chmod_emulated, __ATOMIC_ACQUIRE) == 0 &&
+        path_in_sysroot(path)) {
         return;
     }
     char abs[IEC_BUF];
@@ -1186,12 +1286,19 @@ int IEC_EXPORT(lstat)(const char* path, struct stat* buf) {
 int IEC_EXPORT(stat)(const char* path, struct stat* buf) {
     if (iec_is_null(path) || iec_is_null(buf)) { errno = EFAULT; return -1; }
     iec_trace("[shim] stat(%s)\n", path);
+    int (*fs)(const char*, struct stat*) = IEC_REAL(r_stat, stat);
+    if (!fs) { errno = ENOSYS; return -1; }
+    if (!path_needs_rewrite(path) && !name_has_suffix(path)) {
+        if (fs(path, buf) == 0) {
+            apply_chmod_marker_at(AT_FDCWD, path, 0, NULL, buf);
+            return 0;
+        }
+        if (errno != ENOENT && errno != ENOTDIR) return -1;
+    }
     char res[IEC_BUF];
     int changed = 0;
     int r = resolve_at(AT_FDCWD, path, res, sizeof res, &changed);
     if (r < 0) return -1;
-    int (*fs)(const char*, struct stat*) = IEC_REAL(r_stat, stat);
-    if (!fs) { errno = ENOSYS; return -1; }
     int rc = fs(changed ? res : path, buf);
     if (rc == 0) apply_chmod_marker_at(AT_FDCWD, path, changed, res, buf);
     return rc;
@@ -1232,7 +1339,7 @@ int IEC_EXPORT(fstat)(int fd, struct stat* buf) {
     int (*ff)(int, struct stat*) = IEC_REAL(r_fstat, fstat);
     if (!ff) { errno = ENOSYS; return -1; }
     int rc = ff(fd, buf);
-    if (rc == 0) {
+    if (rc == 0 && (S_ISREG(buf->st_mode) || S_ISDIR(buf->st_mode))) {
         char path[IEC_BUF];
         if (fd_path(fd, path, sizeof path) == 0) apply_chmod_marker(path, buf);
     }
@@ -1270,6 +1377,12 @@ int iec_fs_do_open(int dirfd, const char* path, int flags, mode_t mode) {
             return -1;
         }
         return fa(AT_FDCWD, cand, flags, mode);
+    }
+
+    if (!(flags & O_CREAT) && !path_needs_rewrite(path) && !name_has_suffix(path)) {
+        int fd = fa(dirfd, path, flags, mode);
+        if (fd >= 0) return fd;
+        if (errno != ENOENT && errno != ENOTDIR) return -1;
     }
 
     char res[IEC_BUF];
@@ -1345,10 +1458,17 @@ static int do_unlink(int dirfd, const char* path, int atflags) {
     int r = last_component_cand(dirfd, path, cand, sizeof cand, marker, sizeof marker, &isl);
     if (r < 0) return -1;
     if (r > 0) return fu(dirfd, path, atflags);
-    if (isl) return fu(AT_FDCWD, marker, 0);
+    if (isl) {
+        int rc = fu(AT_FDCWD, marker, 0);
+        if (rc == 0) simlink_bump_gen();
+        return rc;
+    }
 
     int rc = fu(AT_FDCWD, cand, atflags);
-    if (rc == 0) remove_chmod_marker(cand);   /* a deleted file must not keep its mode sidecar */
+    if (rc == 0) {
+        simlink_bump_gen();
+        remove_chmod_marker(cand);   /* a deleted file must not keep its mode sidecar */
+    }
     return rc;
 }
 
@@ -1438,6 +1558,7 @@ static int do_rename(int od, const char* oldp, int nd, const char* newp) {
     }
     int rc = fr(src, dst);
     if (rc == 0) {
+        simlink_bump_gen();
         if (oisl) {
             // The visible destination is a link (or the source was one): a mode
             // sidecar belongs to neither, so drop both leftovers.
@@ -1894,7 +2015,9 @@ static int do_link(int od, const char* oldp, int nd, const char* newp, int flags
 
     char dst[IEC_BUF];
     if (marker_name(ncand, dst, sizeof dst) < 0) return -1;
-    return link_or_copy(AT_FDCWD, omark, AT_FDCWD, dst, 0);
+    int rc = link_or_copy(AT_FDCWD, omark, AT_FDCWD, dst, 0);
+    if (rc == 0) simlink_bump_gen();
+    return rc;
 }
 
 int IEC_EXPORT(link)(const char* oldpath, const char* newpath) {

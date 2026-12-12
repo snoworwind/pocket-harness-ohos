@@ -13,6 +13,7 @@ import { NativeRuntime } from '../platform/NativeRuntime';
 import { BackgroundKeepAlive } from '../platform/BackgroundKeepAlive';
 import { PluginGuard } from '../platform/PluginGuard';
 import { IMMERSIVE_TOP_GAP, avoidAreaBottom, setSystemBarVisible } from '../platform/WindowMode';
+import BuildProfile from 'BuildProfile';
 
 // 页面里的终端入口把 location.hash 改成 #dshterm，原生轮询 controller.getUrl() 读取，
 // 不依赖 javascriptProxy 注册，避免桥上偶发失效。
@@ -355,6 +356,7 @@ struct Index {
   private barTimer: number = -1;
   private keepAliveTimer: number = -1;
   private uiTimer: number = -1;
+  private bootPerfAt: number = 0;
   // 页面浮层状态（返回手势按优先级逐层关闭）：
   //   menu 菜单 / dialog 设置等对话框 / right 右侧栏 / nav 左侧抽屉 / hero 首页 / conv 会话
   private webMenu: boolean = false;
@@ -378,6 +380,8 @@ struct Index {
   @State private barBg: string = '';
 
   aboutToAppear(): void {
+    this.bootPerfAt = Date.now();
+    if (BuildProfile.DEBUG) { console.info('[boot-perf] index.aboutToAppear +0ms'); }
     try { this.context = this.getUIContext().getHostContext() as common.UIAbilityContext; } catch (error) { /* 取不到上下文时延后处理 */ }
     this.downloadSink.putImpl = (id: string, name: string, mime: string, total: number, seq: number, chunk: string): boolean => {
       return this.onDownloadChunk(id, name, mime, total, seq, chunk);
@@ -406,50 +410,61 @@ struct Index {
     } catch (error) { return false; }
   }
 
-  // 返回手势需要同步判断页面上的浮层，runJavaScript 是异步的：这里每 500ms
-  // 采样一次页面状态，onBackPress 里按优先级动作。
+  private uiWatchRunning: boolean = false;
+  private readonly uiWatchScript: string =
+    "(function(){try{" +
+    "var d=document.querySelector('[role=dialog][aria-label=\"导航\"]');" +
+    "var s=document.querySelector('[data-conversation-session]');" +
+    "var ready=!!s&&(s.getAttribute('data-conversation-session')||'').length>0;" +
+    "var boot=!!document.querySelector('[data-dsh-boot]');" +
+    "var home=!boot&&!!document.querySelector('[data-composer-seat]');" +
+    "var nav=!!d&&d.getAttribute('aria-modal')==='true';" +
+    "var other=document.querySelector('[role=dialog]:not([aria-label=\"导航\"])');" +
+    "var menu=!!document.querySelector('[role=menu]');" +
+    "var rb=document.querySelector('[aria-label=\"收起右侧边栏\"]');" +
+    "var right=!!rb&&getComputedStyle(rb).visibility!=='hidden'&&rb.getBoundingClientRect().width>0;" +
+    "return JSON.stringify({nav:nav,dialog:!!other,menu:menu,right:right,ready:ready,home:home,session:s?s.getAttribute('data-conversation-session'):''});" +
+    "}catch(e){return '{}';}})()";
+
+  private sampleUiState(): void {
+    if (this.url === '') { return; }
+    this.pollBrowserLaunch();
+    try {
+      this.controller.runJavaScript(this.uiWatchScript).then((result: string) => {
+        try {
+          this.uiAliveAt = Date.now();
+          let text = String(result);
+          if (text.startsWith('"')) { text = JSON.parse(text) as string; }
+          const state = JSON.parse(text) as Record<string, Object>;
+          const session = typeof state['session'] === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(state['session'] as string)
+            ? state['session'] as string : '';
+          if (session !== this.browserSessionId) {
+            this.browserSessionId = session;
+            if (this.browserBridge) { this.stopBrowserAgent('当前会话已变化，浏览器 Agent 已停止。'); }
+          }
+          if (state['ready'] === true) { this.markWebReady(); }
+          else if (state['home'] === true) { this.armReadyFallback(); }
+          this.webNav = state['nav'] === true;
+          this.webDialog = state['dialog'] === true;
+          this.webMenu = state['menu'] === true;
+          this.webRight = state['right'] === true;
+        } catch (error) { /* 解析失败时保留上一次状态 */ }
+      }).catch(() => {});
+    } catch (error) { /* Web 未挂载 */ }
+  }
+
+  // 返回手势需要同步判断页面上的浮层，runJavaScript 是异步的：就绪前每 120ms
+  // 采样以尽快撤下启动遮罩，就绪后恢复每 500ms 采样。
   private startUiWatch(): void {
-    if (this.uiTimer >= 0) { return; }
-    const script =
-      "(function(){try{" +
-      "var d=document.querySelector('[role=dialog][aria-label=\"导航\"]');" +
-      "var s=document.querySelector('[data-conversation-session]');" +
-      "var ready=!!s&&(s.getAttribute('data-conversation-session')||'').length>0;" +
-      "var boot=!!document.querySelector('[data-dsh-boot]');" +
-      "var home=!boot&&!!document.querySelector('[data-composer-seat]');" +
-      "var nav=!!d&&d.getAttribute('aria-modal')==='true';" +
-      "var other=document.querySelector('[role=dialog]:not([aria-label=\"导航\"])');" +
-      "var menu=!!document.querySelector('[role=menu]');" +
-      "var rb=document.querySelector('[aria-label=\"收起右侧边栏\"]');" +
-      "var right=!!rb&&getComputedStyle(rb).visibility!=='hidden'&&rb.getBoundingClientRect().width>0;" +
-      "return JSON.stringify({nav:nav,dialog:!!other,menu:menu,right:right,ready:ready,home:home,session:s?s.getAttribute('data-conversation-session'):''});" +
-      "}catch(e){return '{}';}})()";
-    this.uiTimer = setInterval(() => {
-      if (this.url === '') { return; }
-      this.pollBrowserLaunch();
-      try {
-        this.controller.runJavaScript(script).then((result: string) => {
-          try {
-            this.uiAliveAt = Date.now();
-            let text = String(result);
-            if (text.startsWith('"')) { text = JSON.parse(text) as string; }
-            const state = JSON.parse(text) as Record<string, Object>;
-            const session = typeof state['session'] === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(state['session'] as string)
-              ? state['session'] as string : '';
-            if (session !== this.browserSessionId) {
-              this.browserSessionId = session;
-              if (this.browserBridge) { this.stopBrowserAgent('当前会话已变化，浏览器 Agent 已停止。'); }
-            }
-            if (state['ready'] === true) { this.markWebReady(); }
-            else if (state['home'] === true) { this.armReadyFallback(); }
-            this.webNav = state['nav'] === true;
-            this.webDialog = state['dialog'] === true;
-            this.webMenu = state['menu'] === true;
-            this.webRight = state['right'] === true;
-          } catch (error) { /* 解析失败时保留上一次状态 */ }
-        }).catch(() => {});
-      } catch (error) { /* Web 未挂载 */ }
-    }, 500);
+    if (this.uiWatchRunning) { return; }
+    this.uiWatchRunning = true;
+    const tick = (): void => {
+      if (!this.uiWatchRunning) { return; }
+      this.sampleUiState();
+      const delay = this.url !== '' && !this.webReady ? 120 : 500;
+      this.uiTimer = setTimeout(tick, delay);
+    };
+    this.uiTimer = setTimeout(tick, 500);
   }
 
   // Same-UID request carries only a session label; it never authorizes an
@@ -589,7 +604,8 @@ struct Index {
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
     if (this.keepAliveTimer >= 0) { clearInterval(this.keepAliveTimer); this.keepAliveTimer = -1; }
-    if (this.uiTimer >= 0) { clearInterval(this.uiTimer); this.uiTimer = -1; }
+    this.uiWatchRunning = false;
+    if (this.uiTimer >= 0) { clearTimeout(this.uiTimer); this.uiTimer = -1; }
     if (this.downloadTimer >= 0) { clearInterval(this.downloadTimer); this.downloadTimer = -1; }
     this.stopUnpackingWatch();
     this.runtime?.stopWebUI();
@@ -1173,6 +1189,9 @@ struct Index {
   // 首个会话挂载 = 工作区恢复完成，输入框、右栏按钮和返回手势的 DOM 都已稳定。
   private markWebReady(): void {
     if (this.webReady) { return; }
+    if (BuildProfile.DEBUG && this.bootPerfAt > 0) {
+      console.info(`[boot-perf] index.webReady +${(Date.now() - this.bootPerfAt).toString()}ms`);
+    }
     this.webReady = true;
     this.status = '';
     this.busy = false;
@@ -1279,6 +1298,9 @@ struct Index {
         this.applyUnpacking(active);
       });
       guard.markBootSucceeded();
+      if (BuildProfile.DEBUG && this.bootPerfAt > 0) {
+        console.info(`[boot-perf] index.urlReady +${(Date.now() - this.bootPerfAt).toString()}ms`);
+      }
       this.status = '正在加载官方界面';
       this.url = url;
       this.webReady = false;
@@ -1425,7 +1447,13 @@ struct Index {
           .onPageEnd(() => {
             // 静态页面加载完不等于界面可用：继续压着启动页，等 startUiWatch
             // 看到首个会话挂载后再放行。
-            if (!this.webReady) { this.status = '正在准备界面'; }
+            if (!this.webReady) {
+              if (BuildProfile.DEBUG && this.bootPerfAt > 0) {
+                console.info(`[boot-perf] index.onPageEnd +${(Date.now() - this.bootPerfAt).toString()}ms`);
+              }
+              this.status = '正在准备界面';
+              this.sampleUiState();
+            }
             this.stopUnpackingWatch();
             this.busy = false;
             this.syncBarsFromPage();

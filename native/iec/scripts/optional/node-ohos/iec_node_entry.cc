@@ -112,7 +112,6 @@ int RunNodeCli(const char *cli_rel, int argc, char **argv)
     parts.push_back("node");
     if (jitless) {
         parts.push_back("--jitless");
-        parts.push_back("--no-expose-wasm");
     }
     if (cli_rel) parts.push_back(base + cli_rel);
     for (int i = 1; i < argc; i++)

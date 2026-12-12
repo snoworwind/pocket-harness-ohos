@@ -59,9 +59,12 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
+    if (BuildProfile.DEBUG) { console.info('[boot-perf] ability.onWindowStageCreate'); }
     // DevTools 只在 debug 构建开启；release 显式传 false，不依赖系统默认值。
     // BuildProfile 由 hvigor 在每个构建模式生成（release 时 DEBUG=false）。
     try { webview.WebviewController.setWebDebuggingAccess(BuildProfile.DEBUG); } catch (error) { /* 调试开关 */ }
+    // 提前初始化 ArkWeb 内核，与后续运行时准备及 Node 启动并行。
+    try { webview.WebviewController.initializeWebEngine(); } catch (error) { /* 失败时由 Web 组件延后初始化 */ }
     try {
       const context = this.context as common.UIAbilityContext;
       context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);

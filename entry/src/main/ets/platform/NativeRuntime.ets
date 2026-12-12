@@ -10,6 +10,7 @@ import { EngineHooks, EnginePipe, OfficialRpc } from '../core/OfficialRpc';
 import { Settings } from '../core/Types';
 import { isUsableWebPort, isWebPortInUse, webPortCandidates, webPortFromUrl } from '../core/WebOrigin';
 import { browserPatchRow, rewriteBrowserPatch } from './BrowserProfilePatch';
+import BuildProfile from 'BuildProfile';
 
 interface NativeCommand { name: string; library: string; entry: string; arity?: number }
 interface RuntimeManifest { version: string; engineVersion: string; nodeVersion: string; commands: NativeCommand[] }
@@ -162,15 +163,25 @@ export class NativeRuntime {
   constructor(context: common.UIAbilityContext) { this.context = context; }
   async ensure(onInstalling?: (active: boolean) => void): Promise<void> {
     if (this.ready) { return; }
+    const bootT0 = Date.now();
+    const perfMark = (stage: string): void => {
+      if (BuildProfile.DEBUG) { console.info(`[boot-perf] ${stage} +${(Date.now() - bootT0).toString()}ms`); }
+    };
     const manifest = JSON.parse(util.TextDecoder.create('utf-8').decodeToString(
       this.context.resourceManager.getRawFileContentSync('tools/runtime-manifest.json'))) as RuntimeManifest;
     if (!/^[a-zA-Z0-9.-]+$/.test(manifest.version)) { throw new Error('原生运行时清单无效'); }
     this.root = this.context.filesDir + '/runtime-' + manifest.version;
     const libraries = this.nativeLibraryDirectory();
     this.libraries = libraries;
+    const checkedLibraries = new Set<string>();
     for (const command of manifest.commands) {
-      if (!/^[a-z0-9+_.-]+$/.test(command.name) || !/^lib[a-zA-Z0-9+_.-]+\.so$/.test(command.library) ||
-        !fs.accessSync(libraries + command.library)) { throw new Error('缺少原生工具：' + command.name); }
+      if (!/^[a-z0-9+_.-]+$/.test(command.name) || !/^lib[a-zA-Z0-9+_.-]+\.so$/.test(command.library)) {
+        throw new Error('缺少原生工具：' + command.name);
+      }
+      if (!checkedLibraries.has(command.library)) {
+        if (!fs.accessSync(libraries + command.library)) { throw new Error('缺少原生工具：' + command.name); }
+        checkedLibraries.add(command.library);
+      }
     }
     initIecResourceManager(this.context.resourceManager);
     const caps = probeCaps();
@@ -181,6 +192,7 @@ export class NativeRuntime {
       try { fs.unlinkSync(`/data/storage/el2/base/files/${name}`); } catch (error) { /* 不存在即可 */ }
     }
     if (!startIecServer()) { throw new Error('原生终端执行服务启动失败'); }
+    perfMark('iec.ready');
     this.ensureDir(this.root);
     this.ensureDir(this.root + '/bin');
     this.ensureDir(this.root + '/home');
@@ -213,13 +225,14 @@ export class NativeRuntime {
         await this.verifyInstalled(installed);
     }
     // 启动页据此决定是否提示「首次启动需要解包」，只有这里为 true 时才是真在解包。
+    perfMark(`verify.done complete=${complete ? '1' : '0'}`);
     this.installing = !complete;
     if (!complete) {
-      // 解包是同步阻塞调用，会卡住 UI 线程；先把「正在解包」状态交给界面并
-      // 让出一帧，否则 300ms 的轮询永远看不到 installing=true，提示就成了死代码。
+      // 解包在 NAPI 工作线程进行，先把「正在解包」状态交给界面并让出 2-3 帧，
+      // 确保提示首帧渲染后再开始重解包。
       if (onInstalling !== undefined) {
         onInstalling(true);
-        await pause(300);
+        await pause(50);
       }
       // 标记与解包结果对不上：整棵运行时重来，而不是只补 engine。
       this.removeTree(this.root);
@@ -249,15 +262,25 @@ export class NativeRuntime {
     this.ensureDir(this.root + '/git-templates/hooks');
     this.ensureDir(this.root + '/git-templates/info');
     this.ensureDir(this.root + '/git-templates/branches');
-    for (const command of manifest.commands) {
-      // bash 的入口是 main(argc, argv, envp) 三参形状；按 2 参调用会把 envp 留成
-      // 寄存器垃圾，bash 初始化变量时立刻崩溃。其余命令都是两参入口。
-      const arity = command.arity === 3 ? 3 : 2;
-      if (writeSoLauncher(this.root + '/bin/' + command.name, libraries + command.library, command.entry, arity) !== 0) {
-        throw new Error('命令启动器写入失败：' + command.name);
+    const launcherSignature = manifest.version + '\n' + libraries + '\n';
+    const lastCommand = manifest.commands.length > 0 ? manifest.commands[manifest.commands.length - 1].name : '';
+    const launchersCached = complete && lastCommand !== '' &&
+      this.matchesTextFile(this.root + '/.launchers-ok', launcherSignature) &&
+      fs.accessSync(this.root + '/bin/' + lastCommand);
+    if (!launchersCached) {
+      for (const command of manifest.commands) {
+        // bash 的入口是 main(argc, argv, envp) 三参形状；按 2 参调用会把 envp 留成
+        // 寄存器垃圾，bash 初始化变量时立刻崩溃。其余命令都是两参入口。
+        const arity = command.arity === 3 ? 3 : 2;
+        if (writeSoLauncher(this.root + '/bin/' + command.name, libraries + command.library, command.entry, arity) !== 0) {
+          throw new Error('命令启动器写入失败：' + command.name);
+        }
       }
+      writeTxtFile(this.root + '/.launchers-ok', launcherSignature);
     }
-    installCaBundle(this.root + '/certs');
+    if (!fs.accessSync(this.root + '/certs/cacert.pem')) {
+      installCaBundle(this.root + '/certs');
+    }
     this.installTrustBundle();
     this.installOpensslConfig();
     this.installFetchPolyfill();
@@ -266,12 +289,23 @@ export class NativeRuntime {
     // 都会让下次启动重新解包。已通过校验的启动不重写，避免每次开机重复哈希。
     if (!complete) { await this.writeInstalled(manifest); }
     this.env = this.buildEnv();
-    const applets = await this.capture('toybox', ['--long']);
-    for (const item of applets.split(/\s+/)) {
-      const name = item.slice(item.lastIndexOf('/') + 1);
-      if (/^[a-z0-9][a-z0-9+_.-]*$/.test(name) && !manifest.commands.some((command: NativeCommand) => command.name === name)) {
-        writeSoLauncher(this.root + '/bin/' + name, libraries + 'libtoybox.so', 'bsh_toybox_main', 2);
+    let toyboxSignature = '';
+    try {
+      const toyStat = fs.statSync(libraries + 'libtoybox.so');
+      toyboxSignature = toyStat.size.toString() + ':' + toyStat.mtime.toString() + ':' + libraries + '\n';
+    } catch (error) { /* 读不到 stat 时回退到每次探测 */ }
+    const toyboxCached = complete && toyboxSignature !== '' &&
+      this.matchesTextFile(this.root + '/.toybox-ok', toyboxSignature) &&
+      fs.accessSync(this.root + '/bin/ls');
+    if (!toyboxCached) {
+      const applets = await this.capture('toybox', ['--long']);
+      for (const item of applets.split(/\s+/)) {
+        const name = item.slice(item.lastIndexOf('/') + 1);
+        if (/^[a-z0-9][a-z0-9+_.-]*$/.test(name) && !manifest.commands.some((command: NativeCommand) => command.name === name)) {
+          writeSoLauncher(this.root + '/bin/' + name, libraries + 'libtoybox.so', 'bsh_toybox_main', 2);
+        }
       }
+      if (toyboxSignature !== '') { writeTxtFile(this.root + '/.toybox-ok', toyboxSignature); }
     }
     this.engineVersion = manifest.engineVersion; this.ready = true;
     this.installHarmonyPlugin();
@@ -288,11 +322,8 @@ export class NativeRuntime {
     } else {
       this.adoptAutoReviewPlugin();
     }
-    this.installNotices();
     this.migrateLegacyHomePaths();
-    // 新版运行时已经就绪，旧版本目录没有保留价值（一个版本约 450 MB）。
-    // 放在成功之后做：本次解包失败时不动旧的，用户还能降级回上一个包。
-    this.pruneOldRuntimes();
+    perfMark('ensure.done');
   }
   // 读取 .installed：新格式是 JSON（版本号 + 每文件 sha256 + 清单摘要）；
   // 旧格式只有版本号，返回 undefined 让调用方按未安装处理。
@@ -313,11 +344,15 @@ export class NativeRuntime {
     try {
       if (record.schema !== INSTALLED_SCHEMA || record.files === undefined ||
         typeof record.manifestSha256 !== 'string') { return false; }
-      for (const relative of INTEGRITY_FILES) {
+      const checks: Promise<boolean>[] = INTEGRITY_FILES.map(async (relative: string): Promise<boolean> => {
         const expected = record.files[relative];
         if (typeof expected !== 'string' || expected.length === 0) { return false; }
         const actual = await hash.hash(this.root + '/' + relative, 'sha256');
-        if (actual.toLowerCase() !== expected) { return false; }
+        return actual.toLowerCase() === expected;
+      });
+      const results = await Promise.all(checks);
+      for (const ok of results) {
+        if (!ok) { return false; }
       }
       const raw = this.context.resourceManager.getRawFileContentSync('tools/runtime-manifest.json');
       return this.sha256Bytes(raw) === record.manifestSha256;
@@ -641,6 +676,7 @@ export class NativeRuntime {
         const url = await this.startWebAttempt(candidates[index], env, onLog);
         const port = webPortFromUrl(url);
         if (port > 0) { this.writeWebPort(port); }
+        this.schedulePostBootMaintenance();
         return url;
       } catch (error) {
         last = error as Error;
@@ -738,8 +774,26 @@ export class NativeRuntime {
       this.appendProfilePatchRow(patchPath, name, row);
     } catch (error) { /* 同步失败只是插件不出现，不影响引擎 */ }
   }
-  // 把 rawfile 里的插件文件整包写到 profile；所有文件先读齐再删旧目录，
-  // rawfile 缺文件时不会留下半套插件（返回 false 让调用方退回引擎归档副本）。
+  private matchesTextFile(path: string, expected: string): boolean {
+    try {
+      return fs.accessSync(path) && fs.readTextSync(path) === expected;
+    } catch (error) { return false; }
+  }
+  private writeTextIfChanged(path: string, text: string): void {
+    if (this.matchesTextFile(path, text)) { return; }
+    const out = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    try { fs.writeSync(out.fd, text); } finally { fs.closeSync(out); }
+  }
+  private schedulePostBootMaintenance(): void {
+    setTimeout(() => {
+      this.installNotices();
+      // 新版运行时已经就绪，旧版本目录没有保留价值（一个版本约 450 MB）。
+      // 放在成功之后做：本次解包失败时不动旧的，用户还能降级回上一个包。
+      this.pruneOldRuntimes();
+    }, 0);
+  }
+  // 把 rawfile 里的插件文件整包写到 profile；所有文件先读齐再对比，
+  // 内容一致时跳过删改；rawfile 缺文件时不会留下半套插件（返回 false 让调用方退回引擎归档副本）。
   private syncHarmonyPluginFromRawfile(dest: string): boolean {
     const files: string[] = [
       'package.json', 'README.md', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'
@@ -751,12 +805,19 @@ export class NativeRuntime {
         const content = this.context.resourceManager.getRawFileContentSync('tools/harmony-compat/' + file);
         texts.push(decoder.decodeToString(content));
       }
+      let unchanged = true;
+      for (let index = 0; index < files.length; index++) {
+        if (!this.matchesTextFile(dest + '/' + files[index], texts[index])) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) { return true; }
       this.removeTree(dest);
       this.ensureDir(dest + '/lib');
       for (let index = 0; index < files.length; index++) {
         const out = fs.openSync(dest + '/' + files[index], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-        fs.writeSync(out.fd, texts[index]);
-        fs.closeSync(out);
+        try { fs.writeSync(out.fd, texts[index]); } finally { fs.closeSync(out); }
       }
       return true;
     } catch (error) { return false; }
@@ -822,16 +883,27 @@ export class NativeRuntime {
     const dest = profileDir + '/node_modules/@local/dsh-harmony-terminal';
     const files: string[] = ['package.json', 'index.js', 'client.js', 'cordis.patch.yml'];
     try {
-      this.removeTree(dest);
-      this.ensureDir(profileDir + '/node_modules/@local');
-      this.ensureDir(dest);
       const decoder = util.TextDecoder.create('utf-8');
+      const texts: string[] = [];
       for (const file of files) {
         const content = this.context.resourceManager.getRawFileContentSync('tools/harmony-terminal/' + file);
-        const text = decoder.decodeToString(content);
-        const out = fs.openSync(dest + '/' + file, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-        fs.writeSync(out.fd, text);
-        fs.closeSync(out);
+        texts.push(decoder.decodeToString(content));
+      }
+      let unchanged = true;
+      for (let index = 0; index < files.length; index++) {
+        if (!this.matchesTextFile(dest + '/' + files[index], texts[index])) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (!unchanged) {
+        this.removeTree(dest);
+        this.ensureDir(profileDir + '/node_modules/@local');
+        this.ensureDir(dest);
+        for (let index = 0; index < files.length; index++) {
+          const out = fs.openSync(dest + '/' + files[index], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+          try { fs.writeSync(out.fd, texts[index]); } finally { fs.closeSync(out); }
+        }
       }
 
       const patchPath = profileDir + '/cordis.patch.yml';
@@ -1009,12 +1081,18 @@ export class NativeRuntime {
       this.ensureDir(dest);
       this.ensureDir(dest + '/LICENSES');
       const decoder = util.TextDecoder.create('utf-8');
-      for (const file of files) {
+      const firstContent = this.context.resourceManager.getRawFileContentSync('notices/' + files[0]);
+      const firstText = decoder.decodeToString(firstContent);
+      if (this.matchesTextFile(dest + '/' + files[0], firstText) &&
+        fs.accessSync(dest + '/' + files[files.length - 1])) {
+        return;
+      }
+      this.writeTextIfChanged(dest + '/' + files[0], firstText);
+      for (let index = 1; index < files.length; index++) {
+        const file = files[index];
         const content = this.context.resourceManager.getRawFileContentSync('notices/' + file);
         const text = decoder.decodeToString(content);
-        const out = fs.openSync(dest + '/' + file, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-        fs.writeSync(out.fd, text);
-        fs.closeSync(out);
+        this.writeTextIfChanged(dest + '/' + file, text);
       }
     } catch (error) { /* 声明文件缺失不影响运行 */ }
   }
@@ -1031,16 +1109,12 @@ export class NativeRuntime {
         const extra = this.context.resourceManager.getRawFileContentSync('harmony/extra-ca.pem');
         const extraText = util.TextDecoder.create('utf-8').decodeToString(extra);
         if (extraText.indexOf('BEGIN CERTIFICATE') >= 0) {
-          const copy = fs.openSync(dir + '/extra-ca.pem', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-          fs.writeSync(copy.fd, extraText);
-          fs.closeSync(copy);
+          this.writeTextIfChanged(dir + '/extra-ca.pem', extraText);
           if (!text.endsWith('\n')) { text += '\n'; }
           text += extraText;
         }
       } catch (error) { /* 没有随包附加 CA 时只用 Mozilla 根证书 */ }
-      const out = fs.openSync(dir + '/bundle.pem', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(out.fd, text);
-      fs.closeSync(out);
+      this.writeTextIfChanged(dir + '/bundle.pem', text);
     } catch (error) { /* 合并失败时 buildEnv 会回退到 cacert.pem */ }
   }
   // OpenSSL：libcrypto 里编进去的 OPENSSLDIR 是 /etc/ssl（构建机路径不能进设备），
@@ -1053,9 +1127,7 @@ export class NativeRuntime {
       this.ensureDir(dir);
       const content = this.context.resourceManager.getRawFileContentSync('harmony/openssl.cnf');
       const text = util.TextDecoder.create('utf-8').decodeToString(content);
-      const out = fs.openSync(dir + '/openssl.cnf', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(out.fd, text);
-      fs.closeSync(out);
+      this.writeTextIfChanged(dir + '/openssl.cnf', text);
       const ca = dir + '/ca';
       this.ensureDir(ca);
       this.ensureDir(ca + '/certs');
@@ -1087,9 +1159,7 @@ export class NativeRuntime {
       this.ensureDir(dir);
       const content = this.context.resourceManager.getRawFileContentSync('harmony/fetch-polyfill.cjs');
       const text = util.TextDecoder.create('utf-8').decodeToString(content);
-      const out = fs.openSync(dir + '/fetch-polyfill.cjs', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(out.fd, text);
-      fs.closeSync(out);
+      this.writeTextIfChanged(dir + '/fetch-polyfill.cjs', text);
     } catch (error) { /* 补丁缺失时退回原生 fetch（有 WASM 的设备不受影响） */ }
   }
   // 鸿蒙上 process.report.getReport() 的 CPU 枚举会阻塞事件循环约 30 秒；
@@ -1100,9 +1170,7 @@ export class NativeRuntime {
       this.ensureDir(dir);
       const content = this.context.resourceManager.getRawFileContentSync('harmony/runtime-preload.cjs');
       const text = util.TextDecoder.create('utf-8').decodeToString(content);
-      const out = fs.openSync(dir + '/runtime-preload.cjs', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(out.fd, text);
-      fs.closeSync(out);
+      this.writeTextIfChanged(dir + '/runtime-preload.cjs', text);
     } catch (error) { /* 补丁缺失时退回原始 process.report 行为 */ }
   }
   private copyTree(from: string, to: string): void {
