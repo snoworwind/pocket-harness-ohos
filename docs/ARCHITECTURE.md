@@ -19,14 +19,15 @@ ArkUI Index（只留一个 Web 组件 + 启动状态）
 1. `ensure()`：读 `rawfile/tools/runtime-manifest.json`，校验每个命令的 `.so` 已随包安装；
 2. `initIecResourceManager` + `probeCaps()`：确认设备允许创建原生子进程，不允许就直接报错，不做降级运行时；
 3. `startIecServer()`：启动执行/终端服务；
-4. 首次安装时把 `rawfile/tools/official-engine.tar.gz` 解到 `filesDir/runtime-<version>/engine`，把 `tools/npm.tar.gz` 解到运行时根；启动器、CA、预加载补丁全部落盘后才写 `.installed`（JSON：版本号 + 关键文件 SHA-256 + 清单摘要）；解包是同步阻塞调用，动手前先经 `onInstalling` 回调把「正在解包」交给界面并让出一帧，否则 300ms 轮询永远观察不到 `installing=true`，首次启动提示不会出现；
+4. 首次安装或校验未通过时，用 `onInstalling` 通知界面显示进度。NAPI 工作线程依次读取并解包引擎、npm、Python 和 Vim。启动器、CA、预加载补丁全部落盘后才写 `.installed`，记录版本号、关键文件 SHA-256 和清单摘要。
 5. 为每个命令写 `#IECSOv2` 启动器到 `runtime-<version>/bin`，toybox 的 applet 也逐个写；
 6. 合并 CA bundle（Mozilla 根证书 + 可选附加 CA），构造环境变量；
-7. 起 `node <engine>/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --port 0 --no-open`，从 stdout 里取出 `dsh web: <url>` 那一行；
+7. 启动 `node <engine>/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --port <port> --no-open`。从 stdout 取得 `dsh web: <url>` 后停止解析启动地址，后续输出仍脱敏落盘。
 8. 把这个 URL 交给 `Web` 组件。URL 带一次性 `?token=`，服务端用它换 cookie 后重定向到干净的 `./`；
-9. **首屏门控**：`onPageEnd` 只说明静态资源加载完，此时官方前端还在恢复工作区/会话，输入框会被禁用以「选择一个工作区开始」，右栏也还没渲染。原生启动页继续盖住 Web，`Index.startUiWatch()` 每 500ms 检查 `[data-conversation-session]`，看到首个会话挂载后才撤掉启动页；兜底从官方首页挂载后开始计时（60 秒），另有 120 秒绝对兜底；页面已报错时不放行。
+9. **首屏门控**。URL 就绪后，`Index.startUiWatch()` 按 120 ms 间隔检查会话是否挂载。首屏就绪后改为每 500 ms 采样一次。
+10. **启动后维护**。`markWebReady()` 确认本轮启动无需重启后，延迟一秒同步第三方声明并分批清理旧运行时。停止 Web 服务时取消尚未开始的维护任务。
 
-端口用 `0` 让内核挑，避免和其他进程抢固定端口；`--no-open` 阻止引擎试图拉起系统浏览器。
+优先复用上次端口以保留 ArkWeb 的同源存储。端口冲突时依次尝试候选端口，最后用 `0` 让内核分配。`--no-open` 阻止引擎拉起系统浏览器。
 
 ## 进程与文件
 
@@ -47,17 +48,17 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 
 `Index` 用一个 `webReady` 状态控制原生启动页，按三段时间推进：
 
-1. **运行时准备**：`NativeRuntime.ensure()` 检查 manifest、原生工具、IEC 能力和 `.installed`。需要解包时，先经 `onInstalling` 回调把「正在解包」状态交给界面，`await` 一帧后才执行同步的 `unpackResource()`；否则 300ms 轮询永远看不到 `installing=true`，首次启动提示不会出现。
+1. **运行时准备**。`NativeRuntime.ensure()` 检查 manifest、原生工具、IEC 能力和 `.installed`。需要解包时，先经 `onInstalling` 回调把「正在解包」状态交给界面，留出首帧渲染时间，再用 `await unpackResource()` 等待 NAPI 工作线程完成解包。
 2. **Web 服务启动**：启动 Node、从 stdout 抓 `dsh web: <url>`，状态变为「正在启动官方 Web 服务」。
-3. **首屏门控**：`onPageEnd` 只代表静态资源加载完，官方前端还在恢复工作区/会话，输入框此时是 `inert` 的「选择一个工作区开始」，右栏也还没渲染。启动页继续盖住 Web（`HitTestMode.Block`），`startUiWatch()` 每 500ms 检查 `[data-conversation-session]`，首个非空会话挂载后才撤掉启动页。兜底不能从 URL 就绪时开始计时：冷启动的 Node/JITless 与插件加载本身可能超过 20 秒，过早放行会露出「选择一个工作区开始」的半成品页。现在的兜底是「官方首页挂载后 60 秒仍无会话」才放行，另有 120 秒绝对兜底处理 WebView 完全挂死；`failed` 非空时都不放行。
+3. **首屏门控**：`onPageEnd` 只代表静态资源加载完，官方前端还在恢复工作区/会话，输入框此时是 `inert` 的「选择一个工作区开始」，右栏也还没渲染。启动页继续盖住 Web（`HitTestMode.Block`），`startUiWatch()` 每 120ms 检查 `[data-conversation-session]`，首个非空会话挂载后才撤掉启动页。兜底不能从 URL 就绪时开始计时：冷启动的 Node/JITless 与插件加载本身可能超过 20 秒，过早放行会露出「选择一个工作区开始」的半成品页。现在的兜底是「官方首页挂载后 60 秒仍无会话」才放行，另有 120 秒绝对兜底处理 WebView 完全挂死；`failed` 非空时都不放行。
 
 | 场景 | 启动页表现 |
 | --- | --- |
-| 首次安装 / 清数据 / 运行时变化 | 显示「正在解包官方引擎、Python 与 Vim」和首次启动说明；解包期间 UI 线程被同步调用占住，进度圈可能停住，但文字提示保留 |
-| 覆盖升级但 manifest 版本未变 | 与普通冷启动相同，不出现解包提示；这是复用旧运行时的正确行为 |
+| 首次安装 / 清数据 / 运行时变化 / 安装校验失败 | UI 显示解包提示，NAPI 工作线程读取归档并解包 |
+| 覆盖升级后 manifest 版本未变且校验通过 | 复用已有运行时，跳过解包 |
 | 普通冷启动 | 「正在启动本地运行时…」→「正在启动官方 Web 服务」→「正在恢复上次会话与工作区…」，首个会话挂载后显示界面 |
 
-本机优化后普通冷启动到可用约 **11–15 秒**；首次安装额外解包约 46 MB 引擎、24 MB Python 标准库与 10 MB Vim 运行时，不计入这个数字。定位过程：Node CPU profile 显示 `process.report.getReport()` 占约 32 秒，短路后 `/api/session/create` 从 32.4 秒降到约 0.3 秒。
+此前真机测得普通冷启动到可用约 **11–15 秒**。首次安装和运行时版本变化还要解包引擎、npm、Python 标准库和 Vim，这部分时间单独统计。Node CPU profile 曾显示 `process.report.getReport()` 占约 32 秒，短路后 `/api/session/create` 从 32.4 秒降到约 0.3 秒。
 
 ### 运行时版本自动化
 
@@ -68,9 +69,9 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 - 输出：`<engineVersion>-<sha256 前 12 位>`，写回
   `entry/src/main/resources/rawfile/tools/runtime-manifest.json` 的 `version`；
 - 摘要域只覆盖**会被解包进 `runtime-<version>/` 的东西**：
-  `official-engine.tar.gz`、`npm.tar.gz`、`python-stdlib.tar`、`vim-runtime.tar.gz`；
+  `official-engine.tar.gz`、`npm.tar.gz`、`python-stdlib.tar`、`vim-runtime.tar.gz`。其中 Python 的 HAR 源归档为普通 tar，`pack-native.sh` 对其做 gzip 压缩并逐字节校验还原结果。entry 保留同名资源以覆盖 HAR 副本，libarchive 按文件内容自动识别两种格式；
 - `entry/libs/<abi>/*.so` 不计入：`.so` 直接从 HAP 的 `libs` 加载，启动器每次
-  `ensure()` 都按 `commands` 重写，原生库变化不需要换运行时目录；而且 hvigor
+  `ensure()` 都检查缓存标记，必要时按 `commands` 重写，原生库变化不需要换运行时目录；而且 hvigor
   打包会 strip 它们，构建树里的字节本来就不是设备字节；
 - 壳层插件（`plugins/harmony-compat`、终端插件）不计入：随 rawfile 分发、每次启动
   重新同步，`pack-native.sh` 也不再把它们打进引擎归档；
@@ -78,6 +79,8 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
   提示到打包机执行。发布时 `--strict-runtime-manifest` 会拒绝“清单与归档不一致”的包；
 - 不包含应用 `versionName`：只改 ArkTS/UI 时复用旧运行时；
 - 不包含绝对路径：换构建目录或构建机不会误换版本。
+
+例如，HAR 将 `native/terminal/terminal_napi.cpp` 编译为 `libdsh_terminal.so`，由 `Terminal.ets` 直接导入。修改终端实现后应干净构建并覆盖安装 HAP。验证更新时可对比 HAP 内的库与构建后已剥离符号的库，`runtime-manifest.json` 的版本只反映上述摘要输入的变化。下次发布需同步重建原生库 ZIP。
 
 工作流：
 

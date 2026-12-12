@@ -12,7 +12,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { NativeRuntime } from '../platform/NativeRuntime';
 import { BackgroundKeepAlive } from '../platform/BackgroundKeepAlive';
 import { PluginGuard } from '../platform/PluginGuard';
-import { IMMERSIVE_TOP_GAP, avoidAreaBottom, setSystemBarVisible } from '../platform/WindowMode';
+import { IMMERSIVE_TOP_GAP, avoidAreaBottom, setSystemBarVisible, windowModeRevision } from '../platform/WindowMode';
 import BuildProfile from 'BuildProfile';
 
 // 页面里的终端入口把 location.hash 改成 #dshterm，原生轮询 controller.getUrl() 读取，
@@ -378,6 +378,7 @@ struct Index {
   @State private quarantineError: string = '';
   private autoRestoreScheduled: boolean = false;
   @State private barBg: string = '';
+  private appliedBarRevision: number = -1;
 
   aboutToAppear(): void {
     this.bootPerfAt = Date.now();
@@ -668,13 +669,17 @@ struct Index {
     return false;
   }
 
-  // 后台保活由 DSH 插件（设置 → 通用 → 鸿蒙适配）控制：插件把开关镜像到
-  // harness-home/harmony-native.json，这里每秒读一次，变化时启停连续任务。
-  private applyKeepAlive(): void {
+  // 同一轮使用同一份配置，避免重复读取和解析 harmony-native.json。
+  private syncUiFlags(): void {
+    if (!this.runtime || !this.context) { return; }
+    const flags = this.runtime.readUiFlags();
+    this.applyKeepAlive(flags.keepAlive);
+    this.applySystemBars(flags.showSystemBars);
+  }
+
+  private applyKeepAlive(want: boolean): void {
     const context = this.context;
-    const runtime = this.runtime;
-    if (!context || !runtime) { return; }
-    const want = runtime.readKeepAlive();
+    if (!context) { return; }
     if (want === this.keepAliveOn) { return; }
     if (want) {
       this.keepAlive.start(context).then((started: boolean) => { this.keepAliveOn = started; }).catch(() => {});
@@ -686,11 +691,9 @@ struct Index {
 
   // 系统栏开关（同一个镜像文件）：切换系统栏可见性，窗口始终全屏布局。
   // 与 EntryAbility 的初始设置走同一套语义。
-  private applySystemBars(): void {
-    const runtime = this.runtime;
+  private applySystemBars(want: boolean): void {
     const context = this.context;
-    if (!runtime || !context) { return; }
-    const want = runtime.readShowSystemBars();
+    if (!context) { return; }
     if (this.systemBarsApplied && want === this.systemBarsOn) { return; }
     this.systemBarsApplied = true;
     this.systemBarsOn = want;
@@ -755,9 +758,11 @@ struct Index {
           }
           const parsed = JSON.parse(text) as Record<string, string | boolean>;
           const dark = parsed.dark === true;
-          const bg = typeof parsed.bg === 'string' ? parsed.bg : '';
-          if (dark === this.barDark && bg === this.barBg) { return; }
-          this.applyBars(dark, bg !== '' ? bg : (dark ? '#101113' : '#F7F7F0'));
+          // 页面返回 rgb()，barBg 保存十六进制色。比较前也要应用相同的回退色。
+          const color = typeof parsed.bg === 'string' ? this.normalizeColor(parsed.bg) : '';
+          const bg = color || (dark ? '#101113' : '#F7F7F0');
+          if (dark === this.barDark && bg === this.barBg && this.appliedBarRevision === windowModeRevision()) { return; }
+          this.applyBars(dark, bg);
         } catch (error) { /* 页面还没就绪 */ }
       }).catch(() => {});
     } catch (error) { /* Web 未挂载 */ }
@@ -922,8 +927,9 @@ struct Index {
     const context = this.context;
     if (context === undefined) { this.replyDownload(id, ''); return; }
     const bytes = new util.Base64Helper().decodeSync(job.parts.join(''));
-    const buffer = new ArrayBuffer(bytes.length);
-    new Uint8Array(buffer).set(bytes);
+    // 只写解码视图覆盖的字节。完整视图可直接复用底层缓冲区。
+    const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     const viewPicker = new picker.DocumentViewPicker(context);
     const selected = await viewPicker.save({ newFileNames: [this.safeFileName(job.name)] });
     if (selected.length === 0) { this.replyDownload(id, ''); return; }
@@ -931,7 +937,7 @@ struct Index {
     try {
       let offset = 0;
       while (offset < buffer.byteLength) {
-        const written = fs.writeSync(file.fd, buffer.slice(offset));
+        const written = fs.writeSync(file.fd, offset === 0 ? buffer : buffer.slice(offset));
         if (written <= 0) { throw new Error('文件写入未完成'); }
         offset += written;
       }
@@ -1091,10 +1097,9 @@ struct Index {
   }
 
   private applyBars(dark: boolean, background: string): void {
-    const fallback = dark ? '#101113' : '#F7F7F0';
-    const normalized = this.normalizeColor(background);
     this.barDark = dark;
-    this.barBg = normalized !== '' ? normalized : fallback;
+    this.barBg = background || (dark ? '#101113' : '#F7F7F0');
+    this.appliedBarRevision = -1;
     const context = this.context;
     if (!context) { return; }
     window.getLastWindow(context).then((win: window.Window) => {
@@ -1108,7 +1113,10 @@ struct Index {
           navigationBarContentColor: dark ? '#FFFFFF' : '#000000'
         });
       } catch (error) { /* 忽略 */ }
-      try { win.setWindowBackgroundColor(this.barBg); } catch (error) {
+      try {
+        win.setWindowBackgroundColor(this.barBg);
+        this.appliedBarRevision = windowModeRevision();
+      } catch (error) {
         hilog.warn(0, 'DSH_THEME', 'window background failed: %{public}s %{public}s', this.barBg, (error as Error).message);
       }
       this.updateInsets(win);
@@ -1198,6 +1206,8 @@ struct Index {
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
     this.settleQuarantine();
+    // 自动恢复插件可能触发新一轮启动。
+    if (this.webReady) { this.runtime?.schedulePostBootMaintenance(); }
   }
 
   // 安全模式停用的插件：崩溃/看门狗导致的隔离自动恢复一次（恢复后重启引擎），
@@ -1313,13 +1323,9 @@ struct Index {
         this.barTimer = setInterval(() => { this.syncBarsFromPage(); this.syncInsets(); }, 2000);
       }
       // 界面就绪后再处理保活，避免权限弹窗挡住首屏；之后每 3 秒跟一次插件设置。
-      this.applyKeepAlive();
-      this.applySystemBars();
+      this.syncUiFlags();
       if (this.keepAliveTimer < 0) {
-        this.keepAliveTimer = setInterval(() => {
-          this.applyKeepAlive();
-          this.applySystemBars();
-        }, 3000);
+        this.keepAliveTimer = setInterval(() => { this.syncUiFlags(); }, 3000);
       }
     } catch (error) {
       const message = (error as Error).message;

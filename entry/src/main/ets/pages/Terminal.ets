@@ -34,13 +34,14 @@ const CELL_BYTES = 16;
 const FONT_SIZE = 14;
 const DEFAULT_FG = '#d6d6d6';
 const DEFAULT_BG = '#101113';
+const EMPTY_INPUT = new Uint8Array(0);
 
 class TerminalSession {
   private id: number = -1;
   private timer: number = -1;
   private base64 = new util.Base64Helper();
   private encoder = new util.TextEncoder();
-  private pending: Uint8Array = new Uint8Array(0);
+  private pending: Uint8Array = EMPTY_INPUT;
   private onOutput: (bytes: Uint8Array) => void;
   private onExit: (code: number) => void;
   ended: boolean = false;
@@ -78,17 +79,21 @@ class TerminalSession {
   write(text: string): void {
     if (this.ended || text.length === 0) return;
     const data = this.encoder.encodeInto(text);
-    const joined = new Uint8Array(this.pending.length + data.length);
-    joined.set(this.pending); joined.set(data, this.pending.length);
-    this.pending = joined;
+    if (this.pending.length === 0) {
+      this.pending = data;
+    } else {
+      const joined = new Uint8Array(this.pending.length + data.length);
+      joined.set(this.pending); joined.set(data, this.pending.length);
+      this.pending = joined;
+    }
     this.flushInput();
   }
 
   private flushInput(): void {
     if (this.pending.length === 0) return;
-    const count = execWrite(this.id, this.pending.subarray(0, 16384));
-    if (count > 0) this.pending = this.pending.slice(count);
-    else if (count < 0) this.pending = new Uint8Array(0);
+    const count = execWrite(this.id, this.pending.length <= 16384 ? this.pending : this.pending.subarray(0, 16384));
+    if (count < 0 || count >= this.pending.length) this.pending = EMPTY_INPUT;
+    else if (count > 0) this.pending = this.pending.subarray(count);
   }
 
   resize(cols: number, rows: number): void {
@@ -116,7 +121,7 @@ export struct TerminalView {
   private appliedCwd: string = '';
   @Prop stageWidth: number = 0;
   @Prop stageHeight: number = 0;
-  @Prop visible: boolean = true;
+  @Prop @Watch('onVisibilityChange') visible: boolean = true;
   @State private status: string = '正在启动终端';
   @State private ready: boolean = false;
   @State private keyBar: boolean = true;
@@ -130,6 +135,8 @@ export struct TerminalView {
   private rows: number = 24;
   private cellW: number = 8;
   private cellH: number = 18;
+  private cellFont: string = '';
+  private fontStyle: number = -1;
   private dirty: boolean = true;
   private timer: number = -1;
   private sbOffset: number = 0;
@@ -179,6 +186,10 @@ export struct TerminalView {
     if (!this.ready || !this.dirty) return;
     this.dirty = false;
     this.draw();
+  }
+
+  onVisibilityChange(): void {
+    if (this.visible) this.dirty = true;
   }
 
   // 页面切换到其它会话时，把 shell 跟到新的工作目录（同一个终端会话不重建）。
@@ -263,8 +274,11 @@ export struct TerminalView {
     if (ch === '' || ch === '\u0000') return;
     if (ch === ' ' && bg === 0xFFFFFFFF && attrs === 0) return;
     this.ctx.fillStyle = foreground;
-    this.ctx.font = ((attrs & 4) !== 0 ? 'italic ' : '') + ((attrs & 1) !== 0 ? 'bold ' : '') +
-      this.getUIContext().vp2px(FONT_SIZE).toString() + 'px monospace';
+    const style = attrs & 5;
+    if (style !== this.fontStyle) {
+      this.ctx.font = ((style & 4) !== 0 ? 'italic ' : '') + ((style & 1) !== 0 ? 'bold ' : '') + this.cellFont;
+      this.fontStyle = style;
+    }
     this.ctx.fillText(ch, x, y + this.cellH - 4);
     if ((attrs & 2) !== 0) {
       const w = this.cellW * width;
@@ -273,8 +287,7 @@ export struct TerminalView {
     if ((attrs & 32) !== 0) this.ctx.fillRect(x, y + this.cellH / 2, this.cellW * width, 1);
   }
 
-  private decodeCell(buffer: ArrayBuffer, index: number): CellData {
-    const view = new DataView(buffer);
+  private decodeCell(view: DataView, index: number): CellData {
     const off = index * CELL_BYTES;
     const code = view.getUint32(off, true);
     const ch = code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : '';
@@ -297,9 +310,10 @@ export struct TerminalView {
     const width = this.viewW;
     const height = this.viewH;
     if (width < 10 || height < 10) { this.dirty = true; return; }
-    this.ctx.fillStyle = DEFAULT_BG;
-    this.ctx.fillRect(0, 0, width, height);
-    this.ctx.font = vp2px(FONT_SIZE).toString() + 'px monospace';
+    // 每帧按当前屏幕密度计算一次；连续同字形的单元格复用 Canvas 字体。
+    this.cellFont = this.getUIContext().vp2px(FONT_SIZE).toString() + 'px monospace';
+    this.ctx.font = this.cellFont;
+    this.fontStyle = 0;
     this.ctx.textBaseline = 'alphabetic';
     this.cellW = Math.max(1, this.ctx.measureText('M').width);
     this.cellH = Math.round(FONT_SIZE * 1.35);
@@ -317,6 +331,10 @@ export struct TerminalView {
       this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
     }
 
+    // 隐藏时继续处理 PTY 输入和尺寸变化，重新显示后再取最新画面。
+    if (!this.visible) return;
+    this.ctx.fillStyle = DEFAULT_BG;
+    this.ctx.fillRect(0, 0, width, height);
     const cells = term.copyScreen(this.handle, this.screenBuf) as number;
     if (cells <= 0) return;
     this.scrollbackCount = term.scrollbackCount(this.handle) as number;
@@ -328,19 +346,21 @@ export struct TerminalView {
     let y = 0;
     // 回看区：从最新的一行往前画。
     const sbRows = Math.min(this.sbOffset, Math.floor(height / this.cellH));
+    const scrollback = new DataView(this.cellBuf);
     for (let i = 0; i < sbRows; i++) {
       const index = this.scrollbackCount - this.sbOffset + i;
       if ((term.copyScrollback(this.handle, index, this.cellBuf) as number) < 0) break;
       for (let col = 0; col < this.cols; col++) {
-        const cell = this.decodeCell(this.cellBuf, col);
+        const cell = this.decodeCell(scrollback, col);
         this.drawCell(col * this.cellW, y, cell.ch, cell.fg, cell.bg, cell.attrs, cell.width);
       }
       y += this.cellH;
     }
     const screenRows = Math.min(this.rows, visibleRows - sbRows);
+    const screen = new DataView(this.screenBuf);
     for (let row = 0; row < screenRows; row++) {
       for (let col = 0; col < Math.min(this.cols, visibleCols); col++) {
-        const cell = this.decodeCell(this.screenBuf, row * this.cols + col);
+        const cell = this.decodeCell(screen, row * this.cols + col);
         this.drawCell(col * this.cellW, y, cell.ch, cell.fg, cell.bg, cell.attrs, cell.width);
       }
       y += this.cellH;

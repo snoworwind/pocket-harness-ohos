@@ -76,12 +76,13 @@ node scripts/build.mjs --clean               # after changing native libs or arc
 node scripts/test.cjs                  # host-side test suite
 node scripts/test-fetch-polyfill.cjs   # fetch polyfill tests
 node tests/fetch-redirect.cjs          # redirect security tests
+node scripts/runtime-manifest.mjs check # verify the manifest when archives are present
 npm run secrets:scan                   # secret scan
 ```
 
 ## Known Limitations
 
-- First launch or runtime manifest changes unpack the runtime archives; subsequent cold starts take ~11–15 s.
+- The app unpacks the runtime on first launch, when the runtime version changes, or if installation checks fail. Updates limited to native libraries (including the terminal) or shell plugins can reuse the existing runtime. Earlier device tests measured cold starts of about 11–15 s. See the [validation notes](docs/VALIDATION.md) for current test coverage.
 - `dsh web` binds `127.0.0.1` only; OS-level process sandboxing (bwrap / Landlock) is unavailable on HarmonyOS, so boundaries rely on permission presets and tool switches.
 - No on-device `make`/`cc`/`gcc`; pip/npm packages with native extensions must be prebuilt on a build host.
 - Background keep-alive uses a location continuous task (requires approximate-location permission; denying it only affects background survival).

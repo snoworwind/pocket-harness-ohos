@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('plugins/dsh-harmony-terminal/client.js', 'utf8');
 assert.equal(source, fs.readFileSync('entry/src/main/resources/rawfile/tools/harmony-terminal/client.js', 'utf8'));
-function run({ nonce = 'test-nonce', child = false } = {}) {
+function run({ nonce = 'test-nonce', child = false, fetch } = {}) {
   const messages = [], effects = [], registrations = [], bodies = {}, closers = {};
-  let interval, pendingInterval, sidebarOpen = false, opened = 0;
+  let interval, pendingInterval, sessionInterval, sidebarOpen = false, opened = 0;
   const element = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 300, height: 400, right: 310, bottom: 420 }) };
   const React = {
     createElement: (type, props) => { if (props.ref) props.ref.current = element; return { type, props }; },
@@ -20,7 +20,12 @@ function run({ nonce = 'test-nonce', child = false } = {}) {
   const window = {
     __dshNonce: nonce, innerWidth: 800, innerHeight: 600,
     addEventListener() {}, removeEventListener() {},
-    setInterval(fn) { if (!pendingInterval) pendingInterval = fn; else interval = fn; return 1; }, clearInterval() {},
+    setInterval(fn, ms) {
+      if (ms === 1200) sessionInterval = fn;
+      else if (!pendingInterval) pendingInterval = fn;
+      else interval = fn;
+      return 1;
+    }, clearInterval() {},
     requestAnimationFrame() { return 2; }, cancelAnimationFrame() {},
   };
   window.top = child ? {} : window;
@@ -32,13 +37,18 @@ function run({ nonce = 'test-nonce', child = false } = {}) {
       slots: { inject(name, fn) { fn(); }, register(options, component) { bodies[options.key] = component; } },
     });
   } };
-  vm.runInNewContext(source, { window, document, getComputedStyle: () => ({ visibility: 'visible' }), console: { log: text => messages.push(text) } });
+  vm.runInNewContext(source, { window, document, fetch, getComputedStyle: () => ({ visibility: 'visible' }), console: { log: text => messages.push(text) } });
   const browser = registrations.find(value => value.kind === 'browser-harmony');
   assert.ok(browser); assert.equal(browser.multiple, false); assert.equal(browser.keepMounted, false);
   let closed = 0;
   bodies['harmony-native-browser']({ useTabInfo: () => ({ tab: { actions: { close() { closed++; } } } }) });
   const cleanup = effects.pop()();
   return { messages, closers, cleanup, tick: () => interval(), pendingTick: () => pendingInterval(),
+    sessionTick: () => sessionInterval(),
+    mountTerminal() {
+      bodies['harmony-native-terminal']({});
+      for (const effect of effects.splice(0)) effect();
+    },
     openSidebar: () => { sidebarOpen = true; }, opened: () => opened, document, window, closed: () => closed };
 }
 function decoded(messages) { return messages.map(text => JSON.parse(text.slice('DSH_TERM:test-nonce:'.length))); }
@@ -68,3 +78,36 @@ for (const options of [{ nonce: '' }, { child: true }]) {
   assert.deepEqual(blocked.messages, []);
 }
 console.log('harmony browser plugin tests passed');
+
+require('node:test')('terminal mount fetches cwd once and ignores stale session responses', async () => {
+  const requests = [];
+  const app = run({ fetch: () => new Promise(resolve => {
+    requests.push(items => resolve({ json: async () => ({ result: { value: { items } } }) }));
+  }) });
+  app.mountTerminal();
+  app.sessionTick();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(decoded(app.messages).slice(-3).map(m => m.op), ['open', 'bounds', 'focus']);
+  app.document.sessionId = 'session-b';
+  app.sessionTick();
+  assert.equal(requests.length, 2);
+  requests[1]([{ sessionId: 'session-b', cwd: '/new' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  requests[0]([{ sessionId: 'session-a', cwd: '/old' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(decoded(app.messages).filter(m => m.op === 'cwd').map(m => m.cwd), ['/new']);
+});
+
+require('node:test')('terminal uses an in-flight session query and preserves newest-session fallback', async () => {
+  let count = 0;
+  const app = run({ fetch: async () => {
+    count++;
+    const items = [{ updatedAt: '9', cwd: '/older' }, { updatedAt: '10', cwd: '/newer' }];
+    return { json: async () => ({ result: { value: { items } } }) };
+  } });
+  app.sessionTick();
+  app.mountTerminal();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 1);
+  assert.deepEqual(decoded(app.messages).filter(m => m.op === 'cwd').map(m => m.cwd), ['/newer']);
+});

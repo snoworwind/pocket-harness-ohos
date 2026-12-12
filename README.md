@@ -76,12 +76,13 @@ node scripts/build.mjs --clean               # 改动原生库或归档后使用
 node scripts/test.cjs                  # 宿主侧自动化测试
 node scripts/test-fetch-polyfill.cjs   # fetch 补丁测试
 node tests/fetch-redirect.cjs          # 重定向安全测试
+node scripts/runtime-manifest.mjs check # 有运行时归档时校验清单
 npm run secrets:scan                   # 敏感信息扫描
 ```
 
 ## 已知边界
 
-- 首次安装或运行时版本变化需解包运行时资源；之后冷启动约 11–15 秒。
+- 首次启动、运行时版本变化或安装校验失败时会解包。只更新原生库（如终端）或壳层插件时，覆盖安装后可复用已有运行时。此前真机普通冷启动约 11–15 秒，最新测量范围见[验证说明](docs/VALIDATION.md)。
 - `dsh web` 仅监听 `127.0.0.1`；进程级沙箱（bwrap / Landlock）在鸿蒙不可用，能力边界依赖 permission preset 与工具开关。
 - 设备端无 `make`/`cc`/`gcc`，带原生扩展的 pip/npm 包需在构建机预编译。
 - 后台保活采用定位连续任务（需授权模糊定位，拒绝仅影响后台存活）。
