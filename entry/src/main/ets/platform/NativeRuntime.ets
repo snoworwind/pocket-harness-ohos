@@ -228,85 +228,107 @@ export class NativeRuntime {
     // 启动页据此决定是否提示「首次启动需要解包」，只有这里为 true 时才是真在解包。
     perfMark(`verify.done complete=${complete ? '1' : '0'}`);
     this.installing = !complete;
-    if (!complete) {
-      // 解包在 NAPI 工作线程进行，先把「正在解包」状态交给界面并让出 2-3 帧，
-      // 确保提示首帧渲染后再开始重解包。
-      if (onInstalling !== undefined) {
-        onInstalling(true);
-        await pause(50);
-      }
-      // 标记与解包结果对不上：整棵运行时重来，而不是只补 engine。
-      this.removeTree(this.root);
-      this.ensureDir(this.root);
-      this.ensureDir(this.root + '/bin');
-      this.ensureDir(this.root + '/home');
-      this.ensureDir(this.root + '/tmp');
-      this.ensureDir(this.root + '/engine');
-      const engineCode = await unpackResource('tools/official-engine.tar.gz', this.root + '/engine');
-      if (engineCode !== 0) {
-        this.removeTree(this.root + '/engine');
-        throw new Error('官方引擎解包失败（unpackResource=' + engineCode.toString() + '）');
-      }
-      const npmCode = await unpackResource('tools/npm.tar.gz', this.root);
-      if (npmCode !== 0) { throw new Error('npm 解包失败（unpackResource=' + npmCode.toString() + '）'); }
-      const pythonCode = await unpackResource('tools/python-stdlib.tar', this.root);
-      if (pythonCode !== 0) { throw new Error('Python 标准库解包失败（unpackResource=' + pythonCode.toString() + '）'); }
-      this.ensureDir(this.root + '/vim');
-      const vimCode = await unpackResource('tools/vim-runtime.tar.gz', this.root + '/vim');
-      if (vimCode !== 0) { throw new Error('Vim 运行时解包失败（unpackResource=' + vimCode.toString() + '）'); }
-    }
-    this.installing = false;
-    if (onInstalling !== undefined) { onInstalling(false); }
-    // git 的 init 模板目录：缺省会去找 /usr/share/git-core/templates（假根里不存在），
-    // 每次 `git init` 都打印 "templates not found"。必须放在首次解包之后建，
-    // 否则整棵运行时被 removeTree 后会漏掉。
-    this.ensureDir(this.root + '/git-templates/hooks');
-    this.ensureDir(this.root + '/git-templates/info');
-    this.ensureDir(this.root + '/git-templates/branches');
-    const launcherSignature = manifest.version + '\n' + libraries + '\n';
-    const lastCommand = manifest.commands.length > 0 ? manifest.commands[manifest.commands.length - 1].name : '';
-    const launchersCached = complete && lastCommand !== '' &&
-      this.matchesTextFile(this.root + '/.launchers-ok', launcherSignature) &&
-      fs.accessSync(this.root + '/bin/' + lastCommand);
-    if (!launchersCached) {
-      for (const command of manifest.commands) {
-        // bash 的入口是 main(argc, argv, envp) 三参形状；按 2 参调用会把 envp 留成
-        // 寄存器垃圾，bash 初始化变量时立刻崩溃。其余命令都是两参入口。
-        const arity = command.arity === 3 ? 3 : 2;
-        if (writeSoLauncher(this.root + '/bin/' + command.name, libraries + command.library, command.entry, arity) !== 0) {
-          throw new Error('命令启动器写入失败：' + command.name);
-        }
-      }
-      writeTxtFile(this.root + '/.launchers-ok', launcherSignature);
-    }
-    if (!fs.accessSync(this.root + '/certs/cacert.pem')) {
-      installCaBundle(this.root + '/certs');
-    }
-    this.installTrustBundle();
-    this.installOpensslConfig();
-    this.installFetchPolyfill();
-    this.installRuntimePreload();
-    // 安装/重解成功后才写标记：清单里的哈希对应最终字节，写标记前任何一步失败
-    // 都会让下次启动重新解包。已通过校验的启动不重写，避免每次开机重复哈希。
-    if (!complete) { await this.writeInstalled(manifest, manifestBytes); }
-    this.env = this.buildEnv();
-    let toyboxSignature = '';
+    let unpackPromise: Promise<number[]> | undefined = undefined;
+    let toyboxTask: Promise<void> | undefined = undefined;
     try {
-      const toyStat = fs.statSync(libraries + 'libtoybox.so');
-      toyboxSignature = toyStat.size.toString() + ':' + toyStat.mtime.toString() + ':' + libraries + '\n';
-    } catch (error) { /* 读不到 stat 时回退到每次探测 */ }
-    const toyboxCached = complete && toyboxSignature !== '' &&
-      this.matchesTextFile(this.root + '/.toybox-ok', toyboxSignature) &&
-      fs.accessSync(this.root + '/bin/ls');
-    if (!toyboxCached) {
-      const applets = await this.capture('toybox', ['--long']);
-      for (const item of applets.split(/\s+/)) {
-        const name = item.slice(item.lastIndexOf('/') + 1);
-        if (/^[a-z0-9][a-z0-9+_.-]*$/.test(name) && !manifest.commands.some((command: NativeCommand) => command.name === name)) {
-          writeSoLauncher(this.root + '/bin/' + name, libraries + 'libtoybox.so', 'bsh_toybox_main', 2);
+      if (!complete) {
+        // 解包在 NAPI 工作线程进行，先把「正在解包」状态交给界面并让出 2-3 帧，
+        // 确保提示首帧渲染后再开始重解包。
+        if (onInstalling !== undefined) {
+          onInstalling(true);
+          await pause(50);
         }
+        // 标记与解包结果对不上：先把旧目录原子改名移出（后台切片清理，不阻塞 UI），
+        // 再在工作线程并行重解四个互不重叠的运行时归档；同时主线程提前准备启动器、
+        // 证书、预加载脚本与 toybox 列表，把这些步骤隐藏在解包窗口内。
+        this.retireRuntimeTree(this.root);
+        this.ensureDir(this.root);
+        this.ensureDir(this.root + '/bin');
+        this.ensureDir(this.root + '/home');
+        this.ensureDir(this.root + '/tmp');
+        this.ensureDir(this.root + '/engine');
+        this.ensureDir(this.root + '/vim');
+        unpackPromise = Promise.all([
+          unpackResource('tools/official-engine.tar.gz', this.root + '/engine'),
+          unpackResource('tools/npm.tar.gz', this.root),
+          unpackResource('tools/python-stdlib.tar', this.root),
+          unpackResource('tools/vim-runtime.tar.gz', this.root + '/vim')
+        ]);
       }
-      if (toyboxSignature !== '') { writeTxtFile(this.root + '/.toybox-ok', toyboxSignature); }
+      // git 的 init 模板目录：缺省会去找 /usr/share/git-core/templates（假根里不存在），
+      // 每次 `git init` 都打印 "templates not found"。必须放在 retireRuntimeTree 之后建，
+      // 否则整棵运行时被移走后会漏掉。
+      this.ensureDir(this.root + '/git-templates/hooks');
+      this.ensureDir(this.root + '/git-templates/info');
+      this.ensureDir(this.root + '/git-templates/branches');
+      const launcherSignature = manifest.version + '\n' + libraries + '\n';
+      const lastCommand = manifest.commands.length > 0 ? manifest.commands[manifest.commands.length - 1].name : '';
+      const launchersCached = complete && lastCommand !== '' &&
+        this.matchesTextFile(this.root + '/.launchers-ok', launcherSignature) &&
+        fs.accessSync(this.root + '/bin/' + lastCommand);
+      if (!launchersCached) {
+        for (const command of manifest.commands) {
+          // bash 的入口是 main(argc, argv, envp) 三参形状；按 2 参调用会把 envp 留成
+          // 寄存器垃圾，bash 初始化变量时立刻崩溃。其余命令都是两参入口。
+          const arity = command.arity === 3 ? 3 : 2;
+          if (writeSoLauncher(this.root + '/bin/' + command.name, libraries + command.library, command.entry, arity) !== 0) {
+            throw new Error('命令启动器写入失败：' + command.name);
+          }
+        }
+        writeTxtFile(this.root + '/.launchers-ok', launcherSignature);
+      }
+      if (!fs.accessSync(this.root + '/certs/cacert.pem')) {
+        installCaBundle(this.root + '/certs');
+      }
+      this.installTrustBundle();
+      this.installOpensslConfig();
+      this.installFetchPolyfill();
+      this.installRuntimePreload();
+      this.env = this.buildEnv();
+      let toyboxSignature = '';
+      try {
+        const toyStat = fs.statSync(libraries + 'libtoybox.so');
+        toyboxSignature = toyStat.size.toString() + ':' + toyStat.mtime.toString() + ':' + libraries + '\n';
+      } catch (error) { /* 读不到 stat 时回退到每次探测 */ }
+      const toyboxCached = complete && toyboxSignature !== '' &&
+        this.matchesTextFile(this.root + '/.toybox-ok', toyboxSignature) &&
+        fs.accessSync(this.root + '/bin/ls');
+      if (!toyboxCached) {
+        const knownCommands = new Set<string>();
+        for (const command of manifest.commands) { knownCommands.add(command.name); }
+        toyboxTask = this.capture('toybox', ['--long']).then((applets: string) => {
+          for (const item of applets.split(/\s+/)) {
+            const name = item.slice(item.lastIndexOf('/') + 1);
+            if (/^[a-z0-9][a-z0-9+_.-]*$/.test(name) && !knownCommands.has(name)) {
+              writeSoLauncher(this.root + '/bin/' + name, libraries + 'libtoybox.so', 'bsh_toybox_main', 2);
+            }
+          }
+          if (toyboxSignature !== '') { writeTxtFile(this.root + '/.toybox-ok', toyboxSignature); }
+        });
+      }
+      if (unpackPromise !== undefined) {
+        const codes: number[] = await unpackPromise;
+        perfMark('unpack.done');
+        if (codes[0] !== 0) {
+          this.retireRuntimeTree(this.root + '/engine');
+          throw new Error('官方引擎解包失败（unpackResource=' + codes[0].toString() + '）');
+        }
+        if (codes[1] !== 0) { throw new Error('npm 解包失败（unpackResource=' + codes[1].toString() + '）'); }
+        if (codes[2] !== 0) { throw new Error('Python 标准库解包失败（unpackResource=' + codes[2].toString() + '）'); }
+        if (codes[3] !== 0) { throw new Error('Vim 运行时解包失败（unpackResource=' + codes[3].toString() + '）'); }
+        // 安装/重解成功后才写标记：清单里的哈希对应最终字节，写标记前任何一步失败
+        // 都会让下次启动重新解包。已通过校验的启动不重写，避免每次开机重复哈希。
+        await this.writeInstalled(manifest, manifestBytes);
+      }
+      if (toyboxTask !== undefined) { await toyboxTask; }
+    } catch (error) {
+      if (toyboxTask !== undefined) { toyboxTask.catch(() => { /* 优先抛出主流程错误 */ }); }
+      throw error as Error;
+    } finally {
+      if (this.installing) {
+        this.installing = false;
+        if (onInstalling !== undefined) { onInstalling(false); }
+      }
     }
     this.engineVersion = manifest.engineVersion; this.ready = true;
     this.installHarmonyPlugin();
@@ -361,9 +383,14 @@ export class NativeRuntime {
   // 安装成功后按实际落盘字节生成完整性清单。清单只覆盖关键文件（见
   // INTEGRITY_FILES 的取舍说明）；未列入的文件仍由整包重解恢复。
   private async writeInstalled(manifest: RuntimeManifest, manifestBytes: Uint8Array): Promise<void> {
+    const hashes: string[] = await Promise.all(
+      INTEGRITY_FILES.map(async (relative: string): Promise<string> => {
+        return (await hash.hash(this.root + '/' + relative, 'sha256')).toLowerCase();
+      })
+    );
     const files: Record<string, string> = {};
-    for (const relative of INTEGRITY_FILES) {
-      files[relative] = (await hash.hash(this.root + '/' + relative, 'sha256')).toLowerCase();
+    for (let index = 0; index < INTEGRITY_FILES.length; index++) {
+      files[INTEGRITY_FILES[index]] = hashes[index];
     }
     const record: InstalledRecord = {
       version: manifest.version, schema: INSTALLED_SCHEMA,
@@ -449,6 +476,20 @@ export class NativeRuntime {
   // 所以这里先探测再创建：重试一次 ensure() 不能因为上次留下的空目录而失败。
   private ensureDir(path: string): void {
     if (!fs.accessSync(path)) { fs.mkdirSync(path, true); }
+  }
+  // 把待清理的运行时目录毫秒级原子改名移出，并交给切片删除队列在后台清理，
+  // 避免在 UI 线程同步删除数万个文件触发 THREAD_BLOCK_6S。
+  private retireRuntimeTree(path: string): void {
+    if (!fs.accessSync(path)) { return; }
+    const suffix = Date.now().toString() + '-' + Math.floor(Math.random() * 100000).toString();
+    const stale = this.context.filesDir + '/runtime-stale-' + suffix;
+    try {
+      fs.renameSync(path, stale);
+      this.pruneQueue.push(stale);
+      if (this.pruneTimer < 0) { this.pruneSlice(); }
+      return;
+    } catch (error) { /* 改名失败时回退到同步清理 */ }
+    this.removeTree(path);
   }
   // rmdirSync 不递归（目录非空会抛 13900032），这里自己逐层删除。
   private removeTree(path: string): void {
@@ -1193,7 +1234,7 @@ export class NativeRuntime {
         onInstalling(true);
         await pause(300);
       }
-      this.removeTree(this.root);
+      this.retireRuntimeTree(this.root);
     }
     this.ready = false;
     this.root = '';

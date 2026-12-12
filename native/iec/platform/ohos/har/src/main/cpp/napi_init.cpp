@@ -4,6 +4,7 @@
 // exec/caps.cpp, so ArkTS can read or pin the same word the reference server
 // uses.
 #include <napi/native_api.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 
 #include <cerrno>
@@ -198,6 +199,9 @@ napi_value BoolResult(napi_env env, bool value) {
 bool EnsureDirs(const std::string& path) {
     if (path.empty()) return true;
 
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return true;
+
     std::string current;
     size_t start = 0;
     if (path[0] == '/') {
@@ -254,6 +258,7 @@ bool WriteFile(const std::string& path, const void* data, size_t size,
     const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
     if (fd < 0) return false;
     bool ok = WriteAll(fd, data, size);
+    if (ok && fchmod(fd, mode) != 0) ok = false;
     if (close(fd) != 0) ok = false;
     return ok;
 }
@@ -510,8 +515,7 @@ napi_value WriteSoLauncher(napi_env env, napi_callback_info info) {
     std::string body = "#IECSOv2\n" + so + "\n" + entry + "\n" +
                        std::to_string(arity) + "\n";
     if (primary != 0) body += std::to_string(primary) + "\n";
-    if (!WriteFile(target, body.data(), body.size(), 0755) ||
-        chmod(target.c_str(), 0755) != 0) {
+    if (!WriteFile(target, body.data(), body.size(), 0755)) {
         Logger::GetInstance()->LogE("[iec] cannot write launcher: %s",
                                     target.c_str());
         return IntResult(env, 1);
@@ -535,12 +539,52 @@ struct UnpackJob {
 
 void ExecuteUnpack(napi_env /*env*/, void* arg) {
     UnpackJob* job = static_cast<UnpackJob*>(arg);
-    if (!EnsureDirs(job->dest)) {
+    if (!EnsureDirs(job->dest) || !g_res_mgr) {
         job->result = 1;
         return;
     }
+
+    // HAP 中的运行时归档以 STORE 方式存放：优先通过 RawFileDescriptor + mmap
+    // 零拷贝映射，省掉 70+ MB 的整块内存分配与前置读盘等待；若资源被压缩或
+    // 映射失败，则自动回退到 ReadRawFile。
+    RawFile* rf = OH_ResourceManager_OpenRawFile(g_res_mgr, job->name.c_str());
+    if (rf) {
+        RawFileDescriptor desc{};
+        const bool has_desc = OH_ResourceManager_GetRawFileDescriptor(rf, desc);
+        if (has_desc) {
+            if (desc.fd >= 0 && desc.start >= 0 && desc.length > 0 &&
+                desc.length <= (256L * 1024 * 1024)) {
+                long page = sysconf(_SC_PAGESIZE);
+                if (page <= 0) page = 4096;
+                const off_t page_mask = static_cast<off_t>(page) - 1;
+                const off_t aligned = desc.start & ~page_mask;
+                const size_t delta = static_cast<size_t>(desc.start - aligned);
+                const size_t map_len = static_cast<size_t>(desc.length) + delta;
+                void* mapped = mmap(nullptr, map_len, PROT_READ, MAP_PRIVATE,
+                                    desc.fd, aligned);
+                if (mapped != MAP_FAILED) {
+                    madvise(mapped, map_len, MADV_SEQUENTIAL);
+                    job->bytes = static_cast<size_t>(desc.length);
+                    job->result =
+                        IecExtractTar(
+                            static_cast<const unsigned char*>(mapped) + delta,
+                            static_cast<size_t>(desc.length),
+                            job->dest.c_str()) == 0
+                            ? 0
+                            : 1;
+                    munmap(mapped, map_len);
+                    OH_ResourceManager_ReleaseRawFileDescriptor(desc);
+                    OH_ResourceManager_CloseRawFile(rf);
+                    return;
+                }
+            }
+            OH_ResourceManager_ReleaseRawFileDescriptor(desc);
+        }
+        OH_ResourceManager_CloseRawFile(rf);
+    }
+
     std::vector<unsigned char> data;
-    if (!g_res_mgr || !ReadRawFile(g_res_mgr, job->name, &data)) {
+    if (!ReadRawFile(g_res_mgr, job->name, &data)) {
         job->result = 1;
         return;
     }
@@ -632,8 +676,7 @@ napi_value WriteTxtFile(napi_env env, napi_callback_info info) {
                        "writeTxtFile(target, data)", data))
         return nullptr;
 
-    if (!WriteFile(target, data.data(), data.size(), 0755) ||
-        chmod(target.c_str(), 0755) != 0) {
+    if (!WriteFile(target, data.data(), data.size(), 0755)) {
         Logger::GetInstance()->LogE("[iec] cannot write file: %s",
                                     target.c_str());
         return IntResult(env, 1);

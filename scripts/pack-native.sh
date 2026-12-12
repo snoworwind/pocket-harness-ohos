@@ -297,9 +297,11 @@ EOF
   ) > "$WORK/engine/ENGINE-MANIFEST.sha256" \
     || fail "生成 ENGINE-MANIFEST.sha256 失败"
   note "引擎完整性清单：$(wc -l < "$WORK/engine/ENGINE-MANIFEST.sha256") 个文件"
+  command -v zstd >/dev/null 2>&1 || fail "缺少 zstd（运行时归档使用 zstd 压缩以加速设备解包）"
   tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
-      -C "$WORK/engine" -czf "$ENGINE_TAR" .
-  note "official-engine.tar.gz $(file_size "$ENGINE_TAR") 字节"
+      -C "$WORK/engine" -cf - . | zstd -15 -T0 -q -f -o "$ENGINE_TAR"
+  zstd -t -q "$ENGINE_TAR" || fail "official-engine.tar.gz zstd 自校验失败"
+  note "official-engine.tar.gz (zstd) $(file_size "$ENGINE_TAR") 字节"
   ( cd "$(dirname "$ENGINE_SUMS")" && sha256sum official-engine.tar.gz ) > "$ENGINE_SUMS" \
     || fail "生成 official-engine.sha256 失败"
   ( cd "$(dirname "$ENGINE_SUMS")" && sha256sum -c official-engine.sha256 >/dev/null ) \
@@ -311,23 +313,41 @@ if [ "${#missing[@]}" -gt 0 ]; then
   note "缺库：${missing[*]}"
 fi
 
+# 统一把外部产出的 tar/tar.gz 转成 zstd（保留与 HAR 同名的 rawfile，避免合并资源时
+# 同时打入两份；设备端 libarchive.so.13 内置 libzstd，按内容魔数自动识别）。
+repack_zstd() {
+  local src="$1" dst="$2" label="$3"
+  local raw="$WORK/$(basename "$dst").raw"
+  local zst="$WORK/$(basename "$dst").zst"
+  command -v zstd >/dev/null 2>&1 || fail "缺少 zstd"
+  local magic
+  magic=$(od -An -tx1 -N4 "$src" | tr -d ' \n')
+  case "$magic" in
+    1f8b*) gzip -dc "$src" > "$raw" ;;
+    28b52ffd*) zstd -dc "$src" > "$raw" ;;
+    *) cp -f "$src" "$raw" ;;
+  esac
+  zstd -15 -T0 -q -f "$raw" -o "$zst"
+  zstd -dc "$zst" | cmp - "$raw" || fail "$label zstd 压缩校验失败"
+  cp -f "$zst" "$dst"
+  rm -f "$raw" "$zst"
+  note "$label (zstd) $(file_size "$dst") 字节"
+}
+
 # CPython 标准库（含 pip/setuptools/wheel）与 Vim 运行时由各自构建脚本产出。
 PYTHON_STDLIB_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/python-stdlib.tar"
 if [ -f "$PYTHON_STDLIB_SRC" ]; then
-  # 保留与 HAR 同名的 rawfile，避免合并资源时同时打入原始 tar 和压缩副本。
-  # libarchive 按内容识别 gzip。-n 避免文件名和时间戳影响运行时版本。
-  gzip -n -6 -c "$PYTHON_STDLIB_SRC" > "$WORK/python-stdlib.tar.gz"
-  gzip -dc "$WORK/python-stdlib.tar.gz" | cmp - "$PYTHON_STDLIB_SRC" \
-    || fail "Python 标准库压缩校验失败"
-  cp -f "$WORK/python-stdlib.tar.gz" "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar"
-  note "python-stdlib.tar (gzip) $(file_size "$WORK/python-stdlib.tar.gz") 字节"
+  repack_zstd "$PYTHON_STDLIB_SRC" \
+    "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" \
+    "python-stdlib.tar"
 else
   fail "缺少 $PYTHON_STDLIB_SRC（先运行 native/iec/scripts/optional/build_python.sh）"
 fi
 VIM_RUNTIME_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/vim-runtime.tar.gz"
 if [ -f "$VIM_RUNTIME_SRC" ]; then
-  cp -f "$VIM_RUNTIME_SRC" "$PROJECT/entry/src/main/resources/rawfile/tools/vim-runtime.tar.gz"
-  note "vim-runtime.tar.gz 已复制"
+  repack_zstd "$VIM_RUNTIME_SRC" \
+    "$PROJECT/entry/src/main/resources/rawfile/tools/vim-runtime.tar.gz" \
+    "vim-runtime.tar.gz"
 else
   fail "缺少 $VIM_RUNTIME_SRC（先运行 native/iec/scripts/optional/build_vim.sh）"
 fi
@@ -339,8 +359,7 @@ REBUILT_NPM="$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools
 PROJECT_NPM="$PROJECT/entry/src/main/resources/rawfile/tools/npm.tar.gz"
 [ -f "$REBUILT_NPM" ] \
   || fail "缺少本次 Node 构建产出的 npm.tar.gz：$REBUILT_NPM（先跑 scripts/optional/build_node.sh；不要复用旧副本）"
-cp -f "$REBUILT_NPM" "$PROJECT_NPM"
-note "npm.tar.gz 取自本次 Node 源码构建（$(file_size "$PROJECT_NPM") 字节）"
+repack_zstd "$REBUILT_NPM" "$PROJECT_NPM" "npm.tar.gz"
 
 # 运行时清单。version 不在这里手算：交给 scripts/runtime-manifest.mjs 按四个
 # 运行时归档（engine/npm/python-stdlib/vim）的字节 + commands 列表计算，并把
