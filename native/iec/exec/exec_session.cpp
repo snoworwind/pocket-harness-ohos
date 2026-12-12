@@ -361,12 +361,11 @@ void WaitLoop(std::shared_ptr<Session> s) {
         }
 
         const int64_t age = NowMs() - started;
-        const int delay_ms = age < 200 ? 10 : (age < 2000 ? 25 : 50);
-
-        // Sleep in slices so stop is honoured promptly; the deadline thread may
-        // be asking for a cancellation at any moment.
-        for (int slept = 0; slept < delay_ms && !s->stop.load(); slept += 10)
-            usleep(10 * 1000);
+        // Preserve the old 10 ms slice loop's effective intervals (25 rounded
+        // up to 30). Only Release sets stop, after this waiter reports done.
+        // Terminate signals the job independently, even while we sleep.
+        const int delay_ms = age < 200 ? 10 : (age < 2000 ? 30 : 50);
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
     }
 
     sock_close(&client);
@@ -399,8 +398,7 @@ void FeedLoop(std::shared_ptr<Session> s, std::string data, bool keep_open) {
         if (n < 0 && errno == EAGAIN) {
             // The pipe is full; wait for the child to read some of it. No poll()
             // here: the fd may be closed by Finish while this sleeps, and the next
-            // iteration re-checks it under the lock. 10 ms is the same slice
-            // WaitLoop uses for the same reason.
+            // iteration re-checks it under the lock.
             usleep(10 * 1000);
             continue;
         }

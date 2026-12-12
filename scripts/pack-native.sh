@@ -314,8 +314,13 @@ fi
 # CPython 标准库（含 pip/setuptools/wheel）与 Vim 运行时由各自构建脚本产出。
 PYTHON_STDLIB_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/python-stdlib.tar"
 if [ -f "$PYTHON_STDLIB_SRC" ]; then
-  cp -f "$PYTHON_STDLIB_SRC" "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar"
-  note "python-stdlib.tar $(file_size "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar") 字节"
+  # 保留与 HAR 同名的 rawfile，避免合并资源时同时打入原始 tar 和压缩副本。
+  # libarchive 按内容识别 gzip。-n 避免文件名和时间戳影响运行时版本。
+  gzip -n -6 -c "$PYTHON_STDLIB_SRC" > "$WORK/python-stdlib.tar.gz"
+  gzip -dc "$WORK/python-stdlib.tar.gz" | cmp - "$PYTHON_STDLIB_SRC" \
+    || fail "Python 标准库压缩校验失败"
+  cp -f "$WORK/python-stdlib.tar.gz" "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar"
+  note "python-stdlib.tar (gzip) $(file_size "$WORK/python-stdlib.tar.gz") 字节"
 else
   fail "缺少 $PYTHON_STDLIB_SRC（先运行 native/iec/scripts/optional/build_python.sh）"
 fi

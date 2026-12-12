@@ -85,7 +85,12 @@ static void DshWriteCell(unsigned char* out, const VTermScreenCell* cell, uint32
 static int DshSbPushline(int cols, const VTermScreenCell* cells, void* user) {
     DshTerminal* term = (DshTerminal*)user;
     if (term == NULL || cols <= 0) return 0;
-    unsigned char* line = (unsigned char*)malloc((size_t)cols * DSH_CELL_BYTES);
+    // A full ring writes over its oldest slot. Every cell is overwritten, so
+    // the existing line can be reused at the same width.
+    const int slot = (term->sb_head + term->sb_count) % DSH_SCROLLBACK_MAX;
+    DshScrollbackLine& dst = term->sb[slot];
+    unsigned char* line = dst.cols == cols ? dst.cells : NULL;
+    if (line == NULL) line = (unsigned char*)malloc((size_t)cols * DSH_CELL_BYTES);
     if (line == NULL) return 0;
     for (int col = 0; col < cols; col++) {
         VTermScreenCell cell = cells[col];
@@ -93,16 +98,14 @@ static int DshSbPushline(int cols, const VTermScreenCell* cells, void* user) {
         uint32_t bg = DshColorRgb(term->screen, &cell.bg, 1);
         DshWriteCell(line + (size_t)col * DSH_CELL_BYTES, &cell, fg, bg);
     }
+    if (line != dst.cells) free(dst.cells);
+    dst.cells = line;
+    dst.cols = cols;
     if (term->sb_count == DSH_SCROLLBACK_MAX) {
-        free(term->sb[term->sb_head].cells);
-        term->sb[term->sb_head].cells = NULL;
         term->sb_head = (term->sb_head + 1) % DSH_SCROLLBACK_MAX;
-        term->sb_count -= 1;
+    } else {
+        term->sb_count += 1;
     }
-    int slot = (term->sb_head + term->sb_count) % DSH_SCROLLBACK_MAX;
-    term->sb[slot].cells = line;
-    term->sb[slot].cols = cols;
-    term->sb_count += 1;
     return 1;
 }
 
@@ -297,13 +300,14 @@ static napi_value CopyScrollback(napi_env env, napi_callback_info info) {
         return MakeInt(env, -1);
     }
     if (length < (size_t)term->cols * DSH_CELL_BYTES) return MakeInt(env, -1);
-    memset(raw, 0, (size_t)term->cols * DSH_CELL_BYTES);
-    for (int col = 0; col < term->cols; ++col) {
-        uint32_t defaults[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};
-        memcpy((unsigned char*)raw + col * DSH_CELL_BYTES + 4, defaults, sizeof defaults);
-    }
     const int count = term->sb[slot].cols < term->cols ? term->sb[slot].cols : term->cols;
     memcpy(raw, cells, (size_t)count * DSH_CELL_BYTES);
+    // Only lines recorded before a width increase need padding.
+    for (int col = count; col < term->cols; ++col) {
+        unsigned char* cell = (unsigned char*)raw + (size_t)col * DSH_CELL_BYTES;
+        memset(cell, 0, DSH_CELL_BYTES);
+        memset(cell + 4, 0xFF, 8);
+    }
     return MakeInt(env, term->cols);
 }
 

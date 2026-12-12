@@ -14,6 +14,7 @@ import BuildProfile from 'BuildProfile';
 
 interface NativeCommand { name: string; library: string; entry: string; arity?: number }
 interface RuntimeManifest { version: string; engineVersion: string; nodeVersion: string; commands: NativeCommand[] }
+interface UiFlags { keepAlive: boolean; showSystemBars: boolean }
 interface ServerIdentity { serverInfo: ServerInfo }
 interface ServerInfo { name: string; version: string }
 // .installed 的新格式；旧版本这里只有一行 manifest.version 文本。
@@ -167,8 +168,8 @@ export class NativeRuntime {
     const perfMark = (stage: string): void => {
       if (BuildProfile.DEBUG) { console.info(`[boot-perf] ${stage} +${(Date.now() - bootT0).toString()}ms`); }
     };
-    const manifest = JSON.parse(util.TextDecoder.create('utf-8').decodeToString(
-      this.context.resourceManager.getRawFileContentSync('tools/runtime-manifest.json'))) as RuntimeManifest;
+    const manifestBytes = this.context.resourceManager.getRawFileContentSync('tools/runtime-manifest.json');
+    const manifest = JSON.parse(util.TextDecoder.create('utf-8').decodeToString(manifestBytes)) as RuntimeManifest;
     if (!/^[a-zA-Z0-9.-]+$/.test(manifest.version)) { throw new Error('原生运行时清单无效'); }
     this.root = this.context.filesDir + '/runtime-' + manifest.version;
     const libraries = this.nativeLibraryDirectory();
@@ -222,7 +223,7 @@ export class NativeRuntime {
         fs.accessSync(this.root + '/npm/bin/npm-cli.js') &&
         fs.accessSync(this.root + '/python/lib/python3.12/os.py') &&
         fs.accessSync(this.root + '/vim/runtime/defaults.vim') &&
-        await this.verifyInstalled(installed);
+        await this.verifyInstalled(installed, manifestBytes);
     }
     // 启动页据此决定是否提示「首次启动需要解包」，只有这里为 true 时才是真在解包。
     perfMark(`verify.done complete=${complete ? '1' : '0'}`);
@@ -287,7 +288,7 @@ export class NativeRuntime {
     this.installRuntimePreload();
     // 安装/重解成功后才写标记：清单里的哈希对应最终字节，写标记前任何一步失败
     // 都会让下次启动重新解包。已通过校验的启动不重写，避免每次开机重复哈希。
-    if (!complete) { await this.writeInstalled(manifest); }
+    if (!complete) { await this.writeInstalled(manifest, manifestBytes); }
     this.env = this.buildEnv();
     let toyboxSignature = '';
     try {
@@ -340,7 +341,7 @@ export class NativeRuntime {
   }
   // 抽查 INTEGRITY_FILES 的哈希并核对清单自身的摘要。任何缺失/不可读/不一致
   // 都返回 false，由 ensure() 走整棵重解；这里不删除 harness-home。
-  private async verifyInstalled(record: InstalledRecord): Promise<boolean> {
+  private async verifyInstalled(record: InstalledRecord, manifestBytes: Uint8Array): Promise<boolean> {
     try {
       if (record.schema !== INSTALLED_SCHEMA || record.files === undefined ||
         typeof record.manifestSha256 !== 'string') { return false; }
@@ -354,21 +355,19 @@ export class NativeRuntime {
       for (const ok of results) {
         if (!ok) { return false; }
       }
-      const raw = this.context.resourceManager.getRawFileContentSync('tools/runtime-manifest.json');
-      return this.sha256Bytes(raw) === record.manifestSha256;
+      return this.sha256Bytes(manifestBytes) === record.manifestSha256;
     } catch (error) { return false; }
   }
   // 安装成功后按实际落盘字节生成完整性清单。清单只覆盖关键文件（见
   // INTEGRITY_FILES 的取舍说明）；未列入的文件仍由整包重解恢复。
-  private async writeInstalled(manifest: RuntimeManifest): Promise<void> {
+  private async writeInstalled(manifest: RuntimeManifest, manifestBytes: Uint8Array): Promise<void> {
     const files: Record<string, string> = {};
     for (const relative of INTEGRITY_FILES) {
       files[relative] = (await hash.hash(this.root + '/' + relative, 'sha256')).toLowerCase();
     }
-    const raw = this.context.resourceManager.getRawFileContentSync('tools/runtime-manifest.json');
     const record: InstalledRecord = {
       version: manifest.version, schema: INSTALLED_SCHEMA,
-      manifestSha256: this.sha256Bytes(raw), files: files
+      manifestSha256: this.sha256Bytes(manifestBytes), files: files
     };
     if (writeTxtFile(this.root + '/.installed', JSON.stringify(record) + '\n') !== 0) {
       throw new Error('运行时安装标记写入失败');
@@ -514,25 +513,16 @@ export class NativeRuntime {
   }
   // 鸿蒙适配插件的开关镜像文件（Host 插件写，应用读）。缺省视为关闭：
   // 后台保活要用户在设置里主动打开，才不会一装好就申请定位权限。
-  readKeepAlive(): boolean {
+  readUiFlags(): UiFlags {
+    const flags: UiFlags = { keepAlive: false, showSystemBars: false };
     try {
       const file = this.context.filesDir + '/harness-home/harmony-native.json';
-      if (!fs.accessSync(file)) { return false; }
-      const text = fs.readTextSync(file);
-      const parsed = JSON.parse(text) as Record<string, boolean>;
-      return parsed.keepAlive === true;
-    } catch (error) { return false; }
-  }
-  // 是否显示系统状态栏/导航栏（设置 → 通用 → 鸿蒙适配）。缺省 false：
-  // 保持原来的沉浸式全屏，页面自己给挖孔与底部手势条让位。
-  readShowSystemBars(): boolean {
-    try {
-      const file = this.context.filesDir + '/harness-home/harmony-native.json';
-      if (!fs.accessSync(file)) { return false; }
-      const text = fs.readTextSync(file);
-      const parsed = JSON.parse(text) as Record<string, boolean>;
-      return parsed.showSystemBars === true;
-    } catch (error) { return false; }
+      if (!fs.accessSync(file)) { return flags; }
+      const parsed = JSON.parse(fs.readTextSync(file)) as Record<string, boolean>;
+      flags.keepAlive = parsed.keepAlive === true;
+      flags.showSystemBars = parsed.showSystemBars === true;
+    } catch (error) { /* 缺失或无效配置沿用默认关闭 */ }
+    return flags;
   }
   // L-03：auto-review 是实验性“自动批准”预设（danger-full-access + LLM 裁决），
   // 默认不注册。需要恢复使用过 auto 预设的旧会话时，在
@@ -676,7 +666,6 @@ export class NativeRuntime {
         const url = await this.startWebAttempt(candidates[index], env, onLog);
         const port = webPortFromUrl(url);
         if (port > 0) { this.writeWebPort(port); }
-        this.schedulePostBootMaintenance();
         return url;
       } catch (error) {
         last = error as Error;
@@ -705,15 +694,18 @@ export class NativeRuntime {
         args, this.context.filesDir, env,
         (text: string) => {
           this.appendLog('dsh.log', text);
+          // 服务就绪后继续记录日志，停止更新启动页和扫描启动 URL。
+          if (settled) { return; }
           seen = (seen + text).slice(-16000);
           onLog(text);
           // 官方打印形如 "dsh web: http://127.0.0.1:53877/?token=..."，token 是
           // 打开界面的唯一凭据，必须整条交给 Web 组件；服务端会用它换 cookie 再
           // 重定向到干净的 ./。
           const match = /dsh web: (\S+)/.exec(seen);
-          if (match && !settled) {
+          if (match) {
             settled = true; clearTimeout(timer);
             this.webUrl = match[1];
+            seen = '';
             resolve(this.webUrl);
           }
         },
@@ -728,7 +720,10 @@ export class NativeRuntime {
         }, (text: string) => { this.appendLog('web-stderr.log', text); });
     });
   }
-  stopWebUI(): void { this.web?.close(); this.web = undefined; this.webUrl = ''; }
+  stopWebUI(): void {
+    if (this.maintenanceTimer >= 0) { clearTimeout(this.maintenanceTimer); this.maintenanceTimer = -1; }
+    this.web?.close(); this.web = undefined; this.webUrl = '';
+  }
   // 鸿蒙适配插件：随 HAP 以 rawfile 分发（优先），引擎归档里的旧副本只当兜底。
   //
   // 以前只从 runtime 的引擎归档同步：归档是 gitignore 的构建产物，命令行构建机
@@ -784,13 +779,17 @@ export class NativeRuntime {
     const out = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try { fs.writeSync(out.fd, text); } finally { fs.closeSync(out); }
   }
-  private schedulePostBootMaintenance(): void {
-    setTimeout(() => {
+  // Web 服务开始监听时前端仍在读会话，等首屏就绪后再做维护。
+  private maintenanceTimer: number = -1;
+  schedulePostBootMaintenance(): void {
+    if (!this.webUrl || this.maintenanceTimer >= 0) { return; }
+    this.maintenanceTimer = setTimeout(() => {
+      this.maintenanceTimer = -1;
       this.installNotices();
       // 新版运行时已经就绪，旧版本目录没有保留价值（一个版本约 450 MB）。
       // 放在成功之后做：本次解包失败时不动旧的，用户还能降级回上一个包。
-      this.pruneOldRuntimes();
-    }, 0);
+      if (this.pruneTimer < 0) { this.pruneOldRuntimes(); }
+    }, 1000);
   }
   // 把 rawfile 里的插件文件整包写到 profile；所有文件先读齐再对比，
   // 内容一致时跳过删改；rawfile 缺文件时不会留下半套插件（返回 false 让调用方退回引擎归档副本）。

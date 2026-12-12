@@ -78,29 +78,37 @@ window.__ModuleLoader__.load({
         || '';
     }
 
-    /** 当前会话的工作目录：优先按当前打开的会话 id 匹配，退回归最近更新的会话。 */
-    async function activeSessionCwd() {
+    // 首次挂载和会话轮询共享查询状态。切换会话后丢弃迟到的响应。
+    let lastSessionId = '';
+    let cwdRequest = 0;
+    let cwdPending = false;
+    async function syncSessionCwd(id) {
+      if (cwdPending && id === lastSessionId) return;
+      lastSessionId = id;
+      cwdPending = true;
+      const request = ++cwdRequest;
       const items = await fetchSessionItems();
-      if (items.length === 0) return '';
-      const id = activeSessionId();
+      if (request !== cwdRequest) return;
+      cwdPending = false;
+      if (id !== activeSessionId()) { lastSessionId = ''; return; }
+      if (items.length === 0) return;
       const match = id === '' ? null : items.find(function (item) { return item.sessionId === id; });
-      if (match) return cwdOf(match);
-      const sorted = items.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
-      return cwdOf(sorted[0]);
+      const latest = match || items.reduce(function (a, b) {
+        return Number(b.updatedAt || 0) > Number(a.updatedAt || 0) ? b : a;
+      });
+      const cwd = cwdOf(latest);
+      if (cwd) send('cwd', { owner: OWNER, cwd: cwd });
     }
 
     /** 会话/工作区切换时把终端的 cwd 跟过去。 */
     function watchActiveSession() {
       if (window.__dshActiveSessionWatch) return;
       window.__dshActiveSessionWatch = true;
-      let lastId = '';
       window.setInterval(function () {
         const id = activeSessionId();
-        if (id === '' || id === lastId) return;
-        lastId = id;
-        activeSessionCwd().then(function (cwd) {
-          if (cwd) send('cwd', { owner: OWNER, cwd: cwd });
-        });
+        if (id === lastSessionId) return;
+        if (id === '') { lastSessionId = ''; cwdPending = false; ++cwdRequest; return; }
+        syncSessionCwd(id);
       }, 1200);
     }
 
@@ -109,7 +117,6 @@ window.__ModuleLoader__.load({
       const ownerRef = React.useRef(OWNER);
       ownerRef.current = OWNER;
       const stage = React.useRef(null);
-      const opened = React.useRef(false);
 
       React.useEffect(() => {
         const element = stage.current;
@@ -149,12 +156,9 @@ window.__ModuleLoader__.load({
         }
         // 先 open 再报矩形：壳层拿到矩形才把视图铺开，open 只负责建会话。
         send('open', { owner: ownerRef.current, cols: 80, rows: 24 });
-        opened.current = true;
         report();
-        // 解析当前会话的工作目录后补发：终端会落在项目目录（而不是固定目录）。
-        activeSessionCwd().then(function (cwd) {
-          if (cwd) send('cwd', { owner: ownerRef.current, cwd: cwd });
-        });
+        syncSessionCwd(activeSessionId());
+        send('focus', { owner: ownerRef.current });
         const timer = window.setInterval(report, 300);
         const raf = window.requestAnimationFrame(report);
 
@@ -176,16 +180,6 @@ window.__ModuleLoader__.load({
         return function () {
           send('close', { owner: ownerRef.current });
         };
-      }, []);
-
-      React.useEffect(function () {
-        if (opened.current) {
-          send('focus', { owner: ownerRef.current });
-          // 切回终端时重新对齐会话目录（用户可能已经切了项目）。
-          activeSessionCwd().then(function (cwd) {
-            if (cwd) send('cwd', { owner: ownerRef.current, cwd: cwd });
-          });
-        }
       }, []);
 
       return h('div', {
