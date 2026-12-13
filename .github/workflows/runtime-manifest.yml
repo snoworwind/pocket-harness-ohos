@@ -20,7 +20,7 @@ jobs:
       # 来源：https://api.github.com/repos/actions/setup-node/git/ref/tags/v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 26
       - name: Check runtime manifest
         run: |
           # 归档是构建产物、不入库：clean checkout 上脚本会打印“跳过校验”并以 0 退出。

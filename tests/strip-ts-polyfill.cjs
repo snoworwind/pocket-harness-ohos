@@ -4,7 +4,12 @@ const cp = require('node:child_process');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const Module = require('node:module');
+
 const PRELOAD = path.join(__dirname, '..', 'entry', 'src', 'main', 'resources', 'rawfile', 'harmony', 'runtime-preload.cjs');
+const SKIP_REASON = typeof Module.stripTypeScriptTypes === 'function'
+  ? false
+  : 'requires Node.js with module.stripTypeScriptTypes (22.13+ / 24+ / 26+)';
 
 function runStrip(code, extraArgs = []) {
   const res = cp.spawnSync(
@@ -25,7 +30,7 @@ function runStrip(code, extraArgs = []) {
   return res.stdout;
 }
 
-test('纯 JS 快路径原样返回（不破坏三元表达式、对象字面量、模板字符串与正则）', () => {
+test('纯 JS 快路径原样返回（不破坏三元表达式、对象字面量、模板字符串与正则）', { skip: SKIP_REASON }, () => {
   const js = [
     'const ok = true ? { a: 1, b: "x: number" } : { a: 2 };',
     'const re = /foo: bar/g;',
@@ -34,7 +39,7 @@ test('纯 JS 快路径原样返回（不破坏三元表达式、对象字面量�
   assert.equal(runStrip(js), js);
 });
 
-test('可擦除 TypeScript 语法被等长替换为空格并可被 JS 引擎直接解析执行', () => {
+test('可擦除 TypeScript 语法被等长替换为空格并可被 JS 引擎直接解析执行', { skip: SKIP_REASON }, () => {
   const ts = [
     'interface Item { id: string; count: number; }',
     'type Pair<T> = [T, T];',
@@ -55,7 +60,7 @@ test('可擦除 TypeScript 语法被等长替换为空格并可被 JS 引擎直�
   assert.equal(value, 44);
 });
 
-test('兼容 dsh-ptc-runtime-node 的 STRIP_PREFIX + program + STRIP_SUFFIX 切片协议', () => {
+test('兼容 dsh-ptc-runtime-node 的 STRIP_PREFIX + program + STRIP_SUFFIX 切片协议', { skip: SKIP_REASON }, () => {
   const STRIP_PREFIX = 'async function __dsh_program__() {\n';
   const STRIP_SUFFIX = '\n}';
   const program = 'const total: number = 10 + 20;\nreturn { total: total as number };';
@@ -70,7 +75,7 @@ test('兼容 dsh-ptc-runtime-node 的 STRIP_PREFIX + program + STRIP_SUFFIX 切�
   });
 });
 
-test('--jitless 模式下 ESM import { stripTypeScriptTypes } 不再抛 ERR_WEBASSEMBLY_NOT_SUPPORTED', () => {
+test('--jitless 模式下 ESM import { stripTypeScriptTypes } 不再抛 ERR_WEBASSEMBLY_NOT_SUPPORTED', { skip: SKIP_REASON }, () => {
   const program = 'const n: number = 7; n * 6;';
   const stripped = runStrip(program, ['--jitless']);
   assert.equal(stripped.length, program.length);
