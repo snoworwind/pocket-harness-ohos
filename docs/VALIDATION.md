@@ -14,7 +14,7 @@
 | `libpython.so`（CPython `3.12.14`） | 重新交叉编译（20.4 MiB，含静态 `_sqlite3`/`_bz2`/`lxml`/`Pillow`）；`NEEDED: libc.so`；HAP 内验证全部 14 项静态扩展符号齐全，且通过 `PyImport_Inittab` 重定位表校验 `_PyImport_Inittab`（100 项）已实际登记 `_bz2`/`_sqlite3`/`lxml.etree`/`PIL._imaging`；个人构建路径残留为 0 |
 | `official-engine.tar.gz`（zstd -15） | `55,535,178` B（21,736 条目，18,189 个文件完整性清单），含 6 个本工程编译 `.node` 插件、LibreOffice 225 库与 20 个字体、`pnpm 10.34.9`（已剔除 Windows/macOS 无关 `.node`/`.exe`/`.dll`/`.dylib`），已应用 PTC 鸿蒙环境补丁（`ptc-ohos.mjs`） |
 | 其余 3 份运行时归档（zstd -15） | `python-stdlib.tar` `7,482,024` B、`vim-runtime.tar.gz` `7,664,557` B、`npm.tar.gz`（npm `11.21.3`）`2,098,553` B |
-| 未签名 ARM64 HAP | `641,863,514` B（612.13 MiB），SHA-256 `c627549369deb8212ce67c5b93daee9dad89f5070de29765734675577b543353` |
+| 未签名 ARM64 HAP | `299,168,998` B（285.31 MiB，开启 `compressNativeLibs: true`，相比未压缩 `612.13 MiB` 缩小 `326.82 MiB`），SHA-256 `9148f6020269960746f48984e55568c61c20f0b1fcb1fc0fb72f6b184defa2b7` |
 
 - 新增 `native/iec/scripts/optional/node-ohos/patches/0006-cares-ohos-no-getservbyport-r.patch`：在 `__OHOS__` 下关闭 `c-ares` 的 `HAVE_GETSERVBYPORT_R`（OHOS musl `netdb.h` 仅提供 `getservbyport`），以 0-fuzz 合入 Node 26.15.0 源码树并完成全量交叉编译与 IEC shim 重链。
 - 移除已无嵌套 Zod 副本且存在同版本不同内容误合并风险的 `scripts/engine-patch/dedup-zod.mjs`，改为只读脚本 `scripts/engine-patch/check-nested-deps.mjs`（RC.1 报告 0 份嵌套 Zod，仅 1 份 `fflate@0.8.2`）。
@@ -22,6 +22,7 @@
 - 修复 `native/iec/scripts/optional/build_python.sh` 缺失 `_sqlite3`（两处根因：一是自动按需调用 `build_sqlite3.sh` 并传入 `LIBSQLITE3_CFLAGS`/`LIBSQLITE3_LIBS`；二是修复 `PY_RECONFIGURE=1` 未清理旧 `config.c.orig` 导致 `_sqlite3` 虽编进二进制却漏掉 `_PyImport_Inittab` 登记，改为每次从当前干净 `Modules/config.c` 备份并强制断言 `_bz2`/`_sqlite3` 均在 `_PyImport_Inittab` 中，构建后删除临时 `config.c.orig`）；在 `/var/tmp` 下重编 `libpython.so` 及全部 11 个带旧构建机路径残留的命令库（`zstd`/`sqlite3`/`less`/`jq`/`sftp`/`rsync`/`dropbear`/`vim`/`git`/`git-remote-http`/`curl`），35 个命令库个人构建路径残留清零。
 - 修复 `workflow`（PTC）工具在 `--jitless` 下报 `WebAssembly is not supported`：在 `entry/src/main/resources/rawfile/harmony/runtime-preload.cjs` 新增纯 JS 词法级、等长替换的 `Module.stripTypeScriptTypes` 垫片（调用 `Module.syncBuiltinESMExports()` 使 ESM `import { stripTypeScriptTypes } from 'node:module'` 同步生效）；新增 `scripts/engine-patch/ptc-ohos.mjs` 为 `dsh-ptc-runtime-node` 的 `STARTUP_ENVIRONMENT_NAMES` 保留 `TMPDIR`/`IEC_SYSROOT`/`IEC_EXEC_SOCK`/`IEC_TTY_SOCK`/`IEC_FS_SOCK`/`IEC_NODE_JITLESS`，确保 PTC 子进程在鸿蒙 IEC 下可正常启动；新增 4 项回归用例（`tests/strip-ts-polyfill.cjs`）。
 - 更新 `entry/src/main/ets/pages/Index.ets` 首次解包提示文案：由「约 1–2 分钟」改为「通常只需数秒」（与 0.1.2.3 真机实测 3.27 秒一致）。
+- 在 `entry/src/main/module.json5` 开启 `compressNativeLibs: true`：仅对 `libs/arm64-v8a/*.so` 启用 HAP DEFLATE 压缩（4 份运行时 `.tar*` 归档仍保持 `STORE` 无压缩以保留零拷贝 `mmap` 解包），未签名 HAP 体积从 `612.13 MiB` 降至 `285.31 MiB`（−53.4%）。
 - 同步更新 `AppScope/app.json5`、`README.md`、`README.en.md`、`docs/SOURCES.md`、`docs/LIBREOFFICE-OHOS-BUILD.md`、`THIRD_PARTY_NOTICES.md` 及其 rawfile 副本。
 
 ### 宿主回归与产物审计（已验证）
@@ -38,14 +39,15 @@
   - `node scripts/build.mjs --clean --strict-runtime-manifest`：构建成功，产出签名与未签名 ARM64 HAP。
   - `node scripts/runtime-manifest.mjs check`、`npm run secrets:scan`、`node .githooks/secret-scan.mjs --history`：全部通过。
 
-### 真机验收（覆盖安装、启动、`workflow` 与 `_sqlite3` 已验证；其余深度工具链未验收）
+### 真机验收（覆盖安装、启动、`workflow`、`_sqlite3` 与 LibreOffice 已验证；其余深度工具链未验收）
 
 - **已验证**：
-  - `hdc install -r` 覆盖安装 `0.2.0.0`（`versionCode` 15）签名 HAP 成功（保留原有应用数据与工作区）。
+  - `hdc install -r` 覆盖安装 `0.2.0.0`（`versionCode` 15，`compressNativeLibs: true`）签名 HAP 成功（耗时 20 秒，保留原有应用数据与工作区）。
   - 真机启动成功，DSH `0.3.0-rc.1` + Node `26.15.0` Web GUI 正常加载：主界面（工作区、模式选择与输入框）、通用设置页（含 `harmony-compat` 提供的「鸿蒙适配 / 后台保活」与「显示系统状态栏与底部手势条」两项开关）以及右侧栏 Markdown 文件预览均正常渲染（已更新为 `README.md` 截图）。
   - `workflow` 工具真机验证通过（`--jitless` 下不再报 `WebAssembly is not supported`）。
   - Python `_sqlite3` 真机验证通过（`import sqlite3` 正常加载，`_PyImport_Inittab` 登记生效）。
-- **未验收**：首次重解包与二次冷启动精确耗时、Node `26.15.0` `process.execPath` 经 IEC 启动子进程、终端/Agent 浏览器/图片/LibreOffice（`document_*`）端到端工具调用，以及旧版回退演练。
+  - LibreOffice 文档工具（`document_*`）在 `compressNativeLibs: true` 压缩包下真机验证通过（225 个 `lib*lo.so` 正常加载）。
+- **未验收**：首次重解包与二次冷启动精确耗时、Node `26.15.0` `process.execPath` 经 IEC 启动子进程、Agent 浏览器/图片附件端到端工具调用，以及旧版回退演练。
 
 <a id="zod-030-rc1"></a>
 ## 2026-12-13 DSH 0.3.0-rc.1 的 Zod 去重兼容性（WSL 已验证，真机未验收）
