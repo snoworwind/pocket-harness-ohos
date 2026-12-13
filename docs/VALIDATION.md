@@ -9,15 +9,17 @@
 | ARM64 构建产物 | 规格 / 结果 |
 | --- | --- |
 | 应用版本 | `0.2.0.0`（`versionCode` 15） |
-| 运行时清单版本 | `0.3.0-rc.1-c67d585039d3`（61 个命令） |
+| 运行时清单版本 | `0.3.0-rc.1-732496f7a5fc`（61 个命令） |
 | `libnode.so`（Node.js `26.15.0`） | 交叉编译完成（HAP 内剥离后 118 MiB）；导出 `iec_node_main` / `iec_npm_main` / `iec_npx_main` / `iec_pnpm_main`；`std::__1=0` / `std::__n1=159`；`RELRO=yes NOW=yes NX=yes CANARY=yes`；剥离后无构建机用户路径残留 |
+| `libpython.so`（CPython `3.12.14`） | 重新交叉编译（20 MiB）；`NEEDED: libc.so`；HAP 内验证全部 13 项静态扩展符号齐全（`Py_BytesMain`/`iec_pip_main`/`_bz2`/`lxml` 5 项/`Pillow` 5 项）；个人构建路径残留为 0 |
 | `official-engine.tar.gz`（zstd -15） | `55,535,116` B（21,738 条目，18,189 个文件完整性清单），含 6 个本工程编译 `.node` 插件、LibreOffice 225 库与 20 个字体、`pnpm 10.34.9`（已剔除 Windows/macOS 无关 `.node`/`.exe`/`.dll`/`.dylib`） |
-| 其余 3 份运行时归档（zstd -15） | `python-stdlib.tar` `7,478,698` B、`vim-runtime.tar.gz` `7,758,688` B、`npm.tar.gz`（npm `11.21.3`）`2,098,553` B |
-| 未签名 ARM64 HAP | `634,326,363` B（604.94 MiB），SHA-256 `48a005ccf693b3eec86902d444c1614c7e62088b2603e38e817aba0627b2af4c` |
+| 其余 3 份运行时归档（zstd -15） | `python-stdlib.tar` `7,479,973` B、`vim-runtime.tar.gz` `7,664,557` B、`npm.tar.gz`（npm `11.21.3`）`2,098,553` B |
+| 未签名 ARM64 HAP | `640,483,459` B（610.81 MiB），SHA-256 `87a313e086e23b67bd7fbccd47f3d795b0ae8614d817146ec067d14256bd7e2f` |
 
 - 新增 `native/iec/scripts/optional/node-ohos/patches/0006-cares-ohos-no-getservbyport-r.patch`：在 `__OHOS__` 下关闭 `c-ares` 的 `HAVE_GETSERVBYPORT_R`（OHOS musl `netdb.h` 仅提供 `getservbyport`），以 0-fuzz 合入 Node 26.15.0 源码树并完成全量交叉编译与 IEC shim 重链。
 - 移除已无嵌套 Zod 副本且存在同版本不同内容误合并风险的 `scripts/engine-patch/dedup-zod.mjs`，改为只读脚本 `scripts/engine-patch/check-nested-deps.mjs`（RC.1 报告 0 份嵌套 Zod，仅 1 份 `fflate@0.8.2`）。
-- 修复 `scripts/pack-native.sh` 中 `pnpm` 清理规则：一并删除 `*.exe`/`*.dll`/`*.dylib`（清理掉 `fastlist-0.3.0-x64.exe` 与 `fastlist-0.3.0-x86.exe`）。
+- 修复 `scripts/pack-native.sh` 中 `pnpm` 清理规则：一并删除 `*.exe`/`*.dll`/`*.dylib`（清理掉 `fastlist-0.3.0-x64.exe` 与 `fastlist-0.3.0-x86.exe`）；同时新增 `libpython.so` 与 `python-stdlib.tar` 静态内置扩展一致性门禁（防止复用旧版 `libpython.so` 导致 `lxml`/`Pillow` 导入失败）。
+- 在 `/var/tmp` 下重编 `libpython.so`（补齐 `lxml`/`Pillow` 静态扩展）及全部 11 个带旧构建机路径残留的命令库（`zstd`/`sqlite3`/`less`/`jq`/`sftp`/`rsync`/`dropbear`/`vim`/`git`/`git-remote-http`/`curl`），35 个命令库个人构建路径残留清零。
 - 同步更新 `AppScope/app.json5`、`README.md`、`README.en.md`、`docs/SOURCES.md`、`docs/LIBREOFFICE-OHOS-BUILD.md`、`THIRD_PARTY_NOTICES.md` 及其 rawfile 副本。
 
 ### 宿主回归与产物审计（已验证）
