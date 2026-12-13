@@ -334,6 +334,24 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
   repack_zstd "$PYTHON_STDLIB_SRC" \
     "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" \
     "python-stdlib.tar"
+  # 门禁：核对 libpython.so 与 python-stdlib.tar 的静态内置扩展一致，防止复用旧版
+  # libpython.so 导致设备上 import bz2 / lxml / PIL 报 builtin module not found。
+  if [ -f "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" ] && command -v strings >/dev/null 2>&1; then
+    tar -tf "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" > "$WORK/python-stdlib.list"
+    strings "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" > "$WORK/libpython.strings"
+    grep -Fq 'PyInit__bz2' "$WORK/libpython.strings" \
+      || fail "libpython.so 缺少 _bz2 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
+    if grep -Fq 'site-packages/lxml/etree.py' "$WORK/python-stdlib.list"; then
+      grep -Eq 'PyInit_etree|lxml\.etree' "$WORK/libpython.strings" \
+        || fail "libpython.so 与 python-stdlib.tar 不匹配：stdlib 含 lxml 垫片但 libpython.so 缺少 lxml 静态扩展"
+    fi
+    if grep -Fq 'site-packages/PIL/_imaging.py' "$WORK/python-stdlib.list"; then
+      grep -Eq 'PyInit__imaging|PIL\._imaging' "$WORK/libpython.strings" \
+        || fail "libpython.so 与 python-stdlib.tar 不匹配：stdlib 含 Pillow 垫片但 libpython.so 缺少 Pillow 静态扩展"
+    fi
+    rm -f "$WORK/python-stdlib.list" "$WORK/libpython.strings"
+    note "libpython.so 与 python-stdlib.tar 静态扩展一致性校验通过"
+  fi
 else
   fail "缺少 $PYTHON_STDLIB_SRC（先运行 native/iec/scripts/optional/build_python.sh）"
 fi
