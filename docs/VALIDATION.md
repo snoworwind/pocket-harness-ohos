@@ -2,7 +2,7 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
-## 2026-12-13 DSH 0.3.0-rc.1 + Node 26.15.0 升级构建与宿主验证（`0.2.0.0`，真机未验收）
+## 2026-12-13 DSH 0.3.0-rc.1 + Node 26.15.0 升级构建与验证（`0.2.0.0`，真机覆盖安装与启动已验证，深度工具链未验收）
 
 ### 原生库与打包产物（已验证）
 
@@ -33,9 +33,12 @@
   - `node scripts/build.mjs --clean --strict-runtime-manifest`：构建成功，产出签名与未签名 ARM64 HAP。
   - `node scripts/runtime-manifest.mjs check`、`npm run secrets:scan`、`node .githooks/secret-scan.mjs --history`：全部通过。
 
-### 真机验收（未验收）
+### 真机验收（覆盖安装与启动已验证；深度工具链未验收）
 
-- 当前构建环境未连接真机设备，以下条目尚未验收：`hdc install -r` 覆盖安装、全新安装、首次重解包耗时、二次冷启动耗时、Node `26.15.0` `process.execPath` 经 IEC 启动子进程、Web GUI 与终端/浏览器/图片/LibreOffice（`document_*`）端到端功能，以及旧版回退演练。
+- **已验证**：
+  - `hdc install -r` 覆盖安装 `0.2.0.0`（`versionCode` 15）签名 HAP 成功（保留原有应用数据与工作区）。
+  - 真机启动成功，DSH `0.3.0-rc.1` + Node `26.15.0` Web GUI 正常加载：主界面（工作区、模式选择与输入框）、通用设置页（含 `harmony-compat` 提供的「鸿蒙适配 / 后台保活」与「显示系统状态栏与底部手势条」两项开关）以及右侧栏 Markdown 文件预览均正常渲染（已更新为 `README.md` 截图）。
+- **未验收**：首次重解包与二次冷启动精确耗时、Node `26.15.0` `process.execPath` 经 IEC 启动子进程、终端/Agent 浏览器/图片/LibreOffice（`document_*`）端到端工具调用，以及旧版回退演练。
 
 <a id="zod-030-rc1"></a>
 ## 2026-12-13 DSH 0.3.0-rc.1 的 Zod 去重兼容性（WSL 已验证，真机未验收）

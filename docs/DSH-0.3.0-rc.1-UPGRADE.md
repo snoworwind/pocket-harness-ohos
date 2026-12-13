@@ -1,6 +1,6 @@
 # Pocket Harness 升级至 DSH 0.3.0-rc.1
 
-2026-12-13 · 实施方案，尚未切换引擎。基线为 `5223c02`，应用 `0.1.2.3`，运行时 `0.2.2-rc.5-8e1e5ca42124`。首轮以 ARM64 真机为准，保留 Web 主入口和 SDK 兼容链路。候选版通过升级和回滚演练后再决定发版。
+2026-12-13 · 已完成 Node `26.15.0` + DSH `0.3.0-rc.1` 升级构建（应用 `0.2.0.0` / `versionCode` 15，运行时 `0.3.0-rc.1-c67d585039d3`），全量宿主回归、产物审计与真机覆盖安装启动均已通过，详见[验证记录](VALIDATION.md)。基线为 `5223c02`（应用 `0.1.2.3`，运行时 `0.2.2-rc.5-8e1e5ca42124`）。首轮以 ARM64 真机为准，保留 Web 主入口和 SDK 兼容链路。
 
 **建议先验证 Node 26.15.0 LTS，再切引擎。** [官方发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)覆盖从当前引擎以来的变更。[目标 npm 包](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.3.0-rc.1)声明 Node `^24.22.3 || >=26.13.1`。随包的 `24.22.1` 和本次调查使用的 Windows Node `26.5.0` 均不满足。WSL 宿主验证和 OHOS 交叉编译固定同一版本。Windows 的 HAP 构建工具可继续用其兼容版本。
 

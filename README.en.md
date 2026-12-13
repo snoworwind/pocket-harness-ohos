@@ -18,13 +18,9 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 
 ## Screenshots
 
-| Home | Settings |
-| :---: | :---: |
-| <a href="docs/images/home.jpg"><img src="docs/images/home.jpg" width="320" alt="Home: workspace, mode switcher and prompt box"></a> | <a href="docs/images/settings.jpg"><img src="docs/images/settings.jpg" width="320" alt="Settings: general"></a> |
-
-| Built-in terminal | File browser |
-| :---: | :---: |
-| <a href="docs/images/terminal.jpg"><img src="docs/images/terminal.jpg" width="320" alt="Built-in terminal in the right sidebar"></a> | <a href="docs/images/files.jpg"><img src="docs/images/files.jpg" width="320" alt="File browser in the right sidebar"></a> |
+| Home | Settings | File preview |
+| :---: | :---: | :---: |
+| <a href="docs/images/home.jpg"><img src="docs/images/home.jpg" width="240" alt="Home: workspace, mode switcher and prompt box"></a> | <a href="docs/images/settings.jpg"><img src="docs/images/settings.jpg" width="240" alt="Settings: general and HarmonyOS switches"></a> | <a href="docs/images/files.jpg"><img src="docs/images/files.jpg" width="240" alt="File preview in the right sidebar"></a> |
 
 ## Features
 

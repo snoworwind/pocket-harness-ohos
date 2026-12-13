@@ -18,13 +18,9 @@
 
 ## 截图
 
-| 主界面 | 通用设置 |
-| :---: | :---: |
-| <a href="docs/images/home.jpg"><img src="docs/images/home.jpg" width="320" alt="主界面：工作区、模式选择与输入框"></a> | <a href="docs/images/settings.jpg"><img src="docs/images/settings.jpg" width="320" alt="设置：通用设置"></a> |
-
-| 内置终端 | 文件浏览 |
-| :---: | :---: |
-| <a href="docs/images/terminal.jpg"><img src="docs/images/terminal.jpg" width="320" alt="右侧栏内置终端"></a> | <a href="docs/images/files.jpg"><img src="docs/images/files.jpg" width="320" alt="右侧栏文件浏览"></a> |
+| 主界面 | 通用设置 | 文件预览 |
+| :---: | :---: | :---: |
+| <a href="docs/images/home.jpg"><img src="docs/images/home.jpg" width="240" alt="主界面：工作区、模式选择与输入框"></a> | <a href="docs/images/settings.jpg"><img src="docs/images/settings.jpg" width="240" alt="设置：通用设置与鸿蒙适配开关"></a> | <a href="docs/images/files.jpg"><img src="docs/images/files.jpg" width="240" alt="右侧栏文件预览"></a> |
 
 ## 核心功能
 
