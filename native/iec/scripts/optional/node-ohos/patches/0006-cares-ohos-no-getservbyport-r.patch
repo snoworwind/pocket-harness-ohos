@@ -1,0 +1,12 @@
+--- a/deps/cares/config/linux/ares_config.h
++++ b/deps/cares/config/linux/ares_config.h
+@@ -119,7 +119,9 @@
+ #define HAVE_GETRANDOM 1
+ 
+ /* Define to 1 if you have `getservbyport_r` */
++#ifndef __OHOS__
+ #define HAVE_GETSERVBYPORT_R 1
++#endif
+ 
+ /* Define to 1 if you have `gettimeofday` */
+ #define HAVE_GETTIMEOFDAY 1

@@ -249,9 +249,8 @@ EOF
     || fail "附件图片纯 JS 降级补丁应用失败"
   note "附件图片降级补丁已应用"
 
-  node "$PROJECT/scripts/engine-patch/dedup-zod.mjs" "$WORK/engine" \
-    || fail "嵌套 zod 去重失败"
-  note "嵌套 zod 去重已应用"
+  node "$PROJECT/scripts/engine-patch/check-nested-deps.mjs" "$WORK/engine" \
+    || fail "嵌套依赖检查失败"
 
   node "$PROJECT/scripts/engine-patch/boot-perf-cache.mjs" "$WORK/engine" \
     || fail "引擎启动缓存补丁应用失败"
@@ -267,9 +266,9 @@ EOF
     rm -rf "$WORK/engine/node_modules/pnpm"
     mkdir -p "$WORK/engine/node_modules/pnpm"
     tar -xzf "$PNPM_TGZ" -C "$WORK/engine/node_modules/pnpm" --strip-components=1
-    # pnpm's optional reflink accelerators target Windows/macOS. They are neither
-    # OHOS libraries nor locally compiled artifacts; pnpm has a JS copy fallback.
-    find "$WORK/engine/node_modules/pnpm" -type f -name '*.node' -delete
+    # pnpm's optional reflink/fastlist helpers target Windows/macOS. They are neither
+    # OHOS libraries nor locally compiled artifacts; pnpm has a JS fallback.
+    find "$WORK/engine/node_modules/pnpm" -type f \( -name '*.node' -o -name '*.exe' -o -name '*.dll' -o -name '*.dylib' \) -delete
     note "pnpm $(grep -m1 '\"version\"' "$WORK/engine/node_modules/pnpm/package.json" | tr -d ' ",' | cut -d: -f2) 已打包"
   else
     fail "未找到 $PNPM_TGZ，设备上将无法安装插件"

@@ -27,7 +27,7 @@
 | `scripts/pack-native.sh`、`scripts/engine-patch/libreoffice-ohos.mjs` | `dsh-office-kit` 锁定 `libreoffice-kit@0.2.5`，脚本只接受 0.2.3。新版 `lib/index.js` 和 `lib/cli.js` 的字体函数增加了 platform 参数，旧 `nativePreview` 和 `legacyInputPath` 匹配点已变化 | 重做两处入口的 OHOS 适配，保留匹配次数断言。先测 worker 协议，再决定是否重编 LibreOffice |
 | `scripts/engine-patch/attachment-pure-js.epilogue.js` | 5 个函数名仍能匹配，但 `createRequestImage` 新增 `policy, signal`，请求目标改为 `imageTargetBytes` 和 `maxImageBytes`。旧覆盖函数仍读 `target.maxBytes` | 保留上游缩小重试、取消和硬上限逻辑，优先只替换图像编码层。归一化阶段的 `policy.maxBytes` 仍有效，不能全局替换 |
 | `scripts/engine-patch/boot-perf-cache.mjs` | 上游调整了同名包解析，两个缓存补丁仍能追加 | 保留启动缓存，分别核对关闭缓存、首次启动、命中缓存时的解析路径和插件集合 |
-| `scripts/engine-patch/dedup-zod.mjs` | RC.1 候选树只含一份根级 Zod，旧脚本未改动文件。另已复现同版本不同内容的副本被误合并，见[验证记录](VALIDATION.md#zod-030-rc1) | 建议下一阶段移除脚本及 `scripts/pack-native.sh` 中的调用，改为只报告嵌套副本及版本。移除后重新对照 SDK 和 Web 配置。本次仅记录，尚未移除 |
+| `scripts/engine-patch/dedup-zod.mjs` | RC.1 候选树只含一份根级 Zod，旧脚本未改动文件。另已复现同版本不同内容的副本被误合并，见[验证记录](VALIDATION.md#zod-030-rc1) | 已移除旧脚本及 `scripts/pack-native.sh` 中的调用，改为只读脚本 `scripts/engine-patch/check-nested-deps.mjs` 报告嵌套副本及版本；移除后已重新对照 SDK 和 Web 配置（一致） |
 | `NativeRuntime.ets`、`core/WebOrigin.ts` | `lib/bin.js` 仍在。Web 按 `webserver/entry-url` 事件输出多条候选地址，令牌插件仍提供 `dsh web` 标签 | 保留原启动参数做实测。只接受完整的本机回环登录 URL，验证分块输出、端口复用与脱敏 |
 | `plugins/` 与 rawfile 副本 | 浏览器插件锁定旧 `dsh-tools`，兼容插件声明 Cordis `~4.1.0`，目标 DSH 依赖 `@deepseek-ai/cordis ~4.2.0`。React 19 和前端动态插件影响加载顺序 | 对照真实依赖调整 peer 范围，按下文逐项验收。保留现有新增设置行使用的 `settings.general.item`，上游仍支持此用法 |
 

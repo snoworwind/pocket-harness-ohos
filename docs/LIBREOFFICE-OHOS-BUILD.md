@@ -244,7 +244,7 @@ OFFICE_NATIVE_INSDIR=<core>/instdir OFFICE_NATIVE_WORKER=<out>/libdshoffice.so \
 ```
 
 打包机的 `$NATIVE_ROOT/official-engine/node_modules` 需包含与真机验收一致的
-`@deepseek-ai/libreoffice-kit@0.2.3`。旧的依赖快照请先更新，再按引擎文件清单校验完整性。
+`@deepseek-ai/libreoffice-kit@0.2.5`。旧的依赖快照请先更新，再按引擎文件清单校验完整性。
 
 OHOS 目标编译时只生成 VCL 默认的四种 Colibre 图标变体。分包脚本自动排除
 桌面启动脚本、启动画面、调试脚本、桌面快捷方式和 Glade 目录文件。从已有

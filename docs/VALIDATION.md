@@ -2,6 +2,41 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-13 DSH 0.3.0-rc.1 + Node 26.15.0 升级构建与宿主验证（`0.2.0.0`，真机未验收）
+
+### 原生库与打包产物（已验证）
+
+| ARM64 构建产物 | 规格 / 结果 |
+| --- | --- |
+| 应用版本 | `0.2.0.0`（`versionCode` 15） |
+| 运行时清单版本 | `0.3.0-rc.1-c67d585039d3`（61 个命令） |
+| `libnode.so`（Node.js `26.15.0`） | 交叉编译完成（HAP 内剥离后 118 MiB）；导出 `iec_node_main` / `iec_npm_main` / `iec_npx_main` / `iec_pnpm_main`；`std::__1=0` / `std::__n1=159`；`RELRO=yes NOW=yes NX=yes CANARY=yes`；剥离后无构建机用户路径残留 |
+| `official-engine.tar.gz`（zstd -15） | `55,535,116` B（21,738 条目，18,189 个文件完整性清单），含 6 个本工程编译 `.node` 插件、LibreOffice 225 库与 20 个字体、`pnpm 10.34.9`（已剔除 Windows/macOS 无关 `.node`/`.exe`/`.dll`/`.dylib`） |
+| 其余 3 份运行时归档（zstd -15） | `python-stdlib.tar` `7,478,698` B、`vim-runtime.tar.gz` `7,758,688` B、`npm.tar.gz`（npm `11.21.3`）`2,098,553` B |
+| 未签名 ARM64 HAP | `634,326,363` B（604.94 MiB），SHA-256 `48a005ccf693b3eec86902d444c1614c7e62088b2603e38e817aba0627b2af4c` |
+
+- 新增 `native/iec/scripts/optional/node-ohos/patches/0006-cares-ohos-no-getservbyport-r.patch`：在 `__OHOS__` 下关闭 `c-ares` 的 `HAVE_GETSERVBYPORT_R`（OHOS musl `netdb.h` 仅提供 `getservbyport`），以 0-fuzz 合入 Node 26.15.0 源码树并完成全量交叉编译与 IEC shim 重链。
+- 移除已无嵌套 Zod 副本且存在同版本不同内容误合并风险的 `scripts/engine-patch/dedup-zod.mjs`，改为只读脚本 `scripts/engine-patch/check-nested-deps.mjs`（RC.1 报告 0 份嵌套 Zod，仅 1 份 `fflate@0.8.2`）。
+- 修复 `scripts/pack-native.sh` 中 `pnpm` 清理规则：一并删除 `*.exe`/`*.dll`/`*.dylib`（清理掉 `fastlist-0.3.0-x64.exe` 与 `fastlist-0.3.0-x86.exe`）。
+- 同步更新 `AppScope/app.json5`、`README.md`、`README.en.md`、`docs/SOURCES.md`、`docs/LIBREOFFICE-OHOS-BUILD.md`、`THIRD_PARTY_NOTICES.md` 及其 rawfile 副本。
+
+### 宿主回归与产物审计（已验证）
+
+- **WSL / Linux 全量回归（Node `26.15.0`）**：
+  - `scripts/test.cjs`：**327 通过 / 0 失败 / 0 跳过**（含全部 64 项 POSIX 用例）。
+  - `scripts/test-fetch-polyfill.cjs` 与 `tests/fetch-redirect.cjs`（含自签证书 HTTPS→HTTP 降级端到端用例）：全部通过。
+  - `native/iec/scripts/test_iec_native_host.sh`：通过。
+  - `scripts/check-engine-archive.sh`：通过（6 个预期 `.node`、附件纯 JS 兜底 `PATCHED`）。
+  - `scripts/check-engine-dump.sh sdk` / `web`：SDK 126 项、Web 333 项，均与完整依赖树逐字节一致。
+  - `scripts/audit-binaries.sh` 与 `scripts/audit-sources.sh`：全部通过（`npm.tar.gz` 与本次构建一致、`official-engine.sha256` 校验通过、无多余二进制）。
+- **Windows 宿主构建与回归**：
+  - `node scripts/build.mjs --clean --strict-runtime-manifest`：构建成功，产出签名与未签名 ARM64 HAP。
+  - `node scripts/runtime-manifest.mjs check`、`npm run secrets:scan`、`node .githooks/secret-scan.mjs --history`：全部通过。
+
+### 真机验收（未验收）
+
+- 当前构建环境未连接真机设备，以下条目尚未验收：`hdc install -r` 覆盖安装、全新安装、首次重解包耗时、二次冷启动耗时、Node `26.15.0` `process.execPath` 经 IEC 启动子进程、Web GUI 与终端/浏览器/图片/LibreOffice（`document_*`）端到端功能，以及旧版回退演练。
+
 <a id="zod-030-rc1"></a>
 ## 2026-12-13 DSH 0.3.0-rc.1 的 Zod 去重兼容性（WSL 已验证，真机未验收）
 

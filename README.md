@@ -10,10 +10,10 @@
 | --- | --- |
 | 应用名 | Pocket Harness |
 | 包名 | `com.snoworwind.phoh` |
-| 版本 | `0.1.2.3`（versionCode 14） |
+| 版本 | `0.2.0.0`（versionCode 15） |
 | 最低 / 目标 API | HarmonyOS 5.1.0（API 18）/ API 24 |
-| 引擎 | `@deepseek-ai/dsh` 0.2.2-rc.5（web profile） |
-| 主要运行时 | Node 24.22.1（`--jitless`）、Bash 5.3、Git 2.56.0、CPython 3.12.14、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](docs/SOURCES.md)） |
+| 引擎 | `@deepseek-ai/dsh` 0.3.0-rc.1（web profile） |
+| 主要运行时 | Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.0、CPython 3.12.14、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](docs/SOURCES.md)） |
 | 分发方式 | GitHub Release：未签名 arm64 HAP + arm64 原生库（**暂不计划上架华为应用市场**） |
 
 ## 截图
@@ -49,7 +49,7 @@ docs/                 架构说明、真机验收、组件来源与安全边界�
 ### 1. 原生运行时（WSL / Linux）
 
 ```bash
-bash native/toolchain/build-node24.sh        # Node 24.22.1（--jitless）
+bash native/toolchain/build-node24.sh        # Node 26.15.0（--jitless）
 bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
