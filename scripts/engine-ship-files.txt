@@ -1352,8 +1352,27 @@
 @deepseek-ai/dsh-agent-preset/locale/ru.json
 @deepseek-ai/dsh-agent-preset/locale/zh.json
 @deepseek-ai/dsh-agent-preset/package.json
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/SKILL.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/artwork.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/composition-reference.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/compositions.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/configuration.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/dsh-version.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/host-plugin.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/locate-docs.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/mcp-bundle.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/packages.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/plugin-details.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/plugin-development.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/practices.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/tool-design.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/ui-plugin.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/upgrading.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/user-actions.md
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/verification.md
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/client.js
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/cordis.patch.yml
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/docs/DETAIL.md
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/docs/preview.svg
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/icon.svg
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/index.js
@@ -1366,6 +1385,7 @@
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/locale/ru.json
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/decoration/package.json
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/cordis.patch.yml
+@deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/docs/DETAIL.md
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/docs/preview.svg
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/icon.svg
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/locale/de.json
@@ -1376,6 +1396,7 @@
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/locale/pt.json
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/locale/ru.json
 @deepseek-ai/dsh-agent-preset/skills/dsh-doc/templates/mcp/package.json
+@deepseek-ai/dsh-agent-preset/skills/dsh-upgrade-plugin/SKILL.md
 @deepseek-ai/dsh-agent-team/LICENSE
 @deepseek-ai/dsh-agent-team/README.i18n.yaml
 @deepseek-ai/dsh-agent-team/lib/index.js
@@ -2223,6 +2244,8 @@
 @deepseek-ai/dsh-client-ui-connectors/LICENSE
 @deepseek-ai/dsh-client-ui-connectors/README.i18n.yaml
 @deepseek-ai/dsh-client-ui-connectors/cordis.patch.yml
+@deepseek-ai/dsh-client-ui-connectors/docs/DETAIL.md
+@deepseek-ai/dsh-client-ui-connectors/docs/DETAIL.zh.md
 @deepseek-ai/dsh-client-ui-connectors/docs/preview.svg
 @deepseek-ai/dsh-client-ui-connectors/docs/preview.zh.svg
 @deepseek-ai/dsh-client-ui-connectors/icon.svg
@@ -2496,6 +2519,8 @@
 @deepseek-ai/dsh-client-ui-exec-host/LICENSE
 @deepseek-ai/dsh-client-ui-exec-host/README.i18n.yaml
 @deepseek-ai/dsh-client-ui-exec-host/cordis.patch.yml
+@deepseek-ai/dsh-client-ui-exec-host/docs/DETAIL.md
+@deepseek-ai/dsh-client-ui-exec-host/docs/DETAIL.zh.md
 @deepseek-ai/dsh-client-ui-exec-host/icon.svg
 @deepseek-ai/dsh-client-ui-exec-host/lib/client.js
 @deepseek-ai/dsh-client-ui-exec-host/lib/index.js
@@ -4029,6 +4054,11 @@
 @deepseek-ai/dsh-creation-recommendations/locale/ru.json
 @deepseek-ai/dsh-creation-recommendations/locale/zh.json
 @deepseek-ai/dsh-creation-recommendations/package.json
+@deepseek-ai/dsh-creation-recommendations/references/main-page.md
+@deepseek-ai/dsh-creation-recommendations/references/session-tab.md
+@deepseek-ai/dsh-creation-recommendations/references/sidebar-entry.md
+@deepseek-ai/dsh-creation-recommendations/references/sidebar-right.md
+@deepseek-ai/dsh-creation-recommendations/skills/personalized-pages.md
 @deepseek-ai/dsh-credentials-local/LICENSE
 @deepseek-ai/dsh-credentials-local/README.i18n.yaml
 @deepseek-ai/dsh-credentials-local/lib/index.js
@@ -4106,6 +4136,8 @@
 @deepseek-ai/dsh-cua-bundle/LICENSE
 @deepseek-ai/dsh-cua-bundle/README.i18n.yaml
 @deepseek-ai/dsh-cua-bundle/cordis.patch.yml
+@deepseek-ai/dsh-cua-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-cua-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-cua-bundle/docs/preview.svg
 @deepseek-ai/dsh-cua-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-cua-bundle/icon.svg
@@ -4149,6 +4181,7 @@
 @deepseek-ai/dsh-cua-windows/package.json
 @deepseek-ai/dsh-cua/LICENSE
 @deepseek-ai/dsh-cua/README.i18n.yaml
+@deepseek-ai/dsh-cua/assets/computer-use.md
 @deepseek-ai/dsh-cua/lib/api.js
 @deepseek-ai/dsh-cua/lib/bridge.js
 @deepseek-ai/dsh-cua/lib/client.js
@@ -4352,6 +4385,8 @@
 @deepseek-ai/dsh-experimental-auto-review/LICENSE
 @deepseek-ai/dsh-experimental-auto-review/README.i18n.yaml
 @deepseek-ai/dsh-experimental-auto-review/cordis.patch.yml
+@deepseek-ai/dsh-experimental-auto-review/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-auto-review/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-auto-review/docs/preview.svg
 @deepseek-ai/dsh-experimental-auto-review/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-auto-review/icon.svg
@@ -4368,6 +4403,8 @@
 @deepseek-ai/dsh-experimental-badge-skill-bundle/LICENSE
 @deepseek-ai/dsh-experimental-badge-skill-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-badge-skill-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-badge-skill-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-badge-skill-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-badge-skill-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-badge-skill-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-badge-skill-bundle/icon.svg
@@ -4525,6 +4562,8 @@
 @deepseek-ai/dsh-experimental-cot-translation-bundle/LICENSE
 @deepseek-ai/dsh-experimental-cot-translation-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-cot-translation-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-cot-translation-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-cot-translation-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-cot-translation-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-cot-translation-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-cot-translation-bundle/icon.svg
@@ -4541,6 +4580,14 @@
 @deepseek-ai/dsh-experimental-forge-bundle/LICENSE
 @deepseek-ai/dsh-experimental-forge-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-forge-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.de.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.es.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.fr.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.ja.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.pt.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.ru.md
+@deepseek-ai/dsh-experimental-forge-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-forge-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-forge-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-forge-bundle/icon.svg
@@ -4593,6 +4640,8 @@
 @deepseek-ai/dsh-experimental-inspector-profile/LICENSE
 @deepseek-ai/dsh-experimental-inspector-profile/README.i18n.yaml
 @deepseek-ai/dsh-experimental-inspector-profile/cordis.patch.yml
+@deepseek-ai/dsh-experimental-inspector-profile/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-inspector-profile/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-inspector-profile/docs/preview.svg
 @deepseek-ai/dsh-experimental-inspector-profile/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-inspector-profile/icon.svg
@@ -5154,6 +5203,7 @@
 @deepseek-ai/dsh-experimental-inspector/locale/ru.json
 @deepseek-ai/dsh-experimental-inspector/locale/zh.json
 @deepseek-ai/dsh-experimental-inspector/package.json
+@deepseek-ai/dsh-experimental-inspector/skills/inspector-trace/SKILL.md
 @deepseek-ai/dsh-experimental-inspector/skills/inspector-trace/scripts/captures.mjs
 @deepseek-ai/dsh-experimental-inspector/src/client/bottom/page.module.css
 @deepseek-ai/dsh-experimental-inspector/src/client/bottom/page.tsx
@@ -5208,6 +5258,8 @@
 @deepseek-ai/dsh-experimental-plugin-market-bundle/LICENSE
 @deepseek-ai/dsh-experimental-plugin-market-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-plugin-market-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-plugin-market-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-plugin-market-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-plugin-market-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-plugin-market-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-plugin-market-bundle/icon.svg
@@ -5224,6 +5276,8 @@
 @deepseek-ai/dsh-experimental-ralph-bundle/LICENSE
 @deepseek-ai/dsh-experimental-ralph-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-ralph-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-ralph-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-ralph-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-ralph-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-ralph-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-ralph-bundle/icon.svg
@@ -5259,6 +5313,8 @@
 @deepseek-ai/dsh-experimental-session-search/LICENSE
 @deepseek-ai/dsh-experimental-session-search/README.i18n.yaml
 @deepseek-ai/dsh-experimental-session-search/cordis.patch.yml
+@deepseek-ai/dsh-experimental-session-search/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-session-search/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-session-search/docs/preview.svg
 @deepseek-ai/dsh-experimental-session-search/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-session-search/icon.svg
@@ -5275,6 +5331,8 @@
 @deepseek-ai/dsh-experimental-session-titles-bundle/LICENSE
 @deepseek-ai/dsh-experimental-session-titles-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-session-titles-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-session-titles-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-session-titles-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-session-titles-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-session-titles-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-session-titles-bundle/icon.svg
@@ -5321,6 +5379,8 @@
 @deepseek-ai/dsh-experimental-terminal-bundle/LICENSE
 @deepseek-ai/dsh-experimental-terminal-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-terminal-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-terminal-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-terminal-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-terminal-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-terminal-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-terminal-bundle/icon.svg
@@ -5337,6 +5397,8 @@
 @deepseek-ai/dsh-experimental-tool-worktree/LICENSE
 @deepseek-ai/dsh-experimental-tool-worktree/README.i18n.yaml
 @deepseek-ai/dsh-experimental-tool-worktree/cordis.patch.yml
+@deepseek-ai/dsh-experimental-tool-worktree/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-tool-worktree/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-tool-worktree/docs/preview.svg
 @deepseek-ai/dsh-experimental-tool-worktree/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-tool-worktree/icon.svg
@@ -5371,6 +5433,8 @@
 @deepseek-ai/dsh-experimental-voice-input-bundle/LICENSE
 @deepseek-ai/dsh-experimental-voice-input-bundle/README.i18n.yaml
 @deepseek-ai/dsh-experimental-voice-input-bundle/cordis.patch.yml
+@deepseek-ai/dsh-experimental-voice-input-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-experimental-voice-input-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-experimental-voice-input-bundle/docs/preview.svg
 @deepseek-ai/dsh-experimental-voice-input-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-experimental-voice-input-bundle/icon.svg
@@ -6198,6 +6262,7 @@
 @deepseek-ai/dsh-plugin-recommendations/locale/ru.json
 @deepseek-ai/dsh-plugin-recommendations/locale/zh.json
 @deepseek-ai/dsh-plugin-recommendations/package.json
+@deepseek-ai/dsh-plugin-recommendations/skills/official-plugins.md
 @deepseek-ai/dsh-ptc-runtime-node/LICENSE
 @deepseek-ai/dsh-ptc-runtime-node/README.i18n.yaml
 @deepseek-ai/dsh-ptc-runtime-node/lib/configuration.js
@@ -6244,6 +6309,8 @@
 @deepseek-ai/dsh-read-aloud-bundle/LICENSE
 @deepseek-ai/dsh-read-aloud-bundle/README.i18n.yaml
 @deepseek-ai/dsh-read-aloud-bundle/cordis.patch.yml
+@deepseek-ai/dsh-read-aloud-bundle/docs/DETAIL.md
+@deepseek-ai/dsh-read-aloud-bundle/docs/DETAIL.zh.md
 @deepseek-ai/dsh-read-aloud-bundle/docs/preview.svg
 @deepseek-ai/dsh-read-aloud-bundle/docs/preview.zh.svg
 @deepseek-ai/dsh-read-aloud-bundle/icon.svg
@@ -6327,6 +6394,7 @@
 @deepseek-ai/dsh-sandbox-policy/package.json
 @deepseek-ai/dsh-sandbox-windows-acl/LICENSE
 @deepseek-ai/dsh-sandbox-windows-acl/README.i18n.yaml
+@deepseek-ai/dsh-sandbox-windows-acl/assets/diagnose-windows-sandbox-acl/SKILL.md
 @deepseek-ai/dsh-sandbox-windows-acl/assets/diagnose-windows-sandbox-acl/scripts/diagnose-windows-sandbox-acl.ps1
 @deepseek-ai/dsh-sandbox-windows-acl/lib/index.js
 @deepseek-ai/dsh-sandbox-windows-acl/lib/runner.js
@@ -6413,6 +6481,8 @@
 @deepseek-ai/dsh-session-auto-resume/LICENSE
 @deepseek-ai/dsh-session-auto-resume/README.i18n.yaml
 @deepseek-ai/dsh-session-auto-resume/cordis.patch.yml
+@deepseek-ai/dsh-session-auto-resume/docs/DETAIL.md
+@deepseek-ai/dsh-session-auto-resume/docs/DETAIL.zh.md
 @deepseek-ai/dsh-session-auto-resume/docs/preview.svg
 @deepseek-ai/dsh-session-auto-resume/docs/preview.zh.svg
 @deepseek-ai/dsh-session-auto-resume/icon.svg
@@ -6841,6 +6911,7 @@
 @deepseek-ai/dsh-shell/package.json
 @deepseek-ai/dsh-skill-badge/LICENSE
 @deepseek-ai/dsh-skill-badge/README.i18n.yaml
+@deepseek-ai/dsh-skill-badge/assets/dsh-badge.md
 @deepseek-ai/dsh-skill-badge/assets/dsh-badge.png
 @deepseek-ai/dsh-skill-badge/icon.svg
 @deepseek-ai/dsh-skill-badge/lib/index.js
@@ -7142,6 +7213,8 @@
 @deepseek-ai/dsh-timeline/LICENSE
 @deepseek-ai/dsh-timeline/README.i18n.yaml
 @deepseek-ai/dsh-timeline/cordis.patch.yml
+@deepseek-ai/dsh-timeline/docs/DETAIL.md
+@deepseek-ai/dsh-timeline/docs/DETAIL.zh.md
 @deepseek-ai/dsh-timeline/docs/preview.svg
 @deepseek-ai/dsh-timeline/docs/preview.zh.svg
 @deepseek-ai/dsh-timeline/icon.svg

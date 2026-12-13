@@ -8,6 +8,7 @@
 // 只删除文档、类型声明、源码映射、测试与外部平台预编译二进制；package.json 全留。
 import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { SKIP_DIR, shouldSkipFile } from './filter.mjs';
 
 const [dumpPath, nodeModules, outPath, ...extraRoots] = process.argv.slice(2);
 if (!dumpPath || !nodeModules || !outPath) {
@@ -57,17 +58,7 @@ while (queue.length) {
   for (const dep of Object.keys(manifest.optionalDependencies || {})) queue.push(dep);
 }
 
-// 只删「肯定不是运行期代码」的东西。
-//
-// 以前这里还删 locale(s)、doc(s)、test(s)，结果踩了两次坑：
-//   * yaml 的 dist/doc/directives.js 是运行期代码；
-//   * 嵌套安装的 zod/node_modules/zod/v4/locales/index.js 是运行期代码。
-// 现在只留 .d.ts / .map / .ts 源码 / 文档 / pdb / 外部平台预编译包，
-// 其余一律保留——多几十兆，换掉一整类「真机上找不到模块」的问题。
-const SKIP_FILE = /\.(d\.ts|d\.mts|d\.cts|map|ts|cts|mts|md|pdb)$/;
-const SKIP_DIR = /(^|\/)prebuilds(\/|$)/;
-const SKIP_BINARY = /\.(node|so|so(?:\.\d+)+|dylib|dll|exe|a)$/;
-
+// 只留运行期需要的文件，其余文档、类型声明、源码映射与外部平台预编译包跳过。
 const files = [];
 const missing = [];
 function walk(dir, pkg, rel) {
@@ -79,14 +70,7 @@ function walk(dir, pkg, rel) {
       walk(path, pkg, relPath);
       continue;
     }
-    if (entry.name === 'package.json') {
-      files.push(`${pkg}/${relPath}`);
-      continue;
-    }
-    const officeSkill = pkg === '@deepseek-ai/dsh-skill-office'
-      && relPath.startsWith('assets/') && entry.name === 'SKILL.md';
-    if (!officeSkill && SKIP_FILE.test(entry.name)) continue;
-    if (SKIP_BINARY.test(entry.name)) continue;
+    if (shouldSkipFile(pkg, relPath, entry.name)) continue;
     let st;
     try { st = statSync(path); } catch { continue; }
     if (!st.isFile()) continue;

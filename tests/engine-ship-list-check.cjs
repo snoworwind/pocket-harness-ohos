@@ -94,6 +94,39 @@ test('Office SKILL.md is required at runtime while the package README is optiona
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('runtime skills, assets, references, and docs/DETAIL*.md are required while README.md stays optional', () => {
+  const { root, modules } = fixture();
+  try {
+    const required = [
+      '@deepseek-ai/dsh-plugin-recommendations/skills/official-plugins.md',
+      '@deepseek-ai/dsh-creation-recommendations/skills/personalized-pages.md',
+      '@deepseek-ai/dsh-creation-recommendations/references/main-page.md',
+      '@deepseek-ai/dsh-cua/assets/computer-use.md',
+      '@deepseek-ai/dsh-skill-badge/assets/dsh-badge.md',
+      '@deepseek-ai/dsh-experimental-inspector/skills/inspector-trace/SKILL.md',
+      '@deepseek-ai/dsh-experimental-auto-review/docs/DETAIL.md',
+      '@deepseek-ai/dsh-experimental-auto-review/docs/DETAIL.zh.md',
+    ];
+    const pkgs = new Set();
+    for (const rel of required) {
+      const pkg = rel.split('/').slice(0, 2).join('/');
+      pkgs.add(pkg);
+      fs.mkdirSync(path.dirname(path.join(modules, rel)), { recursive: true });
+      fs.writeFileSync(path.join(modules, rel), '# doc\n');
+      fs.writeFileSync(path.join(modules, pkg, 'package.json'), '{}');
+      fs.writeFileSync(path.join(modules, pkg, 'README.md'), '# readme\n');
+    }
+    const base = [...COMPLETE, ...[...pkgs].map(pkg => `${pkg}/package.json`)];
+    const missing = run(modules, base);
+    assert.equal(missing.status, 1, missing.out);
+    for (const rel of required) {
+      assert.ok(missing.out.includes(rel), `expected missing: ${rel}`);
+    }
+    const complete = run(modules, [...base, ...required]);
+    assert.equal(complete.status, 0, complete.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a listed package directory that disappeared is reported as stale', () => {
   const { root, modules } = fixture();
   try {
