@@ -49,21 +49,52 @@ window.__ModuleLoader__.load({
 			function installQuoteToolbarFix() {
 				if (window.__dshQuoteToolbarFix) return;
 				window.__dshQuoteToolbarFix = true;
+				let placing = false;
+				let observedSurface = null;
+				const surfaceObserver = new MutationObserver(function () {
+					if (placing) return;
+					place();
+				});
+				const ensureObserved = function (candidate) {
+					const surface = candidate || document.querySelector('[data-text-interaction-surface]');
+					if (surface === null || surface === observedSurface) return;
+					surfaceObserver.disconnect();
+					observedSurface = surface;
+					surfaceObserver.observe(surface, {
+						attributes: true,
+						attributeFilter: ['style', 'aria-hidden'],
+						childList: true,
+					});
+				};
 				const place = function () {
+					if (placing) return;
 					try {
-						const button = document.querySelector('button[aria-label="引用文本"]');
-						if (button === null) return;
+						const button = document.querySelector(
+							'[data-text-interaction-surface] button[aria-label="引用文本"], '
+							+ '[data-text-interaction-surface] button[aria-label="Quote text"], '
+							+ 'button[aria-label="引用文本"]'
+						);
+						if (button === null) {
+							ensureObserved(null);
+							return;
+						}
+						const surface = button.closest('[data-text-interaction-surface]');
+						ensureObserved(surface);
+						if (surface !== null && surface.getAttribute('aria-hidden') === 'true') return;
 						const selection = window.getSelection();
 						if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return;
 						const rect = selection.getRangeAt(0).getBoundingClientRect();
 						if (rect.width === 0 && rect.height === 0) return;
-						let node = button;
-						while (node !== null && node !== document.body) {
-							const style = window.getComputedStyle(node);
-							if (style.position === 'fixed' || style.position === 'absolute') break;
-							node = node.parentElement;
+						let node = surface || button;
+						if (surface === null) {
+							while (node !== null && node !== document.body) {
+								const style = window.getComputedStyle(node);
+								if (style.position === 'fixed' || style.position === 'absolute') break;
+								node = node.parentElement;
+							}
 						}
 						if (node === null || node === document.body) return;
+						if (window.getComputedStyle(node).visibility === 'hidden') return;
 						// 浮层的 top/left 相对 offsetParent（消息列），不能直接用视口坐标。
 						const parent = node.offsetParent || node.parentElement;
 						if (parent === null) return;
@@ -71,26 +102,58 @@ window.__ModuleLoader__.load({
 						const width = node.offsetWidth || button.offsetWidth;
 						const height = node.offsetHeight || 32;
 						const gap = 8;
+						let visibleBottom = window.innerHeight;
+						const scrollRoot = node.closest('[data-conversation-scroll]');
+						const composer = scrollRoot !== null ? scrollRoot.querySelector('[data-composer-seat]') : null;
+						if (composer !== null) {
+							const composerRect = composer.getBoundingClientRect();
+							if (composerRect.height > 0
+								&& composerRect.right > parentRect.left
+								&& composerRect.left < parentRect.right) {
+								visibleBottom = Math.min(visibleBottom, composerRect.top);
+							}
+						}
 						let top;
-						if (rect.bottom + gap + height <= window.innerHeight) {
+						if (rect.bottom + gap + height <= visibleBottom) {
 							top = rect.bottom + gap - parentRect.top;
 						} else {
 							top = rect.top - gap - height - parentRect.top;
 						}
 						let left = rect.left + rect.width / 2 - parentRect.left - width / 2;
 						left = Math.max(4, Math.min(parentRect.width - width - 4, left));
-						node.style.setProperty('top', Math.round(top) + 'px', 'important');
-						node.style.setProperty('left', Math.round(left) + 'px', 'important');
-						node.style.setProperty('bottom', 'auto', 'important');
+						const topPx = Math.round(top) + 'px';
+						const leftPx = Math.round(left) + 'px';
+						if (node.style.getPropertyValue('top') === topPx
+							&& node.style.getPropertyPriority('top') === 'important'
+							&& node.style.getPropertyValue('left') === leftPx
+							&& node.style.getPropertyPriority('left') === 'important'
+							&& node.style.getPropertyValue('bottom') === 'auto'
+							&& node.style.getPropertyPriority('bottom') === 'important') {
+							return;
+						}
+						placing = true;
+						try {
+							node.style.setProperty('top', topPx, 'important');
+							node.style.setProperty('left', leftPx, 'important');
+							node.style.setProperty('bottom', 'auto', 'important');
+							surfaceObserver.takeRecords();
+						} finally {
+							placing = false;
+						}
 					} catch (error) { /* 页面结构变化时静默 */ }
 				};
 				['selectionchange', 'mouseup', 'touchend', 'scroll'].forEach(function (name) {
 					document.addEventListener(name, function () {
+						ensureObserved(null);
 						window.setTimeout(place, 60);
 						window.setTimeout(place, 200);
 					}, true);
 				});
-				window.addEventListener('resize', function () { window.setTimeout(place, 60); });
+				window.addEventListener('resize', function () {
+					ensureObserved(null);
+					window.setTimeout(place, 60);
+				});
+				ensureObserved(null);
 			}
 
 			watchOverlays();

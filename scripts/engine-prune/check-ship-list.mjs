@@ -12,16 +12,13 @@
 // 用法：node check-ship-list.mjs <node_modules> <ship-list>
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { SKIP_DIR, shouldSkipFile } from './filter.mjs';
 
 const [nodeModules, listPath] = process.argv.slice(2);
 if (!nodeModules || !listPath) {
   console.error('usage: check-ship-list.mjs <node_modules> <ship-list>');
   process.exit(2);
 }
-
-const SKIP_FILE = /\.(d\.ts|d\.mts|d\.cts|map|ts|cts|mts|md|pdb)$/;
-const SKIP_DIR = /(^|\/)prebuilds(\/|$)/;
-const SKIP_BINARY = /\.(node|so|so(?:\.\d+)+|dylib|dll|exe|a)$/;
 
 const listed = readFileSync(listPath, 'utf8').split('\n').map(line => line.replace(/\r$/, '')).filter(Boolean);
 const byPackage = new Map();
@@ -41,11 +38,8 @@ function walk(dir, pkg, prefix, out) {
       walk(path, pkg, rel, out);
       continue;
     }
+    if (shouldSkipFile(pkg, rel, entry.name)) continue;
     if (entry.name !== 'package.json') {
-      const officeSkill = pkg === '@deepseek-ai/dsh-skill-office'
-        && rel.startsWith('assets/') && entry.name === 'SKILL.md';
-      if (!officeSkill && SKIP_FILE.test(entry.name)) continue;
-      if (SKIP_BINARY.test(entry.name)) continue;
       try { if (!statSync(path).isFile()) continue; } catch { continue; }
     }
     out.add(`${pkg}/${rel}`);
