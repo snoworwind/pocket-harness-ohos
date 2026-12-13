@@ -333,7 +333,7 @@ struct Index {
   // 此时工作区/会话还在恢复，输入框和右栏按钮都还没就绪。先由原生启动页
   // 盖住 Web，等首个会话真正挂载后再露出界面，避免用户点到半成品 UI。
   @State private webReady: boolean = false;
-  // 只有真的在解包时才提示「首次启动需要 1–2 分钟」；普通冷启动不该看到这句。
+  // 只有真的在解包时才提示「首次启动正在解包」；普通冷启动不该看到这句。
   @State private unpacking: boolean = false;
   private bootTimer: number = -1;
   private readyTimer: number = -1;
@@ -1579,7 +1579,7 @@ struct Index {
               .color(this.barDark ? '#7FC79B' : '#1F5D3A')
             // 只有真的在解包时才说「首次启动」；普通冷启动只是等 Web 服务起来。
             Text(this.unpacking
-              ? '首次启动会把官方引擎解包到应用沙箱，约 1–2 分钟，请保持应用在前台。'
+              ? '首次启动会把官方引擎解包到应用沙箱，通常只需数秒，请保持应用在前台。'
               : (this.url === '' ? '正在启动本地运行时…' : '正在恢复上次会话与工作区…'))
               .fontSize(12)
               .fontColor(this.barDark ? '#8FA396' : '#7A8F81')

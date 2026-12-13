@@ -9,37 +9,42 @@
 | ARM64 构建产物 | 规格 / 结果 |
 | --- | --- |
 | 应用版本 | `0.2.0.0`（`versionCode` 15） |
-| 运行时清单版本 | `0.3.0-rc.1-732496f7a5fc`（61 个命令） |
+| 运行时清单版本 | `0.3.0-rc.1-3e9de39ae6ae`（61 个命令） |
 | `libnode.so`（Node.js `26.15.0`） | 交叉编译完成（HAP 内剥离后 118 MiB）；导出 `iec_node_main` / `iec_npm_main` / `iec_npx_main` / `iec_pnpm_main`；`std::__1=0` / `std::__n1=159`；`RELRO=yes NOW=yes NX=yes CANARY=yes`；剥离后无构建机用户路径残留 |
-| `libpython.so`（CPython `3.12.14`） | 重新交叉编译（20 MiB）；`NEEDED: libc.so`；HAP 内验证全部 13 项静态扩展符号齐全（`Py_BytesMain`/`iec_pip_main`/`_bz2`/`lxml` 5 项/`Pillow` 5 项）；个人构建路径残留为 0 |
-| `official-engine.tar.gz`（zstd -15） | `55,535,116` B（21,738 条目，18,189 个文件完整性清单），含 6 个本工程编译 `.node` 插件、LibreOffice 225 库与 20 个字体、`pnpm 10.34.9`（已剔除 Windows/macOS 无关 `.node`/`.exe`/`.dll`/`.dylib`） |
-| 其余 3 份运行时归档（zstd -15） | `python-stdlib.tar` `7,479,973` B、`vim-runtime.tar.gz` `7,664,557` B、`npm.tar.gz`（npm `11.21.3`）`2,098,553` B |
-| 未签名 ARM64 HAP | `640,483,459` B（610.81 MiB），SHA-256 `87a313e086e23b67bd7fbccd47f3d795b0ae8614d817146ec067d14256bd7e2f` |
+| `libpython.so`（CPython `3.12.14`） | 重新交叉编译（20.4 MiB，含静态 `_sqlite3`/`_bz2`/`lxml`/`Pillow`）；`NEEDED: libc.so`；HAP 内验证全部 14 项静态扩展符号齐全，且通过 `PyImport_Inittab` 重定位表校验 `_PyImport_Inittab`（100 项）已实际登记 `_bz2`/`_sqlite3`/`lxml.etree`/`PIL._imaging`；个人构建路径残留为 0 |
+| `official-engine.tar.gz`（zstd -15） | `55,535,178` B（21,736 条目，18,189 个文件完整性清单），含 6 个本工程编译 `.node` 插件、LibreOffice 225 库与 20 个字体、`pnpm 10.34.9`（已剔除 Windows/macOS 无关 `.node`/`.exe`/`.dll`/`.dylib`），已应用 PTC 鸿蒙环境补丁（`ptc-ohos.mjs`） |
+| 其余 3 份运行时归档（zstd -15） | `python-stdlib.tar` `7,482,024` B、`vim-runtime.tar.gz` `7,664,557` B、`npm.tar.gz`（npm `11.21.3`）`2,098,553` B |
+| 未签名 ARM64 HAP | `641,863,514` B（612.13 MiB），SHA-256 `c627549369deb8212ce67c5b93daee9dad89f5070de29765734675577b543353` |
 
 - 新增 `native/iec/scripts/optional/node-ohos/patches/0006-cares-ohos-no-getservbyport-r.patch`：在 `__OHOS__` 下关闭 `c-ares` 的 `HAVE_GETSERVBYPORT_R`（OHOS musl `netdb.h` 仅提供 `getservbyport`），以 0-fuzz 合入 Node 26.15.0 源码树并完成全量交叉编译与 IEC shim 重链。
 - 移除已无嵌套 Zod 副本且存在同版本不同内容误合并风险的 `scripts/engine-patch/dedup-zod.mjs`，改为只读脚本 `scripts/engine-patch/check-nested-deps.mjs`（RC.1 报告 0 份嵌套 Zod，仅 1 份 `fflate@0.8.2`）。
-- 修复 `scripts/pack-native.sh` 中 `pnpm` 清理规则：一并删除 `*.exe`/`*.dll`/`*.dylib`（清理掉 `fastlist-0.3.0-x64.exe` 与 `fastlist-0.3.0-x86.exe`）；同时新增 `libpython.so` 与 `python-stdlib.tar` 静态内置扩展一致性门禁（防止复用旧版 `libpython.so` 导致 `lxml`/`Pillow` 导入失败）。
-- 在 `/var/tmp` 下重编 `libpython.so`（补齐 `lxml`/`Pillow` 静态扩展）及全部 11 个带旧构建机路径残留的命令库（`zstd`/`sqlite3`/`less`/`jq`/`sftp`/`rsync`/`dropbear`/`vim`/`git`/`git-remote-http`/`curl`），35 个命令库个人构建路径残留清零。
+- 修复 `scripts/pack-native.sh` 中 `pnpm` 清理规则：一并删除 `*.exe`/`*.dll`/`*.dylib`（清理掉 `fastlist-0.3.0-x64.exe` 与 `fastlist-0.3.0-x86.exe`）；同时新增 `libpython.so` 与 `python-stdlib.tar` 静态内置扩展一致性门禁（含 `PyImport_Inittab` 重定位表校验，确保 `_bz2`/`_sqlite3`/`lxml.etree`/`PIL._imaging` 真实登记在 `_PyImport_Inittab` 中）。
+- 修复 `native/iec/scripts/optional/build_python.sh` 缺失 `_sqlite3`（两处根因：一是自动按需调用 `build_sqlite3.sh` 并传入 `LIBSQLITE3_CFLAGS`/`LIBSQLITE3_LIBS`；二是修复 `PY_RECONFIGURE=1` 未清理旧 `config.c.orig` 导致 `_sqlite3` 虽编进二进制却漏掉 `_PyImport_Inittab` 登记，改为每次从当前干净 `Modules/config.c` 备份并强制断言 `_bz2`/`_sqlite3` 均在 `_PyImport_Inittab` 中，构建后删除临时 `config.c.orig`）；在 `/var/tmp` 下重编 `libpython.so` 及全部 11 个带旧构建机路径残留的命令库（`zstd`/`sqlite3`/`less`/`jq`/`sftp`/`rsync`/`dropbear`/`vim`/`git`/`git-remote-http`/`curl`），35 个命令库个人构建路径残留清零。
+- 修复 `workflow`（PTC）工具在 `--jitless` 下报 `WebAssembly is not supported`：在 `entry/src/main/resources/rawfile/harmony/runtime-preload.cjs` 新增纯 JS 词法级、等长替换的 `Module.stripTypeScriptTypes` 垫片（调用 `Module.syncBuiltinESMExports()` 使 ESM `import { stripTypeScriptTypes } from 'node:module'` 同步生效）；新增 `scripts/engine-patch/ptc-ohos.mjs` 为 `dsh-ptc-runtime-node` 的 `STARTUP_ENVIRONMENT_NAMES` 保留 `TMPDIR`/`IEC_SYSROOT`/`IEC_EXEC_SOCK`/`IEC_TTY_SOCK`/`IEC_FS_SOCK`/`IEC_NODE_JITLESS`，确保 PTC 子进程在鸿蒙 IEC 下可正常启动；新增 4 项回归用例（`tests/strip-ts-polyfill.cjs`）。
+- 更新 `entry/src/main/ets/pages/Index.ets` 首次解包提示文案：由「约 1–2 分钟」改为「通常只需数秒」（与 0.1.2.3 真机实测 3.27 秒一致）。
 - 同步更新 `AppScope/app.json5`、`README.md`、`README.en.md`、`docs/SOURCES.md`、`docs/LIBREOFFICE-OHOS-BUILD.md`、`THIRD_PARTY_NOTICES.md` 及其 rawfile 副本。
 
 ### 宿主回归与产物审计（已验证）
 
 - **WSL / Linux 全量回归（Node `26.15.0`）**：
-  - `scripts/test.cjs`：**327 通过 / 0 失败 / 0 跳过**（含全部 64 项 POSIX 用例）。
+  - `scripts/test.cjs`：**332 通过 / 0 失败 / 0 跳过**（含全部 64 项 POSIX 用例及 4 项 `strip-ts-polyfill.cjs` 用例）。
   - `scripts/test-fetch-polyfill.cjs` 与 `tests/fetch-redirect.cjs`（含自签证书 HTTPS→HTTP 降级端到端用例）：全部通过。
   - `native/iec/scripts/test_iec_native_host.sh`：通过。
   - `scripts/check-engine-archive.sh`：通过（6 个预期 `.node`、附件纯 JS 兜底 `PATCHED`）。
   - `scripts/check-engine-dump.sh sdk` / `web`：SDK 126 项、Web 333 项，均与完整依赖树逐字节一致。
   - `scripts/audit-binaries.sh` 与 `scripts/audit-sources.sh`：全部通过（`npm.tar.gz` 与本次构建一致、`official-engine.sha256` 校验通过、无多余二进制）。
 - **Windows 宿主构建与回归**：
+  - `scripts/test.cjs`：**268 通过 / 64 跳过（POSIX）/ 0 失败**；`scripts/test-fetch-polyfill.cjs` 与 `tests/fetch-redirect.cjs` 全部通过。
   - `node scripts/build.mjs --clean --strict-runtime-manifest`：构建成功，产出签名与未签名 ARM64 HAP。
   - `node scripts/runtime-manifest.mjs check`、`npm run secrets:scan`、`node .githooks/secret-scan.mjs --history`：全部通过。
 
-### 真机验收（覆盖安装与启动已验证；深度工具链未验收）
+### 真机验收（覆盖安装、启动、`workflow` 与 `_sqlite3` 已验证；其余深度工具链未验收）
 
 - **已验证**：
   - `hdc install -r` 覆盖安装 `0.2.0.0`（`versionCode` 15）签名 HAP 成功（保留原有应用数据与工作区）。
   - 真机启动成功，DSH `0.3.0-rc.1` + Node `26.15.0` Web GUI 正常加载：主界面（工作区、模式选择与输入框）、通用设置页（含 `harmony-compat` 提供的「鸿蒙适配 / 后台保活」与「显示系统状态栏与底部手势条」两项开关）以及右侧栏 Markdown 文件预览均正常渲染（已更新为 `README.md` 截图）。
+  - `workflow` 工具真机验证通过（`--jitless` 下不再报 `WebAssembly is not supported`）。
+  - Python `_sqlite3` 真机验证通过（`import sqlite3` 正常加载，`_PyImport_Inittab` 登记生效）。
 - **未验收**：首次重解包与二次冷启动精确耗时、Node `26.15.0` `process.execPath` 经 IEC 启动子进程、终端/Agent 浏览器/图片/LibreOffice（`document_*`）端到端工具调用，以及旧版回退演练。
 
 <a id="zod-030-rc1"></a>

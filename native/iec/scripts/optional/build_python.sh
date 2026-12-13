@@ -169,6 +169,8 @@ iec_log "host python = $HOST_PY ($("$HOST_PY" -V 2>&1))"
 # fails on the device.
 [ -f "$IEC_DEPS_LIB/libbz2.a" ] && [ -f "$IEC_DEPS_INC/bzlib.h" ] \
 	|| "$IEC_ROOT/scripts/optional/build_bzip2.sh"
+[ -f "$IEC_DEPS_LIB/libsqlite3.a" ] && [ -f "$IEC_DEPS_INC/sqlite3.h" ] \
+	|| "$IEC_ROOT/scripts/optional/build_sqlite3.sh"
 OPENSSL_DIR="${OPENSSL_DIR:-$IEC_OPENSSL_DIR}"
 [ -f "$OPENSSL_DIR/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
 [ -f "$IEC_DEPS_LIB/libxml2.a" ] && [ -f "$IEC_DEPS_LIB/libxslt.a" ] && [ -f "$IEC_DEPS_LIB/libexslt.a" ] \
@@ -314,7 +316,7 @@ chmod +x "$CC_WRAP"
 
 if [ -n "${PY_RECONFIGURE:-}" ]; then
 	iec_log "PY_RECONFIGURE=1: recreating $BLD"
-	rm -rf "$BLD"
+	rm -rf "$BLD" "$BUILD/config.c.orig"
 	mkdir -p "$BLD"
 fi
 
@@ -340,6 +342,8 @@ if [ ! -f "$BLD/Makefile" ]; then
 		CFLAGS="$PY_CFLAGS" CPPFLAGS="$PY_CPPFLAGS" LDFLAGS="$PY_LDFLAGS" \
 		LIBFFI_CFLAGS="-I$FFI_INC_DIR" \
 		LIBFFI_LIBS="-L$FFI_LIB_DIR -lffi" \
+		LIBSQLITE3_CFLAGS="-I$IEC_DEPS_INC" \
+		LIBSQLITE3_LIBS="-L$IEC_DEPS_LIB -lsqlite3" \
 		LIBREADLINE_CFLAGS="-I$PY_DEPS/include" \
 		LIBREADLINE_LIBS="-L$PY_DEPS/lib -lreadline -lncursesw" \
 		CURSES_CFLAGS="-I$PY_DEPS/include -I$PY_DEPS/include/ncursesw" \
@@ -349,7 +353,7 @@ if [ ! -f "$BLD/Makefile" ]; then
 			iec_err "CPython configure failed"
 		}
 	iec_log "static module count: $(grep -c '^[a-zA-Z_]' "$BLD/Modules/Setup.stdlib" 2>/dev/null || echo '?')"
-	for m in readline _curses _ctypes pyexpat zlib _bz2 _lzma _decimal _ssl _hashlib; do
+	for m in readline _curses _ctypes pyexpat zlib _bz2 _lzma _sqlite3 _decimal _ssl _hashlib; do
 		if grep -qE "^$m " "$BLD/Modules/Setup.stdlib"; then
 			iec_log "  $m"
 		else
@@ -362,6 +366,8 @@ fi
 # it must not produce a package we then ship. See docs/BINARY-FIX-REMAINING.md.
 grep -qE '^_bz2 ' "$BLD/Modules/Setup.stdlib" \
 	|| iec_err "_bz2 was not detected; check $IEC_DEPS_INC/bzlib.h and $IEC_DEPS_LIB/libbz2.a"
+grep -qE '^_sqlite3 ' "$BLD/Modules/Setup.stdlib" \
+	|| iec_err "_sqlite3 was not detected; check $IEC_DEPS_INC/sqlite3.h and $IEC_DEPS_LIB/libsqlite3.a"
 
 grep -q '^\*static\*' "$BLD/Modules/Setup.stdlib" \
 	|| iec_err "Setup.stdlib is not *static*; rerun with PY_RECONFIGURE=1"
@@ -523,9 +529,12 @@ import sys
 
 p = Path(sys.argv[1])
 orig = Path(sys.argv[2])
-if not orig.exists():
+cur = p.read_text()
+if '"lxml.etree"' not in cur:
     shutil.copy2(p, orig)
 text = orig.read_text()
+for req in ("_bz2", "_sqlite3"):
+    assert f'{{"{req}", PyInit_{req}}}' in text, f"missing {req} in _PyImport_Inittab ({p})"
 lxml_mods = ["etree", "_elementpath", "builder", "objectify", "sax"]
 pil_mods = ["_imaging", "_imagingft", "_imagingmath", "_imagingmorph", "_webp"]
 decls = "\n".join(
@@ -561,6 +570,7 @@ make -C "$BLD" Modules/config.o > "$BUILD/py-config-o.log" 2>&1 \
 	${WRAP_FLAGS[*]}" ) || iec_err "libpython.so link failed"
 
 cp -f "$BUILD/config.c.orig" "$BLD/Modules/config.c"
+rm -f "$BUILD/config.c.orig"
 make -C "$BLD" Modules/config.o > "$BUILD/py-config-o-restore.log" 2>&1 \
 	|| { tail -20 "$BUILD/py-config-o-restore.log" >&2; iec_err "Modules/config.o restore failed"; }
 [ -f "$OUT" ] || iec_err "no output at $OUT"
