@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 
 const root = path.join(__dirname, '..');
-const engineArchive = path.join(root, 'entry/src/main/resources/rawfile/tools/official-engine.tar.gz');
+const engineArchive = process.env.ENGINE_ARCHIVE || path.join(root, 'entry/src/main/resources/rawfile/tools/official-engine.tar.gz');
 // 引擎归档是构建产物（.gitignore），clean checkout / CI 里不存在；依赖它的用例
 // 跳过而不是让整个宿主测试失败。本地打包后仍会完整执行。
 const engineArchiveSkip = fs.existsSync(engineArchive)
@@ -143,11 +143,13 @@ async function loadPatchedAttachmentModule() {
   if (!fs.existsSync(engineArchive)) return null;
   const { applyAttachmentPatch } = await import('../scripts/engine-patch/attachment-pure-js.mjs');
   const extracted = readTarFile(engineArchive, attachmentSourcePath);
-  if (extracted === null) return null;
+  assert.ok(extracted, 'engine archive must contain attachment-local');
   let source = extracted.toString('utf8');
   // 先补丁（要求原文件仍有 export 块），再在测试桩里去掉 import/export。
   // 归档可能已经打过补丁（pack-native 重新打包后）：applyAttachmentPatch 会返回 changed=false。
-  source = applyAttachmentPatch(source).source
+  const legacy = source.includes('attachment pure-JS fallback v1');
+  if (!legacy) source = applyAttachmentPatch(source).source;
+  source = source
     .replace(/^import[^\n]*\n/gm, '')
     .replace(/^export \{[\s\S]*?\};\s*$/m, '')
     .replace(/import\.meta\.url/g, '"file:///attachment-local/lib/index.js"');
@@ -168,15 +170,17 @@ async function loadPatchedAttachmentModule() {
     }
     class AttachmentStore { constructor(ctx) { this.ctx = ctx; } }
     const AttachmentId = (value) => value;
+    const brandString = (value) => value;
     const ImageVariantId = (value) => value;
     const requestImageDimensions = (width, height) => ({ width, height });
+    const longEdgeDimensions = (width, height, edge) => requestImageDimensions(width, height, edge);
     const resolveDshHome = (home) => home;
     const dshCachePath = (options, suffix) => options.dshHome + '/' + suffix;
     const createLazyRequire = () => () => { throw new Error('sharp is not available in this engine'); };
     ${source}
     return { prepareImageFile, normalizeImage, validateImageFile, readRequestImageFile, readImageFile, LocalAttachmentStore };
   `);
-  return { api: factory(require), applyAttachmentPatch, source };
+  return { api: factory(require), applyAttachmentPatch, source, legacy };
 }
 
 const PNG_1X1 = Buffer.from(
@@ -240,8 +244,7 @@ function load() {
 test('attachment patch is idempotent and rejects an unknown module layout', async (t) => {
   const loaded = await load();
   if (loaded === null) return t.skip(engineArchiveSkip);
-  const once = loaded.applyAttachmentPatch(loaded.source);
-  assert.equal(once.changed, false);
+  if (!loaded.legacy) assert.equal(loaded.applyAttachmentPatch(loaded.source).changed, false);
   assert.throws(() => loaded.applyAttachmentPatch('export { };\n'), /not found/);
 });
 
@@ -294,12 +297,24 @@ test('request projection passes stored image bytes through unchanged', async (t)
   const prepared = await prepareImageFile({ data, mediaType: 'image/jpeg' }, LIMITS, POLICY);
   const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-attachment-cache-'));
   try {
-    const request = await readRequestImageFile(cacheRoot, prepared, { width: 1024, height: 1024, maxBytes: 1024 * 1024 });
+    const target = { width: 2600, height: 1800, imageTargetBytes: 1024, maxImageBytes: 2048 };
+    const policy = { minShrinkFactor: 1.1, byteHeadroom: 0.9 };
+    const request = loaded.legacy
+      ? await readRequestImageFile(cacheRoot, prepared, { width: 2600, height: 1800, maxBytes: 2048 })
+      : await readRequestImageFile(cacheRoot, prepared, target, policy);
     assert.equal(request.data, data);
     assert.equal(request.width, 2600);
     assert.equal(request.height, 1800);
     assert.equal(request.mediaType, 'image/jpeg');
     assert.equal(request.attachment, prepared.ref);
+    if (!loaded.legacy) {
+      for (const override of [{ width: 200 }, { imageTargetBytes: 1, maxImageBytes: 2 }]) {
+        await assert.rejects(readRequestImageFile(cacheRoot, prepared, { ...target, ...override }, policy),
+          { code: 'IMAGE_REQUEST_TOO_LARGE' });
+      }
+      await assert.rejects(readRequestImageFile(cacheRoot, prepared, target, policy, AbortSignal.abort()),
+        { name: 'AbortError' });
+    }
   } finally {
     fs.rmSync(cacheRoot, { recursive: true, force: true });
   }

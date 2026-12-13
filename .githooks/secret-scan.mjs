@@ -25,7 +25,6 @@ let root = process.cwd();
 
 function git(args, options = {}) {
   return execFileSync('git', args, {
-    encoding: 'buffer',
     maxBuffer: 64 * 1024 * 1024,
     ...options,
   });
@@ -164,34 +163,126 @@ function scanFiles(files, read) {
   return issues;
 }
 
-/** 提交信息也可能带密钥（例如粘贴 token 当说明）。 */
-function scanCommitMessage(sha) {
-  try {
-    const message = git(['log', '-1', '--format=%B', sha]);
-    return inspect(`commit ${sha} (message)`, message);
-  } catch {
-    return [];
-  }
-}
+const CAT_FILE_BATCH_BYTES = 32 * 1024 * 1024;
 
-/**
- * 扫描单个提交新增/修改的 blob，并检查提交信息。
- * 密钥在中间提交加入、后续提交删除时，只看最终树会漏掉。
- */
-function scanCommit(sha, seen, issues) {
-  issues.push(...scanCommitMessage(sha));
-  let files = [];
+/** 批量扫描一组提交的提交信息与新增/修改 blob（避免按文件逐次 spawn git）。 */
+function scanCommits(shas, issues) {
+  if (shas.length === 0) return;
+  const shaInput = Buffer.from(`${shas.join('\n')}\n`, 'utf8');
+
+  // 1. 一次 git log 读取全部提交信息。
   try {
-    files = splitZ(git(['diff-tree', '--root', '-r', '-m', '--no-commit-id', '--name-only', '-z', '--diff-filter=ACMR', sha]));
+    const rawMsgs = git(['log', '--no-walk=unsorted', '--format=%H%x00%B%x00', '--stdin'], { input: shaInput });
+    const parts = rawMsgs.toString('utf8').split('\0');
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const sha = parts[i].trim();
+      if (!sha) continue;
+      issues.push(...inspect(`commit ${sha} (message)`, Buffer.from(parts[i + 1], 'utf8')));
+    }
+  } catch {
+    /* 无法读取提交信息时降级跳过 */
+  }
+
+  // 2. 一次 git diff-tree --raw -z 收集全部新增/修改/重命名/复制的 (blobOid, file)。
+  let rawDiff;
+  try {
+    rawDiff = git(
+      ['diff-tree', '--root', '-r', '-m', '--no-commit-id', '--raw', '-z', '--diff-filter=ACMR', '--stdin'],
+      { input: shaInput },
+    );
   } catch {
     return;
   }
-  for (const file of files) {
-    const key = `${sha}:${file}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    let content = null;
-    try { content = git(['show', `${sha}:${file}`]); } catch { /* 目录/子模块 */ }
+
+  const tokens = rawDiff.toString('utf8').split('\0');
+  const seenPairs = new Set();
+  /** @type {Array<{ file: string, oid: string }>} */
+  const entries = [];
+  const uniqueOids = new Set();
+
+  for (let i = 0; i < tokens.length; ) {
+    const meta = tokens[i++];
+    if (!meta || !meta.startsWith(':')) continue;
+    const fields = meta.slice(1).split(' ');
+    const dstOid = fields[3] || '';
+    const status = fields[4] || '';
+    let file;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      i++; // 跳过旧路径
+      file = tokens[i++];
+    } else {
+      file = tokens[i++];
+    }
+    if (!file) continue;
+    const pairKey = `${dstOid}:${file}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+    entries.push({ file, oid: dstOid });
+    if (dstOid && !ZERO_SHA.test(dstOid)) uniqueOids.add(dstOid);
+  }
+
+  if (entries.length === 0) return;
+
+  // 3. 一次 git cat-file --batch-check 过滤出 <= MAX_CONTENT_BYTES 的普通 blob。
+  /** @type {Map<string, number>} */
+  const fetchable = new Map();
+  if (uniqueOids.size > 0) {
+    try {
+      const checkOut = git(
+        ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'],
+        { input: Buffer.from(`${Array.from(uniqueOids).join('\n')}\n`, 'utf8') },
+      ).toString('utf8');
+      for (const line of checkOut.split('\n')) {
+        if (!line) continue;
+        const [oid, type, sizeStr] = line.split(' ');
+        const size = Number(sizeStr);
+        if (type === 'blob' && Number.isFinite(size) && size > 0 && size <= MAX_CONTENT_BYTES) {
+          fetchable.set(oid, size);
+        }
+      }
+    } catch {
+      /* 降级：只做路径检查 */
+    }
+  }
+
+  // 4. 分批用 git cat-file --batch 一次性拉取 blob 内容（每批累计 <= 32 MiB）。
+  /** @type {Map<string, Buffer>} */
+  const blobContents = new Map();
+  /** @type {string[]} */
+  let batch = [];
+  let batchBytes = 0;
+
+  const flushBatch = () => {
+    if (batch.length === 0) return;
+    const out = git(['cat-file', '--batch'], { input: Buffer.from(`${batch.join('\n')}\n`, 'utf8') });
+    let offset = 0;
+    for (let k = 0; k < batch.length && offset < out.length; k++) {
+      const nl = out.indexOf(0x0a, offset);
+      if (nl < 0) break;
+      const header = out.subarray(offset, nl).toString('utf8');
+      offset = nl + 1;
+      const parts = header.split(' ');
+      if (parts[1] === 'missing') continue;
+      const oid = parts[0];
+      const size = Number(parts[2]);
+      if (!Number.isFinite(size) || size < 0) break;
+      blobContents.set(oid, out.subarray(offset, offset + size));
+      offset += size + 1; // 跳过对象后的 '\n'
+    }
+    batch = [];
+    batchBytes = 0;
+  };
+
+  for (const [oid, size] of fetchable) {
+    if (batch.length > 0 && batchBytes + size > CAT_FILE_BATCH_BYTES) flushBatch();
+    batch.push(oid);
+    batchBytes += size;
+  }
+  flushBatch();
+
+  // 5. 逐条执行已知历史豁免与规则检查。
+  for (const { file, oid } of entries) {
+    const content = blobContents.get(oid) ?? null;
     if (isKnownHistoricalBlob(file, content)) continue;
     issues.push(...inspect(file, content));
   }
@@ -203,7 +294,7 @@ function scanOutgoing() {
   const lines = stdin.split('\n').map((line) => line.trim()).filter(Boolean);
   if (lines.length === 0) return [];
   const issues = [];
-  const seen = new Set();
+  const commitSet = new Set();
   for (const line of lines) {
     const [, localSha, , remoteSha] = line.split(/\s+/);
     if (!localSha || ZERO_SHA.test(localSha)) continue;
@@ -223,8 +314,9 @@ function scanOutgoing() {
       }
       if (commits.length === 0) commits = [localSha];
     }
-    for (const sha of commits) scanCommit(sha, seen, issues);
+    for (const sha of commits) commitSet.add(sha);
   }
+  scanCommits(Array.from(commitSet), issues);
   return issues;
 }
 
@@ -240,8 +332,7 @@ function scanHistory() {
     return [];
   }
   const issues = [];
-  const seen = new Set();
-  for (const sha of shas) scanCommit(sha, seen, issues);
+  scanCommits(shas, issues);
   return issues;
 }
 

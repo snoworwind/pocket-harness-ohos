@@ -28,6 +28,7 @@ ENV_FILE="$IEC_ROOT/scripts/env.sh"
 source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
+source "$IEC_ROOT/scripts/lib/node-version.sh"
 
 MODE="ohos"
 if [ "${1:-}" = "--host" ]; then
@@ -124,13 +125,7 @@ else
   READELF_BIN="$LLVM_BIN/llvm-readelf"
   TARGET_TRIPLE="${TARGET:-aarch64-linux-ohos}"
   TARGET_FLAGS="--target=$TARGET_TRIPLE --sysroot=$SYSROOT_DIR"
-  if [ -n "${NODE_INC:-}" ]; then
-    :
-  elif [ -d "$NATIVE_ROOT/node-v24.22.1/src" ]; then
-    NODE_INC="$NATIVE_ROOT/node-v24.22.1/src"
-  else
-    NODE_INC="$IEC_NODE_SRC/src"
-  fi
+  NODE_INC="${NODE_INC:-${IEC_NODE_SRC:-$NATIVE_ROOT/node-v$NODE_VERSION}/src}"
   [ -f "$NODE_INC/node_api.h" ] || iec_err "找不到 Node node_api.h: $NODE_INC"
   ADDON_STAGE="${ADDON_STAGE:-$NATIVE_ROOT/addon-stage}"
   OUT_PKG_DIR="$ADDON_STAGE/node_modules/@pocket-harness/harmony-image"

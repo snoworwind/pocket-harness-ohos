@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build an isolated OHOS x86_64 runtime using the existing local source cache.
 set -euo pipefail
+source "$(dirname "$0")/../native/iec/scripts/lib/node-version.sh"
 BASE=${NATIVE_BASE:-/var/tmp/deepseek-harmony-native}
 ROOT=${X86_ROOT:-/var/tmp/deepseek-harmony-x86}
 PROJECT=$(cd "$(dirname "$0")/.." && pwd)
@@ -9,8 +10,8 @@ export OHOS_SDK="$BASE/sdk" TARGET=x86_64-linux-ohos NATIVE_ARCH=x86_64 JOBS=${J
 export SYSROOT="$OHOS_SDK/native/sysroot"
 export CLANG_DIR="$ROOT/compiler/bin" CLANG="$ROOT/compiler/bin/clang" CLANGXX="$ROOT/compiler/bin/clang++"
 export OUTDIR="$ROOT/iec/platform/ohos/har/libs/x86_64"
-export IEC_NODE_SRC="$ROOT/node-v24.22.1" IEC_NODE_BUILD="$ROOT/iec/build/node24"
-export IEC_NODE_TARBALL="$BASE/downloads/node-v24.22.1.tar.gz"
+export IEC_NODE_SRC="$ROOT/node-v$NODE_VERSION" IEC_NODE_BUILD="$ROOT/iec/build/node$NODE_VERSION"
+export IEC_NODE_TARBALL="$BASE/downloads/node-v$NODE_VERSION.tar.gz"
 export HOST_CC=gcc HOST_CXX=g++ HOST_AR=ar HOST_NM=nm HOST_READELF=readelf
 export IEC_SOURCE_CACHE="$BASE/downloads" IEC_THIRDPARTY="$BASE/iec/thirdparty"
 export IEC_DEPS_DIR="$ROOT/iec/build/sysroot"
@@ -37,7 +38,7 @@ if [ "$PHASE" = setup ]; then
   cp "$PROJECT/native/iec/loader/elf_dl.cpp" "$ROOT/iec/loader/elf_dl.cpp"
   if [ ! -f "$IEC_NODE_SRC/src/node.cc" ]; then
     mkdir -p "$IEC_NODE_SRC"
-    tar -C "$BASE/node-v24.22.1" --exclude=./out --exclude=./.git -cf - . | tar -C "$IEC_NODE_SRC" -xf -
+    tar -C "$BASE/node-v$NODE_VERSION" --exclude=./out --exclude=./.git -cf - . | tar -C "$IEC_NODE_SRC" -xf -
   fi
   cp -a "/mnt/d/D Program Files/DevEco Studio/sdk/default/openharmony/native/llvm/lib/x86_64-linux-ohos/." "$ROOT/ndk-cxx/"
   for kind in clang clang++; do

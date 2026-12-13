@@ -1,4 +1,4 @@
-/* pocket-harness-ohos: attachment pure-JS fallback v1 */
+/* pocket-harness-ohos: attachment pure-JS fallback v2 */
 // 追加在 @deepseek-ai/dsh-attachment-local/lib/index.js 末尾，由
 // scripts/engine-patch/attachment-pure-js.mjs 在打包时应用。
 //
@@ -389,30 +389,23 @@ normalizeImage = async function normalizeImage(data, detected, policy) {
 	};
 };
 
-createRequestImage = async function createRequestImage(attachment, target, hasAlpha) {
+async function __phEncodeRequest(attachment, dimensions, hasAlpha, target) {
 	const addon = __phLoadImageAddon();
 	if (addon !== null) {
-		if (
-			target.width >= attachment.ref.width &&
-			target.height >= attachment.ref.height &&
-			attachment.data.byteLength <= target.maxBytes
-		) {
-			return {
-				data: attachment.data,
-				mediaType: attachment.ref.mediaType,
-				width: attachment.ref.width,
-				height: attachment.ref.height
-			};
-		}
 		const byWidth = attachment.ref.width >= attachment.ref.height;
 		return addon.transform(attachment.data, {
-			maxWidth: byWidth ? target.width : 0,
-			maxHeight: byWidth ? 0 : target.height,
+			maxWidth: byWidth ? dimensions.width : 0,
+			maxHeight: byWidth ? 0 : dimensions.height,
 			rotateExif: false,
 			hasAlpha: Boolean(hasAlpha),
 			qualities: [85, 75, 60],
-			maxBytes: target.maxBytes
+			maxBytes: target.imageTargetBytes
 		});
+	}
+	// Without an encoder the retry loop cannot shrink the source.
+	if (attachment.data.byteLength > target.maxImageBytes ||
+		attachment.ref.width > target.width || attachment.ref.height > target.height) {
+		throw new AttachmentError("Image exceeds request limits and the HarmonyOS encoder is unavailable.", "IMAGE_REQUEST_TOO_LARGE");
 	}
 	return {
 		data: attachment.data,
@@ -420,6 +413,6 @@ createRequestImage = async function createRequestImage(attachment, target, hasAl
 		width: attachment.ref.width,
 		height: attachment.ref.height
 	};
-};
+}
 
 ensureDurableDirectory = __phEnsureDurableDirectory;

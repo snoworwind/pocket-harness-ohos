@@ -11,7 +11,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 | 组件 | 版本 / 来源 | 许可证 | 提示文本 |
 | --- | --- | --- | --- |
-| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.2.2-rc.1，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`；引擎归档内每个 npm 包另带自己的 `LICENSE`（735 份） |
+| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.1，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`；引擎归档内每个 npm 包另带自己的 `LICENSE` |
 | 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
 | `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：返回手势状态、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
@@ -21,8 +21,8 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | libcurl（静态链接进 `libgit-remote-http.so`） | 8.22.0，<https://curl.se/download/curl-8.22.0.tar.gz> | curl | `LICENSES/curl.txt` |
 | PCRE2（静态链接进 `libgit.so`） | 10.49，<https://github.com/PCRE2Project/pcre2> | BSD-3-Clause | `LICENSES/pcre2.txt` |
 | zlib（静态链接进两个 git 库） | 1.3.1，<https://zlib.net> | zlib | `LICENSES/zlib.txt` |
-| Node.js | v24.22.1，<https://nodejs.org>（源码包） | MIT | `LICENSES/Node-MIT.txt` |
-| npm | 11.19.1（Node.js 源码树 `deps/npm`） | Artistic-2.0 | `LICENSES/Artistic-2.0.txt` |
+| Node.js | v26.15.0，<https://nodejs.org>（源码包） | MIT | `LICENSES/Node-MIT.txt` |
+| npm | 11.21.3（Node.js 源码树 `deps/npm`） | Artistic-2.0 | `LICENSES/Artistic-2.0.txt` |
 | toybox | 0.8.14 | 0BSD | `LICENSES/toybox.txt` |
 | libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.7.7 | BSD-2-Clause | `LICENSES/libarchive.txt` |
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |

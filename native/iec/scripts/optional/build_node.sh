@@ -5,10 +5,7 @@
 # object, one C entry point, and the IEC fs/tty/exec shims linked in. It is
 # started by the exec service with dlopen(), not by execve().
 #
-# Version: v22.19.0. That is the lower bound declared by the current agent
-# tooling (kimi-code and @deepseek-harness-tui/dsh-tui require >=22.19), and
-# it still builds with the OHOS SDK's clang. Node 24 needs C++20 features the
-# SDK compiler does not implement.
+# Use the LLVM 22 wrappers with the SDK's __n1 ABI for V8.
 #
 # What it does:
 #   1. download and verify the source tarball;
@@ -48,8 +45,9 @@ source "$ENV_FILE"
 source "$IEC_ROOT/scripts/lib/common.sh"
 
 PHASE="${1:-all}"
-NODE_VER="v24.22.1"
-NODE_SHA256="$(iec_sha_or IEC_NODE_SHA256 001773d9bd53fbd27a25efd42aa6a9693ebfe500998ca9bec635e9b6ee79bc91)"
+source "$IEC_ROOT/scripts/lib/node-version.sh"
+NODE_VER="v$NODE_VERSION"
+NODE_SHA256="$(iec_sha_or IEC_NODE_SHA256 "$NODE_SOURCE_SHA256")"
 NODE_URL="https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}.tar.gz"
 
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
@@ -146,8 +144,8 @@ fetch_src() {
 	iec_fetch_verified "$NODE_URL" "$SRC_TGZ" "$NODE_SHA256" "node $NODE_VER"
 	if [ ! -f "$SRC/src/node.cc" ]; then
 		iec_log "extract -> $SRC"
-		mkdir -p "$SOURCE_CACHE"
-		tar -xzf "$SRC_TGZ" -C "$SOURCE_CACHE"
+		mkdir -p "$SRC"
+		tar -xzf "$SRC_TGZ" --strip-components=1 -C "$SRC"
 	fi
 	[ -f "$SRC/src/node.cc" ] || iec_err "incomplete source tree: $SRC"
 	make_wrappers
@@ -158,14 +156,20 @@ do_configure() {
 	fetch_src
 	cd "$SRC" || iec_err "cd $SRC failed"
 
+	[ -f "$PATCH_DIR/0002-exec-path-from-argv0.patch" ] || iec_err "missing IEC execPath patch"
 	if [ -d "$PATCH_DIR" ] && compgen -G "$PATCH_DIR/*.patch" >/dev/null; then
 		for p in "$PATCH_DIR"/*.patch; do
-			if patch -p1 --dry-run -s -i "$p" >/dev/null 2>&1; then
-				patch -p1 -i "$p" >> "$BUILD/patch.log" 2>&1 \
+			# NativeRuntime forces IEC_NODE_JITLESS=on. The legacy V8 JIT
+			# patch targets a different memory allocator and is not used.
+			[ "${p##*/}" != 0001-jit-prctl-sandwich.patch ] || continue
+			if patch -p1 --forward --batch --fuzz=0 --dry-run -s -i "$p" >/dev/null 2>&1; then
+				patch -p1 --forward --batch --fuzz=0 -i "$p" >> "$BUILD/patch.log" 2>&1 \
 					|| iec_err "patch failed: $(basename "$p")"
 				iec_log "applied $(basename "$p")"
+			elif patch -p1 --reverse --force --fuzz=0 --dry-run -s -i "$p" >/dev/null 2>&1; then
+				iec_log "already applied $(basename "$p")"
 			else
-				iec_log "skipped $(basename "$p") (already applied or not applicable)"
+				iec_err "Node $NODE_VER patch mismatch: $(basename "$p")"
 			fi
 		done
 	fi

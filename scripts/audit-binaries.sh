@@ -23,7 +23,8 @@ EXPECTED='./node_modules/@deepseek-ai/node-addon-system-linux-arm64/bin/gnu/syst
 ./node_modules/@deepseek-ai/node-addon-system-linux-arm64/bin/musl/system.node
 ./node_modules/node-addon-require-builtin/build/napi/napi-v9-linux-arm64-gnu/require_builtin.node
 ./node_modules/node-addon-require-builtin/build/napi/napi-v9-linux-arm64-musl/require_builtin.node
-./node_modules/node-pty/build/Release/pty.node'
+./node_modules/node-pty/build/Release/pty.node
+./node_modules/@pocket-harness/harmony-image/harmony_image.node'
 
 echo '=== 1. 引擎归档里的二进制 ==='
 ACTUAL=$(tar -tf "$T" | grep -E '\.(node|so|dll|exe|dylib|a|lib|wasm)$' | sort)
@@ -31,10 +32,11 @@ echo "$ACTUAL" | sed 's/^/  /'
 echo
 echo '=== 2. 与预期比对 ==='
 if [ "$(printf '%s\n' "$ACTUAL" | sort)" = "$(printf '%s\n' "$EXPECTED" | sort)" ]; then
-  echo '  ok：只有本工程编译的 5 个 .node'
+  echo '  ok：只有本工程编译的 6 个 .node'
 else
   echo '  差异：'
   diff <(printf '%s\n' "$EXPECTED" | sort) <(printf '%s\n' "$ACTUAL" | sort) | sed 's/^/    /'
+  exit 1
 fi
 
 echo

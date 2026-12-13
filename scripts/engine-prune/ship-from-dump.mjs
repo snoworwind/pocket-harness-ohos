@@ -7,7 +7,7 @@
 // dependencies 递归取并集：dsh-base 这类按名字解析的 profile bundle 不会再漏。
 // 只删除文档、类型声明、源码映射、测试与外部平台预编译二进制；package.json 全留。
 import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 const [dumpPath, nodeModules, outPath, ...extraRoots] = process.argv.slice(2);
 if (!dumpPath || !nodeModules || !outPath) {
@@ -19,7 +19,7 @@ const dump = readFileSync(dumpPath, 'utf8');
 const roots = new Set();
 for (const line of dump.split('\n')) {
   const m = line.match(/name:\s*'([^']+)'/);
-  if (m && m[1].startsWith('@')) roots.add(m[1]);
+  if (m && m[1].startsWith('@')) roots.add(m[1].split('/').slice(0, 2).join('/'));
 }
 for (const extra of extraRoots) {
   if (extra.startsWith('@')) roots.add(extra);
@@ -28,13 +28,17 @@ for (const extra of extraRoots) {
 roots.add('@deepseek-ai/dsh');
 
 // 上游包只用来解析 rg 路径，且只分发预编译二进制；工程里换成自写兼容包。
-const REPLACED = new Set(['@vscode/ripgrep']);
+const REPLACED = new Set(['@vscode/ripgrep', '@deepseek-ai/dsh-cua-macos']);
 
 const seen = new Set();
 const queue = [...roots];
 while (queue.length) {
   const name = queue.pop();
   if (seen.has(name) || REPLACED.has(name)) continue;
+  // Host-specific optional packages can carry extensionless ELF executables
+  // (dsoffice, landlock-run). Only the OHOS addon stage supplies native code.
+  if (/^@deepseek-ai\/(?:libreoffice-kit|node-addon-system)-(?:linux|darwin|win32)-/.test(name)
+    || /^(@img\/sharp-|@koromix\/koffi-|node-addon-require-builtin-(linux|darwin|win32)-|sherpa-onnx-(linux|darwin|win)-)/.test(name)) continue;
   seen.add(name);
   let manifest;
   try {
@@ -62,7 +66,7 @@ while (queue.length) {
 // 其余一律保留——多几十兆，换掉一整类「真机上找不到模块」的问题。
 const SKIP_FILE = /\.(d\.ts|d\.mts|d\.cts|map|ts|cts|mts|md|pdb)$/;
 const SKIP_DIR = /(^|\/)prebuilds(\/|$)/;
-const SKIP_BINARY = /\.(node|so|so\.\d+|dylib|dll|exe|a)$/;
+const SKIP_BINARY = /\.(node|so|so(?:\.\d+)+|dylib|dll|exe|a)$/;
 
 const files = [];
 const missing = [];

@@ -28,8 +28,8 @@ WORK="$NATIVE_ROOT/pack"
 PARTIAL=0
 [ "${1:-}" = "--partial" ] && PARTIAL=1
 
-ENGINE_VERSION="0.2.2-rc.5"
-NODE_VERSION="24.22.1"
+ENGINE_VERSION="0.3.0-rc.1"
+source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
@@ -41,8 +41,8 @@ if [ "$LIB_ARCH" = arm64-v8a ]; then
     fail "ARM64 安装包需要 LibreOffice；先运行 native/libreoffice/build.sh，或设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER 指向已构建产物"
   fi
   KIT_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/libreoffice-kit/package.json"
-  if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === "0.2.3" ? 0 : 1)' "$KIT_PACKAGE"; then
-    fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@0.2.3，请更新 official-engine 依赖快照"
+  if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === "0.2.5" ? 0 : 1)' "$KIT_PACKAGE"; then
+    fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@0.2.5，请更新 official-engine 依赖快照"
   fi
 elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
   fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
@@ -177,13 +177,8 @@ if [ -f "$SHIP_LIST" ]; then
   node "$PROJECT/scripts/engine-prune/check-ship-list.mjs" \
     "$NATIVE_ROOT/official-engine/node_modules" "$WORK/ship-files.txt" \
     || fail "引擎文件清单与依赖树不一致（见上）：重新生成 scripts/engine-ship-files.txt 后重试"
-  if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
-    # OHOS Node runs jitless and the patched resolver selects the native worker.
-    # Validate the full dependency snapshot first, then omit the WASM binaries.
-    sed -E '/^@deepseek-ai\/libreoffice-kit-wasm\/assets\/dsoffice\.(cjs|data|data\.js\.metadata|wasm)$/d' \
-      "$WORK/ship-files.txt" > "$WORK/ship-files-native.txt"
-    mv -f "$WORK/ship-files-native.txt" "$WORK/ship-files.txt"
-  fi
+  NATIVE_ROOT="$NATIVE_ROOT" ENGINE_SHIP_LIST="$WORK/ship-files.txt" \
+    bash "$PROJECT/scripts/engine-prune/scan-binaries.sh" || fail "清单含未授权的二进制文件"
   tar -C "$NATIVE_ROOT/official-engine/node_modules" -czf "$WORK/shipped.tar.gz" -T "$WORK/ship-files.txt"
   tar -C "$WORK/engine/node_modules" -xzf "$WORK/shipped.tar.gz"
   if [ -n "${OFFICE_NATIVE_INSDIR:-}" ]; then
@@ -236,7 +231,7 @@ EOF
     cp -a "$ADDON_STAGE/node_modules/." "$WORK/engine/node_modules/"
     note "已叠加原生插件：$(find "$ADDON_STAGE/node_modules" -name '*.node' | wc -l) 个 .node"
   else
-    note "未找到原生插件目录：$ADDON_STAGE（引擎启动会缺少 require-builtin / flock）"
+    fail "未找到原生插件目录：$ADDON_STAGE（引擎启动会缺少 require-builtin / flock）"
   fi
   # 壳层插件（harmony-compat / 原生终端）随 HAP rawfile 分发，应用启动时同步进
   # profile，不再打进引擎归档：否则改一行插件文案就会改变归档字节、进而换运行时
@@ -254,9 +249,8 @@ EOF
     || fail "附件图片纯 JS 降级补丁应用失败"
   note "附件图片降级补丁已应用"
 
-  node "$PROJECT/scripts/engine-patch/dedup-zod.mjs" "$WORK/engine" \
-    || fail "嵌套 zod 去重失败"
-  note "嵌套 zod 去重已应用"
+  node "$PROJECT/scripts/engine-patch/check-nested-deps.mjs" "$WORK/engine" \
+    || fail "嵌套依赖检查失败"
 
   node "$PROJECT/scripts/engine-patch/boot-perf-cache.mjs" "$WORK/engine" \
     || fail "引擎启动缓存补丁应用失败"
@@ -272,12 +266,12 @@ EOF
     rm -rf "$WORK/engine/node_modules/pnpm"
     mkdir -p "$WORK/engine/node_modules/pnpm"
     tar -xzf "$PNPM_TGZ" -C "$WORK/engine/node_modules/pnpm" --strip-components=1
-    # pnpm's optional reflink accelerators target Windows/macOS. They are neither
-    # OHOS libraries nor locally compiled artifacts; pnpm has a JS copy fallback.
-    find "$WORK/engine/node_modules/pnpm" -type f -name '*.node' -delete
+    # pnpm's optional reflink/fastlist helpers target Windows/macOS. They are neither
+    # OHOS libraries nor locally compiled artifacts; pnpm has a JS fallback.
+    find "$WORK/engine/node_modules/pnpm" -type f \( -name '*.node' -o -name '*.exe' -o -name '*.dll' -o -name '*.dylib' \) -delete
     note "pnpm $(grep -m1 '\"version\"' "$WORK/engine/node_modules/pnpm/package.json" | tr -d ' ",' | cut -d: -f2) 已打包"
   else
-    note "警告：未找到 $PNPM_TGZ，设备上将无法安装插件"
+    fail "未找到 $PNPM_TGZ，设备上将无法安装插件"
   fi
   while IFS= read -r addon; do
     if [ -n "$READELF" ]; then

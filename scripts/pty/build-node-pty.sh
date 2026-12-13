@@ -16,7 +16,8 @@ R=${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC=${PTY_SRC:-$R/official-engine/node_modules/node-pty}
 NAPIDIR=${NAPI_DIR:-/var/tmp/dsh-require-builtin/napi/node-addon-api}
-NODE_SRC=${NODE_SRC:-$R/node-v24.22.1}
+source "$REPO_ROOT/native/iec/scripts/lib/node-version.sh"
+NODE_SRC=${NODE_SRC:-${IEC_NODE_SRC:-$R/node-v$NODE_VERSION}}
 # The shims come from the checkout this script belongs to, not from a stale copy
 # under NATIVE_ROOT: they change together with the exec/tty services.
 IEC_ROOT=${IEC_ROOT:-$REPO_ROOT/native/iec}
@@ -24,6 +25,7 @@ OUT=${PTY_OUT:-/var/tmp/dsh-pty}
 CXX=${CXX_BIN:-$R/compiler/bin/clang++}
 CC=${CC_BIN:-$R/compiler/bin/clang}
 SYSROOT=${OHOS_SYSROOT:-$R/sdk/native/sysroot}
+PTY_TARGET=${PTY_TARGET:-${TARGET:-aarch64-linux-ohos}}
 SHIM_BUILD="$OUT/shim"
 mkdir -p "$OUT" "$SHIM_BUILD"
 
@@ -32,13 +34,13 @@ mkdir -p "$OUT" "$SHIM_BUILD"
 SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE
   -I "$IEC_ROOT" -I "$IEC_ROOT/common")
 
-"$CC" --target=aarch64-linux-ohos --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
+"$CC" --target="$PTY_TARGET" --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
   -c "$IEC_ROOT/tty/shim.c" -o "$SHIM_BUILD/tty.o"
-"$CC" --target=aarch64-linux-ohos --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
+"$CC" --target="$PTY_TARGET" --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
   -c "$IEC_ROOT/exec/shim.c" -o "$SHIM_BUILD/exec.o"
-"$CC" --target=aarch64-linux-ohos --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
+"$CC" --target="$PTY_TARGET" --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
   -c "$IEC_ROOT/common/rpc.c" -o "$SHIM_BUILD/rpc.o"
-"$CC" --target=aarch64-linux-ohos --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
+"$CC" --target="$PTY_TARGET" --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
   -c "$IEC_ROOT/common/sock_client.c" -o "$SHIM_BUILD/sock_client.o"
 
 WRAPS=(open close dup dup2 dup3 fcntl ioctl isatty ttyname ttyname_r
@@ -48,7 +50,7 @@ WRAPS=(open close dup dup2 dup3 fcntl ioctl isatty ttyname ttyname_r
 WRAP_FLAGS=()
 for name in "${WRAPS[@]}"; do WRAP_FLAGS+=("-Wl,--wrap=$name"); done
 
-"$CXX" --target=aarch64-linux-ohos --sysroot="$SYSROOT" \
+"$CXX" --target="$PTY_TARGET" --sysroot="$SYSROOT" \
   -O2 -fPIC -shared -std=c++17 -pthread \
   -DNAPI_VERSION=9 -DNAPI_CPP_EXCEPTIONS -DNODE_ADDON_API_DISABLE_DEPRECATED \
   -I "$NAPIDIR" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
@@ -67,7 +69,7 @@ echo "size: $(stat -c%s "$OUT/pty.node")"
 # The engine archive is assembled from addon-stage, which is where the original
 # prebuilt pty.node lives. Update it in place when this tree has one, so the next
 # pack-native.sh run ships the rebuilt plugin.
-ADDON_PTY="$R/addon-stage/node_modules/node-pty/build/Release/pty.node"
+ADDON_PTY="${ADDON_STAGE:-$R/addon-stage}/node_modules/node-pty/build/Release/pty.node"
 if [ -f "$ADDON_PTY" ]; then
   cp -f "$OUT/pty.node" "$ADDON_PTY"
   echo "installed: $ADDON_PTY"

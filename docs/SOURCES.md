@@ -17,7 +17,7 @@
 
 | 组件 | 版本 | 固定值 | 依据 URL |
 | --- | --- | --- | --- |
-| Node.js 源码包 | v24.22.1（与随包 `libnode.so` 一致） | `001773d9bd53fbd27a25efd42aa6a9693ebfe500998ca9bec635e9b6ee79bc91` | <https://nodejs.org/dist/v24.22.1/SHASUMS256.txt> |
+| Node.js 源码包 | v26.15.0（与随包 `libnode.so` 一致） | `8f9969be7f77b5814ac1981cd1f1c1b5bb1dce45f48f9d7632670f41611c648c` | <https://nodejs.org/dist/v26.15.0/SHASUMS256.txt> |
 | CPython 源码包 | 3.12.14 | `5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a` | <https://www.python.org/downloads/release/python-31214/> |
 | libxml2（Python `lxml` 依赖） | 2.13.6 | `f453480307524968f7a04ec65e64f2a83a825973bcd260a2e7691be82ae70c96` | <https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.sha256sum> |
 | libxslt（Python `lxml` 依赖） | 1.1.42 | `85ca62cac0d41fc77d3f6033da9df6fd73d20ea2fc18b0a3609ffb4110e1baeb` | <https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.sha256sum> |
@@ -87,7 +87,7 @@
 
 | 包里文件 | 上游源码 | 本机怎么来的 | 许可 |
 | --- | --- | --- | --- |
-| `libnode.so` | Node.js v24.22.1 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译，`llvm-strip --strip-unneeded` | MIT |
+| `libnode.so` | Node.js v26.15.0 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译（含 `0006-cares-ohos-no-getservbyport-r.patch` 等补丁） | MIT |
 | `libbash.so` | GNU Bash 5.3（ftp.gnu.org） | `native/build-bash.sh`，`--host=aarch64-linux-ohos`，`bash_cv_dev_fd=absent` + `bash_cv_sys_named_pipes=present`，叠加 `native/patches/bash-5.3-fifo-enoent.patch` | GPL-3.0 |
 | `libtoybox.so` | toybox 0.8.14 | `native/iec/scripts/build_toybox.sh` | BSD |
 | `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.7.7 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 不再依赖不存在的 `bzip2` 命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
@@ -130,8 +130,8 @@
 
 | 包里文件 | 来源 | 说明 |
 | --- | --- | --- |
-| `official-engine.tar.gz` | `npm install --ignore-scripts --save-exact @deepseek-ai/dsh@0.2.2-rc.5`（DeepSeek 官方发布物） | 按 `scripts/engine-ship-files.txt` 打包，叠加鸿蒙原生插件。在宿主 Node 24.22.1 的 `--jitless` 模式下，打包后的 SDK / Web profile 分别解析出 115 / 310 项。 |
-| `npm.tar.gz` | Node.js v24.22.1 源码树里的 `deps/npm`（npm 11.19.1） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计脚本校验与构建产物一致 |
+| `official-engine.tar.gz` | `npm install --ignore-scripts --save-exact @deepseek-ai/dsh@0.3.0-rc.1`（DeepSeek 官方发布物） | 按 `scripts/engine-ship-files.txt` 打包，叠加鸿蒙原生插件。在宿主 Node 26.15.0 的 `--jitless` 模式下，打包后的 SDK / Web profile 分别解析出 126 / 333 项。 |
+| `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计脚本校验与构建产物一致 |
 | `node_modules/@vscode/ripgrep` | 本工程自写的兼容包（MIT） | 上游包只做「找到 rg 路径」这一件事，且会 require 平台预编译包；这里换成把 `rgPath` 指向 `<sysroot>/bin/rg` 的 8 行模块 |
 | `assets/cacert.pem` | Mozilla CA 根证书集 | 纯数据，编译进 `libiec_server.so` |
 | `node_modules/@deepseek-ai/dsh-harmony-compat` | 本仓库 `plugins/harmony-compat`（MIT） | 内容与 `entry/src/main/resources/rawfile/tools/harmony-compat/` 一致：随 HAP rawfile 分发、启动时优先同步进 profile（旧引擎归档里的副本只当兜底，仅用于兼容旧包）。`scripts/pack-native.sh` 已不再把插件复制进引擎归档，避免插件改动改变归档字节、进而换运行时版本 |

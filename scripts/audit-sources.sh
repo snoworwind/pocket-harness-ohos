@@ -42,17 +42,18 @@ MISSING=$(comm -23 <(echo "$WANT") <(echo "$ACTUAL"))
 
 echo
 echo '=== 3. 引擎归档内的原生插件 ==='
-tar -tzf "$WA/resources/rawfile/tools/official-engine.tar.gz" | grep -E '\.node$|node-addon-system-linux-arm64/package.json' | sed 's/^/  /'
+tar -tf "$WA/resources/rawfile/tools/official-engine.tar.gz" | grep -E '\.node$|node-addon-system-linux-arm64/package.json' | sed 's/^/  /'
 
 echo
 echo '=== 4. npm 归档比对（应为 Node 源码构建产物）==='
 REBUILT="$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz"
 if [ -f "$REBUILT" ]; then
   sha256sum "$WA/resources/rawfile/tools/npm.tar.gz" "$REBUILT" 2>/dev/null | awk '{print "  "$0}'
-  if cmp -s "$WA/resources/rawfile/tools/npm.tar.gz" "$REBUILT"; then
+  if cmp -s <(zstd -dc "$WA/resources/rawfile/tools/npm.tar.gz") <(gzip -dc "$REBUILT"); then
     echo '  npm 与本次构建一致'
   else
     echo '  npm 与本次构建不一致'
+    exit 1
   fi
 else
   echo "  跳过：找不到本次构建的 npm.tar.gz（NATIVE_ROOT=$NATIVE_ROOT）"
@@ -80,7 +81,7 @@ fi
 
 echo
 echo '=== 7. 引擎入口与 Manifest ==='
-tar -tzf "$WA/resources/rawfile/tools/official-engine.tar.gz" | grep -c 'node_modules/@deepseek-ai/dsh/lib/bin.js' | sed 's/^/  dsh bin.js: /'
+tar -tf "$WA/resources/rawfile/tools/official-engine.tar.gz" | grep -c 'node_modules/@deepseek-ai/dsh/lib/bin.js' | sed 's/^/  dsh bin.js: /'
 grep -c '"name"' "$WA/resources/rawfile/tools/runtime-manifest.json" | sed 's/^/  manifest commands: /'
 
 echo

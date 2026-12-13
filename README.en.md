@@ -10,21 +10,17 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 | --- | --- |
 | App name | Pocket Harness |
 | Bundle | `com.snoworwind.phoh` |
-| Version | `0.1.2.3` (versionCode 14) |
+| Version | `0.2.0.0` (versionCode 15) |
 | Min / target API | HarmonyOS 5.1.0 (API 18) / API 24 |
-| Engine | `@deepseek-ai/dsh` 0.2.2-rc.5 (web profile) |
-| Main runtime | Node 24.22.1 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](docs/SOURCES.md)) |
+| Engine | `@deepseek-ai/dsh` 0.3.0-rc.1 (web profile) |
+| Main runtime | Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](docs/SOURCES.md)) |
 | Distribution | GitHub Release: unsigned ARM64 HAP + ARM64 native libraries (**no AppGallery release planned**) |
 
 ## Screenshots
 
-| Home | Settings |
-| :---: | :---: |
-| <a href="docs/images/home.jpg"><img src="docs/images/home.jpg" width="320" alt="Home: workspace, mode switcher and prompt box"></a> | <a href="docs/images/settings.jpg"><img src="docs/images/settings.jpg" width="320" alt="Settings: general"></a> |
-
-| Built-in terminal | File browser |
-| :---: | :---: |
-| <a href="docs/images/terminal.jpg"><img src="docs/images/terminal.jpg" width="320" alt="Built-in terminal in the right sidebar"></a> | <a href="docs/images/files.jpg"><img src="docs/images/files.jpg" width="320" alt="File browser in the right sidebar"></a> |
+| Home | Settings | File preview |
+| :---: | :---: | :---: |
+| <a href="docs/images/home.jpg"><img src="docs/images/home.jpg" width="240" alt="Home: workspace, mode switcher and prompt box"></a> | <a href="docs/images/settings.jpg"><img src="docs/images/settings.jpg" width="240" alt="Settings: general and HarmonyOS switches"></a> | <a href="docs/images/files.jpg"><img src="docs/images/files.jpg" width="240" alt="File preview in the right sidebar"></a> |
 
 ## Features
 
@@ -49,7 +45,7 @@ docs/                 Architecture, validation records, provenance & security do
 ### 1. Native runtime (WSL / Linux)
 
 ```bash
-bash native/toolchain/build-node24.sh        # Node 24.22.1 (--jitless)
+bash native/toolchain/build-node24.sh        # Node 26.15.0 (--jitless)
 bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
