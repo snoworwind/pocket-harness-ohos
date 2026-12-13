@@ -256,6 +256,13 @@ EOF
     || fail "引擎启动缓存补丁应用失败"
   note "引擎启动缓存补丁已应用"
 
+  PTC_INDEX="$WORK/engine/node_modules/@deepseek-ai/dsh-ptc-runtime-node/lib/index.js"
+  if [ -f "$PTC_INDEX" ]; then
+    node "$PROJECT/scripts/engine-patch/ptc-ohos.mjs" "$PTC_INDEX" \
+      || fail "PTC 运行时鸿蒙环境补丁应用失败"
+    note "PTC 运行时鸿蒙环境补丁已应用"
+  fi
+
   printf '{"name":"deepseek-harmony-engine","private":true,"version":"%s"}\n' "$ENGINE_VERSION" \
     > "$WORK/engine/package.json"
 
@@ -341,6 +348,8 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
     strings "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" > "$WORK/libpython.strings"
     grep -Fq 'PyInit__bz2' "$WORK/libpython.strings" \
       || fail "libpython.so 缺少 _bz2 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
+    grep -Fq 'PyInit__sqlite3' "$WORK/libpython.strings" \
+      || fail "libpython.so 缺少 _sqlite3 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
     if grep -Fq 'site-packages/lxml/etree.py' "$WORK/python-stdlib.list"; then
       grep -Eq 'PyInit_etree|lxml\.etree' "$WORK/libpython.strings" \
         || fail "libpython.so 与 python-stdlib.tar 不匹配：stdlib 含 lxml 垫片但 libpython.so 缺少 lxml 静态扩展"
@@ -348,6 +357,51 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
     if grep -Fq 'site-packages/PIL/_imaging.py' "$WORK/python-stdlib.list"; then
       grep -Eq 'PyInit__imaging|PIL\._imaging' "$WORK/libpython.strings" \
         || fail "libpython.so 与 python-stdlib.tar 不匹配：stdlib 含 Pillow 垫片但 libpython.so 缺少 Pillow 静态扩展"
+    fi
+    if [ -n "$READELF" ] && command -v python3 >/dev/null 2>&1; then
+      python3 - "$READELF" "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" <<'PY' \
+        || fail "libpython.so 的 _PyImport_Inittab 缺少必需内置模块登记（请用 PY_RECONFIGURE=1 重编 build_python.sh）"
+import subprocess, sys
+readelf, so = sys.argv[1], sys.argv[2]
+syms = subprocess.check_output([readelf, "-Ws", "--dyn-syms", so], text=True)
+addrs = {}
+inittab_ptr = None
+for line in syms.splitlines():
+    parts = line.split()
+    if len(parts) < 8:
+        continue
+    name = parts[-1]
+    if name == "PyImport_Inittab":
+        inittab_ptr = int(parts[1], 16)
+    elif name in ("PyInit__bz2", "PyInit__sqlite3", "PyInit_etree", "PyInit__imaging"):
+        addrs[name] = int(parts[1], 16)
+assert inittab_ptr is not None, "missing PyImport_Inittab"
+rela = subprocess.check_output([readelf, "-rW", so], text=True)
+rel_map = {}
+for line in rela.splitlines():
+    parts = line.split()
+    if len(parts) >= 4:
+        try:
+            off = int(parts[0], 16)
+        except ValueError:
+            continue
+        rel_map[off] = line
+assert inittab_ptr in rel_map, f"no relocation for PyImport_Inittab @ 0x{inittab_ptr:x}"
+# R_AARCH64_RELATIVE format: <off> <info> <type> <addend_hex>
+inittab_start = int(rel_map[inittab_ptr].split()[-1], 16)
+# Walk 16-byte struct _inittab { const char *name; PyObject *(*initfunc)(void); }
+init_lines = []
+cur = inittab_start
+while cur in rel_map or (cur + 8) in rel_map:
+    if (cur + 8) in rel_map:
+        init_lines.append(rel_map[cur + 8].lower())
+    cur += 16
+for req in ("PyInit__bz2", "PyInit__sqlite3", "PyInit_etree", "PyInit__imaging"):
+    assert req in addrs, f"missing symbol {req}"
+    hex_addr = f"{addrs[req]:x}"
+    req_l = req.lower()
+    assert any(req_l in l or hex_addr in l for l in init_lines), f"{req} not registered in _PyImport_Inittab"
+PY
     fi
     rm -f "$WORK/python-stdlib.list" "$WORK/libpython.strings"
     note "libpython.so 与 python-stdlib.tar 静态扩展一致性校验通过"
