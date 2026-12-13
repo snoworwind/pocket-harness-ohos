@@ -2,6 +2,9 @@
 // 也避免测试源码本身被 --all 扫描命中。
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const cp = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -72,4 +75,28 @@ test('真机附件路径和本地 Office 工作目录被拦截', () => {
   assert.deepEqual(rules('', '.office-build/build.log'), ['本地 Office 构建产物']);
   assert.deepEqual(rules('', 'lo-test/diag/check.txt'), ['真机 Office 复测工作区']);
   assert.deepEqual(rules('$DSH_HOME/attachments/v1/objects/<prefix>/<object>'), []);
+});
+
+test('--history 批量扫描能拦截中间提交引入后又删除的密钥与提交信息密钥', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-scan-hist-'));
+  try {
+    const runGit = (args) => cp.execFileSync('git', args, {
+      cwd: dir,
+      env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
+      stdio: 'pipe',
+    });
+    runGit(['init', '-q']);
+    fs.writeFileSync(path.join(dir, 'leak.txt'), 'token=' + 'AKIA' + 'ABCDEFGHIJKLMNOP\n');
+    runGit(['add', 'leak.txt']);
+    runGit(['commit', '-q', '-m', 'add leak']);
+    fs.unlinkSync(path.join(dir, 'leak.txt'));
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'remove leak']);
+
+    const res = cp.spawnSync(process.execPath, [SCANNER, '--history'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /leak\.txt:1.*AWS 访问密钥/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
