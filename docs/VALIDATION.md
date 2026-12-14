@@ -11,7 +11,6 @@
   - 发布资产自动审计：新增 `scripts/audit-release-assets.mjs`（`npm run audit:release`）并接入 `scripts/pack-native.sh` 与 `scripts/build.mjs`（`--release` / `--audit-release-assets`），检测禁止文件名、私钥/令牌、UTF-8/ASCII 与 UTF-16LE 个人路径/用户名、TAR 所有者及 `ENGINE-MANIFEST.sha256` 完整性。
 - **原生库重编与产物审计（已验证）**：在中立构建目录受控并发（LibreOffice `JOBS=6`，其余工具 `JOBS=8`）重编 LibreOffice ARM64（225 库 + 2,798 资源 + 20 字体）、Node 原生插件（`system.node`/`require_builtin.node`/`pty.node`/`harmony_image.node`）、`librg.so`、`libvimcmd.so` 及 HAR CMake 三库（`libiec_server.so`/`libdsh_terminal.so`/`libncploader.so`），`pack-native.sh` 产出运行时 `0.3.0-rc.2-66add75155cc`（61 命令）。`audit-release-assets.mjs --staged --hap entry-default-unsigned.hap` 覆盖 263 项暂存产物与 276/356 个 HAP 条目（含 18,259 项 `ENGINE-MANIFEST.sha256`），结果 **0 issues / PASS**。
 - **宿主已验证**：Windows `node scripts/test.cjs` 280 通过 / 64 跳过（POSIX）/ 0 失败（含新增 `tests/release-asset-audit.cjs`）；`test-fetch-polyfill.cjs`、`fetch-redirect.cjs`、`npm run secrets:scan`、`runtime-manifest.mjs check` 与 `node scripts/build.mjs --clean --strict-runtime-manifest` 全部通过。
-- **真机已验证**：`hdc install -r entry-default-signed.hap` 覆盖安装成功（`0.2.1.0`，运行时 `0.3.0-rc.2-66add75155cc`），用户已在真机上启动复测，确认基本功能、LibreOffice 与 Agent 浏览器等深度功能均基本正常；其余未专项触达项（如长时间后台保活、x86_64 模拟器等）本轮未逐项复测。
 
 ## 2026-12-14 · 0.2.1.0（17）升级至 DSH 0.3.0-rc.2
 
