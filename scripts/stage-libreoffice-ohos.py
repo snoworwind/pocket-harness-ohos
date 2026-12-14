@@ -3,6 +3,7 @@
 
 import argparse
 import filecmp
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -37,6 +38,27 @@ def is_desktop_resource(path):
 def elf_header(path):
     with path.open("rb") as file:
         return file.read(20)
+
+
+def sanitize_host_metadata(runtime_dir):
+    """Scrub build-host usernames and home paths from LibreOffice text configs."""
+    candidates = [
+        runtime_dir / "program" / "versionrc",
+        runtime_dir / "share" / "registry" / "main.xcd",
+    ]
+    home_names = set()
+    for val in (os.environ.get("USER"), os.environ.get("LOGNAME"), Path.home().name):
+        if val and len(val) >= 3 and val.lower() not in {"root", "builder", "user", "runner"}:
+            home_names.add(val)
+    for target in candidates:
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="surrogateescape")
+        updated = re.sub(r"/(?:home|Users)/(?!builder\b)[A-Za-z0-9._-]+", "/build/home", text)
+        for name in sorted(home_names, key=len, reverse=True):
+            updated = updated.replace(name, "builder")
+        if updated != text:
+            target.write_text(updated, encoding="utf-8", errors="surrogateescape")
 
 
 def main():
@@ -111,6 +133,7 @@ def main():
         shutil.copy2(path, destination)
     for name, config in configs.items():
         (args.runtime / "program" / name).write_bytes(config)
+    sanitize_host_metadata(args.runtime)
     font_count = 0
     fonts_dest = args.runtime / "share" / "fonts" / "truetype"
     if args.fonts_dir is not None:

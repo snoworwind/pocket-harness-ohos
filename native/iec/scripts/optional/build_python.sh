@@ -781,7 +781,8 @@ find "$RT_ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null
 # `lib` carries the <sysroot>/lib/pythonX.Y compatibility link created above. It has
 # to be in the archive or a venv (which removes PYTHONHOME) cannot find the stdlib.
 [ -e "$RT_ROOT/lib/python$PY_SERIES" ] || iec_err "missing $RT_ROOT/lib/python$PY_SERIES"
-tar -C "$RT_ROOT" -cf "$RTAR" python lib
+tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
+	-C "$RT_ROOT" -cf "$RTAR" python lib
 [ -f "$RT_ROOT/python/lib/python$PY_SERIES/encodings/__init__.py" ] \
 	|| iec_err "stdlib has no encodings package"
 
@@ -795,7 +796,8 @@ cp -f "$BLD/pyconfig.h" "$HRT/python-headers/"
 [ -f "$HRT/python-headers/Python.h" ] || iec_err "python-headers has no Python.h"
 if command -v zstd >/dev/null 2>&1; then
 	mkdir -p "$(dirname "$PYHDR_PKG")"
-	tar -C "$HRT" -cf - python-headers \
+	tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
+		-C "$HRT" -cf - python-headers \
 		| zstd -q -f -19 -T"$JOBS" -o "$PYHDR_PKG"
 else
 	iec_log "warning: zstd not found; skipping $PYHDR_PKG"

@@ -167,3 +167,24 @@ iec_check_no_undefined_wraps() {
 		iec_err "$(basename "$so") 引用了 shim 没有实现的 wrap 符号：$(echo "$missing" | tr '\n' ' ')"
 	fi
 }
+
+# 生成统一的编译器路径映射参数（Clang/GCC 均支持 -ffile-prefix-map），避免把构建机
+# 真实目录与用户名写入目标 .so 的调试信息或 __FILE__ 宏。
+# 用法：iec_prefix_map_flags [extra_src=dest ...]
+iec_prefix_map_flags() {
+	local -a flags=()
+	local pair src dst
+	for pair in \
+		"${IEC_ROOT:-}=/build/iec" \
+		"${PARENT:-}=/build/src" \
+		"${OHOS_SDK:-}=/build/ohos/sdk" \
+		"${HOME:-}=/build/home" \
+		"$@"; do
+		src="${pair%%=*}"
+		dst="${pair#*=}"
+		if [ -n "$src" ] && [ -n "$dst" ] && [ "$src" != "$pair" ]; then
+			flags+=("-ffile-prefix-map=${src}=${dst}")
+		fi
+	done
+	printf '%s\n' "${flags[*]}"
+}

@@ -8,7 +8,7 @@
 #   - OpenSymbol (opens___.ttf from $LO_WORK/src/core when present, MPL-2.0)
 set -euo pipefail
 
-LO_WORK=${LO_WORK:-$HOME/lo-ohos}
+LO_WORK=${LO_WORK:-/build/libreoffice}
 DOWNLOAD_PROXY=${DOWNLOAD_PROXY:-}
 FONTS_DIR=${LO_FONTS_DIR:-$LO_WORK/fonts}
 CACHE_DIR=$LO_WORK/src/fonts-cache

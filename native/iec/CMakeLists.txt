@@ -59,6 +59,7 @@ if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$" OR
     check_cxx_compiler_flag("-D_FORTIFY_SOURCE=2" IEC_CC_HAS_FORTIFY)
 endif()
 check_cxx_compiler_flag("-Wl,-z,relro,-z,now" IEC_CC_HAS_RELRO_NOW)
+check_cxx_compiler_flag("-ffile-prefix-map=/a=/b" IEC_CC_HAS_FILE_PREFIX_MAP)
 check_pie_supported()
 if(CMAKE_C_LINK_PIE_SUPPORTED AND CMAKE_CXX_LINK_PIE_SUPPORTED)
     set(IEC_PIE_SUPPORTED ON)
@@ -81,6 +82,21 @@ function(iec_compile_hardening target)
     endif()
     if(IEC_CC_HAS_FORTIFY)
         target_compile_options(${target} ${scope} "-D_FORTIFY_SOURCE=2")
+    endif()
+    if(IEC_CC_HAS_FILE_PREFIX_MAP)
+        target_compile_options(${target} ${scope}
+            "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/build/src"
+            "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/build/out"
+            "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=/build/iec")
+        if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+            target_compile_options(${target} ${scope} "-ffile-prefix-map=$ENV{HOME}=/build/home")
+        endif()
+        if(DEFINED ENV{USERPROFILE} AND NOT "$ENV{USERPROFILE}" STREQUAL "")
+            string(REPLACE "\\" "/" _iec_userprofile "$ENV{USERPROFILE}")
+            target_compile_options(${target} ${scope}
+                "-ffile-prefix-map=$ENV{USERPROFILE}=/build/home"
+                "-ffile-prefix-map=${_iec_userprofile}=/build/home")
+        endif()
     endif()
 endfunction()
 

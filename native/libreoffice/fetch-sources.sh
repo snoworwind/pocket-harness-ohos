@@ -14,7 +14,7 @@
 #   DOWNLOAD_PROXY    prefix added to the tarball URL, e.g. https://gh-proxy.com/
 set -euo pipefail
 
-LO_WORK=${LO_WORK:-$HOME/lo-ohos}
+LO_WORK=${LO_WORK:-/build/libreoffice}
 LO_CORE_REVISION=${LO_CORE_REVISION:-4f8889f928840ed79f608083640e178becc96292}
 LO_CORE_TARBALL_SHA256=${LO_CORE_TARBALL_SHA256:-bbdf40253c7789cf6847aceb4638cbd4339a12a392ec171fd5972bfd48ef4575}
 LO_CORE_TARBALL=${LO_CORE_TARBALL:-https://codeload.github.com/LibreOffice/core/tar.gz/$LO_CORE_REVISION}

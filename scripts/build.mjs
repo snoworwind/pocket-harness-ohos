@@ -2,7 +2,7 @@
 // 跨平台构建入口（Windows / macOS / Linux 通用），替代原来的 build.ps1。
 //
 //   node scripts/build.mjs [--deveco-home <path>] [--clean] [--force-ohpm]
-//                          [--strict-runtime-manifest] [--release]
+//                          [--strict-runtime-manifest] [--release] [--audit-release-assets]
 //
 // 每次构建前都会按实际随包的运行时归档重算 runtime-manifest.version（哈希只在
 // 构建时临时算，不落盘）；--strict-runtime-manifest（或
@@ -156,5 +156,13 @@ run(
 const out = join(root, 'entry', 'build', 'default', 'outputs', 'default');
 const unsigned = join(out, 'entry-default-unsigned.hap');
 const signed = join(out, 'entry-default-signed.hap');
+const auditReleaseAssets =
+  flag('audit-release-assets') || releaseBuild || process.env.DSH_AUDIT_RELEASE_ASSETS === '1';
+if (auditReleaseAssets) {
+  const auditScript = join(root, 'scripts', 'audit-release-assets.mjs');
+  const auditArgs = [auditScript, '--staged'];
+  if (existsSync(unsigned)) auditArgs.push('--hap', unsigned);
+  run(process.execPath, auditArgs, 'release asset privacy audit');
+}
 if (existsSync(unsigned)) console.log(unsigned);
 if (existsSync(signed)) console.log(signed);

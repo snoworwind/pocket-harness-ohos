@@ -114,6 +114,7 @@ $CC_TARGET -shared -o "$OUT_DIR/libvimcmd.so" "$BLD/vim_main.o" "${OBJS[@]}" \
 
 # Runtime files (defaults.vim, syntax, ftplugin, ...).  Vim can start without
 # them, but a command named "vi" is much less surprising with them present.
-tar -czf "$RESDIR/vim-runtime.tar.gz" -C "$SRC" runtime
+tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
+	-czf "$RESDIR/vim-runtime.tar.gz" -C "$SRC" runtime
 iec_log "done: $OUT_DIR/libvimcmd.so"
 iec_log "done: $RESDIR/vim-runtime.tar.gz"

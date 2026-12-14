@@ -2,6 +2,17 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-14 · 构建源头脱敏改造、原生库全量重编与发布资产审计（`0.2.1.0`，运行时 `0.3.0-rc.2-66add75155cc`）
+
+- **源头脱敏与自动化审计落地**：
+  - 编译阶段路径映射：为 IEC/HAR CMake（`native/iec/CMakeLists.txt`、`native/iec/platform/ohos/har/src/main/cpp/CMakeLists.txt`）、LibreOffice 工具链与配置/worker 脚本、Node 原生插件（`build-addons.sh`/`build-node-pty.sh`）、Rust（`build-ripgrep.sh`/`build_bat.sh`）及 Go cgo（`build_gh.sh`/`build_gitlfs.sh`）统一接入 `-ffile-prefix-map` / `--remap-path-prefix`。
+  - TAR 所有者规范化：`build_node.sh`/`build_python.sh`/`build_vim.sh` 统一使用 `--sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner`，并新增 `scripts/normalize-tar.py` 接入 `scripts/pack-native.sh` 的 `repack_zstd()` 兜底清零 `uid/gid/uname/gname`。
+  - LibreOffice 中立构建根目录：默认 `LO_WORK` 切至 `/build/libreoffice`（`OHOS_SDK` 默认 `/build/ohos/sdk`），`scripts/stage-libreoffice-ohos.py` 增加 `versionrc`/`main.xcd` 构建机元数据清理；`configure-libreoffice-ohos.sh` 仅在构建路径确位于 `$HOME` 下时才把 `$HOME` 写入 `CC/CXX`，避免内置 OpenSSL `buildinf.h` 记录宿主用户名。
+  - 发布资产自动审计：新增 `scripts/audit-release-assets.mjs`（`npm run audit:release`）并接入 `scripts/pack-native.sh` 与 `scripts/build.mjs`（`--release` / `--audit-release-assets`），检测禁止文件名、私钥/令牌、UTF-8/ASCII 与 UTF-16LE 个人路径/用户名、TAR 所有者及 `ENGINE-MANIFEST.sha256` 完整性。
+- **原生库重编与产物审计（已验证）**：在中立构建目录受控并发（LibreOffice `JOBS=6`，其余工具 `JOBS=8`）重编 LibreOffice ARM64（225 库 + 2,798 资源 + 20 字体）、Node 原生插件（`system.node`/`require_builtin.node`/`pty.node`/`harmony_image.node`）、`librg.so`、`libvimcmd.so` 及 HAR CMake 三库（`libiec_server.so`/`libdsh_terminal.so`/`libncploader.so`），`pack-native.sh` 产出运行时 `0.3.0-rc.2-66add75155cc`（61 命令）。`audit-release-assets.mjs --staged --hap entry-default-unsigned.hap` 覆盖 263 项暂存产物与 276/356 个 HAP 条目（含 18,259 项 `ENGINE-MANIFEST.sha256`），结果 **0 issues / PASS**。
+- **宿主已验证**：Windows `node scripts/test.cjs` 280 通过 / 64 跳过（POSIX）/ 0 失败（含新增 `tests/release-asset-audit.cjs`）；`test-fetch-polyfill.cjs`、`fetch-redirect.cjs`、`npm run secrets:scan`、`runtime-manifest.mjs check` 与 `node scripts/build.mjs --clean --strict-runtime-manifest` 全部通过。
+- **真机状态**：`hdc install -r entry-default-signed.hap` 覆盖安装成功（`0.2.1.0`，运行时 `0.3.0-rc.2-66add75155cc`）；执行 `aa start` 时设备处于锁屏状态未自动拉起，真机启动与各深度功能（LibreOffice 转换/渲染、终端、浏览器、PTC 等）**未验收**，待亮屏解锁后由用户手动启动复测。
+
 ## 2026-12-14 · 0.2.1.0（17）升级至 DSH 0.3.0-rc.2
 
 - **发布版真机复测**：使用本地调试签名将脱敏后的 0.2.1.0 发布构建（运行时 `0.3.0-rc.2-0c8e1851d178`）覆盖安装到同版本测试构建上。用户确认应用启动成功，基本功能正常。

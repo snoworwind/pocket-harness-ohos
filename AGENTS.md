@@ -122,6 +122,7 @@ node scripts/test.cjs                 # 宿主测试：会话协议/SSE/路径�
 node scripts/test-fetch-polyfill.cjs  # fetch 补丁语义（16 项）
 node tests/fetch-redirect.cjs         # 重定向安全：跨源剥离认证头、HTTPS→HTTP 降级（12 项）
 npm run secrets:scan                  # 全仓库敏感信息
+npm run audit:release                 # 发布资产隐私与完整性审计（含 TAR 所有者与二进制路径，Linux/WSL 含 zstd 归档）
 node .githooks/secret-scan.mjs --history  # 发版前：历史提交与提交信息
 node scripts/runtime-manifest.mjs check
 ```
