@@ -130,7 +130,7 @@
 
 | 包里文件 | 来源 | 说明 |
 | --- | --- | --- |
-| `official-engine.tar.gz` | `npm install --ignore-scripts --save-exact @deepseek-ai/dsh@0.3.0-rc.1`（DeepSeek 官方发布物） | 按 `scripts/engine-ship-files.txt` 打包，叠加鸿蒙原生插件。在宿主 Node 26.15.0 的 `--jitless` 模式下，打包后的 SDK / Web profile 分别解析出 126 / 333 项。 |
+| `official-engine.tar.gz` | `npm install --ignore-scripts --save-exact @deepseek-ai/dsh@0.3.0-rc.2`（DeepSeek 官方发布物） | 按 `scripts/engine-ship-files.txt` 打包，叠加鸿蒙原生插件。在宿主 Node 26.15.0 的 `--jitless` 模式下，打包后的 SDK / Web profile 分别解析出 126 / 341 项。 |
 | `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计脚本校验与构建产物一致 |
 | `node_modules/@vscode/ripgrep` | 本工程自写的兼容包（MIT） | 上游包只做「找到 rg 路径」这一件事，且会 require 平台预编译包；这里换成把 `rgPath` 指向 `<sysroot>/bin/rg` 的 8 行模块 |
 | `assets/cacert.pem` | Mozilla CA 根证书集 | 纯数据，编译进 `libiec_server.so` |
