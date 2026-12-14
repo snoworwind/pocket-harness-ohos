@@ -311,6 +311,8 @@ pack_npm() {
 	[ -f "$npm_src/bin/npm-cli.js" ] || iec_err "missing npm source: $npm_src"
 	iec_log "pack npm.tar.gz"
 	( cd "$SRC/deps" && tar --format=ustar \
+		--sort=name --mtime='2026-01-01 00:00:00' \
+		--owner=0 --group=0 --numeric-owner \
 		--exclude='npm/docs' --exclude='npm/man' --exclude='npm/tap-snapshots' \
 		--exclude='*/.npmrc' \
 		-cf - npm | gzip -9 > "$RESDIR/npm.tar.gz" ) \

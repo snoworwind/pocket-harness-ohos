@@ -90,6 +90,8 @@ target_include_directories(ncploader PRIVATE "${IEC_ROOT}")
 target_compile_definitions(ncploader PRIVATE _GNU_SOURCE)
 set_target_properties(ncploader PROPERTIES OUTPUT_NAME ncploader)
 target_link_libraries(ncploader PRIVATE dl)
+iec_compile_hardening(ncploader PRIVATE)
+iec_link_hardening(ncploader PRIVATE)
 
 # Build the terminal from source as part of every HAP build. Otherwise a stale
 # library left in obj/ can silently ship without changes to the NAPI wrapper.
@@ -107,4 +109,9 @@ add_library(dsh_terminal SHARED
     "${DSH_TERMINAL_ROOT}/libvterm/src/vterm.c")
 target_include_directories(dsh_terminal PRIVATE "${DSH_TERMINAL_ROOT}/libvterm/include")
 target_link_libraries(dsh_terminal PRIVATE libace_napi.z.so)
+iec_compile_hardening(dsh_terminal PRIVATE)
+iec_link_hardening(dsh_terminal PRIVATE)
+if(IEC_CC_HAS_FILE_PREFIX_MAP)
+    target_compile_options(dsh_terminal PRIVATE "-ffile-prefix-map=${DSH_TERMINAL_ROOT}=/build/terminal")
+endif()
 

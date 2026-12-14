@@ -112,7 +112,7 @@ GO
 ( cd "$SRC" && \
 	GOOS="$GO_OS" GOARCH=arm64 CGO_ENABLED=1 GOTOOLCHAIN=local \
 	CC="$CLANG --target=$TARGET --sysroot=$SYSROOT" \
-	CGO_CFLAGS="-I$IEC_ROOT -I$IEC_ROOT/common -DINT_PRELOAD -D_GNU_SOURCE" \
+	CGO_CFLAGS="-I$IEC_ROOT -I$IEC_ROOT/common -DINT_PRELOAD -D_GNU_SOURCE $(iec_prefix_map_flags)" \
 	"$GO_TOOLCHAIN" build -buildvcs=false -buildmode=c-shared -trimpath \
 		-ldflags="-s -w \
 			-X github.com/cli/cli/v2/internal/build.Version=$GH_VERSION \

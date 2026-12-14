@@ -8,7 +8,7 @@
 #   - about 25 GB free disk and 8+ GB RAM per compiler job
 #
 # Environment (all optional except OHOS_SDK):
-#   LO_WORK        work directory (default: $HOME/lo-ohos)
+#   LO_WORK        work directory (default: /build/libreoffice)
 #   JOBS           parallel make jobs (default: number of CPUs)
 #   OHOS_LLVM_BIN  clang 22 tool directory (default: $LO_WORK/toolchain/bin)
 #   PYTHON         Python >= 3.11 (default: python3)
@@ -18,12 +18,18 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-LO_WORK=${LO_WORK:-$HOME/lo-ohos}
+LO_WORK=${LO_WORK:-/build/libreoffice}
 JOBS=${JOBS:-$( (nproc 2>/dev/null || sysctl -n hw.ncpu) )}
 PYTHON=${PYTHON:-python3}
 OHOS_SDK=${OHOS_SDK:?Point OHOS_SDK at the OpenHarmony SDK containing native/sysroot}
 OHOS_LLVM_BIN=${OHOS_LLVM_BIN:-$LO_WORK/toolchain/bin}
 export LO_WORK JOBS PYTHON OHOS_SDK OHOS_LLVM_BIN
+
+case "$LO_WORK" in
+  /home/*|/Users/*)
+    echo "warning: LO_WORK ($LO_WORK) is under a user home directory; prefer a neutral root such as /build/libreoffice to avoid leaking host usernames into build outputs" >&2
+    ;;
+esac
 
 SRC=$LO_WORK/src
 LOGS=$LO_WORK/logs

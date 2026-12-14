@@ -2,13 +2,15 @@
 # export the variables yourself. Every value below is the script default.
 
 # Where sources, toolchain, logs and build output live. About 25 GB are needed.
-export LO_WORK="${LO_WORK:-$HOME/lo-ohos}"
+# Use a neutral root without personal usernames so compiled binaries and
+# generated config resources (versionrc, main.xcd) do not embed host user paths.
+export LO_WORK="${LO_WORK:-/build/libreoffice}"
 
 # OpenHarmony SDK root that contains native/sysroot. Required.
 # Get it from https://repo.huaweicloud.com/openharmony/os/6.1.1-LTS/
 # (ohos-sdk-windows_linux-public.tar.gz, then linux/native-*.zip) or from the
 # DevEco Studio SDK directory.
-export OHOS_SDK="${OHOS_SDK:-$HOME/ohos-sdk}"
+export OHOS_SDK="${OHOS_SDK:-/build/ohos/sdk}"
 
 # clang 22 tools. Leave unset to build them in $LO_WORK/toolchain with
 # native/libreoffice/prepare-toolchain.sh (recommended).

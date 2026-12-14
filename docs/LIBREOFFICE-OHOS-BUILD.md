@@ -5,7 +5,7 @@
 以及重算工作簿公式。
 
 > **ARM64 安装包默认包含 LibreOffice**。转换、渲染和表格公式重算已通过[真机验收](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过)。
-> 默认从 `${LO_WORK:-$HOME/lo-ohos}` 读取 Core 和 worker。x86_64 模拟器包不包含 LibreOffice。
+> 默认从 `${LO_WORK:-/build/libreoffice}` 读取 Core 和 worker（使用不包含用户名的固定根目录，避免编译产物与配置文件带入构建机个人信息）。x86_64 模拟器包不包含 LibreOffice。
 
 本文是从零复现的完整步骤；脚本都在 `native/libreoffice/`，本仓库不包含任何二进制产物。
 
@@ -75,8 +75,9 @@ curl -LO https://repo.huaweicloud.com/openharmony/os/6.1.1-LTS/ohos-sdk-windows_
 # 校验（发布页提供 .sha256）：
 # b55665d9e625966def3cc47cc9f09ab5e694d01c0fd9826b5b1b2a653d7d8d3c
 tar -xzf ohos-sdk-windows_linux-public.tar.gz ohos-sdk/linux/native-linux-x64-*.zip
-unzip -q ohos-sdk/linux/native-linux-x64-*.zip -d "$HOME/ohos-sdk"
-export OHOS_SDK="$HOME/ohos-sdk"        # 该目录下应有 native/sysroot
+sudo mkdir -p /build/ohos /build/libreoffice && sudo chown -R "$USER:$USER" /build
+unzip -q ohos-sdk/linux/native-linux-x64-*.zip -d /build/ohos/sdk
+export OHOS_SDK=/build/ohos/sdk        # 该目录下应有 native/sysroot
 ```
 
 也可以用 DevEco Studio 的 `sdk/default/openharmony` 目录。
@@ -88,7 +89,7 @@ export OHOS_SDK="$HOME/ohos-sdk"        # 该目录下应有 native/sysroot
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `OHOS_SDK` | 无（必填） | OpenHarmony SDK 根目录 |
-| `LO_WORK` | `$HOME/lo-ohos` | 源码、工具链、日志、产物的工作目录 |
+| `LO_WORK` | `/build/libreoffice` | 源码、工具链、日志、产物的工作目录（建议固定在无个人用户名的路径下） |
 | `JOBS` | CPU 数 | `make -j` 并行度 |
 | `PYTHON` | `python3` | 构建侧 Python（≥ 3.11） |
 | `LLVM_PREFIX` | `/usr/lib/llvm-22` | LLVM 22 安装位置 |

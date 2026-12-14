@@ -76,7 +76,25 @@ echo "Host tools: $CC_FOR_BUILD / $CXX_FOR_BUILD (Python: $python_bin)"
 
 # LibreOffice's Linux symbol maps also list glibc and libstdc++ compatibility
 # exports that do not exist in the OHOS build.
-target_flags="--target=$target --sysroot=$sysroot -fuse-ld=lld -Wl,--undefined-version -Qunused-arguments"
+prefix_map_flags=(
+  "-ffile-prefix-map=$PWD=/build/libreoffice/core"
+  "-fdebug-prefix-map=$PWD=/build/libreoffice/core"
+  "-fmacro-prefix-map=$PWD=/build/libreoffice/core"
+  "-ffile-prefix-map=$OHOS_SDK=/build/ohos/sdk"
+  "-ffile-prefix-map=$project=/build/pocket-harness"
+)
+if [[ -n "${LO_WORK:-}" ]]; then
+  prefix_map_flags+=("-ffile-prefix-map=$LO_WORK=/build/libreoffice")
+fi
+# Only include $HOME in CC/CXX when a build path actually lives under $HOME:
+# bundled OpenSSL records the literal CC string into buildinf.h, which would
+# otherwise embed the host username inside the -ffile-prefix-map flag itself.
+if [[ -n "${HOME:-}" ]]; then
+  case "$PWD:$OHOS_SDK:$project:${LO_WORK:-}" in
+    *"$HOME"*) prefix_map_flags+=("-ffile-prefix-map=$HOME=/build/home") ;;
+  esac
+fi
+target_flags="--target=$target --sysroot=$sysroot -fuse-ld=lld -Wl,--undefined-version -Qunused-arguments ${prefix_map_flags[*]}"
 diagnostics=()
 case "${LO_ASAN:-0}" in
   0) ;;
@@ -94,6 +112,7 @@ abi_object="$PWD/.pocket-harness-libcxx-abi.o"
 # SDK libc++ lacks the hash entry point used by libc++ 22 headers. Embed the
 # same compatibility implementation used by libnode, with local visibility.
 "$OHOS_LLVM_BIN/clang++" --target="$target" --sysroot="$sysroot" -Qunused-arguments \
+  "${prefix_map_flags[@]}" \
   -std=c++17 -O2 -fPIC -fvisibility=hidden -c \
   "$project/native/iec/scripts/optional/node-ohos/libcxx_abi_compat.cc" -o "$abi_object"
 # Libtool can repeat compiler-supplied linker inputs when relinking a library.

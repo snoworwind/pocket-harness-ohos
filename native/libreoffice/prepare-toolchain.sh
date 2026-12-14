@@ -8,7 +8,7 @@
 # Required:
 #   OHOS_SDK      OpenHarmony SDK root (contains native/sysroot)
 # Optional:
-#   LO_WORK       work directory (default: $HOME/lo-ohos)
+#   LO_WORK       work directory (default: /build/libreoffice)
 #   TOOLCHAIN_DIR output directory (default: $LO_WORK/toolchain)
 #   LLVM_PREFIX   LLVM 22 installation (default: /usr/lib/llvm-22)
 #   CLANGXX       clang++ 22 binary (default: $LLVM_PREFIX/bin/clang++)
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 : "${OHOS_SDK:?Point OHOS_SDK at the OpenHarmony SDK containing native/sysroot}"
-LO_WORK=${LO_WORK:-$HOME/lo-ohos}
+LO_WORK=${LO_WORK:-/build/libreoffice}
 TOOLCHAIN_DIR=${TOOLCHAIN_DIR:-$LO_WORK/toolchain}
 LLVM_PREFIX=${LLVM_PREFIX:-/usr/lib/llvm-22}
 CLANGXX=${CLANGXX:-$LLVM_PREFIX/bin/clang++}
@@ -76,13 +76,21 @@ ln -sfn clang_rt.crtend.o "$overlay/lib/aarch64-linux-ohos/crtendS.o"
 # --- wrappers ---------------------------------------------------------------
 sysroot="$OHOS_SDK/native/sysroot"
 libdirs="-L$sysroot/usr/lib/aarch64-linux-ohos -L$OHOS_SDK/native/llvm/lib/aarch64-linux-ohos"
+prefix_maps="-ffile-prefix-map=$LO_WORK=/build/libreoffice -ffile-prefix-map=$OHOS_SDK=/build/ohos/sdk"
+if [[ -n "${HOME:-}" ]]; then
+  prefix_maps="$prefix_maps -ffile-prefix-map=$HOME=/build/home"
+fi
+ld_env=""
+if [[ -n "${LLVM_LD_LIBRARY_PATH:-}" ]]; then
+  ld_env="LD_LIBRARY_PATH=\"$LLVM_LD_LIBRARY_PATH\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\" "
+fi
 cat > "$TOOLCHAIN_DIR/bin/clang" <<EOF
 #!/bin/sh
-exec "$CLANGXX" --driver-mode=gcc -resource-dir="$overlay" $libdirs "\$@"
+${ld_env}exec "$CLANGXX" --driver-mode=gcc -resource-dir="$overlay" $libdirs $prefix_maps "\$@"
 EOF
 cat > "$TOOLCHAIN_DIR/bin/clang++" <<EOF
 #!/bin/sh
-exec "$CLANGXX" -resource-dir="$overlay" $libdirs -stdlib=libc++ -nostdinc++ \\
+${ld_env}exec "$CLANGXX" -resource-dir="$overlay" $libdirs $prefix_maps -stdlib=libc++ -nostdinc++ \\
   -isystem "$TOOLCHAIN_DIR/libcxx22-n1/include/c++/v1" \\
   -D_LIBCPP_HAS_MUSL_LIBC -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE "\$@"
 EOF

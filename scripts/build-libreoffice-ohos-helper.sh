@@ -32,8 +32,23 @@ trap 'rm -f -- "$library" "$worker_source/worker.cxx"; rmdir -- "$worker_source"
 cp "$kit/engine/native/worker.cxx" "$worker_source/worker.cxx"
 sed 's/\r$//' "$project/native/libreoffice/worker-ohos.patch" | patch -d "$worker_source" -p1
 
+prefix_map_flags=(
+  "-ffile-prefix-map=$core=/build/libreoffice/core"
+  "-ffile-prefix-map=$kit=/build/libreoffice/kit"
+  "-ffile-prefix-map=$out=/build/libreoffice/out"
+  "-ffile-prefix-map=$project=/build/pocket-harness"
+  "-ffile-prefix-map=$OHOS_SDK=/build/ohos/sdk"
+)
+if [[ -n "${LO_WORK:-}" ]]; then
+  prefix_map_flags+=("-ffile-prefix-map=$LO_WORK=/build/libreoffice")
+fi
+if [[ -n "${HOME:-}" ]]; then
+  prefix_map_flags+=("-ffile-prefix-map=$HOME=/build/home")
+fi
+
 "$OHOS_LLVM_BIN/clang++" --target=aarch64-linux-ohos \
   --sysroot="$OHOS_SDK/native/sysroot" -fuse-ld=lld -Qunused-arguments \
+  "${prefix_map_flags[@]}" \
   -std=c++17 -O2 -fPIC -fvisibility=hidden -shared \
   -Wl,--no-undefined,-soname,libdshoffice.so \
   -I"$core/include" -I"$worker_source" -I"$kit/engine/native" -x c++ - -ldl -o "$library" <<'CPP'

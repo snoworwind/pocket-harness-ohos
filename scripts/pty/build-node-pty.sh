@@ -31,7 +31,15 @@ mkdir -p "$OUT" "$SHIM_BUILD"
 
 # The shims are compiled exactly the way the other command objects build them:
 # link-time interception, so pty.cc's calls are rewritten to __wrap_<name>.
+PREFIX_MAP_FLAGS=(
+  "-ffile-prefix-map=$REPO_ROOT=/build/pocket-harness"
+  "-ffile-prefix-map=$R=/build/native"
+  "-ffile-prefix-map=$SRC=/build/node-pty"
+  "-ffile-prefix-map=$OUT=/build/out"
+  "-ffile-prefix-map=$HOME=/build/home"
+)
 SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE
+  "${PREFIX_MAP_FLAGS[@]}"
   -I "$IEC_ROOT" -I "$IEC_ROOT/common")
 
 "$CC" --target="$PTY_TARGET" --sysroot="$SYSROOT" "${SHIM_CFLAGS[@]}" \
@@ -51,7 +59,7 @@ WRAP_FLAGS=()
 for name in "${WRAPS[@]}"; do WRAP_FLAGS+=("-Wl,--wrap=$name"); done
 
 "$CXX" --target="$PTY_TARGET" --sysroot="$SYSROOT" \
-  -O2 -fPIC -shared -std=c++17 -pthread \
+  -O2 -fPIC -shared -std=c++17 -pthread "${PREFIX_MAP_FLAGS[@]}" \
   -DNAPI_VERSION=9 -DNAPI_CPP_EXCEPTIONS -DNODE_ADDON_API_DISABLE_DEPRECATED \
   -I "$NAPIDIR" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
   -o "$OUT/pty.node" "$SRC/src/unix/pty.cc" \

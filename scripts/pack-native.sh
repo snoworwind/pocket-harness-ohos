@@ -34,7 +34,14 @@ source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
 if [ "$LIB_ARCH" = arm64-v8a ]; then
-  LO_WORK="${LO_WORK:-$HOME/lo-ohos}"
+  if [ -z "${LO_WORK:-}" ]; then
+    if [ -d /build/libreoffice ] || [ ! -d "$HOME/lo-ohos" ]; then
+      LO_WORK=/build/libreoffice
+    else
+      LO_WORK="$HOME/lo-ohos"
+      note "警告：回退使用 $LO_WORK（建议迁移到固定构建目录 /build/libreoffice 以避免产物嵌入用户名）"
+    fi
+  fi
   OFFICE_NATIVE_INSDIR="${OFFICE_NATIVE_INSDIR:-$LO_WORK/src/core/instdir}"
   OFFICE_NATIVE_WORKER="${OFFICE_NATIVE_WORKER:-$LO_WORK/out/libdshoffice.so}"
   if [ ! -f "$OFFICE_NATIVE_INSDIR/program/libsofficeapp.so" ] || [ ! -f "$OFFICE_NATIVE_WORKER" ]; then
@@ -185,7 +192,7 @@ if [ -f "$SHIP_LIST" ]; then
     node "$PROJECT/scripts/engine-patch/libreoffice-ohos.mjs" \
       "$WORK/engine/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js"
     STAGE_FONT_ARGS=()
-    OFFICE_NATIVE_FONTS="${OFFICE_NATIVE_FONTS:-${LO_WORK:-$HOME/lo-ohos}/fonts}"
+    OFFICE_NATIVE_FONTS="${OFFICE_NATIVE_FONTS:-${LO_WORK:-/build/libreoffice}/fonts}"
     if [ -d "$OFFICE_NATIVE_FONTS" ]; then
       STAGE_FONT_ARGS=(--fonts-dir "$OFFICE_NATIVE_FONTS")
     fi
@@ -314,13 +321,15 @@ if [ "${#missing[@]}" -gt 0 ]; then
   note "缺库：${missing[*]}"
 fi
 
-# 统一把外部产出的 tar/tar.gz 转成 zstd（保留与 HAR 同名的 rawfile，避免合并资源时
-# 同时打入两份；设备端 libarchive.so.13 内置 libzstd，按内容魔数自动识别）。
+# 统一把外部产出的 tar/tar.gz 规范所有者元数据后转成 zstd（保留与 HAR 同名的 rawfile，
+# 避免合并资源时同时打入两份；设备端 libarchive.so.13 内置 libzstd，按内容魔数自动识别）。
 repack_zstd() {
   local src="$1" dst="$2" label="$3"
   local raw="$WORK/$(basename "$dst").raw"
+  local norm="$WORK/$(basename "$dst").norm"
   local zst="$WORK/$(basename "$dst").zst"
   command -v zstd >/dev/null 2>&1 || fail "缺少 zstd"
+  command -v python3 >/dev/null 2>&1 || fail "缺少 python3（用于规范 TAR 所有者元数据）"
   local magic
   magic=$(od -An -tx1 -N4 "$src" | tr -d ' \n')
   case "$magic" in
@@ -328,11 +337,13 @@ repack_zstd() {
     28b52ffd*) zstd -dc "$src" > "$raw" ;;
     *) cp -f "$src" "$raw" ;;
   esac
-  zstd -15 -T0 -q -f "$raw" -o "$zst"
-  zstd -dc "$zst" | cmp - "$raw" || fail "$label zstd 压缩校验失败"
+  python3 "$PROJECT/scripts/normalize-tar.py" "$raw" "$norm" \
+    || fail "$label TAR 所有者规范化失败"
+  zstd -15 -T0 -q -f "$norm" -o "$zst"
+  zstd -dc "$zst" | cmp - "$norm" || fail "$label zstd 压缩校验失败"
   cp -f "$zst" "$dst"
-  rm -f "$raw" "$zst"
-  note "$label (zstd) $(file_size "$dst") 字节"
+  rm -f "$raw" "$norm" "$zst"
+  note "$label (zstd, normalized) $(file_size "$dst") 字节"
 }
 
 # CPython 标准库（含 pip/setuptools/wheel）与 Vim 运行时由各自构建脚本产出。
@@ -463,4 +474,9 @@ node "$PROJECT/scripts/runtime-manifest.mjs" sync
 RUNTIME_VERSION=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$MANIFEST" | head -1)
 [ -n "$RUNTIME_VERSION" ] || fail "runtime-manifest.version 回读失败"
 note "runtime-manifest.json 已写入：version=$RUNTIME_VERSION（$(grep -c '"name"' "$MANIFEST") 个命令）"
+if [ "${SKIP_RELEASE_AUDIT:-0}" != "1" ]; then
+  node "$PROJECT/scripts/audit-release-assets.mjs" --staged \
+    || fail "发布资产隐私与完整性审计未通过（排查上述问题，或在分阶段调试时设置 SKIP_RELEASE_AUDIT=1）"
+  note "发布资产隐私与完整性审计通过"
+fi
 note "完成"

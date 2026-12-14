@@ -35,8 +35,15 @@ mkdir -p "$ADDON_STAGE"
 BUILD="$ADDON_STAGE/.build"
 mkdir -p "$BUILD/obj"
 
+PREFIX_MAP_FLAGS=(
+  "-ffile-prefix-map=$NATIVE_ROOT=/build/native"
+  "-ffile-prefix-map=$ADDON_SRC=/build/addon-src"
+  "-ffile-prefix-map=$NODE_SRC=/build/node"
+  "-ffile-prefix-map=$HOME=/build/home"
+)
+
 echo '=== flock（@deepseek-ai/node-addon-system）==='
-"$CC" $TARGET --sysroot="$SYSROOT" -O2 -fPIC -shared -D_GNU_SOURCE -DNAPI_VERSION=9 \
+"$CC" $TARGET --sysroot="$SYSROOT" "${PREFIX_MAP_FLAGS[@]}" -O2 -fPIC -shared -D_GNU_SOURCE -DNAPI_VERSION=9 \
   -I "$NODE_SRC/src" -o "$BUILD/system.node" "$SYSTEM_PKG/src/flock.c"
 echo "system.node $(stat -c%s "$BUILD/system.node") 字节"
 
@@ -57,7 +64,7 @@ SOURCES=(
   runtime_context/runtime_profile_napi.cc runtime_compat_napi.cc
 )
 for rel in "${SOURCES[@]}"; do
-  "$CXX" $TARGET --sysroot="$SYSROOT" -O2 -fPIC -fno-exceptions -fvisibility=hidden -std=c++17 \
+  "$CXX" $TARGET --sysroot="$SYSROOT" "${PREFIX_MAP_FLAGS[@]}" -O2 -fPIC -fno-exceptions -fvisibility=hidden -std=c++17 \
     -DNAPI_VERSION=9 -DNODE_ADDON_API_DISABLE_CPP_EXCEPTIONS -DNARB_BACKEND=1 -DNARB_PRODUCT=1 \
     -I "$REPO/packages/native/src" -I "$NAPI_API" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
     -c "$REPO/packages/native/src/$rel" -o "$BUILD/obj/${rel//\//_}.o"

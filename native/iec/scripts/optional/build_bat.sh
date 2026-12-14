@@ -136,9 +136,9 @@ PY
 LINKER_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER"
 export "$LINKER_VAR=$NATIVE_ROOT/compiler/bin/clang"
 export "CC_${RUST_TARGET//-/_}=$NATIVE_ROOT/compiler/bin/clang"
-export "CFLAGS_${RUST_TARGET//-/_}=--target=$OHOS_TARGET --sysroot=$NATIVE_ROOT/sdk/native/sysroot"
+export "CFLAGS_${RUST_TARGET//-/_}=--target=$OHOS_TARGET --sysroot=$NATIVE_ROOT/sdk/native/sysroot -ffile-prefix-map=$BUILD=/build/bat -ffile-prefix-map=$NATIVE_ROOT=/build/native -ffile-prefix-map=$HOME=/build/home"
 export LIBZ_SYS_STATIC=1
-export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld"
+export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld --remap-path-prefix=$BUILD=/build/bat --remap-path-prefix=$CARGO_HOME=/build/cargo --remap-path-prefix=$RUSTUP_HOME=/build/rustup --remap-path-prefix=$HOME=/build/home"
 
 echo "=== cargo build bat ($RUST_TARGET) ==="
 if ! cargo build --release --lib --target "$RUST_TARGET" --locked \
