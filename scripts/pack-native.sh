@@ -28,7 +28,7 @@ WORK="$NATIVE_ROOT/pack"
 PARTIAL=0
 [ "${1:-}" = "--partial" ] && PARTIAL=1
 
-ENGINE_VERSION="0.3.0-rc.1"
+ENGINE_VERSION="0.3.0-rc.2"
 source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }

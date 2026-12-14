@@ -10,6 +10,11 @@ assert.deepEqual(fs.readdirSync(raw).sort(), [...files].sort());
 for (const file of files) {
   assert.deepEqual(fs.readFileSync(path.join(raw, file)), fs.readFileSync(path.join(source, file)), file);
 }
+// DSH checks engines.dsh before falling back to the tool peer requirement.
+const browser = JSON.parse(fs.readFileSync(path.join(raw, 'package.json'), 'utf8'));
+const toolsVersion = browser.peerDependencies['@deepseek-ai/dsh-tools'];
+assert.equal(toolsVersion, '0.3.0-rc.2');
+assert.equal(browser.engines?.dsh ?? toolsVersion, toolsVersion);
 const runtime = fs.readFileSync(path.join(root, 'entry/src/main/ets/platform/NativeRuntime.ets'), 'utf8');
 // Explicit false disables registration; native checks still guard the relay.
 assert.match(runtime, /\.browserAgent === false/);

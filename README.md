@@ -10,9 +10,9 @@
 | --- | --- |
 | 应用名 | Pocket Harness |
 | 包名 | `com.snoworwind.phoh` |
-| 版本 | `0.2.0.1`（versionCode 16） |
+| 版本 | `0.2.1.0`（versionCode 17） |
 | 最低 / 目标 API | HarmonyOS 5.1.0（API 18）/ API 24 |
-| 引擎 | `@deepseek-ai/dsh` 0.3.0-rc.1（web profile） |
+| 引擎 | `@deepseek-ai/dsh` 0.3.0-rc.2（web profile） |
 | 主要运行时 | Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.0、CPython 3.12.14、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](docs/SOURCES.md)） |
 | 分发方式 | GitHub Release：未签名 arm64 HAP + arm64 原生库（**暂不计划上架华为应用市场**） |
 

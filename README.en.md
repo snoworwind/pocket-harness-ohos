@@ -10,9 +10,9 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 | --- | --- |
 | App name | Pocket Harness |
 | Bundle | `com.snoworwind.phoh` |
-| Version | `0.2.0.1` (versionCode 16) |
+| Version | `0.2.1.0` (versionCode 17) |
 | Min / target API | HarmonyOS 5.1.0 (API 18) / API 24 |
-| Engine | `@deepseek-ai/dsh` 0.3.0-rc.1 (web profile) |
+| Engine | `@deepseek-ai/dsh` 0.3.0-rc.2 (web profile) |
 | Main runtime | Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](docs/SOURCES.md)) |
 | Distribution | GitHub Release: unsigned ARM64 HAP + ARM64 native libraries (**no AppGallery release planned**) |
 
