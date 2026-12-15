@@ -23,6 +23,6 @@ jobs:
           node-version: 26
       - name: Check runtime manifest
         run: |
-          # 归档是构建产物、不入库：clean checkout 上脚本会打印“跳过校验”并以 0 退出。
-          # 真正的门禁在打包机上：node scripts/runtime-manifest.mjs check
-          node scripts/runtime-manifest.mjs check
+          # 归档是构建产物、不入库：clean checkout 上需显式传 --allow-missing，
+          # 仅校验清单结构与跳过归档哈希；真正的门禁在打包机上：node scripts/runtime-manifest.mjs check
+          node scripts/runtime-manifest.mjs check --allow-missing
