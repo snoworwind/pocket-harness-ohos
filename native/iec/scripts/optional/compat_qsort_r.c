@@ -7,8 +7,8 @@
  */
 #include <stdlib.h>
 
-static int (*iec_qsort_cmp)(const void *, const void *, void *);
-static void *iec_qsort_arg;
+static _Thread_local int (*iec_qsort_cmp)(const void *, const void *, void *);
+static _Thread_local void *iec_qsort_arg;
 
 static int iec_qsort_thunk(const void *a, const void *b)
 {
@@ -18,7 +18,11 @@ static int iec_qsort_thunk(const void *a, const void *b)
 void qsort_r(void *base, size_t nmemb, size_t size,
 	     int (*compar)(const void *, const void *, void *), void *arg)
 {
+	int (*prev_cmp)(const void *, const void *, void *) = iec_qsort_cmp;
+	void *prev_arg = iec_qsort_arg;
 	iec_qsort_cmp = compar;
 	iec_qsort_arg = arg;
 	qsort(base, nmemb, size, iec_qsort_thunk);
+	iec_qsort_cmp = prev_cmp;
+	iec_qsort_arg = prev_arg;
 }

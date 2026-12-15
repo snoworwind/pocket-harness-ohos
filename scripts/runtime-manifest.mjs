@@ -124,6 +124,22 @@ function verifyEngineChecksum(actual) {
   }
 }
 
+function verifyArtifactChecksums(artifacts) {
+  verifyEngineChecksum(artifacts['official-engine.tar.gz']);
+  for (const name of ARTIFACTS) {
+    if (name === 'official-engine.tar.gz') continue;
+    const sums = resolve(toolsDir, `${name.replace(/\.tar(\.gz)?$/, '')}.sha256`);
+    if (!existsSync(sums)) continue;
+    const text = readFileSync(sums, 'utf8').trim();
+    const expected = /^([0-9a-f]{64})\s+(\S+)$/i.exec(text);
+    if (expected === null || expected[2] !== name) {
+      fail(`${sums} 格式不合法：${JSON.stringify(text.slice(0, 120))}`);
+    }
+    if (artifacts[name] !== expected[1].toLowerCase()) {
+      fail(`${name} 的字节与 ${sums} 不一致（清单 ${expected[1]}，实际 ${artifacts[name]}）`);
+    }
+  }
+}
 /** @returns {any} */
 function readManifest() {
   if (!existsSync(manifestPath) || !statSync(manifestPath).isFile()) fail(`找不到 runtime-manifest.json：${manifestPath}`);
@@ -144,6 +160,7 @@ function writeVersion(version) {
 
 async function main() {
   const mode = process.argv[2] ?? 'sync';
+  const allowMissing = process.argv.includes('--allow-missing');
   if (mode !== 'sync' && mode !== 'check' && mode !== 'print') {
     fail(`未知模式 ${JSON.stringify(mode)}（可用：sync / check / print）`);
   }
@@ -154,12 +171,12 @@ async function main() {
     fail(`运行时归档不完整：缺少 ${missing.join(', ')}；请先跑 scripts/pack-native.sh 或补齐归档`);
   }
   if (present.length === 0) {
-    // 归档是构建产物、不入库：CI/clean checkout 上没有东西可算，只能跳过。
-    if (mode === 'check') {
-      console.log('runtime-manifest: 未找到运行时归档（构建产物），跳过校验；发布前在打包机执行 check');
+    // 归档是构建产物、不入库：仅在显式传 --allow-missing 时跳过，避免发布门禁静默放行。
+    if (mode === 'check' && allowMissing) {
+      console.log('runtime-manifest: 未找到运行时归档（构建产物），因 --allow-missing 跳过校验');
       return;
     }
-    fail('缺少运行时归档（构建产物，不入库）：请在打包机运行 scripts/pack-native.sh 或用 build.mjs 构建');
+    fail('缺少运行时归档（构建产物，不入库）：请在打包机运行 scripts/pack-native.sh 或用 build.mjs 构建（CI 无归档校验请传 --allow-missing）');
   }
 
   const artifacts = {};
@@ -168,7 +185,7 @@ async function main() {
     const path = resolve(toolsDir, name);
     if (existsSync(path)) artifacts[name] = await fileSha256(path);
   }
-  verifyEngineChecksum(artifacts['official-engine.tar.gz']);
+  verifyArtifactChecksums(artifacts);
 
   let version;
   try {

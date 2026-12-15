@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -111,18 +112,50 @@ static void report(const char *msg) {
     if (write(STDERR_FILENO, msg, strlen(msg))) {}
 }
 
-/* Collects a NULL-terminated varargs argument list into argv, which must have
- * room for max entries including the terminator. */
-static void va_to_argv(const char *arg0, va_list ap, char *argv[], int max) {
-    int i = 0;
+/* Collects a NULL-terminated varargs argument list into argv. Uses stack_buf
+ * up to stack_cap entries and grows on the heap when more arguments arrive.
+ * Takes va_list by pointer so callers like execle() can read the trailing envp
+ * on architectures where va_list is a struct (e.g. AArch64 AAPCS64). */
+static char **va_to_argv(const char *arg0, va_list *ap, char *stack_buf[],
+                         size_t stack_cap, int *heap_out) {
+    size_t cap = stack_cap;
+    size_t i = 0;
+    char **argv = stack_buf;
+    *heap_out = 0;
 
-    if (arg0 && i < max - 1) argv[i++] = (char *)arg0;
-    for (;;) {
-        char *arg = va_arg(ap, char *);
-        if (!arg) break;
-        if (i < max - 1) argv[i++] = arg;
+    if (arg0) {
+        argv[i++] = (char *)arg0;
+        for (;;) {
+            char *arg = va_arg(*ap, char *);
+            if (!arg) break;
+            if (i + 1 >= cap) {
+                size_t new_cap = cap * 2;
+                char **next;
+                if (new_cap < cap || new_cap > SIZE_MAX / sizeof(char *)) {
+                    if (*heap_out) free(argv);
+                    errno = ENOMEM;
+                    return NULL;
+                }
+                if (*heap_out) {
+                    next = (char **)realloc(argv, new_cap * sizeof(char *));
+                } else {
+                    next = (char **)malloc(new_cap * sizeof(char *));
+                    if (next) memcpy(next, argv, i * sizeof(char *));
+                }
+                if (!next) {
+                    if (*heap_out) free(argv);
+                    errno = ENOMEM;
+                    return NULL;
+                }
+                argv = next;
+                cap = new_cap;
+                *heap_out = 1;
+            }
+            argv[i++] = arg;
+        }
     }
     argv[i] = NULL;
+    return argv;
 }
 
 /* ----------------------------------------------------------------------- */
@@ -618,37 +651,67 @@ int IEC_EXPORT(execvpe)(const char *file, char *const argv[], char *const envp[]
 }
 
 int IEC_EXPORT(execl)(const char *path, const char *arg0, ...) {
-    char *argv[64];
+    char *stack_argv[64];
+    char **argv;
+    int heap = 0, rc;
     va_list ap;
 
     va_start(ap, arg0);
-    va_to_argv(arg0, ap, argv, 64);
+    argv = va_to_argv(arg0, &ap, stack_argv, 64, &heap);
     va_end(ap);
-    return exec_common(CALL_EXECL, path, argv, NULL);
+    if (!argv) return -1;
+    rc = exec_common(CALL_EXECL, path, argv, NULL);
+    if (heap) {
+        int saved = errno;
+        free(argv);
+        errno = saved;
+    }
+    return rc;
 }
 
 int IEC_EXPORT(execlp)(const char *file, const char *arg0, ...) {
-    char *argv[64];
+    char *stack_argv[64];
+    char **argv;
+    int heap = 0, rc;
     va_list ap;
 
     va_start(ap, arg0);
-    va_to_argv(arg0, ap, argv, 64);
+    argv = va_to_argv(arg0, &ap, stack_argv, 64, &heap);
     va_end(ap);
-    return exec_common(CALL_EXECLP, file, argv, NULL);
+    if (!argv) return -1;
+    rc = exec_common(CALL_EXECLP, file, argv, NULL);
+    if (heap) {
+        int saved = errno;
+        free(argv);
+        errno = saved;
+    }
+    return rc;
 }
 
 /* execle is the odd one out: the environment follows the terminating NULL of the
  * argument list, so the varargs have to be walked before it can be read. */
 int IEC_EXPORT(execle)(const char *path, const char *arg0, ...) {
-    char *argv[64];
+    char *stack_argv[64];
+    char **argv;
     char *const *envp;
+    int heap = 0, rc;
     va_list ap;
 
     va_start(ap, arg0);
-    va_to_argv(arg0, ap, argv, 64);
+    argv = va_to_argv(arg0, &ap, stack_argv, 64, &heap);
+    if (!argv) {
+        va_end(ap);
+        return -1;
+    }
     envp = va_arg(ap, char *const *);
     va_end(ap);
-    return exec_common(CALL_EXECLE, path, argv, envp);
+    rc = exec_common(CALL_EXECLE, path, argv, envp);
+    if (heap) {
+        int saved = errno;
+        free(argv);
+        errno = saved;
+    }
+    return rc;
 }
 
 /* ------------------------------------------------------------------ */
@@ -665,14 +728,33 @@ int IEC_EXPORT(execle)(const char *path, const char *arg0, ...) {
 
 int IEC_EXPORT(system)(const char *cmd) {
     pid_t pid;
-    int status;
+    int status = -1;
+    int saved_errno = 0;
+    struct sigaction ign, old_int, old_quit;
+    sigset_t chld_mask, old_mask;
 
     /* POSIX: system(NULL) asks whether a shell is available. */
     if (cmd == NULL) return 1;
+
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    sigaction(SIGINT, &ign, &old_int);
+    sigaction(SIGQUIT, &ign, &old_quit);
+
+    sigemptyset(&chld_mask);
+    sigaddset(&chld_mask, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &chld_mask, &old_mask);
+
     pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
+    if (pid < 0) {
+        saved_errno = errno;
+    } else if (pid == 0) {
         char *argv[4];
+
+        sigaction(SIGINT, &old_int, NULL);
+        sigaction(SIGQUIT, &old_quit, NULL);
+        sigprocmask(SIG_SETMASK, &old_mask, NULL);
 
         argv[0] = (char *)"sh";
         argv[1] = (char *)"-c";
@@ -680,16 +762,26 @@ int IEC_EXPORT(system)(const char *cmd) {
         argv[3] = NULL;
         exec_common(CALL_EXECVP, "sh", argv, NULL);
         _exit(127);
+    } else {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                saved_errno = errno;
+                status = -1;
+                break;
+            }
+        }
     }
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) return -1;
-    }
+
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGQUIT, &old_quit, NULL);
+    sigprocmask(SIG_SETMASK, &old_mask, NULL);
+    if (saved_errno != 0) errno = saved_errno;
     return status;
 }
 
-/* FILE* -> child pid, so pclose() waits for the right child. A command so is
- * single-threaded and rarely has more than a couple of pipes open at once. */
+/* FILE* -> child pid, so pclose() waits for the right child. */
 enum { IEC_POPEN_SLOTS = 16 };
+static pthread_mutex_t g_popen_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { FILE *fp; pid_t pid; } g_popen[IEC_POPEN_SLOTS];
 
 static void popen_reap(pid_t pid) {
@@ -708,6 +800,8 @@ FILE *IEC_EXPORT(popen)(const char *cmd, const char *mode) {
     }
     rd = mode[0] == 'r';
     if (pipe(fds) < 0) return NULL;
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
 
     pid = fork();
     if (pid < 0) {
@@ -719,7 +813,9 @@ FILE *IEC_EXPORT(popen)(const char *cmd, const char *mode) {
         char *argv[4];
 
         /* The child keeps only the pipe end the child side of the program uses;
-         * the exec request carries fd 0/1/2 after the dup2. */
+         * the exec request carries fd 0/1/2 after the dup2 (which clears
+         * FD_CLOEXEC on the target). Other open popen pipes carry FD_CLOEXEC
+         * and are skipped/closed by exec_common(). */
         if (rd) {
             close(fds[0]);
             if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(127);
@@ -744,9 +840,11 @@ FILE *IEC_EXPORT(popen)(const char *cmd, const char *mode) {
         popen_reap(pid);
         return NULL;
     }
+    pthread_mutex_lock(&g_popen_mu);
     for (slot = 0; slot < IEC_POPEN_SLOTS; slot++)
         if (g_popen[slot].fp == NULL) break;
     if (slot == IEC_POPEN_SLOTS) {
+        pthread_mutex_unlock(&g_popen_mu);
         fclose(fp);
         popen_reap(pid);
         errno = EMFILE;
@@ -754,6 +852,7 @@ FILE *IEC_EXPORT(popen)(const char *cmd, const char *mode) {
     }
     g_popen[slot].fp = fp;
     g_popen[slot].pid = pid;
+    pthread_mutex_unlock(&g_popen_mu);
     return fp;
 }
 
@@ -761,15 +860,24 @@ int IEC_EXPORT(pclose)(FILE *fp) {
     int slot, status = -1;
     pid_t pid;
 
+    if (fp == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    pthread_mutex_lock(&g_popen_mu);
     for (slot = 0; slot < IEC_POPEN_SLOTS; slot++)
         if (g_popen[slot].fp == fp) break;
     if (slot == IEC_POPEN_SLOTS) {
+        pthread_mutex_unlock(&g_popen_mu);
         errno = ECHILD;
         return -1;
     }
     pid = g_popen[slot].pid;
     g_popen[slot].fp = NULL;
     g_popen[slot].pid = 0;
+    pthread_mutex_unlock(&g_popen_mu);
+
     fclose(fp);                    /* flush before the child can exit */
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) return -1;

@@ -5,8 +5,8 @@ import { webview } from '@kit.ArkWeb';
 // 同名数据（GUI 的登录 cookie 就在默认 profile 里）。
 //
 // 当前 ArkWeb SDK 没有命名 profile / storage partition 接口，无法同时保留多个
-// 会话各自的容器；宿主在会话切换和关闭时调用本函数，保证下一个会话看不到上一个
-// 会话的数据。会话内需要立即清理时也走这里。
+// 会话各自的容器；切换会话默认保留页面与数据（方便切对话查看），宿主在关闭浏览器
+// 或用户点击「清数据」时调用本函数清空 incognito 容器。
 export function clearAgentBrowserData(): void {
   try {
     webview.WebCookieManager.clearAllCookiesSync(true);

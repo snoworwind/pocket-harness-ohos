@@ -76,4 +76,23 @@ inline bool SafeSymlinkTarget(const char* link_name, const char* target) {
     return true;
 }
 
+// Rejects any path component ending with ".IEC_SYMLINK" so regular archive
+// entries cannot forge simulated symlink markers on OHOS.
+inline bool HasIecSymlinkSuffix(const std::string& path) {
+    static constexpr const char kSuffix[] = ".IEC_SYMLINK";
+    static constexpr size_t kSuffixLen = sizeof(kSuffix) - 1;
+    size_t i = 0;
+    while (i < path.size()) {
+        while (i < path.size() && path[i] == '/') i++;
+        size_t j = i;
+        while (j < path.size() && path[j] != '/') j++;
+        if (j > i && (j - i) >= kSuffixLen &&
+            path.compare(j - kSuffixLen, kSuffixLen, kSuffix) == 0) {
+            return true;
+        }
+        i = j;
+    }
+    return false;
+}
+
 }  // namespace iec

@@ -1,4 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
@@ -37,7 +39,9 @@ export const MIRROR_FILENAME = "harmony-native.json";
  */
 export const Config = z.object({
 	keepAlive: z.boolean().default(false).volatile(),
-	showSystemBars: z.boolean().default(false).volatile()
+	showSystemBars: z.boolean().default(false).volatile(),
+	browserAllowIntranet: z.boolean().default(false).volatile(),
+	browserAllowAllPrivate: z.boolean().default(false).volatile()
 });
 
 /**
@@ -60,7 +64,7 @@ function booleanOf(config, key, fallback) {
  * @returns the accepted boolean, defaulting to the enabled state.
  */
 function keepAliveOf(config) {
-	return booleanOf(config, "keepAlive", true);
+	return booleanOf(config, "keepAlive", false);
 }
 
 /**
@@ -78,6 +82,8 @@ export function apply(ctx, config) {
 	const mirror = () => {
 		const keepAlive = keepAliveOf(config);
 		const showSystemBars = booleanOf(config, "showSystemBars", false);
+		const browserAllowIntranet = booleanOf(config, "browserAllowIntranet", false);
+		const browserAllowAllPrivate = booleanOf(config, "browserAllowAllPrivate", false);
 		tail = tail.then(async () => {
 			// 应用壳层还会往同一文件写 autoReview 等开关；这里只更新本插件
 			// 负责的字段，必须保留其它字段，否则插件一挂载就把手工/未来的设置冲掉。
@@ -88,11 +94,21 @@ export function apply(ctx, config) {
 			} catch (error) {
 				/* 首次写入或文件损坏：按空对象处理 */
 			}
-			const body = JSON.stringify({ ...previous, keepAlive, showSystemBars });
-			await mkdir(dirname(file), { recursive: true });
-			const temporary = `${file}.${process.pid}.tmp`;
-			await writeFile(temporary, body, "utf8");
-			await rename(temporary, file);
+			const body = JSON.stringify({ ...previous, keepAlive, showSystemBars, browserAllowIntranet, browserAllowAllPrivate });
+			await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+			const temporary = `${file}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+			let handle;
+			try {
+				handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW || 0), 0o600);
+				await handle.writeFile(body, "utf8");
+				await handle.close();
+				handle = undefined;
+				await rename(temporary, file);
+			} catch (writeError) {
+				if (handle) await handle.close().catch(() => {});
+				await unlink(temporary).catch(() => {});
+				throw writeError;
+			}
 		}).catch((error) => {
 			ctx.logger?.warn?.(error);
 		});
@@ -102,8 +118,8 @@ export function apply(ctx, config) {
 	mirror();
 	ctx.on("loader/volatile-update", (paths) => {
 		if (!Array.isArray(paths)) return;
-		// keepAlive 与 showSystemBars 都镜像给应用壳层。
-		if (!paths.some((path) => Array.isArray(path) && (path[0] === "keepAlive" || path[0] === "showSystemBars"))) return;
+		const mirroredKeys = new Set(["keepAlive", "showSystemBars", "browserAllowIntranet", "browserAllowAllPrivate"]);
+		if (!paths.some((path) => Array.isArray(path) && mirroredKeys.has(path[0]))) return;
 		mirror();
 	});
 

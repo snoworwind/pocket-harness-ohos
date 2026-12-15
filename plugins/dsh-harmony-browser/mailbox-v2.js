@@ -18,9 +18,11 @@
 // checked immediately before invocation, but clock changes or expiry between that
 // check and invocation can still race; it cannot stop an already started action.
 
+import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { isBlockedHost } from './policy.js';
 
 const id = () => randomBytes(24).toString('hex');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -33,7 +35,7 @@ async function syncDir(p) {
   try { await h.sync(); } finally { await h.close(); }
 }
 async function marker(p) {
-  await fs.mkdir(p);
+  await fs.mkdir(p, { mode: 0o700 });
   await syncDir(path.dirname(p));
 }
 const MAX_BYTES = 64 * 1024;
@@ -41,13 +43,13 @@ async function publish(dir, name, value) {
   const bytes = Buffer.from(JSON.stringify(value), 'utf8');
   if (bytes.length > MAX_BYTES) throw new Error('mailbox file too large');
   const tmp = path.join(dir, `.${name}-${id()}`);
-  const h = await fs.open(tmp, 'wx', 0o600);
+  const h = await fs.open(tmp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW || 0), 0o600);
   try { await h.writeFile(bytes); await h.sync(); } finally { await h.close(); }
   await fs.rename(tmp, path.join(dir, name));
   await syncDir(dir);
 }
 async function readJson(p) {
-  const h = await fs.open(p, 'r');
+  const h = await fs.open(p, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
     const buffer = Buffer.alloc(MAX_BYTES + 1);
     let length = 0;
@@ -75,7 +77,14 @@ function validateEnvelope(obj, generation, keys) {
 // command fields. open carries a URL; observe has no arguments.
 function validatePayload(payload) {
   if (exactKeys(payload, ['operation', 'url']) && payload.operation === 'open' &&
-      typeof payload.url === 'string' && payload.url.length > 0) return;
+      typeof payload.url === 'string' && payload.url.length > 0) {
+    if (Buffer.byteLength(payload.url, 'utf8') > 4096) throw new Error('mailbox payload URL too large');
+    if (/[\u0000-\u0020\u007f]/.test(payload.url)) throw new Error('invalid mailbox payload');
+    let parsed;
+    try { parsed = new URL(payload.url); } catch { throw new Error('invalid mailbox payload'); }
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username && !parsed.password && !isBlockedHost(parsed.hostname)) return;
+  }
   if (exactKeys(payload, ['operation']) && payload.operation === 'observe') return;
   throw new Error('invalid mailbox payload');
 }
@@ -91,7 +100,7 @@ export async function createRequest(root, payload, { deadline = Date.now() + 500
   if (Date.now() >= deadline) throw new Error('mailbox deadline expired');
   const active = path.join(root, 'active');
   const generation = id();
-  await fs.mkdir(active);
+  await fs.mkdir(active, { mode: 0o700 });
   const dir = path.join(active, generation);
   try {
     await syncDir(root);
@@ -178,7 +187,7 @@ export async function receiveOnce(root, execute) {
   validateDeadline(request.deadline);
   validatePayload(request.payload);
   if (Date.now() >= request.deadline) return false;
-  try { await fs.mkdir(path.join(dir, 'claim')); }
+  try { await fs.mkdir(path.join(dir, 'claim'), { mode: 0o700 }); }
   catch (e) { if (e.code === 'EEXIST' || isMissing(e)) return false; throw e; }
   await syncDir(dir);
   if (await exists(path.join(active, 'revoke')) || await exists(path.join(dir, 'revoke'))) return false;
@@ -190,6 +199,6 @@ export async function receiveOnce(root, execute) {
   // Do not fsync the containing directory after mkdir(done): that would access
   // the slot after done. Durability therefore additionally requires mkdir(done)
   // itself to be durable, a target-platform requirement not proven here.
-  await fs.mkdir(path.join(dir, 'done'));
+  await fs.mkdir(path.join(dir, 'done'), { mode: 0o700 });
   return true;
 }

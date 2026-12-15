@@ -276,6 +276,8 @@ static bool ProbeAnonRwx() {
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return false;
     memcpy(p, kJitCode, sizeof kJitCode);
+    __builtin___clear_cache(static_cast<char*>(p),
+                            static_cast<char*>(p) + sizeof kJitCode);
     const bool ok = RunJitCode(p);
     munmap(p, kProbePage);
     return ok;
@@ -312,6 +314,8 @@ static bool ProbeMprotect(int prot, bool toggle) {
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return false;
     memcpy(p, kJitCode, sizeof kJitCode);
+    __builtin___clear_cache(static_cast<char*>(p),
+                            static_cast<char*>(p) + sizeof kJitCode);
 
 #if defined(__linux__)
     if (toggle) JitToggle(0);

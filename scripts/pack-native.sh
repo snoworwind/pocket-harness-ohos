@@ -56,13 +56,13 @@ elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
 fi
 file_size() { stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"; }
 if command -v readelf >/dev/null 2>&1; then
-  READELF=readelf
+  READELF=(readelf)
 elif command -v llvm-readelf >/dev/null 2>&1; then
-  READELF=llvm-readelf
+  READELF=(llvm-readelf)
 elif command -v xcrun >/dev/null 2>&1 && xcrun --find llvm-readelf >/dev/null 2>&1; then
-  READELF="xcrun llvm-readelf"
+  READELF=(xcrun llvm-readelf)
 else
-  READELF=""
+  READELF=()
 fi
 
 # name|library|entry|arity|elf-stub
@@ -147,8 +147,20 @@ FOUND_ENGINE_VERSION=$(node -p 'require(process.argv[1]).version' "$ENGINE_PACKA
 [ "$FOUND_ENGINE_VERSION" = "$ENGINE_VERSION" ] \
   || fail "引擎版本不匹配：需要 $ENGINE_VERSION，实际为 $FOUND_ENGINE_VERSION"
 
+if [ -f "$LIB_SRC/libnode.so" ]; then
+  if ! grep -a -F -q "node.js/v$NODE_VERSION" "$LIB_SRC/libnode.so"; then
+    FOUND_NODE_STR="$(grep -a -o -E 'node\.js/v[0-9]+\.[0-9]+\.[0-9]+' "$LIB_SRC/libnode.so" | head -n 1 || true)"
+    fail "libnode.so 版本不匹配：需要 v$NODE_VERSION（见 node-version.sh），实际为 ${FOUND_NODE_STR:-未知}（$LIB_SRC/libnode.so）；请检查 NATIVE_ROOT 是否指向对应 Node $NODE_VERSION 的构建树"
+  fi
+fi
+
 mkdir -p "$PROJECT/entry/libs/$LIB_ARCH" \
          "$PROJECT/entry/src/main/resources/rawfile/tools"
+# 全量打包时先清理上次残留的 .so（含 LibreOffice 核心库），避免重复运行
+# pack-native.sh 时被 stage-libreoffice-ohos.py 报“与已有 HAP 库冲突”。
+if [ "$PARTIAL" -eq 0 ]; then
+  rm -f "$PROJECT/entry/libs/$LIB_ARCH/"*.so "$PROJECT/entry/libs/$LIB_ARCH/"*.so.*
+fi
 
 missing=()
 for lib in $LIBS; do
@@ -157,8 +169,8 @@ for lib in $LIBS; do
     [ "$PARTIAL" -eq 1 ] && continue
     fail "缺少原生库 $lib（先构建：scripts/optional/build_node.sh 等）"
   fi
-  if [ -n "$READELF" ]; then
-    "$READELF" -h "$LIB_SRC/$lib" | grep -F "$ELF_MACHINE" >/dev/null || fail "$lib 的 ELF 架构不匹配 $LIB_ARCH"
+  if [ "${#READELF[@]}" -gt 0 ]; then
+    "${READELF[@]}" -h "$LIB_SRC/$lib" | grep -F "$ELF_MACHINE" >/dev/null || fail "$lib 的 ELF 架构不匹配 $LIB_ARCH"
   fi
   cp -f "$LIB_SRC/$lib" "$PROJECT/entry/libs/$LIB_ARCH/$lib"
   note "libs/$lib $(file_size "$LIB_SRC/$lib") 字节"
@@ -275,8 +287,15 @@ EOF
 
   # pnpm：DSH 的插件管理器用 `execa("pnpm")` 装/删用户插件，设备上没有它就装不了。
   # 随引擎分发（JS 实现，由 libnode.so 的 iec_pnpm_main 入口启动）。
-  PNPM_TGZ="${PNPM_TGZ:-/var/tmp/pnpm-pack/pnpm-10.34.9.tgz}"
+  PNPM_TGZ="${PNPM_TGZ:-$NATIVE_ROOT/pnpm-pack/pnpm-10.34.9.tgz}"
   if [ -f "$PNPM_TGZ" ]; then
+    if [ -n "${PNPM_SHA256:-}" ]; then
+      echo "${PNPM_SHA256}  ${PNPM_TGZ}" | sha256sum -c - || fail "pnpm 归档 SHA-256 校验失败：$PNPM_TGZ"
+    elif [ -f "${PNPM_TGZ}.sha256" ]; then
+      ( cd "$(dirname "$PNPM_TGZ")" && sha256sum -c "$(basename "${PNPM_TGZ}.sha256")" ) || fail "pnpm 归档 SHA-256 校验失败"
+    else
+      fail "缺少 pnpm 完整性校验（请设置 PNPM_SHA256 或提供 ${PNPM_TGZ}.sha256）"
+    fi
     rm -rf "$WORK/engine/node_modules/pnpm"
     mkdir -p "$WORK/engine/node_modules/pnpm"
     tar -xzf "$PNPM_TGZ" -C "$WORK/engine/node_modules/pnpm" --strip-components=1
@@ -288,8 +307,8 @@ EOF
     fail "未找到 $PNPM_TGZ，设备上将无法安装插件"
   fi
   while IFS= read -r addon; do
-    if [ -n "$READELF" ]; then
-      "$READELF" -h "$addon" | grep -F "$ELF_MACHINE" >/dev/null || fail "原生插件架构不匹配 $LIB_ARCH: $addon"
+    if [ "${#READELF[@]}" -gt 0 ]; then
+      "${READELF[@]}" -h "$addon" | grep -F "$ELF_MACHINE" >/dev/null || fail "原生插件架构不匹配 $LIB_ARCH: $addon"
     fi
   done < <(find "$WORK/engine" -type f -name '*.node')
   # 完整性清单：上游依赖树可能没有 lockfile；有则一并归档，并总是生成逐文件
@@ -369,12 +388,19 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
       grep -Eq 'PyInit__imaging|PIL\._imaging' "$WORK/libpython.strings" \
         || fail "libpython.so 与 python-stdlib.tar 不匹配：stdlib 含 Pillow 垫片但 libpython.so 缺少 Pillow 静态扩展"
     fi
-    if [ -n "$READELF" ] && command -v python3 >/dev/null 2>&1; then
-      python3 - "$READELF" "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" <<'PY' \
+    if [ "${#READELF[@]}" -gt 0 ] && command -v python3 >/dev/null 2>&1; then
+      HAS_LXML=0; grep -Fq 'site-packages/lxml/etree.py' "$WORK/python-stdlib.list" && HAS_LXML=1
+      HAS_PIL=0; grep -Fq 'site-packages/PIL/_imaging.py' "$WORK/python-stdlib.list" && HAS_PIL=1
+      python3 - "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" "$HAS_LXML" "$HAS_PIL" "${READELF[@]}" <<'PY' \
         || fail "libpython.so 的 _PyImport_Inittab 缺少必需内置模块登记（请用 PY_RECONFIGURE=1 重编 build_python.sh）"
 import subprocess, sys
-readelf, so = sys.argv[1], sys.argv[2]
-syms = subprocess.check_output([readelf, "-Ws", "--dyn-syms", so], text=True)
+so, has_lxml, has_pil, readelf_cmd = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1", sys.argv[4:]
+required = ["PyInit__bz2", "PyInit__sqlite3"]
+if has_lxml:
+    required.append("PyInit_etree")
+if has_pil:
+    required.append("PyInit__imaging")
+syms = subprocess.check_output(readelf_cmd + ["-Ws", "--dyn-syms", so], text=True)
 addrs = {}
 inittab_ptr = None
 for line in syms.splitlines():
@@ -384,10 +410,10 @@ for line in syms.splitlines():
     name = parts[-1]
     if name == "PyImport_Inittab":
         inittab_ptr = int(parts[1], 16)
-    elif name in ("PyInit__bz2", "PyInit__sqlite3", "PyInit_etree", "PyInit__imaging"):
+    elif name in required:
         addrs[name] = int(parts[1], 16)
 assert inittab_ptr is not None, "missing PyImport_Inittab"
-rela = subprocess.check_output([readelf, "-rW", so], text=True)
+rela = subprocess.check_output(readelf_cmd + ["-rW", so], text=True)
 rel_map = {}
 for line in rela.splitlines():
     parts = line.split()
@@ -398,7 +424,7 @@ for line in rela.splitlines():
             continue
         rel_map[off] = line
 assert inittab_ptr in rel_map, f"no relocation for PyImport_Inittab @ 0x{inittab_ptr:x}"
-# R_AARCH64_RELATIVE format: <off> <info> <type> <addend_hex>
+# R_AARCH64_RELATIVE / R_X86_64_RELATIVE: last token is addend hex
 inittab_start = int(rel_map[inittab_ptr].split()[-1], 16)
 # Walk 16-byte struct _inittab { const char *name; PyObject *(*initfunc)(void); }
 init_lines = []
@@ -407,7 +433,7 @@ while cur in rel_map or (cur + 8) in rel_map:
     if (cur + 8) in rel_map:
         init_lines.append(rel_map[cur + 8].lower())
     cur += 16
-for req in ("PyInit__bz2", "PyInit__sqlite3", "PyInit_etree", "PyInit__imaging"):
+for req in required:
     assert req in addrs, f"missing symbol {req}"
     hex_addr = f"{addrs[req]:x}"
     req_l = req.lower()

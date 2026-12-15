@@ -155,11 +155,12 @@ const RESOURCE_URL_DOCUMENT_SCRIPT: string =
 const BRIDGE_DOCUMENT_SCRIPT: string =
   "(function(){try{" +
   // __DSH_NONCE__ 由 Index.bridgeDocumentScript() 换成每次启动的随机 UUID；
-  // 终端/下载桥消息必须带这个 nonce，避免同源以外的页面伪造。
-  "window.__dshNonce=__DSH_NONCE__;" +
+  // 终端/下载桥消息必须带这个 nonce，避免同源以外或子框架页面伪造。
+  "var _n=__DSH_NONCE__;" +
+  "if(window.top===window){try{Object.defineProperty(window,'__dshNonce',{value:_n,writable:false,enumerable:false,configurable:false});}catch(e){window.__dshNonce=_n;}}" +
   "if(window.__dshNativeBridge){return;}window.__dshNativeBridge=true;" +
   "var CH=262144;" +
-  "var send=function(u){try{console.log('DSH_TERM:'+window.__dshNonce+':'+JSON.stringify({op:'openExternal',url:String(u)}));}catch(e){}};" +
+  "var send=function(u){try{if(window.top!==window){return;}console.log('DSH_TERM:'+_n+':'+JSON.stringify({op:'openExternal',url:String(u)}));}catch(e){}};" +
   "var external=function(u){var s=String(u||'');if(!/^https?:/i.test(s)){return false;}send(s);return true;};" +
   "window.open=function(url){var s=String(url||'');var stub={closed:false,opener:null,focus:function(){},close:function(){stub.closed=true;},location:{replace:function(u){external(u);},assign:function(u){external(u);}}};try{Object.defineProperty(stub.location,'href',{get:function(){return s;},set:function(u){external(u);},configurable:true});}catch(e){}if(s&&s!=='about:blank'){external(s);}return stub;};" +
   "var nameOf=function(url,fallback){try{var n=decodeURIComponent(String(url).split('?')[0].split('#')[0].split('/').pop()||'');return n||fallback;}catch(e){return fallback;}};" +
@@ -167,7 +168,7 @@ const BRIDGE_DOCUMENT_SCRIPT: string =
   "var b64=function(blob){return new Promise(function(resolve,reject){try{var r=new FileReader();r.onload=function(){var s=String(r.result||'');resolve(s.slice(s.indexOf(',')+1));};r.onerror=function(){reject(new Error('read'));};r.readAsDataURL(blob);}catch(e){reject(e);}});};" +
   "var waits={};" +
   "window.__dshSaveDone=function(id,path){var cb=waits[id];if(cb){delete waits[id];cb(String(path||''));}};" +
-  "var sendBlob=function(name,mime,data){return new Promise(function(resolve,reject){var go=function(left){if(!window.dshNative){if(left<=0){reject(new Error('bridge'));return;}setTimeout(function(){go(left-1);},100);return;}var total=Math.max(1,Math.ceil(data.length/CH));var id=window.__dshNonce+':d'+Date.now().toString(36)+Math.random().toString(36).slice(2);for(var i=0;i<total;i++){if(!window.dshNative.put(id,name,mime,total,i,data.slice(i*CH,(i+1)*CH))){reject(new Error('put'));return;}}var timer=setTimeout(function(){if(waits[id]){delete waits[id];resolve('');}},180000);waits[id]=function(p){clearTimeout(timer);resolve(p);};};go(20);});};" +
+  "var sendBlob=function(name,mime,data){return new Promise(function(resolve,reject){var go=function(left){if(!window.dshNative){if(left<=0){reject(new Error('bridge'));return;}setTimeout(function(){go(left-1);},100);return;}var total=Math.max(1,Math.ceil(data.length/CH));var id=_n+':d'+Date.now().toString(36)+Math.random().toString(36).slice(2);for(var i=0;i<total;i++){if(!window.dshNative.put(id,name,mime,total,i,data.slice(i*CH,(i+1)*CH))){reject(new Error('put'));return;}}var timer=setTimeout(function(){if(waits[id]){delete waits[id];resolve('');}},180000);waits[id]=function(p){clearTimeout(timer);resolve(p);};};go(20);});};" +
   "var saveUrl=function(url,name){return fetch(String(url),{referrerPolicy:'no-referrer'}).then(function(r){if(!r.ok){throw new Error('fetch');}return r.blob();}).then(function(blob){return b64(blob).then(function(data){return sendBlob(String(name||nameOf(url,'download')),blob.type||'',data);});});};" +
   "window.__dshSaveUrl=function(url,name){try{saveUrl(url,name).catch(function(){});}catch(e){}};" +
   "var download=function(a){if(!a||!a.hasAttribute||!a.hasAttribute('download')){return false;}var href=a.href;if(!href){return false;}if(href.indexOf('blob:')!==0&&!/^https?:/i.test(href)){return false;}try{saveUrl(href,a.getAttribute('download')||nameOf(href,'download')).catch(function(){});}catch(e){}return true;};" +
@@ -224,6 +225,8 @@ struct Index {
   private browserHostForeground: boolean = true;
   @State private browserAgentMessage: string = '';
   @State private browserAgentConnected: boolean = false;
+  @State private browserAllowIntranet: boolean = false;
+  @State private browserAllowAllPrivate: boolean = false;
   private stopBrowserAgent(message: string): void {
     this.browserAgentEpoch++;
     this.browserConsent.cancel();
@@ -279,6 +282,15 @@ struct Index {
       deliverReady: async (ready: BrowserRelayReady): Promise<void> => {
         if (epoch !== this.browserAgentEpoch || !this.browserAvailable()) { throw new Error('Browser stopped'); }
         // relay 已发布凭据；这里只确认桥仍属于可见浏览器，不读取或写入凭据。
+      },
+      networkPolicy: () => {
+        let localPort = 0;
+        try { if (this.url !== '') { localPort = Number(new url.URL(this.url).port) || 0; } } catch (_error) {}
+        return {
+          allowIntranet: this.browserAllowIntranet,
+          allowAllPrivate: this.browserAllowAllPrivate,
+          blockedLocalPort: localPort
+        };
       },
       onClosed: (): void => {
         if (epoch === this.browserAgentEpoch) {
@@ -364,6 +376,15 @@ struct Index {
   private webRight: boolean = false;
   private webNav: boolean = false;
   private keepAliveOn: boolean = false;
+  private keepAliveDesired: boolean = false;
+  private keepAliveInFlight: boolean = false;
+  private keepAliveDenied: boolean = false;
+  private backFallbackTimer: number = -1;
+  private darkModeQuery?: mediaquery.MediaQueryListener;
+  private darkModeHandler = (event: mediaquery.MediaQueryResult): void => {
+    this.barDark = event.matches;
+    this.applyBars(this.barDark, this.barDark ? '#101113' : '#F7F7F0');
+  };
   @State private barDark: boolean = false;
   // 页面要给前摄挖孔 / 状态栏（top）和底部手势条（bottom）让出的高度（vp）。
   // 两种模式都保持全屏布局，所以上下都靠这两项留边；非沉浸式顶部等于状态栏
@@ -414,7 +435,7 @@ struct Index {
   private uiWatchRunning: boolean = false;
   private readonly uiWatchScript: string =
     "(function(){try{" +
-    "var d=document.querySelector('[role=dialog][aria-label=\"导航\"]');" +
+    "var d=document.querySelector('[role=dialog][aria-label=\"导航\"],[role=dialog][aria-label=\"Navigation\"]');" +
     "var s=document.querySelector('[data-conversation-session]');" +
     "var ready=!!s&&(s.getAttribute('data-conversation-session')||'').length>0;" +
     "var boot=!!document.querySelector('[data-dsh-boot]');" +
@@ -479,9 +500,19 @@ struct Index {
       // 在下面按前台单独拒绝。
       const dir = this.context.filesDir + '/browser-managed';
       if (!fs.accessSync(dir) || !fs.lstatSync(dir).isDirectory()) { return; }
+      const entries: string[] = [];
       for (const name of fs.listFileSync(dir)) {
+        if (/^launch-request-([a-f0-9]{32})\.json$/.test(name) || name === 'launch-request.json') {
+          entries.push(name);
+        }
+      }
+      // 优先尝试最新写入的请求，避免已超时或未匹配的旧文件饿死新请求。
+      entries.sort((a: string, b: string) => {
+        try { return fs.lstatSync(dir + '/' + b).mtime - fs.lstatSync(dir + '/' + a).mtime; }
+        catch (_error) { return 0; }
+      });
+      for (const name of entries) {
         const match = /^launch-request-([a-f0-9]{32})\.json$/.exec(name);
-        if (!match && name !== 'launch-request.json') { continue; }
         try {
           if (this.handleBrowserLaunch(dir + '/' + name, match ? match[1] : '')) { return; }
         } catch (_error) { /* request is incomplete or its owner removed it */ }
@@ -565,7 +596,7 @@ struct Index {
   private clickSidebarToggle(): void {
     try {
       this.controller.runJavaScript(
-        "(function(){try{var es=[].slice.call(document.querySelectorAll('[aria-label=\"打开侧边栏\"]'));" +
+        "(function(){try{var es=[].slice.call(document.querySelectorAll('[aria-label=\"打开侧边栏\"],[aria-label=\"Open sidebar\"]'));" +
         "for(var i=0;i<es.length;i++){if(es[i].getBoundingClientRect().x>=0){" +
         "es[i].click();es[i].blur();if(document.activeElement)document.activeElement.blur();return;}}}catch(e){}})()"
       ).catch(() => {});
@@ -608,6 +639,11 @@ struct Index {
     this.uiWatchRunning = false;
     if (this.uiTimer >= 0) { clearTimeout(this.uiTimer); this.uiTimer = -1; }
     if (this.downloadTimer >= 0) { clearInterval(this.downloadTimer); this.downloadTimer = -1; }
+    if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1; }
+    if (this.darkModeQuery) {
+      try { this.darkModeQuery.off('change', this.darkModeHandler); } catch (_error) {}
+      this.darkModeQuery = undefined;
+    }
     this.stopUnpackingWatch();
     this.runtime?.stopWebUI();
     const context = this.context;
@@ -637,8 +673,14 @@ struct Index {
       // 展开侧栏就能接着用。只有 tab 上的 ×（或页面关 tab）才调用 closeBrowser。
       this.collapseRightSidebar();
       // 收起由页面异步完成。页面没响应（脚本报错、aria-label 失效）时不能把用户
-      // 困在浮层里：下一拍仍然可见就退回原来的关闭行为。
-      setTimeout(() => { if (this.browserActuallyVisible()) { this.closeBrowser(); } }, 800);
+      // 困在浮层里：下一拍仍然可见就退回原来的关闭行为。记录触发时的会话与状态，
+      // 避免用户迅速重新展开后被旧定时器误关。
+      if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); }
+      const backAt = Date.now();
+      this.backFallbackTimer = setTimeout(() => {
+        this.backFallbackTimer = -1;
+        if (this.browserActuallyVisible() && Date.now() - backAt >= 750) { this.closeBrowser(); }
+      }, 800);
       return true;
     }
     // 页面若已经跑到站外（onLoadIntercept 的兜底没拦住），先把本地界面拉回来，
@@ -675,18 +717,38 @@ struct Index {
     const flags = this.runtime.readUiFlags();
     this.applyKeepAlive(flags.keepAlive);
     this.applySystemBars(flags.showSystemBars);
+    const netFlags = this.runtime.readBrowserNetworkFlags();
+    this.browserAllowIntranet = netFlags.allowIntranet;
+    this.browserAllowAllPrivate = netFlags.allowAllPrivate;
   }
 
   private applyKeepAlive(want: boolean): void {
     const context = this.context;
     if (!context) { return; }
-    if (want === this.keepAliveOn) { return; }
-    if (want) {
-      this.keepAlive.start(context).then((started: boolean) => { this.keepAliveOn = started; }).catch(() => {});
-    } else {
-      this.keepAlive.stop(context).catch(() => {});
+    if (!want) {
+      this.keepAliveDenied = false;
+      if (!this.keepAliveDesired && !this.keepAliveOn && !this.keepAliveInFlight) { return; }
+      this.keepAliveDesired = false;
+      this.keepAliveInFlight = false;
       this.keepAliveOn = false;
+      this.keepAlive.stop(context).catch(() => {});
+      return;
     }
+    if (this.keepAliveOn || this.keepAliveInFlight || this.keepAliveDenied) { return; }
+    this.keepAliveDesired = true;
+    this.keepAliveInFlight = true;
+    this.keepAlive.start(context).then((started: boolean) => {
+      this.keepAliveInFlight = false;
+      if (!this.keepAliveDesired) {
+        this.keepAliveOn = false;
+        return;
+      }
+      this.keepAliveOn = started;
+      if (!started) { this.keepAliveDenied = true; }
+    }).catch(() => {
+      this.keepAliveInFlight = false;
+      this.keepAliveDenied = true;
+    });
   }
 
   // 系统栏开关（同一个镜像文件）：切换系统栏可见性，窗口始终全屏布局。
@@ -724,11 +786,9 @@ struct Index {
     } catch (error) { /* 取不到配置就保持默认 */ }
     try {
       const mq = mediaquery.matchMediaSync('(dark-mode: true)');
+      this.darkModeQuery = mq;
       // 不采用 mq.matches 的初始值：它可能和真实系统色不一致，交给页面同步兜底。
-      mq.on('change', (event: mediaquery.MediaQueryResult) => {
-        this.barDark = event.matches;
-        this.applyBars(this.barDark, this.barDark ? '#101113' : '#F7F7F0');
-      });
+      mq.on('change', this.darkModeHandler);
     } catch (error) { /* 取系统主题失败就保持默认 */ }
   }
 
@@ -793,7 +853,11 @@ struct Index {
   // 渲染进程会被挂住（白屏）。文档开始时已经注入 BRIDGE_DOCUMENT_SCRIPT，这里在
   // 页面加载完再补一次，覆盖文档起点注入失败（例如页面被替换）的情况。
   private installPopupBridge(): void {
-    try { this.controller.runJavaScript(this.bridgeDocumentScript()).catch(() => {}); } catch (error) { /* Web 未挂载 */ }
+    try {
+      const current = this.controller.getUrl();
+      if (!this.isLocalUrl(current)) { return; }
+      this.controller.runJavaScript(this.bridgeDocumentScript()).catch(() => {});
+    } catch (error) { /* Web 未挂载 */ }
   }
   // 把文档起点脚本里的 nonce 占位符换成当前实例的随机值；脚本内容变了，
   // ArkWeb 也不会把它当成重复脚本跳过首次注入。
@@ -814,6 +878,12 @@ struct Index {
       const parsed = new url.URL(this.url);
       return parsed.origin;
     } catch (error) { return ''; }
+  }
+  private localPortNumber(): number {
+    if (this.url === '') { return 0; }
+    try {
+      return Number(new url.URL(this.url).port) || 0;
+    } catch (error) { return 0; }
   }
   // 用 URL 解析后比较 origin，避免 `http://127.0.0.1:8080.evil.com` 这类前缀绕过。
   private isLocalUrl(target: string): boolean {
@@ -921,25 +991,47 @@ struct Index {
     if (length === 0) { return 0; }
     let padding = 0;
     if (chunk.endsWith('==')) { padding = 2; } else if (chunk.endsWith('=')) { padding = 1; }
-    return Math.floor(length / 4) * 3 - padding;
+    return Math.max(0, Math.floor(length / 4) * 3 - padding);
   }
   private async saveDownload(id: string, job: DownloadJob): Promise<void> {
     const context = this.context;
     if (context === undefined) { this.replyDownload(id, ''); return; }
-    const bytes = new util.Base64Helper().decodeSync(job.parts.join(''));
-    // 只写解码视图覆盖的字节。完整视图可直接复用底层缓冲区。
-    const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-      ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     const viewPicker = new picker.DocumentViewPicker(context);
     const selected = await viewPicker.save({ newFileNames: [this.safeFileName(job.name)] });
     if (selected.length === 0) { this.replyDownload(id, ''); return; }
+    const helper = new util.Base64Helper();
     const file = fs.openSync(selected[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
-      let offset = 0;
-      while (offset < buffer.byteLength) {
-        const written = fs.writeSync(file.fd, offset === 0 ? buffer : buffer.slice(offset));
-        if (written <= 0) { throw new Error('文件写入未完成'); }
-        offset += written;
+      let carry = '';
+      for (let i = 0; i < job.parts.length; i++) {
+        const isLast = i === job.parts.length - 1;
+        let chunk = carry + job.parts[i];
+        job.parts[i] = '';
+        if (!isLast) {
+          const rem = chunk.length % 4;
+          if (rem !== 0) {
+            carry = chunk.slice(chunk.length - rem);
+            chunk = chunk.slice(0, chunk.length - rem);
+          } else {
+            carry = '';
+          }
+        } else {
+          carry = '';
+        }
+        if (chunk.length === 0) { continue; }
+        const bytes = helper.decodeSync(chunk);
+        // 只写解码视图覆盖的字节。完整视图可直接复用底层缓冲区。
+        const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        let offset = 0;
+        while (offset < buffer.byteLength) {
+          const written = fs.writeSync(file.fd, offset === 0 ? buffer : buffer.slice(offset));
+          if (written <= 0) { throw new Error('文件写入未完成'); }
+          offset += written;
+        }
+        if (!isLast) {
+          await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+        }
       }
       fs.fsyncSync(file.fd);
     } finally { fs.closeSync(file); }
@@ -951,12 +1043,14 @@ struct Index {
         .catch(() => {});
     } catch (error) { /* Web 未挂载 */ }
   }
-  // console 消息拿不到框架信息：http(s) 来源必须是本 Web 服务；空来源、VM/控制台
-  // 以及 blob: 等没有可比较 origin 的来源交给 nonce 兜底，避免误伤页面自己的桥。
+  // console 消息拿不到框架信息：http(s) 来源必须是本 Web 服务；拒绝 blob:/data:/
+  // about:/javascript:/file: 等非本地来源，空来源仅在主框架仍位于本地 origin 时放行。
   private isLocalConsoleSource(sourceId: string): boolean {
-    if (sourceId === '') { return true; }
+    if (sourceId === '') {
+      try { return this.isLocalUrl(this.controller.getUrl()); } catch (_error) { return false; }
+    }
     const lower = sourceId.toLowerCase();
-    if (lower.indexOf('http://') !== 0 && lower.indexOf('https://') !== 0) { return true; }
+    if (lower.indexOf('http://') !== 0 && lower.indexOf('https://') !== 0) { return false; }
     try {
       const parsed = new url.URL(sourceId);
       return parsed.origin === this.localOrigin();
@@ -992,6 +1086,7 @@ struct Index {
   }
 
   private closeBrowser(): void {
+    if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1; }
     this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
     // 只清数据、回空白页并隐藏，不卸载隐藏 Web：应用在后台时无法新挂载并
     // attach 一个 BrowserView，保留实例才能让下一次工具调用直接重连。
@@ -1033,10 +1128,18 @@ struct Index {
         this.browserTop = top;
         this.browserWidth = Math.max(1, width);
         this.browserHeight = Math.max(1, height);
-        this.browserVisible = message['visible'] === true && width > 1 && height > 1;
+        const nextVisible = message['visible'] === true && width > 1 && height > 1;
+        if (nextVisible !== this.browserVisible && this.backFallbackTimer >= 0) {
+          clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1;
+        }
+        this.browserVisible = nextVisible;
         this.showBrowser = true;
       } else if (op === 'browserVisible') {
-        this.browserVisible = message['visible'] === true;
+        const nextVisible = message['visible'] === true;
+        if (nextVisible !== this.browserVisible && this.backFallbackTimer >= 0) {
+          clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1;
+        }
+        this.browserVisible = nextVisible;
       } else if (op === 'browserClose') {
         this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
         this.browserControl.reset();
@@ -1651,6 +1754,9 @@ struct Index {
           sessionId: this.browserSessionId,
           agentConnected: this.browserAgentConnected,
           agentMessage: this.browserAgentMessage,
+          allowIntranet: this.browserAllowIntranet,
+          allowAllPrivate: this.browserAllowAllPrivate,
+          blockedLocalPort: this.localPortNumber(),
           onStartAgent: () => { this.startBrowserAgent(); },
           onStopAgent: () => { this.stopBrowserAgent('浏览器 Agent 已停止。'); },
           onNavigationFailure: () => {

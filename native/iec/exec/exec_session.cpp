@@ -944,11 +944,21 @@ bool Signal(int id, int signo) {
     if (!session || signo <= 0) return false;
 
     int pid = -1;
+    unsigned long long start_time = 0;
+    bool done = false;
     {
         std::lock_guard<std::mutex> lock(session->mu);
         pid = session->pid;
+        start_time = session->start_time;
+        done = session->done;
     }
-    if (pid <= 0) return false;
+    if (pid <= 0 || done) return false;
+    if (!ProcStartTimeMatches(pid, start_time)) {
+        Logger::GetInstance()->LogW(
+            "[exec] signal: pid %d is not the session's process (starttime lost)",
+            pid);
+        return false;
+    }
 
     bool sent = false;
     if (getpgid(pid) == pid) sent = kill(-pid, signo) == 0;
@@ -987,14 +997,15 @@ bool Release(int id) {
 }
 
 std::string List() {
-    char buffer[256 * 1024];
+    std::vector<char> buffer(256 * 1024);
     uint32_t len = 0;
 
-    if (iec_rpc_call(EXEC_SOCK_PATH, OP_LIST, nullptr, 0, buffer, sizeof buffer,
-                     &len) < 0) {
+    if (iec_rpc_call(EXEC_SOCK_PATH, OP_LIST, nullptr, 0, buffer.data(),
+                     static_cast<uint32_t>(buffer.size()), &len) < 0) {
         return std::string();
     }
-    return std::string(buffer, len);
+    if (len > buffer.size()) len = static_cast<uint32_t>(buffer.size());
+    return std::string(buffer.data(), len);
 }
 
 size_t Count() {

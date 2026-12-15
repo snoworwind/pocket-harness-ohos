@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
             payload: { args: { _request: {} } },
           }),
         });
+        if (response.ok === false) return [];
         const data = await response.json();
         const items = data && data.result && data.result.value && data.result.value.items;
         return Array.isArray(items) ? items : [];
@@ -93,23 +94,30 @@ window.__ModuleLoader__.load({
       if (id !== activeSessionId()) { lastSessionId = ''; return; }
       if (items.length === 0) return;
       const match = id === '' ? null : items.find(function (item) { return item.sessionId === id; });
-      const latest = match || items.reduce(function (a, b) {
-        return Number(b.updatedAt || 0) > Number(a.updatedAt || 0) ? b : a;
-      });
-      const cwd = cwdOf(latest);
+      const hasSessionIds = items.some(function (item) { return item && typeof item.sessionId === 'string' && item.sessionId !== ''; });
+      const target = (id !== '' && hasSessionIds)
+        ? match
+        : (match || items.reduce(function (a, b) {
+          return Number(b.updatedAt || 0) > Number(a.updatedAt || 0) ? b : a;
+        }));
+      const cwd = cwdOf(target);
       if (cwd) send('cwd', { owner: OWNER, cwd: cwd });
     }
 
     /** 会话/工作区切换时把终端的 cwd 跟过去。 */
     function watchActiveSession() {
-      if (window.__dshActiveSessionWatch) return;
+      if (window.__dshActiveSessionWatch) return function () {};
       window.__dshActiveSessionWatch = true;
-      window.setInterval(function () {
+      const timer = window.setInterval(function () {
         const id = activeSessionId();
         if (id === lastSessionId) return;
         if (id === '') { lastSessionId = ''; cwdPending = false; ++cwdRequest; return; }
         syncSessionCwd(id);
       }, 1200);
+      return function () {
+        window.clearInterval(timer);
+        window.__dshActiveSessionWatch = false;
+      };
     }
 
     /** tab 的内容区：一块透明的 stage，矩形变化就回报给壳层。 */
@@ -305,8 +313,8 @@ window.__ModuleLoader__.load({
         const revealPendingBrowser = window.setInterval(function () {
           const sessionId = window.__dshPendingAgentBrowser;
           if (!sessionId || sessionId !== activeSessionId()) return;
-          const toggle = document.querySelector('[aria-label="收起右侧边栏"]');
-          if (!toggle || getComputedStyle(toggle).visibility === 'hidden' || !toggle.getBoundingClientRect().width) return;
+          const toggle = document.querySelector('[aria-label="收起右侧边栏"]') || document.querySelector('[aria-label="Collapse right sidebar"]');
+          if (!toggle || typeof toggle.getBoundingClientRect !== 'function' || getComputedStyle(toggle).visibility === 'hidden' || !toggle.getBoundingClientRect().width) return;
           delete window.__dshPendingAgentBrowser;
           ctx.sidebarRight.openTabIn(sessionId, 'browser-harmony');
         }, 300);
@@ -394,7 +402,7 @@ window.__ModuleLoader__.load({
           return false;
         };
         window.__dshHarmonyTerminalReady = true;
-        watchActiveSession();
+        ctx.effect(function () { return watchActiveSession(); }, 'harmony-terminal.cwd');
         } catch (error) {
           window.__dshHarmonyTerminalError = String(error && error.stack || error);
           throw error;

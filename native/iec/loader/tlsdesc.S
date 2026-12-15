@@ -20,10 +20,10 @@
 //
 // The shell saves, calls the C body in elf_dl.cpp, and restores everything
 // except x0. x19..x28 are callee-saved and the C body preserves them itself.
-// The 352-byte frame holds 10 pairs of x registers (160 bytes) and 12 pairs of
-// q registers (192 bytes), and stays 16-byte aligned.
+// The 544-byte frame holds 10 pairs of x registers (160 bytes) and 12 pairs of
+// q registers (384 bytes), and stays 16-byte aligned.
 bsh_tlsdesc_entry:
-    sub  sp, sp, #352
+    sub  sp, sp, #544
     stp  x1,  x2,  [sp, #0]
     stp  x3,  x4,  [sp, #16]
     stp  x5,  x6,  [sp, #32]
@@ -35,29 +35,29 @@ bsh_tlsdesc_entry:
     stp  x17, x18, [sp, #128]
     stp  x29, x30, [sp, #144]
     stp  q0,  q1,  [sp, #160]
-    stp  q2,  q3,  [sp, #176]
-    stp  q4,  q5,  [sp, #192]
-    stp  q6,  q7,  [sp, #208]
-    stp  q16, q17, [sp, #224]
-    stp  q18, q19, [sp, #240]
-    stp  q20, q21, [sp, #256]
-    stp  q22, q23, [sp, #272]
-    stp  q24, q25, [sp, #288]
-    stp  q26, q27, [sp, #304]
-    stp  q28, q29, [sp, #320]
-    stp  q30, q31, [sp, #336]
+    stp  q2,  q3,  [sp, #192]
+    stp  q4,  q5,  [sp, #224]
+    stp  q6,  q7,  [sp, #256]
+    stp  q16, q17, [sp, #288]
+    stp  q18, q19, [sp, #320]
+    stp  q20, q21, [sp, #352]
+    stp  q22, q23, [sp, #384]
+    stp  q24, q25, [sp, #416]
+    stp  q26, q27, [sp, #448]
+    stp  q28, q29, [sp, #480]
+    stp  q30, q31, [sp, #512]
     bl   bsh_tlsdesc_resolver_c
-    ldp  q30, q31, [sp, #336]
-    ldp  q28, q29, [sp, #320]
-    ldp  q26, q27, [sp, #304]
-    ldp  q24, q25, [sp, #288]
-    ldp  q22, q23, [sp, #272]
-    ldp  q20, q21, [sp, #256]
-    ldp  q18, q19, [sp, #240]
-    ldp  q16, q17, [sp, #224]
-    ldp  q6,  q7,  [sp, #208]
-    ldp  q4,  q5,  [sp, #192]
-    ldp  q2,  q3,  [sp, #176]
+    ldp  q30, q31, [sp, #512]
+    ldp  q28, q29, [sp, #480]
+    ldp  q26, q27, [sp, #448]
+    ldp  q24, q25, [sp, #416]
+    ldp  q22, q23, [sp, #384]
+    ldp  q20, q21, [sp, #352]
+    ldp  q18, q19, [sp, #320]
+    ldp  q16, q17, [sp, #288]
+    ldp  q6,  q7,  [sp, #256]
+    ldp  q4,  q5,  [sp, #224]
+    ldp  q2,  q3,  [sp, #192]
     ldp  q0,  q1,  [sp, #160]
     ldp  x29, x30, [sp, #144]
     ldp  x17, x18, [sp, #128]
@@ -69,7 +69,7 @@ bsh_tlsdesc_entry:
     ldp  x5,  x6,  [sp, #32]
     ldp  x3,  x4,  [sp, #16]
     ldp  x1,  x2,  [sp, #0]
-    add  sp, sp, #352
+    add  sp, sp, #544
     ret
     .size bsh_tlsdesc_entry, .-bsh_tlsdesc_entry
     .section .note.GNU-stack,"",@progbits

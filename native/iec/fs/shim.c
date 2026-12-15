@@ -659,15 +659,48 @@ static const struct { const char* from; const char* to_rel; } kPathMap[] = {
     { "/usr", "usr" },
 };
 
+/* Lexically collapse "//", ".", and ".." in an absolute path before prefix
+ * matching so "/var/../etc/passwd" or "//bin/sh" cannot bypass kPathMap. */
+static const char* normalize_abs_lexical(const char* path, char* out, size_t outsz) {
+    if (!path || path[0] != '/' || outsz < 2) return path;
+    size_t o = 1;
+    out[0] = '/';
+    out[1] = '\0';
+    const char* p = path;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char* s = p;
+        while (*p && *p != '/') p++;
+        size_t len = (size_t)(p - s);
+        if (len == 1 && s[0] == '.') continue;
+        if (len == 2 && s[0] == '.' && s[1] == '.') {
+            while (o > 1 && out[o - 1] != '/') o--;
+            if (o > 1) o--;
+            out[o] = '\0';
+            continue;
+        }
+        size_t need = (o > 1 ? 1u : 0u) + len + 1u;
+        if (o + need > outsz) return path;
+        if (o > 1) out[o++] = '/';
+        memcpy(out + o, s, len);
+        o += len;
+        out[o] = '\0';
+    }
+    return out;
+}
+
 static int path_needs_rewrite(const char* path) {
     if (!path) return 0;
     if (strcmp(path, IEC_EXE_PATH) == 0 && getenv("IEC_GUEST_EXE")) return 1;
     const char* root = getenv("IEC_SYSROOT");
     if (!root || !*root) return 0;
+    char norm[IEC_BUF];
+    const char* check = (path[0] == '/') ? normalize_abs_lexical(path, norm, sizeof norm) : path;
     for (size_t i = 0; i < sizeof kPathMap / sizeof kPathMap[0]; i++) {
         size_t n = strlen(kPathMap[i].from);
-        if (strncmp(path, kPathMap[i].from, n) == 0 &&
-            (path[n] == '\0' || path[n] == '/')) {
+        if (strncmp(check, kPathMap[i].from, n) == 0 &&
+            (check[n] == '\0' || check[n] == '/')) {
             return 1;
         }
     }
@@ -677,11 +710,13 @@ static int path_needs_rewrite(const char* path) {
 static const char* map_path(const char* path, char* buf, size_t bufsz) {
     const char* root = getenv("IEC_SYSROOT");
     if (!root || !*root || !path) return path;
+    char norm[IEC_BUF];
+    const char* check = (path[0] == '/') ? normalize_abs_lexical(path, norm, sizeof norm) : path;
     for (size_t i = 0; i < sizeof kPathMap / sizeof kPathMap[0]; i++) {
         size_t n = strlen(kPathMap[i].from);
-        if (strncmp(path, kPathMap[i].from, n) != 0) continue;
-        if (path[n] != '\0' && path[n] != '/') continue;   /* don't match /usr/share/X11/xkbevil by accident */
-        snprintf(buf, bufsz, "%s/%s%s", root, kPathMap[i].to_rel, path + n);
+        if (strncmp(check, kPathMap[i].from, n) != 0) continue;
+        if (check[n] != '\0' && check[n] != '/') continue;   /* don't match /usr/share/X11/xkbevil by accident */
+        snprintf(buf, bufsz, "%s/%s%s", root, kPathMap[i].to_rel, check + n);
         iec_trace("[shim] map_path: %s -> %s\n", path, buf);
         return buf;
     }
@@ -760,7 +795,9 @@ static int resolve_simlinks(const char* path, char* out, size_t outsz) {
             next[0] = 0;
             int bad;
             if (target[0] == '/') {
-                bad = cat_raw(next, &nl, sizeof next, target, (size_t)tl) < 0;
+                char remapped[IEC_BUF];
+                const char* mp = map_path(target, remapped, sizeof remapped);
+                bad = cat_raw(next, &nl, sizeof next, mp, strlen(mp)) < 0;
             } else {
                 // Relative target: relative to the link's **containing directory** (that is acc;
                 // an empty acc means the start of a relative path)
@@ -1948,8 +1985,12 @@ static int link_or_copy(int od, const char* oldp, int nd, const char* newp, int 
         if (!fsl) fsl = IEC_REAL(r_symlinkat, symlinkat);
         if (!frl || !fsl) { errno = ENOSYS; return -1; }
         char tgt[IEC_BUF];
-        ssize_t n = frl(od, oldp, tgt, sizeof tgt);
-        if (n < 0) return -1;
+        ssize_t n = frl(od, oldp, tgt, sizeof tgt - 1);
+        if (n <= 0 || (size_t)n >= sizeof tgt) {
+            if (n == 0) errno = EINVAL;
+            return -1;
+        }
+        tgt[n] = '\0';
         return fsl(tgt, nd, newp);
     }
 

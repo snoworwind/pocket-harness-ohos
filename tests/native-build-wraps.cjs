@@ -74,7 +74,8 @@ test('bat build script pins the commit and builds with the lockfile', () => {
   assert.match(text, /BAT_COMMIT="\$\{BAT_COMMIT:-[0-9a-f]{40}\}"/);
   assert.match(text, /fetch --depth 1 origin "\$BAT_COMMIT"/);
   assert.match(text, /\[ "\$HEAD" = "\$BAT_COMMIT" \]/);
-  assert.match(text, /cargo build[^\n]*--locked/);
+  assert.match(text, /cargo fetch --locked --manifest-path "\$SRC\/Cargo\.toml"/);
+  assert.match(text, /cargo build[^\n]*--offline/);
   assert.doesNotMatch(text, /git clone --depth 1 --branch/);
 });
 

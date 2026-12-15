@@ -72,6 +72,8 @@ class TerminalSession {
     } catch (error) {
       this.ended = true;
       clearInterval(this.timer);
+      try { execTerminate(this.id, 0); } catch (ignored) { /* 已退出 */ }
+      try { execRelease(this.id); } catch (ignored) { /* 已释放 */ }
       this.onExit(-1);
     }
   }
@@ -102,9 +104,12 @@ class TerminalSession {
 
   close(): void {
     if (this.ended) return;
+    this.ended = true;
+    clearInterval(this.timer);
     this.onOutput = () => {};
     this.onExit = () => {};
     try { execTerminate(this.id, 0); } catch (error) { /* 已退出 */ }
+    try { execRelease(this.id); } catch (error) { /* 已释放 */ }
   }
 }
 
@@ -139,6 +144,7 @@ export struct TerminalView {
   private fontStyle: number = -1;
   private dirty: boolean = true;
   private timer: number = -1;
+  private focusTimer: number = -1;
   private sbOffset: number = 0;
   private scrollbackCount: number = 0;
   @State private input: string = '';
@@ -178,6 +184,7 @@ export struct TerminalView {
     this.win?.off('keyboardHeightChange', this.keyboardChanged);
     this.getUIContext().setKeyboardAvoidMode(this.previousKeyboardMode);
     if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
+    if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
     this.session?.close();
     if (this.handle !== 0) { term.destroy(this.handle); this.handle = 0; }
   }
@@ -229,7 +236,9 @@ export struct TerminalView {
       if (this.handle === 0) { this.status = 'libvterm 初始化失败'; return; }
       this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
       hilog.info(0, 'DSH_TERM', 'start bash');
-      const env: Record<string, string> = runtime.environment;
+      const env: Record<string, string> = {};
+      const baseEnv = runtime.environment;
+      for (const key of Object.keys(baseEnv)) { env[key] = baseEnv[key]; }
       env['TERM'] = 'xterm-256color';
       env['COLORTERM'] = 'truecolor';
       env['SHELL'] = this.root + '/bin/bash';
@@ -391,7 +400,10 @@ export struct TerminalView {
   private keepInputFocus(): void {
     const focus = this.getUIContext().getFocusController();
     try { focus.requestFocus('term-input'); } catch (error) { /* 未挂载 */ }
-    setTimeout(() => {
+    if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); }
+    this.focusTimer = setTimeout(() => {
+      this.focusTimer = -1;
+      if (!this.active) { return; }
       try { focus.requestFocus('term-input'); } catch (error) { /* 已离开页面 */ }
     }, 50);
   }

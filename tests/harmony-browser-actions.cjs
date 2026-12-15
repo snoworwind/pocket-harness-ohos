@@ -162,7 +162,7 @@ test('text encoding rejects control characters, oversized text and bad base64', 
   // A script shaped by an attacker must never appear in the source.
   const source = buildInputScript('e0', encodeText('";alert(1);//'), 'fill');
   assert.ok(!source.includes('";alert(1);//'), 'text is base64, not source');
-  assert.match(source, /atob\("[A-Za-z0-9+/=]*"\)/);
+  assert.match(source, /const _s="[A-Za-z0-9+/=]*"/);
 });
 
 test('press dispatches keydown/keypress/keyup to the focused element', async () => {

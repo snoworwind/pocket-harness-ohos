@@ -146,7 +146,9 @@ if (/\babiFilters\s*:\s*\[[^\]]*["']arm64-v8a["']/.test(harProfile)) {
 if (flag('clean')) {
   run(nodeBin, [hvigor, '--mode', 'module', '-p', 'module=entry@default', 'clean', '--no-daemon'], 'hvigor clean');
 }
-const hapOptions = flag('ohos-asan') ? ['ohos-debug-asan=true'] : [];
+const hapOptions = [];
+if (releaseBuild) hapOptions.push('-p', 'buildMode=release');
+if (flag('ohos-asan')) hapOptions.push('-p', 'ohos-debug-asan=true');
 run(
   nodeBin,
   [hvigor, '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default', 'assembleHap', ...hapOptions, '--no-daemon'],
@@ -162,6 +164,7 @@ if (auditReleaseAssets) {
   const auditScript = join(root, 'scripts', 'audit-release-assets.mjs');
   const auditArgs = [auditScript, '--staged'];
   if (existsSync(unsigned)) auditArgs.push('--hap', unsigned);
+  if (existsSync(signed)) auditArgs.push('--hap', signed);
   run(process.execPath, auditArgs, 'release asset privacy audit');
 }
 if (existsSync(unsigned)) console.log(unsigned);

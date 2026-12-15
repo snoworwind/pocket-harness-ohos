@@ -41,23 +41,27 @@ struct NcpExit {
 std::mutex g_exit_lock;
 std::vector<NcpExit> g_pending_exits;
 
-// The exit file the loaded library writes, or 0 when it is gone. The file holds the
-// decimal exit code the program returned; a program killed by a signal leaves none.
-int ReadExitStatus(pid_t pid) {
+// Reads the exit file the loaded library writes. Returns true and fills
+// *status_out with a waitpid()-encoded status on success, or false when the
+// file is missing or unreadable.
+bool ReadExitStatus(pid_t pid, int* status_out) {
     const std::string path = std::string(FAKE_SYSROOT) + IEC_NCP_EXIT_PREFIX +
                              std::to_string(pid);
     const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
+    if (fd < 0) return false;
 
     char buf[32];
     const ssize_t n = read(fd, buf, sizeof buf - 1);
     close(fd);
     unlink(path.c_str());
-    if (n <= 0) return 0;
+    if (n <= 0) return false;
 
     buf[n] = '\0';
-    const long code = strtol(buf, nullptr, 10);
-    return static_cast<int>((code & 0xff) << 8);
+    char* end = nullptr;
+    const long code = strtol(buf, &end, 10);
+    if (end == buf) return false;
+    *status_out = static_cast<int>((code & 0xff) << 8);
+    return true;
 }
 
 // The platform's callback, on the platform's thread. Nothing here may touch the
@@ -66,12 +70,14 @@ int ReadExitStatus(pid_t pid) {
 // The second argument is documented as a signal, but what a device actually reports
 // for an ordinary exit is that exit's code (0 for success, 1 for "printenv with an
 // unknown name" ...). The file the loaded library writes is exact and is preferred;
-// the argument is the fallback, read as an exit code. A program that dies of a
-// signal therefore reads as an exit with that number instead of "killed by", which
-// is the one thing this route cannot tell apart.
+// when the exit file is missing, report a non-zero failure exit code (the platform
+// signal/code if non-zero, otherwise 127) rather than silently succeeding with 0.
 void OnNcpExit(int32_t pid, int32_t signal) {
-    int status = ReadExitStatus(static_cast<pid_t>(pid));
-    if (status == 0) status = static_cast<int>((signal & 0xff) << 8);
+    int status = 0;
+    if (!ReadExitStatus(static_cast<pid_t>(pid), &status)) {
+        const int fallback = (signal != 0) ? (signal & 0xff) : 127;
+        status = fallback << 8;
+    }
 
     std::lock_guard<std::mutex> lock(g_exit_lock);
     g_pending_exits.push_back({static_cast<pid_t>(pid), status});
@@ -124,16 +130,26 @@ NcpApi& Api() {
 }
 #endif  // __OHOS__
 
-// Appends one field, and the separator that follows it.
-void AddField(std::string* out, const std::string& value) {
+// Appends one field, and the separator that follows it. Rejects embedded
+// protocol delimiters (\x1f / \x1e) so caller-supplied args/env cannot inject
+// forged fields or sections.
+bool AddField(std::string* out, const std::string& value) {
+    if (value.find(kIecNcpField) != std::string::npos ||
+        value.find(kIecNcpSection) != std::string::npos) {
+        return false;
+    }
     *out += value;
     *out += kIecNcpField;
+    return true;
 }
 
 // Appends one section, ending it.
-void AddSection(std::string* out, const std::vector<std::string>& fields) {
-    for (const std::string& field : fields) AddField(out, field);
+bool AddSection(std::string* out, const std::vector<std::string>& fields) {
+    for (const std::string& field : fields) {
+        if (!AddField(out, field)) return false;
+    }
     *out += kIecNcpSection;
+    return true;
 }
 
 }  // namespace
@@ -170,10 +186,12 @@ pid_t SpawnNcp(const SpawnRequest& req, LaunchKind kind, std::string* err) {
     // vector. The arity travels with the object so the child calls the entry the
     // way the object expects.
     std::string params;
-    AddSection(&params, {launcher.so, launcher.entry,
-                         std::to_string(launcher.arity), req.cwd, req.proc_name});
-    AddSection(&params, req.env);
-    AddSection(&params, req.argv);
+    if (!AddSection(&params, {launcher.so, launcher.entry,
+                              std::to_string(launcher.arity), req.cwd, req.proc_name}) ||
+        !AddSection(&params, req.env) ||
+        !AddSection(&params, req.argv)) {
+        return fail("NCP payload contains forbidden protocol delimiter");
+    }
 
     // The stdio the caller sent: the platform carries the source descriptor into the
     // child under the name the entry reads as the child-side number.
@@ -198,14 +216,8 @@ pid_t SpawnNcp(const SpawnRequest& req, LaunchKind kind, std::string* err) {
     NativeChildProcess_Options options{};
     options.isolationMode = NCP_ISOLATION_MODE_NORMAL;
 
-    int32_t pid = -1;
-    const Ability_NativeChildProcess_ErrCode rc =
-        api.start(IEC_NCP_ENTRY_FULL, args, options, &pid);
-    if (rc != NCP_NO_ERROR || pid <= 0) {
-        return fail("start native child failed: " + std::to_string(static_cast<int>(rc)) +
-                    ", pid " + std::to_string(pid));
-    }
-
+    // Register the exit callback BEFORE starting the child so a very short-lived
+    // process cannot exit before the callback is installed.
     if (!api.exit_registered) {
         const Ability_NativeChildProcess_ErrCode r = api.register_exit(&OnNcpExit);
         if (r != NCP_NO_ERROR) {
@@ -213,6 +225,14 @@ pid_t SpawnNcp(const SpawnRequest& req, LaunchKind kind, std::string* err) {
                         std::to_string(static_cast<int>(r)));
         }
         api.exit_registered = true;
+    }
+
+    int32_t pid = -1;
+    const Ability_NativeChildProcess_ErrCode rc =
+        api.start(IEC_NCP_ENTRY_FULL, args, options, &pid);
+    if (rc != NCP_NO_ERROR || pid <= 0) {
+        return fail("start native child failed: " + std::to_string(static_cast<int>(rc)) +
+                    ", pid " + std::to_string(pid));
     }
     return static_cast<pid_t>(pid);
 #else

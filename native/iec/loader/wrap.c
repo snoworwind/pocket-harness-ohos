@@ -33,6 +33,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,6 +89,39 @@ static int ends_with(const char *s, const char *suffix)
     return ls >= lf && strcmp(s + ls - lf, suffix) == 0;
 }
 
+/* Track already-preloaded PEP 600 library paths so repeated dlopen() calls
+ * in the same wheel do not re-map the same .so multiple times. */
+enum { IEC_MAX_PRELOADED_LIBS = 256 };
+static pthread_mutex_t g_preload_mu = PTHREAD_MUTEX_INITIALIZER;
+static char *g_preloaded_libs[IEC_MAX_PRELOADED_LIBS];
+static size_t g_npreloaded_libs = 0;
+
+static int mark_preloaded_if_new(const char *path)
+{
+    int is_new = 1;
+    pthread_mutex_lock(&g_preload_mu);
+    for (size_t i = 0; i < g_npreloaded_libs; i++) {
+        if (strcmp(g_preloaded_libs[i], path) == 0) {
+            is_new = 0;
+            break;
+        }
+    }
+    if (is_new && g_npreloaded_libs < IEC_MAX_PRELOADED_LIBS) {
+        char *copy = strdup(path);
+        if (copy) g_preloaded_libs[g_npreloaded_libs++] = copy;
+    }
+    pthread_mutex_unlock(&g_preload_mu);
+    return is_new;
+}
+
+static int is_pep600_stop_dir(const char *dir)
+{
+    if (!dir || dir[0] == '\0' || strcmp(dir, "/") == 0) return 1;
+    const char *sysroot = getenv("IEC_SYSROOT");
+    if (sysroot && *sysroot && strcmp(dir, sysroot) == 0) return 1;
+    return ends_with(dir, "/site-packages") || ends_with(dir, "/dist-packages");
+}
+
 // Preload the libraries a PEP 600 wheel keeps next to its extension, in a
 // sibling <dist>.libs/ directory. Those names (libstdc++-<hash>.so.6,
 // libgcc_s-<hash>.so.1, libscipy_openblas64_-<hash>.so) do not exist in the
@@ -105,41 +139,43 @@ static void preload_pep600_libs(const char *so_path)
         DIR *d;
         struct dirent *e;
 
-        if (!slash) return;
+        if (!slash || slash == dir) return;
         *slash = '\0';
         d = opendir(dir);
-        if (!d) continue;
+        if (d) {
+            while ((e = readdir(d)) != NULL) {
+                char libdir[4096];
+                DIR *ld;
+                struct dirent *le;
 
-        while ((e = readdir(d)) != NULL) {
-            char libdir[4096];
-            DIR *ld;
-            struct dirent *le;
+                if (e->d_name[0] == '.' || !ends_with(e->d_name, ".libs")) continue;
+                snprintf(libdir, sizeof libdir, "%s/%s", dir, e->d_name);
+                ld = opendir(libdir);
+                if (!ld) continue;
 
-            if (e->d_name[0] == '.' || !ends_with(e->d_name, ".libs")) continue;
-            snprintf(libdir, sizeof libdir, "%s/%s", dir, e->d_name);
-            ld = opendir(libdir);
-            if (!ld) continue;
+                while ((le = readdir(ld)) != NULL) {
+                    char lib[4096];
+                    size_t len = 0;
+                    void *buf;
 
-            while ((le = readdir(ld)) != NULL) {
-                char lib[4096];
-                size_t len = 0;
-                void *buf;
-
-                if (le->d_name[0] == '.') continue;
-                if (!ends_with(le->d_name, ".so") &&
-                    !strstr(le->d_name, ".so."))
-                    continue;
-                snprintf(lib, sizeof lib, "%s/%s", libdir, le->d_name);
-                buf = read_all(lib, &len);
-                if (!buf) continue;
-                if (trace_on())
-                    fprintf(stderr, "[dlopen] preload wheel library %s\n", lib);
-                elf_dlopen_mem(buf, len, le->d_name);
-                free(buf);
+                    if (le->d_name[0] == '.') continue;
+                    if (!ends_with(le->d_name, ".so") &&
+                        !strstr(le->d_name, ".so."))
+                        continue;
+                    snprintf(lib, sizeof lib, "%s/%s", libdir, le->d_name);
+                    if (!mark_preloaded_if_new(lib)) continue;
+                    buf = read_all(lib, &len);
+                    if (!buf) continue;
+                    if (trace_on())
+                        fprintf(stderr, "[dlopen] preload wheel library %s\n", lib);
+                    elf_dlopen_mem(buf, len, le->d_name);
+                    free(buf);
+                }
+                closedir(ld);
             }
-            closedir(ld);
+            closedir(d);
         }
-        closedir(d);
+        if (is_pep600_stop_dir(dir)) return;
     }
 }
 
@@ -166,22 +202,24 @@ static void *load_from_file(const char *path)
 // loader ask the host first.
 void *__wrap_dlopen(const char *filename, int flags);
 
+static pthread_once_t g_host_scope_once = PTHREAD_ONCE_INIT;
+static void *g_host_scope_handle = NULL;
+
+static void init_host_scope(void)
+{
+    Dl_info di;
+    if (dladdr((void *)(uintptr_t)&__wrap_dlopen, &di) && di.dli_fname) {
+        g_host_scope_handle = __real_dlopen(di.dli_fname, RTLD_NOW | RTLD_GLOBAL);
+        if (trace_on())
+            fprintf(stderr, "[dlopen] host scope %s -> %p\n",
+                    di.dli_fname, g_host_scope_handle);
+    }
+}
+
 static void *host_scope(void)
 {
-    static void *h = NULL;
-    static int tried = 0;
-
-    if (!tried) {
-        Dl_info di;
-        tried = 1;
-        if (dladdr((void *)(uintptr_t)&__wrap_dlopen, &di) && di.dli_fname) {
-            h = __real_dlopen(di.dli_fname, RTLD_NOW | RTLD_GLOBAL);
-            if (trace_on())
-                fprintf(stderr, "[dlopen] host scope %s -> %p\n",
-                        di.dli_fname, h);
-        }
-    }
-    return h;
+    pthread_once(&g_host_scope_once, init_host_scope);
+    return g_host_scope_handle;
 }
 
 static void *prefer_from_host(const char *name)

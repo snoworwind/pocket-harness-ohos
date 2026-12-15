@@ -54,6 +54,12 @@ SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 BUILD="${IEC_NODE_BUILD:-$IEC_ROOT/build/node}"
 SRC_TGZ="${IEC_NODE_TARBALL:-$SOURCE_CACHE/node-${NODE_VER}.tar.gz}"
 SRC="${IEC_NODE_SRC:-$SOURCE_CACHE/node-${NODE_VER}}"
+if [ -f "$SRC/src/node_version.h" ]; then
+	FOUND_NODE_VER="$(awk '/^#define NODE_(MAJOR|MINOR|PATCH)_VERSION /{v[$2]=$3} END{printf "%s.%s.%s", v["NODE_MAJOR_VERSION"], v["NODE_MINOR_VERSION"], v["NODE_PATCH_VERSION"]}' "$SRC/src/node_version.h")"
+	if [ "$FOUND_NODE_VER" != "$NODE_VERSION" ]; then
+		iec_err "Node 源码版本不匹配：期望 $NODE_VERSION（见 node-version.sh），实际为 $FOUND_NODE_VER（$SRC）"
+	fi
+fi
 WRAPPERS="$BUILD/wrappers"
 PATCH_DIR="$IEC_ROOT/scripts/optional/node-ohos/patches"
 ENTRY_SRC="$IEC_ROOT/scripts/optional/node-ohos/iec_node_entry.cc"

@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const MARKER = '"IEC_NODE_JITLESS"';
-const ANCHOR = 'const STARTUP_ENVIRONMENT_NAMES = new Set([\n\t"PATH",\n\t"PATHEXT",\n\t"SYSTEMROOT",\n\t"WINDIR",\n\t"TEMP",\n\t"TMP"\n]);';
+const ANCHOR_RE = /const\s+STARTUP_ENVIRONMENT_NAMES\s*=\s*new\s+Set\(\[\s*"PATH"\s*,\s*"PATHEXT"\s*,\s*"SYSTEMROOT"\s*,\s*"WINDIR"\s*,\s*"TEMP"\s*,\s*"TMP"\s*\]\);/g;
 const REPLACEMENT = `const STARTUP_ENVIRONMENT_NAMES = new Set([
 \t"PATH",
 \t"PATHEXT",
@@ -19,7 +19,6 @@ const REPLACEMENT = `const STARTUP_ENVIRONMENT_NAMES = new Set([
 \t"TMPDIR",
 \t"IEC_SYSROOT",
 \t"IEC_EXEC_SOCK",
-\t"IEC_TTY_SOCK",
 \t"IEC_FS_SOCK",
 \t"IEC_NODE_JITLESS"
 ]);`;
@@ -27,10 +26,11 @@ const REPLACEMENT = `const STARTUP_ENVIRONMENT_NAMES = new Set([
 export function patchPtcRuntime(filePath) {
   const source = readFileSync(filePath, 'utf8');
   if (source.includes(MARKER)) return 'already-patched';
-  if (source.split(ANCHOR).length !== 2) {
+  const matches = source.match(ANCHOR_RE);
+  if (!matches || matches.length !== 1) {
     throw new Error(`dsh-ptc-runtime-node STARTUP_ENVIRONMENT_NAMES changed in ${filePath}`);
   }
-  const updated = source.replace(ANCHOR, () => REPLACEMENT);
+  const updated = source.replace(ANCHOR_RE, () => REPLACEMENT);
   writeFileSync(filePath, updated, 'utf8');
   return 'patched';
 }

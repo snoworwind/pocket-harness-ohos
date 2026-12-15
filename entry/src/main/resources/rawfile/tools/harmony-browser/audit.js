@@ -13,11 +13,11 @@
 // Auditing is best-effort: a failure to write must never fail or delay a
 // request, and the whole trail can be disabled with DSH_BROWSER_AUDIT=0.
 
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { closeSync, constants, fstatSync, mkdirSync, openSync, renameSync, writeSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const ALLOWED_FIELDS = [
-  'operation', 'decision', 'reason', 'outcome', 'code',
+  'operation', 'sessionId', 'decision', 'reason', 'outcome', 'code',
   'ref', 'direction', 'action', 'offset', 'limit', 'textLength',
   'scheme', 'host',
 ];
@@ -29,16 +29,9 @@ const MAX_FIELD = 200;
 // replaced atomically so a crash never leaves a half-written log.
 export const MAX_AUDIT_BYTES = 512 * 1024;
 
-function rotateIfNeeded(file) {
-  try {
-    if (statSync(file).size < MAX_AUDIT_BYTES) return;
-    renameSync(file, file + '.1');
-  } catch { /* no file yet, or a race with another writer: just append */ }
-}
-
 export function auditFile() {
   const home = process.env.DSH_HOME;
-  if (!home || typeof home !== 'string') return null;
+  if (!home || typeof home !== 'string' || !isAbsolute(home) || resolve(home) === '/') return null;
   return join(home, 'browser-audit.jsonl');
 }
 
@@ -61,8 +54,22 @@ export function recordAudit(entry) {
   const line = { ts: new Date().toISOString(), ...sanitize(entry) };
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    rotateIfNeeded(file);
-    appendFileSync(file, JSON.stringify(line) + '\n', { mode: 0o600 });
+    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW || 0);
+    let fd = openSync(file, flags, 0o600);
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) return;
+      if (st.size >= MAX_AUDIT_BYTES) {
+        closeSync(fd);
+        fd = -1;
+        try { renameSync(file, file + '.1'); } catch { /* race with another writer */ }
+        fd = openSync(file, flags, 0o600);
+        if (!fstatSync(fd).isFile()) return;
+      }
+      writeSync(fd, JSON.stringify(line) + '\n', null, 'utf8');
+    } finally {
+      if (fd >= 0) closeSync(fd);
+    }
   } catch { /* auditing must never break a request */ }
 }
 

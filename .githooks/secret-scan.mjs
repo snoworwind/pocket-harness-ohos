@@ -62,7 +62,10 @@ const SECRET_CONTENT_RULES = [
   { name: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{60,}\b/ },
   { name: 'GitLab token', re: /\bglpat-[A-Za-z0-9_-]{20,}\b/ },
   { name: 'OpenAI/DeepSeek 风格密钥', re: /\bsk-[A-Za-z0-9]{24,}\b/ },
-  { name: 'OpenAI project key', re: /\bsk-proj-[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'OpenAI project/service-account key', re: /\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'Anthropic API key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'OpenRouter API key', re: /\bsk-or-v1-[A-Za-z0-9]{32,}\b/ },
+  { name: '鸿蒙签名口令明文', re: /"(?:storePassword|keyPassword)"\s*:\s*"(?![A-Za-z0-9_]*<|请填写|YOUR_|REPLACE_|CHANGE_ME|example)[^"]{8,}"/ },
   // 华为云：AK/SK 常见形态（显式 huawei/hw 前缀的赋值，或临时凭证 AK./SK. 形态）。
   {
     name: '华为云 AK/SK',
@@ -116,6 +119,8 @@ function isKnownHistoricalBlob(file, content) {
   return allowed.has(createHash('sha256').update(content).digest('hex'));
 }
 
+const BINARY_EXT_RE = /\.(?:bin|png|jpe?g|gif|webp|ico|pdf|zip|tar|gz|zst|xz|bz2|so|node|dll|exe|dylib|woff2?|ttf|otf|mp[34]|wav|ogg|hap|app|har)$/i;
+
 /** @param {string} file @param {Buffer | null} content */
 function inspect(file, content) {
   const normalized = file.replace(/\\/g, '/');
@@ -131,8 +136,13 @@ function inspect(file, content) {
     const end = content.length - (content.length % 2);
     text = Buffer.from(content.subarray(2, end)).swap16().toString('utf16le');
   } else {
-    if (content.includes(0)) return issues; // 其他二进制只看文件名
-    text = content.toString('utf8');
+    if (BINARY_EXT_RE.test(normalized)) return issues; // 已知二进制扩展名只看文件名
+    // 防止在文本/源码里插入单个 \0 绕过扫描：仅当 NUL 密度明显属于二进制时才跳过。
+    let nulCount = 0;
+    const sampleLen = Math.min(content.length, 8192);
+    for (let i = 0; i < sampleLen; i++) { if (content[i] === 0) nulCount++; }
+    if (nulCount > 0 && nulCount * 10 >= sampleLen) return issues;
+    text = nulCount > 0 ? content.toString('utf8').replace(/\0/g, '') : content.toString('utf8');
   }
   for (const rule of SECRET_CONTENT_RULES) {
     const match = rule.re.exec(text);
@@ -179,8 +189,9 @@ function scanCommits(shas, issues) {
       if (!sha) continue;
       issues.push(...inspect(`commit ${sha} (message)`, Buffer.from(parts[i + 1], 'utf8')));
     }
-  } catch {
-    /* 无法读取提交信息时降级跳过 */
+  } catch (error) {
+    console.error(`secret-scan: git log 失败：${error.message}`);
+    issues.push({ file: 'git-log', rule: '提交信息读取失败' });
   }
 
   // 2. 一次 git diff-tree --raw -z 收集全部新增/修改/重命名/复制的 (blobOid, file)。
@@ -190,7 +201,9 @@ function scanCommits(shas, issues) {
       ['diff-tree', '--root', '-r', '-m', '--no-commit-id', '--raw', '-z', '--diff-filter=ACMR', '--stdin'],
       { input: shaInput },
     );
-  } catch {
+  } catch (error) {
+    console.error(`secret-scan: git diff-tree 失败：${error.message}`);
+    issues.push({ file: 'git-diff-tree', rule: '提交差异读取失败' });
     return;
   }
 
@@ -326,10 +339,11 @@ function scanHistory() {
   const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 10000) : DEFAULT_HISTORY_LIMIT;
   let shas = [];
   try {
-    shas = git(['rev-list', '--no-merges', `-n`, String(limit), 'HEAD'])
+    shas = git(['rev-list', `-n`, String(limit), 'HEAD'])
       .toString('utf8').split('\n').filter(Boolean);
-  } catch {
-    return [];
+  } catch (error) {
+    console.error(`secret-scan: git rev-list 失败：${error.message}`);
+    return [{ file: 'git-history', rule: '提交历史读取失败' }];
   }
   const issues = [];
   scanCommits(shas, issues);

@@ -8,7 +8,8 @@
 #   N      npm.tar.gz
 #   HAP    可选：HAP 路径（存在时顺便审计 entry/libs）
 #   READELF llvm-readelf/readelf
-set -u
+set -euo pipefail
+FAILED=0
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="${T:-$ROOT/entry/src/main/resources/rawfile/tools/official-engine.tar.gz}"
 N="${N:-$ROOT/entry/src/main/resources/rawfile/tools/npm.tar.gz}"
@@ -43,10 +44,28 @@ echo
 echo '=== 3. npm 归档里的二进制 ==='
 if [ -f "$N" ]; then
   BIN=$(tar -tf "$N" | grep -E '\.(node|so|dll|exe|dylib)$' || true)
-  [ -z "$BIN" ] && echo '  （无）' || echo "$BIN" | sed 's/^/  /'
+  if [ -z "$BIN" ]; then
+    echo '  （无）'
+  else
+    echo "$BIN" | sed 's/^/  /'
+    FAILED=1
+  fi
 else
   echo '  MISS npm.tar.gz（构建产物）'
 fi
+
+check_nx() {
+  local f="$1"
+  local stack_flags
+  stack_flags=$("$READELF" -l -W "$f" 2>/dev/null | awk '/GNU_STACK/{print $7}')
+  if [ -z "$stack_flags" ]; then
+    echo "unknown"
+  elif printf '%s\n' "$stack_flags" | grep -q 'E'; then
+    echo "no"
+  else
+    echo "yes"
+  fi
+}
 
 echo
 echo '=== 4. 引擎归档内的 ELF 加固 ==='
@@ -58,15 +77,14 @@ if [ -n "$READELF" ]; then
     found=1
     f="$WA/$rel"
     [ -f "$f" ] || continue
-    relro=no; now=no; nx=no
+    relro=no; now=no
     "$READELF" -l -W "$f" 2>/dev/null | grep -q 'GNU_RELRO' && relro=yes
     "$READELF" -d -W "$f" 2>/dev/null | grep -qE 'BIND_NOW|FLAGS.*NOW' && now=yes
-    if ! "$READELF" -l -W "$f" 2>/dev/null | awk '/GNU_STACK/{print $7}' | grep -q 'E'; then
-      nx=yes
-    fi
+    nx=$(check_nx "$f")
     canary=no
     "$READELF" -s -W "$f" 2>/dev/null | grep -q '__stack_chk_fail' && canary=yes
     printf '  %-28s RELRO=%s NOW=%s NX=%s CANARY=%s\n' "$(basename "$rel")" "$relro" "$now" "$nx" "$canary"
+    if [ "$relro" != "yes" ] || [ "$nx" = "no" ]; then FAILED=1; fi
   done <<< "$ACTUAL"
   [ "$found" -eq 1 ] || echo '  （无 ELF）'
 else
@@ -79,16 +97,17 @@ if [ -f "$HAP" ] && [ -n "$READELF" ]; then
   unzip -q "$HAP" 'libs/*' -d "$WA/hap" 2>/dev/null || true
   for f in "$WA/hap"/libs/*/*.so*; do
     [ -f "$f" ] || continue
-    relro=no; now=no; nx=no
+    relro=no; now=no
     "$READELF" -l -W "$f" 2>/dev/null | grep -q 'GNU_RELRO' && relro=yes
     "$READELF" -d -W "$f" 2>/dev/null | grep -qE 'BIND_NOW|FLAGS.*NOW' && now=yes
-    if ! "$READELF" -l -W "$f" 2>/dev/null | awk '/GNU_STACK/{print $7}' | grep -q 'E'; then
-      nx=yes
-    fi
+    nx=$(check_nx "$f")
     canary=no
     "$READELF" -s -W "$f" 2>/dev/null | grep -q '__stack_chk_fail' && canary=yes
     printf '  %-24s RELRO=%s NOW=%s NX=%s CANARY=%s\n' "$(basename "$f")" "$relro" "$now" "$nx" "$canary"
+    if [ "$nx" = "no" ]; then FAILED=1; fi
   done
 else
   echo "  跳过：$([ -f "$HAP" ] && echo '找不到 readelf' || echo "找不到 HAP：$HAP")"
 fi
+
+exit "$FAILED"

@@ -80,11 +80,80 @@ std::string Logger::Redact(const std::string& text) {
     std::string out;
     out.reserve(text.size());
 
+    auto redact_value = [&](size_t value, bool whole_line) -> size_t {
+        if (whole_line) {
+            while (value < text.size() && text[value] != '\r' &&
+                   text[value] != '\n') {
+                value++;
+            }
+            out.append("***");
+            return value;
+        }
+        if (value < text.size() && (text[value] == '"' || text[value] == '\'')) {
+            const char q = text[value];
+            out.push_back(q);
+            value++;
+            while (value < text.size() && text[value] != q &&
+                   text[value] != '\r' && text[value] != '\n') {
+                if (text[value] == '\\' && value + 1 < text.size()) {
+                    value += 2;
+                } else {
+                    value++;
+                }
+            }
+            out.append("***");
+            return value;
+        }
+        while (value < text.size() && !IsValueDelimiter(text[value])) value++;
+        out.append("***");
+        return value;
+    };
+
     for (size_t i = 0; i < text.size();) {
-        // "KEY=VALUE", "KEY: VALUE", "--password=...", "?token=...": the key
-        // is the identifier immediately before the separator.
+        // URL userinfo: "scheme://user:pass@host" -> "scheme://user:***@host".
+        if (i + 2 < text.size() && text[i] == ':' && text[i + 1] == '/' &&
+            text[i + 2] == '/') {
+            out.append("://");
+            size_t auth_start = i + 3;
+            size_t scan = auth_start;
+            size_t at_pos = std::string::npos;
+            while (scan < text.size()) {
+                const char c = text[scan];
+                if (c == '@') {
+                    at_pos = scan;
+                    break;
+                }
+                if (c == '/' || c == '?' || c == '#' || IsValueDelimiter(c)) {
+                    break;
+                }
+                scan++;
+            }
+            if (at_pos != std::string::npos) {
+                size_t colon = text.find(':', auth_start);
+                if (colon != std::string::npos && colon < at_pos) {
+                    out.append(text, auth_start, colon - auth_start + 1);
+                    out.append("***");
+                    i = at_pos;
+                    continue;
+                }
+            }
+            i += 3;
+            continue;
+        }
+
+        // "KEY=VALUE", "KEY: VALUE", "\"password\": \"secret\"", "--password=...", "?token=...":
+        // the key is the identifier immediately before the separator (allowing optional quotes).
         if (text[i] == '=' || text[i] == ':') {
-            size_t key_start = i;
+            size_t key_end = i;
+            while (key_end > 0 &&
+                   (text[key_end - 1] == ' ' || text[key_end - 1] == '\t')) {
+                key_end--;
+            }
+            if (key_end > 0 &&
+                (text[key_end - 1] == '"' || text[key_end - 1] == '\'')) {
+                key_end--;
+            }
+            size_t key_start = key_end;
             while (key_start > 0) {
                 const char c = text[key_start - 1];
                 if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' ||
@@ -94,7 +163,7 @@ std::string Logger::Redact(const std::string& text) {
                     break;
                 }
             }
-            const std::string key = text.substr(key_start, i - key_start);
+            const std::string key = text.substr(key_start, key_end - key_start);
             out.push_back(text[i]);
             if (IsSensitiveKey(key)) {
                 size_t value = i + 1;
@@ -103,27 +172,66 @@ std::string Logger::Redact(const std::string& text) {
                     out.push_back(text[value]);
                     value++;
                 }
-                if (IsWholeLineKey(key)) {
-                    while (value < text.size() && text[value] != '\r' &&
-                           text[value] != '\n') {
-                        value++;
-                    }
-                } else {
-                    while (value < text.size() && !IsValueDelimiter(text[value])) value++;
-                }
-                out.append("***");
-                i = value;
+                i = redact_value(value, IsWholeLineKey(key));
                 continue;
             }
             i++;
             continue;
         }
 
-        // A bare "Bearer <token>" outside an Authorization header.
-        if (StartsWithIgnoreCase(text, i, "bearer") &&
-            (i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1])))) {
-            out.append(text, i, 6);
-            size_t value = i + 6;
+        // CLI flag with space-separated value: "--token <val>", "--api-key <val>".
+        if (text[i] == '-' && i + 1 < text.size() && text[i + 1] == '-' &&
+            (i == 0 || std::isspace(static_cast<unsigned char>(text[i - 1])))) {
+            size_t name_start = i + 2;
+            size_t name_end = name_start;
+            while (name_end < text.size()) {
+                const char c = text[name_end];
+                if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' ||
+                    c == '-') {
+                    name_end++;
+                } else {
+                    break;
+                }
+            }
+            if (name_end > name_start && name_end < text.size() &&
+                (text[name_end] == ' ' || text[name_end] == '\t')) {
+                const std::string key =
+                    text.substr(name_start, name_end - name_start);
+                if (IsSensitiveKey(key)) {
+                    out.append(text, i, name_end - i);
+                    size_t value = name_end;
+                    while (value < text.size() &&
+                           (text[value] == ' ' || text[value] == '\t')) {
+                        out.push_back(text[value]);
+                        value++;
+                    }
+                    if (value < text.size() && text[value] != '\r' &&
+                        text[value] != '\n') {
+                        i = redact_value(value, false);
+                        continue;
+                    }
+                    i = value;
+                    continue;
+                }
+            }
+        }
+
+        // A bare "Bearer <token>" or "Basic <b64>" outside an Authorization header.
+        const char* auth_scheme = nullptr;
+        size_t auth_len = 0;
+        if (StartsWithIgnoreCase(text, i, "bearer")) {
+            auth_scheme = "bearer";
+            auth_len = 6;
+        } else if (StartsWithIgnoreCase(text, i, "basic")) {
+            auth_scheme = "basic";
+            auth_len = 5;
+        }
+        if (auth_scheme &&
+            (i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1]))) &&
+            i + auth_len < text.size() &&
+            (text[i + auth_len] == ' ' || text[i + auth_len] == '\t')) {
+            out.append(text, i, auth_len);
+            size_t value = i + auth_len;
             while (value < text.size() &&
                    (text[value] == ' ' || text[value] == '\t')) {
                 out.push_back(text[value]);

@@ -307,7 +307,7 @@ export struct BrowserView {
   @Prop dark: boolean = false;
   @Prop visible: boolean = false;
   @Watch('visibilityChanged') @Prop active: boolean = false;
-  // 会话切换时清空 incognito 容器；同一时间只有一个会话能使用这个 Web 实例。
+  // 切换会话默认保留 incognito 页面与数据；清理由关闭浏览器或点击「清数据」触发。
   @Watch('sessionChanged') @Prop sessionId: string = '';
   control: BrowserControl = new BrowserControl();
   isHostVisible: () => boolean = () => false;
@@ -318,6 +318,9 @@ export struct BrowserView {
   onNavigationFailure: () => void = () => {};
   @Prop agentMessage: string = '';
   @Prop agentConnected: boolean = false;
+  @Prop allowIntranet: boolean = false;
+  @Prop allowAllPrivate: boolean = false;
+  @Prop blockedLocalPort: number = 0;
   @State private notice: string = '';
   private lastSessionId: string = '';
 
@@ -468,11 +471,60 @@ export struct BrowserView {
   private textColor(): string { return this.dark ? '#E8EAED' : '#1F2328'; }
   private accentColor(): string { return this.dark ? '#7FB0FF' : '#2563EB'; }
 
+  private classifyHost(hostname: string): string {
+    let host = hostname.toLowerCase().trim();
+    if (host.startsWith('[') && host.endsWith(']')) { host = host.slice(1, -1); }
+    host = host.replace(/\.+$/, '');
+    if (host === '') { return 'invalid'; }
+    if (host === 'localhost' || host.endsWith('.localhost')) { return 'loopback'; }
+    if (host.endsWith('.local') || host.endsWith('.internal')) { return 'intranet'; }
+    if (host.indexOf(':') >= 0) {
+      if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host) || /^fe[89ab]/i.test(host)) { return 'loopback'; }
+      if (/^f[cd]/i.test(host)) { return 'intranet'; }
+      if (/^ff/i.test(host)) { return 'invalid'; }
+      const v4mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
+      if (v4mapped) { return this.classifyHost(v4mapped[1]); }
+      const v4hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+      if (v4hex) {
+        const hi = parseInt(v4hex[1], 16);
+        const lo = parseInt(v4hex[2], 16);
+        return this.classifyHost(((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff));
+      }
+      return 'public';
+    }
+    if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) { return 'invalid'; }
+    const parts = host.split('.');
+    if (parts.length === 4 && parts.every((p: string) => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
+      const octets: number[] = parts.map((p: string) => {
+        if (/^0x/i.test(p)) { return parseInt(p, 16); }
+        if (p.length > 1 && p.startsWith('0')) { return parseInt(p, 8); }
+        return parseInt(p, 10);
+      });
+      if (octets.some((n: number) => !Number.isFinite(n) || n < 0 || n > 255)) { return 'invalid'; }
+      const a = octets[0], b = octets[1];
+      if (a === 0 || a === 127 || (a === 169 && b === 254)) { return 'loopback'; }
+      if (a === 10 || (a === 100 && b >= 64 && b <= 127) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) { return 'intranet'; }
+      if (a >= 224) { return 'invalid'; }
+    }
+    return 'public';
+  }
+
   private allowed(target: string): boolean {
     try {
       const parsed = new url.URL(target);
       const protocol = parsed.protocol.toLowerCase().replace(/:$/, '');
-      return (protocol === 'http' || protocol === 'https') && parsed.hostname !== '';
+      if (!(protocol === 'http' || protocol === 'https')) { return false; }
+      const kind = this.classifyHost(parsed.hostname);
+      if (kind === 'public') { return true; }
+      if (kind === 'intranet') { return this.allowIntranet || this.allowAllPrivate; }
+      if (kind === 'loopback') {
+        if (!this.allowAllPrivate) { return false; }
+        const reqPort = parsed.port !== '' ? Number(parsed.port) : (protocol === 'https' ? 443 : 80);
+        if (this.blockedLocalPort > 0 && reqPort === this.blockedLocalPort) { return false; }
+        return true;
+      }
+      return false;
     } catch (error) { return false; }
   }
 
@@ -690,8 +742,12 @@ export struct BrowserView {
         .onTitleReceive((event) => { this.title = event?.title || ''; })
         .onLoadIntercept((event: OnLoadInterceptEvent) => {
           try {
-            if (!event.data.isMainFrame()) { return false; }
-            if (this.allowed(event.data.getRequestUrl())) { return false; }
+            const target = event.data.getRequestUrl();
+            if (!event.data.isMainFrame()) {
+              if (target === 'about:blank') { return false; }
+              return !this.allowed(target);
+            }
+            if (this.allowed(target)) { return false; }
             this.control.consumeRebind();
             this.onNavigationFailure();
             return true;

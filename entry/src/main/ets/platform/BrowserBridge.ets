@@ -1,6 +1,6 @@
 import { BrowserControl, BrowserObservation } from '../pages/Browser';
 import { NativeRuntime } from './NativeRuntime';
-import { BrowserRelay, BrowserRelayReady, BrowserRelayRequest } from './BrowserRelay';
+import { BrowserNetworkPolicy, BrowserRelay, BrowserRelayReady, BrowserRelayRequest } from './BrowserRelay';
 import { BROWSER_ACTION_STATUSES, BROWSER_ALLOWED_KEYS } from '../pages/BrowserObserveScript';
 
 // The host supplies the actual visible session source. This equality check is
@@ -34,6 +34,7 @@ export interface BrowserBridgeHost {
   automaticConfirmationFailed?: () => void;
   // Trusted native-only delivery; never put credentials into a page or log.
   deliverReady: (ready: BrowserRelayReady) => Promise<void>;
+  networkPolicy?: () => BrowserNetworkPolicy;
   // Close any pending native approval UI; must not expose relay credentials.
   onClosed?: () => void;
 }
@@ -129,6 +130,7 @@ export class BrowserBridge {
         hover: (ref: string): Promise<string> => this.hover(ref),
         text: (offset: number, limit: number): Promise<string> => this.text(offset, limit),
         navigate: (action: string): Promise<string> => this.navigate(action),
+        networkPolicy: this.host.networkPolicy,
         onClosed: (): void => this.closed()
       });
     if (this.stopped) { this.relay.close(); }
@@ -153,6 +155,7 @@ export class BrowserBridge {
     this.control.consumeRebind();
     this.pendingSession = '';
     this.approved = undefined;
+    this.approvedAutomatic = false;
     this.navigationSubmitted = false;
     this.pendingAutomatic = false;
     this.cancelAutoConfirm();
@@ -229,6 +232,7 @@ export class BrowserBridge {
     if (this.stopped) { return; }
     this.stopped = true;
     this.approved = undefined;
+    this.approvedAutomatic = false;
     this.pendingSession = '';
     this.pendingAutomatic = false;
     this.navigationSubmitted = false;
@@ -313,6 +317,7 @@ export class BrowserBridge {
   private take(signature: string): ApprovedRequest {
     const approval = this.approved;
     this.approved = undefined;
+    this.approvedAutomatic = false;
     if (!approval || approval.signature !== signature ||
       !this.samePage(approval.generation, approval.sessionId, approval.pageTitle, approval.pageUrl)) {
       throw new Error('Browser binding changed');

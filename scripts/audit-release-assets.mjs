@@ -185,6 +185,7 @@ export function auditBuffer(buf, label, options = {}) {
   const checkSecrets = options.checkSecrets !== false;
   const checkUtf16 = options.checkUtf16 !== false;
   const checkBareDenyUsers = options.checkBareDenyUsers !== false;
+  const checkGenericHomePaths = options.checkGenericHomePaths !== false;
 
   const latin1 = buf.toString('latin1');
 
@@ -197,27 +198,29 @@ export function auditBuffer(buf, label, options = {}) {
   }
 
   // ASCII/UTF-8 personal home paths: /home/<user>/, /Users/<user>/, C:\Users\<user>\, /mnt/c/Users/<user>/
-  const posixHomeRe = /\/(home|Users)\/([A-Za-z0-9._-]{2,64})(?:\/|\\)/g;
-  let match;
-  let pathHitCount = 0;
-  while ((match = posixHomeRe.exec(latin1)) !== null) {
-    const rootDir = match[1];
-    const user = match[2];
-    const context = latin1.slice(Math.max(0, match.index - 4), Math.min(latin1.length, match.index + 80));
-    if (!isAllowlistedUser(user) && !UPSTREAM_PATH_ALLOWLIST.some((re) => re.test(context))) {
-      findings.push(`${label}: personal home path leak (/${rootDir}/${user}/)`);
-      if (++pathHitCount >= 5) break;
+  if (checkGenericHomePaths) {
+    const posixHomeRe = /\/(home|Users)\/([A-Za-z0-9._-]{2,64})(?:\/|\\)/g;
+    let match;
+    let pathHitCount = 0;
+    while ((match = posixHomeRe.exec(latin1)) !== null) {
+      const rootDir = match[1];
+      const user = match[2];
+      const context = latin1.slice(Math.max(0, match.index - 4), Math.min(latin1.length, match.index + 80));
+      if (!isAllowlistedUser(user) && !UPSTREAM_PATH_ALLOWLIST.some((re) => re.test(context))) {
+        findings.push(`${label}: personal home path leak (/${rootDir}/${user}/)`);
+        if (++pathHitCount >= 5) break;
+      }
     }
-  }
 
-  const winHomeRe = /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/mnt\/[a-z]\/Users\/)([A-Za-z0-9._-]{2,64})(?:[\\/]|"|'|\s|\0|$)/g;
-  let winHitCount = 0;
-  while ((match = winHomeRe.exec(latin1)) !== null) {
-    const user = match[1];
-    const context = latin1.slice(Math.max(0, match.index - 4), Math.min(latin1.length, match.index + 80));
-    if (!isAllowlistedUser(user) && !UPSTREAM_PATH_ALLOWLIST.some((re) => re.test(context))) {
-      findings.push(`${label}: Windows user path leak (Users/${user})`);
-      if (++winHitCount >= 5) break;
+    const winHomeRe = /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/mnt\/[a-z]\/Users\/)([A-Za-z0-9._-]{2,64})(?:[\\/]|"|'|\s|\0|$)/g;
+    let winHitCount = 0;
+    while ((match = winHomeRe.exec(latin1)) !== null) {
+      const user = match[1];
+      const context = latin1.slice(Math.max(0, match.index - 4), Math.min(latin1.length, match.index + 80));
+      if (!isAllowlistedUser(user) && !UPSTREAM_PATH_ALLOWLIST.some((re) => re.test(context))) {
+        findings.push(`${label}: Windows user path leak (Users/${user})`);
+        if (++winHitCount >= 5) break;
+      }
     }
   }
 
@@ -386,7 +389,29 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
     if (forbidden) {
       findings.push(`${label}: ${forbidden}`);
     }
+    const cleanMember = memberName.replace(/\\/g, '/');
+    if (cleanMember.startsWith('/') || cleanMember.split('/').includes('..')) {
+      findings.push(`${label}:${memberName}: unsafe TAR path traversal`);
+    }
+    if (typeFlag === '2') {
+      const linkTarget = (pax.linkpath || readTarString(header, 157, 100)).replace(/\\/g, '/');
+      if (linkTarget.startsWith('/')) {
+        findings.push(`${label}:${memberName}: unsafe absolute TAR symlink target "${linkTarget}"`);
+      } else {
+        let depth = cleanMember.replace(/^\.\//, '').split('/').filter(Boolean).length - 1;
+        for (const seg of linkTarget.split('/')) {
+          if (!seg || seg === '.') continue;
+          if (seg === '..') depth -= 1;
+          else depth += 1;
+          if (depth < 0) {
+            findings.push(`${label}:${memberName}: escaping TAR symlink target "${linkTarget}"`);
+            break;
+          }
+        }
+      }
+    }
 
+    const archiveBase = basename(label.includes('!') ? label.split('!').pop() : label);
     const isRegularFile = typeFlag === '0' || typeFlag === '\0';
     if (isRegularFile && dataEnd <= tarBuf.length) {
       const content = tarBuf.subarray(dataStart, dataEnd);
@@ -395,22 +420,25 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
 
       if (verifyManifest && (memberName === './ENGINE-MANIFEST.sha256' || memberName === 'ENGINE-MANIFEST.sha256')) {
         manifestText = content.toString('utf8');
-      } else if (verifyManifest && basename(label) === 'official-engine.tar.gz') {
+      } else if (verifyManifest && archiveBase === 'official-engine.tar.gz') {
         const normalizedKey = memberName.startsWith('./') ? memberName : `./${memberName.replace(/^\/+/, '')}`;
         fileHashes.set(normalizedKey, createHash('sha256').update(content).digest('hex'));
       }
 
       const isBinaryMember = lower.endsWith('.so') || lower.endsWith('.node');
+      const isScriptMember = lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs') ||
+        lower.endsWith('.py') || lower.endsWith('.sh') || lower.endsWith('.ets');
       const isConfigMember =
         RUNTIME_CONFIG_SCAN_BASENAMES.has(base.toLowerCase()) ||
         (lower.includes('libreoffice/') && [...RUNTIME_CONFIG_SCAN_EXTS].some((ext) => lower.endsWith(ext)));
 
-      if (isBinaryMember || isConfigMember) {
+      if (isBinaryMember || isConfigMember || isScriptMember) {
         findings.push(
           ...auditBuffer(content, `${label}:${memberName}`, {
             ...options,
             checkUtf16: isBinaryMember,
             checkBareDenyUsers: isBinaryMember || isConfigMember,
+            checkGenericHomePaths: isBinaryMember || isConfigMember,
           })
         );
       }
@@ -423,14 +451,20 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
     findings.push(`${label}: ... and ${ownerViolations - 5} more TAR entries with non-normalized ownership`);
   }
 
+  const archiveBase = basename(label.includes('!') ? label.split('!').pop() : label);
+  if (verifyManifest && archiveBase === 'official-engine.tar.gz' && manifestText === null) {
+    findings.push(`${label}: missing required ENGINE-MANIFEST.sha256`);
+  }
   if (verifyManifest && manifestText !== null) {
     const lines = manifestText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const listedKeys = new Set();
     let mismatches = 0;
     for (const line of lines) {
       const m = line.match(/^([0-9a-f]{64})  (.+)$/);
       if (!m) continue;
       const [, expected, relPath] = m;
       const normalizedKey = relPath.startsWith('./') ? relPath : `./${relPath.replace(/^\/+/, '')}`;
+      listedKeys.add(normalizedKey);
       const actual = fileHashes.get(normalizedKey);
       if (actual !== expected) {
         mismatches++;
@@ -441,8 +475,20 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
         }
       }
     }
+    let extras = 0;
+    for (const key of fileHashes.keys()) {
+      if (!listedKeys.has(key)) {
+        extras++;
+        if (extras <= 5) {
+          findings.push(`${label}: unmanifested file in archive not listed in ENGINE-MANIFEST.sha256: ${key}`);
+        }
+      }
+    }
     if (mismatches > 5) {
       findings.push(`${label}: ... and ${mismatches - 5} more ENGINE-MANIFEST.sha256 mismatches`);
+    }
+    if (extras > 5) {
+      findings.push(`${label}: ... and ${extras - 5} more unmanifested files in archive`);
     }
   }
 
@@ -468,6 +514,9 @@ function readZipCentralDirectory(fd, fileSize) {
   const totalEntries = tail.readUInt16LE(eocdPos + 10);
   const cdSize = tail.readUInt32LE(eocdPos + 12);
   const cdOffset = tail.readUInt32LE(eocdPos + 16);
+  if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    throw new Error('ZIP64 archive is not supported by release asset auditor');
+  }
 
   const cdBuf = Buffer.alloc(cdSize);
   readSync(fd, cdBuf, 0, cdSize, cdOffset);
@@ -592,14 +641,18 @@ export function auditStagedAssets(projectRoot = DEFAULT_ROOT, options = {}) {
   if (existsSync(toolsRoot)) {
     const engineTarPath = join(toolsRoot, 'official-engine.tar.gz');
     const engineShaPath = join(toolsRoot, 'official-engine.sha256');
-    if (existsSync(engineTarPath) && existsSync(engineShaPath)) {
-      const expectedLine = readFileSync(engineShaPath, 'utf8').trim();
-      const expected = expectedLine.split(/\s+/)[0];
-      const actual = createHash('sha256').update(readFileSync(engineTarPath)).digest('hex');
-      if (expected !== actual) {
-        findings.push(
-          `entry/src/main/resources/rawfile/tools/official-engine.sha256 mismatch (expected ${expected?.slice(0, 12)}, got ${actual.slice(0, 12)})`
-        );
+    if (existsSync(engineTarPath)) {
+      if (!existsSync(engineShaPath)) {
+        findings.push('entry/src/main/resources/rawfile/tools/official-engine.sha256 is missing');
+      } else {
+        const expectedLine = readFileSync(engineShaPath, 'utf8').trim();
+        const expected = expectedLine.split(/\s+/)[0];
+        const actual = createHash('sha256').update(readFileSync(engineTarPath)).digest('hex');
+        if (expected !== actual) {
+          findings.push(
+            `entry/src/main/resources/rawfile/tools/official-engine.sha256 mismatch (expected ${expected?.slice(0, 12)}, got ${actual.slice(0, 12)})`
+          );
+        }
       }
     }
 

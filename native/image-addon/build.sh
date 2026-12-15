@@ -127,6 +127,12 @@ else
   TARGET_FLAGS="--target=$TARGET_TRIPLE --sysroot=$SYSROOT_DIR"
   NODE_INC="${NODE_INC:-${IEC_NODE_SRC:-$NATIVE_ROOT/node-v$NODE_VERSION}/src}"
   [ -f "$NODE_INC/node_api.h" ] || iec_err "找不到 Node node_api.h: $NODE_INC"
+  if [ -f "$NODE_INC/node_version.h" ]; then
+    FOUND_NODE_VER="$(awk '/^#define NODE_(MAJOR|MINOR|PATCH)_VERSION /{v[$2]=$3} END{printf "%s.%s.%s", v["NODE_MAJOR_VERSION"], v["NODE_MINOR_VERSION"], v["NODE_PATCH_VERSION"]}' "$NODE_INC/node_version.h")"
+    if [ "$FOUND_NODE_VER" != "$NODE_VERSION" ]; then
+      iec_err "Node 头文件版本不匹配：期望 $NODE_VERSION（见 node-version.sh），实际为 $FOUND_NODE_VER（$NODE_INC）"
+    fi
+  fi
   ADDON_STAGE="${ADDON_STAGE:-$NATIVE_ROOT/addon-stage}"
   OUT_PKG_DIR="$ADDON_STAGE/node_modules/@pocket-harness/harmony-image"
   JPEG_SIMD="ON"
@@ -153,7 +159,7 @@ EOF
   CMAKE_CROSS_ARGS=(-DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN_FILE")
 fi
 
-COMMON_CFLAGS="-O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2"
+COMMON_CFLAGS="-O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -ffile-prefix-map=$SOURCE_CACHE=/build/thirdparty -ffile-prefix-map=$NATIVE_ROOT=/build/native -ffile-prefix-map=$PROJECT=/build/pocket-harness -ffile-prefix-map=$HOME=/build/home"
 
 # ── Extract tarballs ───────────────────────────────────────────────────────
 extract_if_needed() {

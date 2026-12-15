@@ -72,15 +72,35 @@ static const char* BaseName(const char* path)
     return slash ? slash + 1 : path;
 }
 
-// Strip leading "/" and "./" so an absolute input does not create an absolute
-// member name in the archive.
+// Strip leading "/" and "./", collapse "//", and sanitize ".." components so
+// archive member names cannot escape the extraction directory.
 static int ArchiveName(const char* path, char* out, size_t outsz)
 {
-    while (path[0] == '/') path++;
-    while (path[0] == '.' && path[1] == '/') path += 2;
-    if (!*path) return -1;
-    const int n = snprintf(out, outsz, "%s", path);
-    return (n < 0 || (size_t)n >= outsz) ? -1 : 0;
+    if (!path || outsz < 2) return -1;
+    size_t o = 0;
+    const char* p = path;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char* s = p;
+        while (*p && *p != '/') p++;
+        size_t len = (size_t)(p - s);
+        if (len == 1 && s[0] == '.') continue;
+        if (len == 2 && s[0] == '.' && s[1] == '.') {
+            // Pop previous segment if any; never emit ".." into the archive.
+            while (o > 0 && out[o - 1] != '/') o--;
+            if (o > 0 && out[o - 1] == '/') o--;
+            out[o] = '\0';
+            continue;
+        }
+        size_t need = (o > 0 ? 1u : 0u) + len + 1u;
+        if (o + need > outsz) return -1;
+        if (o > 0) out[o++] = '/';
+        memcpy(out + o, s, len);
+        o += len;
+        out[o] = '\0';
+    }
+    return o == 0 ? -1 : 0;
 }
 
 static int WriteEntry(struct archive* a, const char* fs_path,
@@ -120,10 +140,16 @@ static int WriteEntry(struct archive* a, const char* fs_path,
             archive_entry_free(e);
             return -1;
         }
-        char buf[64 * 1024];
+        enum { kCopyBufSize = 64 * 1024 };
+        char* buf = (char*)malloc(kCopyBufSize);
+        if (!buf) {
+            close(fd);
+            archive_entry_free(e);
+            return -1;
+        }
         int ok = 0;
         for (;;) {
-            const ssize_t n = read(fd, buf, sizeof buf);
+            const ssize_t n = read(fd, buf, kCopyBufSize);
             if (n < 0) {
                 if (errno == EINTR) continue;
                 complain(fs_path, strerror(errno));
@@ -138,6 +164,7 @@ static int WriteEntry(struct archive* a, const char* fs_path,
                 break;
             }
         }
+        free(buf);
         close(fd);
         if (!ok) {
             archive_entry_free(e);
@@ -154,62 +181,114 @@ static int WriteEntry(struct archive* a, const char* fs_path,
     return 0;
 }
 
+enum { kMaxZipDepth = 128 };
+
 static int AddPath(struct archive* a, const char* fs_path,
-                   const char* arc_hint, int recurse, int junk)
+                   const char* arc_hint, int recurse, int junk, int depth)
 {
+    if (depth > kMaxZipDepth) {
+        complain(fs_path, "directory nesting too deep");
+        return -1;
+    }
+
     struct stat st;
-    char arc[PATH_MAX];
+    char* arc = (char*)malloc(PATH_MAX);
+    if (!arc) return -1;
 
     if (junk) {
-        if (ArchiveName(BaseName(fs_path), arc, sizeof arc) != 0) return -1;
+        if (ArchiveName(BaseName(fs_path), arc, PATH_MAX) != 0) {
+            free(arc);
+            return -1;
+        }
     } else if (arc_hint) {
-        const int n = snprintf(arc, sizeof arc, "%s", arc_hint);
-        if (n < 0 || (size_t)n >= sizeof arc) return -1;
-    } else if (ArchiveName(fs_path, arc, sizeof arc) != 0) {
+        const int n = snprintf(arc, PATH_MAX, "%s", arc_hint);
+        if (n < 0 || (size_t)n >= PATH_MAX) {
+            free(arc);
+            return -1;
+        }
+    } else if (ArchiveName(fs_path, arc, PATH_MAX) != 0) {
+        free(arc);
         return -1;
     }
 
     if (lstat(fs_path, &st) != 0) {
         complain(fs_path, strerror(errno));
+        free(arc);
         return -1;
     }
 
     /* A directory that matches an exclusion is skipped with its whole subtree,
      * which is what `-x 'node_modules/*'` needs; files are skipped one by one. */
-    if (Excluded(arc)) return 0;
+    if (Excluded(arc)) {
+        free(arc);
+        return 0;
+    }
 
     if (S_ISLNK(st.st_mode)) {
-        char target[PATH_MAX];
-        const ssize_t n = readlink(fs_path, target, sizeof target - 1);
+        char* target = (char*)malloc(PATH_MAX);
+        if (!target) {
+            free(arc);
+            return -1;
+        }
+        const ssize_t n = readlink(fs_path, target, PATH_MAX - 1);
         if (n < 0) {
             complain(fs_path, strerror(errno));
+            free(target);
+            free(arc);
             return -1;
         }
         target[n] = '\0';
-        return WriteEntry(a, fs_path, arc, &st, target);
+        const int rc = WriteEntry(a, fs_path, arc, &st, target);
+        free(target);
+        free(arc);
+        return rc;
     }
 
     if (S_ISDIR(st.st_mode)) {
         if (!recurse) {
             complain(fs_path, "is a directory (use -r)");
+            free(arc);
             return -1;
         }
 
-        char dir_arc[PATH_MAX];
-        const int dan = snprintf(dir_arc, sizeof dir_arc, "%s", arc);
-        if (dan < 0 || (size_t)dan >= sizeof dir_arc) return -1;
+        char* dir_arc = (char*)malloc(PATH_MAX);
+        if (!dir_arc) {
+            free(arc);
+            return -1;
+        }
+        const int dan = snprintf(dir_arc, PATH_MAX, "%s", arc);
+        if (dan < 0 || (size_t)dan >= PATH_MAX) {
+            free(dir_arc);
+            free(arc);
+            return -1;
+        }
 
         // A directory member ends with '/'.
         size_t alen = strlen(arc);
-        if (alen + 1 < sizeof arc) {
+        if (alen + 1 < PATH_MAX) {
             arc[alen++] = '/';
             arc[alen] = '\0';
         }
-        if (WriteEntry(a, fs_path, arc, &st, NULL) != 0) return -1;
+        if (WriteEntry(a, fs_path, arc, &st, NULL) != 0) {
+            free(dir_arc);
+            free(arc);
+            return -1;
+        }
+        free(arc);
 
         DIR* d = opendir(fs_path);
         if (!d) {
             complain(fs_path, strerror(errno));
+            free(dir_arc);
+            return -1;
+        }
+        char* child_fs = (char*)malloc(PATH_MAX);
+        char* child_arc = (char*)malloc(PATH_MAX);
+        if (!child_fs || !child_arc) {
+            free(child_fs);
+            free(child_arc);
+            closedir(d);
+            free(dir_arc);
             return -1;
         }
         int rc = 0;
@@ -217,26 +296,33 @@ static int AddPath(struct archive* a, const char* fs_path,
         while ((de = readdir(d)) != NULL) {
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
 
-            char child_fs[PATH_MAX];
-            char child_arc[PATH_MAX];
-            const int n1 = snprintf(child_fs, sizeof child_fs, "%s/%s",
+            const int n1 = snprintf(child_fs, PATH_MAX, "%s/%s",
                                     fs_path, de->d_name);
-            const int n2 = snprintf(child_arc, sizeof child_arc, "%s/%s",
+            const int n2 = snprintf(child_arc, PATH_MAX, "%s/%s",
                                     dir_arc, de->d_name);
-            if (n1 < 0 || (size_t)n1 >= sizeof child_fs ||
-                n2 < 0 || (size_t)n2 >= sizeof child_arc) {
+            if (n1 < 0 || (size_t)n1 >= PATH_MAX ||
+                n2 < 0 || (size_t)n2 >= PATH_MAX) {
                 rc = -1;
                 break;
             }
-            if (AddPath(a, child_fs, child_arc, recurse, junk) != 0) rc = -1;
+            if (AddPath(a, child_fs, child_arc, recurse, junk, depth + 1) != 0)
+                rc = -1;
         }
+        free(child_fs);
+        free(child_arc);
         closedir(d);
+        free(dir_arc);
         return rc;
     }
 
-    if (S_ISREG(st.st_mode)) return WriteEntry(a, fs_path, arc, &st, NULL);
+    if (S_ISREG(st.st_mode)) {
+        const int rc = WriteEntry(a, fs_path, arc, &st, NULL);
+        free(arc);
+        return rc;
+    }
 
     complain(fs_path, "unsupported file type");
+    free(arc);
     return -1;
 }
 
@@ -245,6 +331,10 @@ int main(int argc, char** argv)
     int recurse = 0, junk = 0, store = 0;
     int want_version = 0, want_help = 0;
     int i = 1;
+
+    g_quiet = 0;
+    g_nexclude = 0;
+    memset(g_exclude, 0, sizeof g_exclude);
 
     for (; i < argc; i++) {
         if (argv[i][0] != '-' || argv[i][1] == '\0') break;
@@ -339,10 +429,16 @@ int main(int argc, char** argv)
         else fprintf(stderr, "zip: too many -x patterns (max %d)\n", MAX_EXCLUDES);
     }
     for (i = first; i < xidx; i++) {
-        if (AddPath(a, argv[i], NULL, recurse, junk) != 0) rc = 1;
+        if (AddPath(a, argv[i], NULL, recurse, junk, 0) != 0) rc = 1;
     }
 
-    archive_write_close(a);
+    if (archive_write_close(a) != ARCHIVE_OK) {
+        complain(archive_path, archive_error_string(a));
+        rc = 1;
+    }
     archive_write_free(a);
+    g_quiet = 0;
+    g_nexclude = 0;
+    memset(g_exclude, 0, sizeof g_exclude);
     return rc;
 }

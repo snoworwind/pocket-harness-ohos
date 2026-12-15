@@ -324,9 +324,13 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
 {
     const size_t ps = page_size();
     Elf64_Ehdr eh;
+    if (!img || len < sizeof(eh)) {
+        error("[elf] image too small for ELF header");
+        return -1;
+    }
     memcpy(&eh, img, sizeof(eh));
 
-    if (len < sizeof(eh) || memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
+    if (memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
         eh.e_ident[EI_CLASS] != ELFCLASS64 ||
         eh.e_ident[EI_DATA] != ELFDATA2LSB ||
         eh.e_ident[EI_VERSION] != EV_CURRENT || eh.e_machine != ELFLOADER_EM_EXPECTED ||
@@ -335,7 +339,8 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
         return -1;
     }
     if (eh.e_phentsize != sizeof(Elf64_Phdr) ||
-        (size_t)eh.e_phoff + (size_t)eh.e_phnum * sizeof(Elf64_Phdr) > len) {
+        eh.e_phoff > len ||
+        (size_t)eh.e_phnum > (len - (size_t)eh.e_phoff) / sizeof(Elf64_Phdr)) {
         error("[elf] bad program header table");
         return -1;
     }
@@ -354,17 +359,29 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
     uintptr_t minva = (uintptr_t)-1, maxva = 0;
     for (int i = 0; i < eh.e_phnum; i++) {
         if (ph[i].p_type != PT_LOAD) continue;
+        if (ph[i].p_filesz > ph[i].p_memsz) {
+            error("[elf] segment %d filesz > memsz", i);
+            return -1;
+        }
+        if (ph[i].p_memsz > UINTPTR_MAX - ph[i].p_vaddr) {
+            error("[elf] segment %d vaddr + memsz overflow", i);
+            return -1;
+        }
+        const uintptr_t seg_end = ph[i].p_vaddr + ph[i].p_memsz;
         if (ph[i].p_vaddr < minva) minva = ph[i].p_vaddr;
-        if (ph[i].p_vaddr + ph[i].p_memsz > maxva)
-            maxva = ph[i].p_vaddr + ph[i].p_memsz;
+        if (seg_end > maxva) maxva = seg_end;
+    }
+    if (minva == (uintptr_t)-1 || maxva > UINTPTR_MAX - (ps - 1)) {
+        error("[elf] no loadable segments or address overflow");
+        return -1;
     }
     minva = TRUNC_PG(minva);
     maxva = ROUND_PG(maxva);
-    const size_t size = maxva - minva;
-    if (size == 0) {
+    if (maxva <= minva) {
         error("[elf] no loadable segments");
         return -1;
     }
+    const size_t size = maxva - minva;
 
     /* Reserve the whole image range first (like loadelf_anon) so we know a
      * contiguous window exists, then drop it and re-map per segment. */
@@ -400,6 +417,10 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
         const Elf64_Phdr &p = ph[i];
         if (p.p_type != PT_LOAD) continue;
         const size_t off = (size_t)p.p_vaddr & (ps - 1);
+        if (p.p_memsz > SIZE_MAX - off - ps) {
+            error("[elf] segment %d size overflow", i);
+            goto fail;
+        }
         uintptr_t start = (dyn ? region : 0) + TRUNC_PG(p.p_vaddr);
         const size_t sz = ROUND_PG(p.p_memsz + off);
         void *seg = mmap((void *)start, sz, PROT_READ | PROT_WRITE,
@@ -413,7 +434,7 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
         ents[nents].n = sz;
         nents++;
         if (p.p_filesz > 0) {
-            if ((size_t)p.p_offset + (size_t)p.p_filesz > len) {
+            if (p.p_offset > len || p.p_filesz > len - p.p_offset) {
                 error("[elf] truncated segment %d in image", i);
                 goto fail;
             }
@@ -640,12 +661,14 @@ uintptr_t make_guest_stack(int argc, char *const argv[], const LoadInfo &li,
         error("[elf] guest stack mmap failed: %s", strerror(errno));
         return 0;
     }
-    if (mprotect(map, cap, PROT_READ | PROT_WRITE) != 0) {
+    /* Place the PROT_NONE guard page at the LOW end of the mapping since the
+     * stack grows downward from (map + ps + cap) toward (map + ps). */
+    if (mprotect(map + ps, cap, PROT_READ | PROT_WRITE) != 0) {
         error("[elf] guest stack mprotect failed: %s", strerror(errno));
         munmap(map, map_len);
         return 0;
     }
-    u64 *sp = (u64 *)(map + cap);
+    u64 *sp = (u64 *)(map + ps + cap);
 
     auto push = [&sp](u64 v) { *--sp = v; };
     auto push_auxv = [&push](u64 type, u64 val) {

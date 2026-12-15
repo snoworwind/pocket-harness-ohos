@@ -28,6 +28,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <pty.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -123,12 +124,21 @@ struct shim_fd {
  * be paid by every program with one of these hooks on its path. */
 enum { kFdUnasked = 0, kFdOurs, kFdNotOurs };
 
+static pthread_mutex_t g_fd_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct shim_fd g_fd[SHIM_MAX_FD];
+
+static void fd_atfork_prepare(void) { pthread_mutex_lock(&g_fd_mu); }
+static void fd_atfork_parent(void)  { pthread_mutex_unlock(&g_fd_mu); }
+static void fd_atfork_child(void)   { pthread_mutex_init(&g_fd_mu, NULL); }
 
 /* Returns the pts number behind an fd, or -1 if this fd is not one of ours. */
 static int pts_of(int fd) {
-    if (fd < 0 || fd >= SHIM_MAX_FD || g_fd[fd].state != kFdOurs) return -1;
-    return g_fd[fd].pts_n;
+    int pts = -1;
+    if (fd < 0 || fd >= SHIM_MAX_FD) return -1;
+    pthread_mutex_lock(&g_fd_mu);
+    if (g_fd[fd].state == kFdOurs) pts = g_fd[fd].pts_n;
+    pthread_mutex_unlock(&g_fd_mu);
+    return pts;
 }
 
 /* Finds an fd in this process that is already bound to the given pts, so that
@@ -136,48 +146,63 @@ static int pts_of(int fd) {
  * shell reopens its terminal by name in every process it spawns, and the server
  * has long since given its copy of the slave away. */
 static int fd_for_pts(int pts_n, int want_master) {
-    int fd;
+    int fd, found = -1;
+    pthread_mutex_lock(&g_fd_mu);
     for (fd = 0; fd < SHIM_MAX_FD; fd++) {
         if (g_fd[fd].state != kFdOurs) continue;
         if (g_fd[fd].pts_n != pts_n) continue;
-        if (g_fd[fd].is_master == want_master) return fd;
+        if (g_fd[fd].is_master == want_master) {
+            found = fd;
+            break;
+        }
     }
-    return -1;
+    pthread_mutex_unlock(&g_fd_mu);
+    return found;
 }
 
 static void tty_set(int fd, int pts_n, int is_master) {
     if (fd < 0 || fd >= SHIM_MAX_FD) return;
+    pthread_mutex_lock(&g_fd_mu);
     g_fd[fd].state = kFdOurs;
     g_fd[fd].is_master = is_master;
     g_fd[fd].pts_n = pts_n;
+    pthread_mutex_unlock(&g_fd_mu);
 }
 
 static void tty_clear(int fd) {
-    if (fd >= 0 && fd < SHIM_MAX_FD) memset(&g_fd[fd], 0, sizeof g_fd[fd]);
+    if (fd < 0 || fd >= SHIM_MAX_FD) return;
+    pthread_mutex_lock(&g_fd_mu);
+    memset(&g_fd[fd], 0, sizeof g_fd[fd]);
+    pthread_mutex_unlock(&g_fd_mu);
 }
 
 /* dup2() makes a second name for the same tty; keep the table in sync so that
  * isatty(0)/tcgetattr(0) work in the shell child after login_tty(). */
 static void tty_copy(int from, int to) {
     if (from < 0 || from >= SHIM_MAX_FD || to < 0 || to >= SHIM_MAX_FD) return;
-    if (g_fd[from].state != kFdOurs) return;
-    g_fd[to] = g_fd[from];
+    if (from == to) return;
+    pthread_mutex_lock(&g_fd_mu);
+    if (g_fd[from].state == kFdOurs) g_fd[to] = g_fd[from];
+    pthread_mutex_unlock(&g_fd_mu);
 }
 
 /* forkpty()'s child almost always execs something else, and this table does not
  * survive an exec. login_tty() records the pts number in the environment, and
  * this constructor rebuilds the mapping for fds 0..2 in the new image, so that
- * the shell still sees a tty. The terminal state itself is on the server and
- * needs no rebuilding. */
+ * the shell still sees a tty. Only socket fds are marked (virtual PTYs are
+ * socketpairs; redirected files/pipes are not sockets). */
 __attribute__((constructor))
 static void shim_resume_from_exec(void) {
     const char *env = getenv(IEC_TTY_ENV);
     int n, fd;
 
+    pthread_atfork(fd_atfork_prepare, fd_atfork_parent, fd_atfork_child);
+
     if (!env || *env < '0' || *env > '9') return;
     n = atoi(env);
     for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
-        if (fcntl(fd, F_GETFD) < 0) continue;
+        struct stat st;
+        if (fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)) continue;
         tty_set(fd, n, 0);
     }
 }
@@ -232,10 +257,15 @@ static int identify(int fd) {
     int known = pts_of(fd);              /* the table may already know this fd */
     if (known >= 0) return known;
     if (fd < 0 || fd >= SHIM_MAX_FD) return -1;
-    if (g_fd[fd].state == kFdNotOurs) return -1;
+    pthread_mutex_lock(&g_fd_mu);
+    int not_ours = (g_fd[fd].state == kFdNotOurs);
+    pthread_mutex_unlock(&g_fd_mu);
+    if (not_ours) return -1;
 
     if (fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)) {
+        pthread_mutex_lock(&g_fd_mu);
         g_fd[fd].state = kFdNotOurs;
+        pthread_mutex_unlock(&g_fd_mu);
         return -1;
     }
 
@@ -243,7 +273,9 @@ static int identify(int fd) {
      * next question can still be answered if the service is there by then. */
     if (rpc_call_fds(OP_IDENTIFY, &fd, 1, resp, sizeof resp, &len) < 0) return -1;
     if (len < sizeof resp) {            /* an empty reply is "not one of mine" */
+        pthread_mutex_lock(&g_fd_mu);
         g_fd[fd].state = kFdNotOurs;
+        pthread_mutex_unlock(&g_fd_mu);
         return -1;
     }
 
@@ -342,6 +374,18 @@ static int pts_setwinsz(int pts_n, const struct winsize *ws) {
 extern int iec_fs_do_open(int dirfd, const char* path, int flags, mode_t mode)
     __attribute__((weak));
 
+static void apply_open_flags(int fd, int flags) {
+    int fd_fl = fcntl(fd, F_GETFD);
+    if (fd_fl >= 0) {
+        if (flags & O_CLOEXEC) fcntl(fd, F_SETFD, fd_fl | FD_CLOEXEC);
+        else if (fd_fl & FD_CLOEXEC) fcntl(fd, F_SETFD, fd_fl & ~FD_CLOEXEC);
+    }
+    if (flags & O_NONBLOCK) {
+        int fl = fcntl(fd, F_GETFL);
+        if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    }
+}
+
 int IEC_EXPORT(open)(const char *path, int flags, ...) {
     uint32_t pts_n = 0;
     int fd;
@@ -354,25 +398,39 @@ int IEC_EXPORT(open)(const char *path, int flags, ...) {
 
         if (local < 0) {
             int i;
+            pthread_mutex_lock(&g_fd_mu);
             for (i = 0; i < SHIM_MAX_FD; i++) {
                 if (g_fd[i].state != kFdOurs || g_fd[i].is_master) continue;
                 local = i;
                 n = g_fd[i].pts_n;
                 break;
             }
+            pthread_mutex_unlock(&g_fd_mu);
+        }
+        if (local < 0) {
+            for (int std_fd = STDIN_FILENO; std_fd <= STDERR_FILENO; std_fd++) {
+                int id = identify(std_fd);
+                if (id >= 0) {
+                    local = std_fd;
+                    n = id;
+                    break;
+                }
+            }
         }
         if (local < 0) {
             errno = ENXIO;
             return -1;
         }
-        fd = dup(local);
+        fd = (flags & O_CLOEXEC) ? fcntl(local, F_DUPFD_CLOEXEC, 0) : dup(local);
         if (fd < 0) return -1;
+        apply_open_flags(fd, flags);
         tty_set(fd, n, 0);
         return fd;
     }
     if (strcmp(path, PTMX_PATH) == 0) {
         fd = rpc_take_fd(OP_OPENPTMX, NULL, 0, &pts_n);
         if (fd < 0) return -1;
+        apply_open_flags(fd, flags);
         tty_set(fd, (int)pts_n, 1);
         return fd;
     }
@@ -391,14 +449,18 @@ int IEC_EXPORT(open)(const char *path, int flags, ...) {
          * its own copy away on the first open and has no second one. */
         local = fd_for_pts(n, 0);
         if (local >= 0) {
-            fd = dup(local);
-            if (fd >= 0) tty_set(fd, n, 0);
+            fd = (flags & O_CLOEXEC) ? fcntl(local, F_DUPFD_CLOEXEC, 0) : dup(local);
+            if (fd >= 0) {
+                apply_open_flags(fd, flags);
+                tty_set(fd, n, 0);
+            }
             return fd;
         }
 
         body_put32(req, (uint32_t)n);
         fd = rpc_take_fd(OP_OPENPTS, req, sizeof req, NULL);
         if (fd < 0) return -1;
+        apply_open_flags(fd, flags);
         tty_set(fd, n, 0);
         return fd;
     }
@@ -451,7 +513,7 @@ int IEC_EXPORT(dup2)(int oldfd, int newfd) {
     int fd;
     RESOLVE(real_dup2, dup2);
     fd = real_dup2(oldfd, newfd);
-    if (fd >= 0) {
+    if (fd >= 0 && oldfd != fd) {
         tty_clear(fd);
         tty_copy(oldfd, fd);
     }
@@ -462,7 +524,7 @@ int IEC_EXPORT(dup3)(int oldfd, int newfd, int flags) {
     int fd;
     RESOLVE(real_dup3, dup3);
     fd = real_dup3(oldfd, newfd, flags);
-    if (fd >= 0) {
+    if (fd >= 0 && oldfd != fd) {
         tty_clear(fd);
         tty_copy(oldfd, fd);
     }
@@ -740,28 +802,55 @@ int IEC_EXPORT(login_tty)(int fd) {
     return 0;
 }
 
-/* forkpty = openpty + fork + login_tty */
+/* forkpty = openpty + fork + async-signal-safe child session setup.
+ * Keep setenv() and UDS RPCs out of the forked child (which may come from a
+ * multithreaded host such as Node.js/node-pty): the child only runs setsid()
+ * and dup2(), signals the parent via a close-on-exec pipe, and the parent
+ * registers the child's foreground process group with TtyServer. */
 pid_t IEC_EXPORT(forkpty)(int *amaster, char *name,
                           const struct termios *termp,
                           const struct winsize *winp) {
     int master = -1, slave = -1;
+    int sync_pipe[2] = {-1, -1};
     pid_t pid;
 
     if (openpty(&master, &slave, name, termp, winp) < 0) return -1;
+    if (pipe(sync_pipe) == 0) {
+        fcntl(sync_pipe[0], F_SETFD, FD_CLOEXEC);
+        fcntl(sync_pipe[1], F_SETFD, FD_CLOEXEC);
+    }
 
     pid = fork();
     if (pid < 0) {
         int saved = errno;
+        if (sync_pipe[0] >= 0) close(sync_pipe[0]);
+        if (sync_pipe[1] >= 0) close(sync_pipe[1]);
         close(master);
         close(slave);
         errno = saved;
         return -1;
     }
     if (pid == 0) {
+        if (sync_pipe[0] >= 0) close(sync_pipe[0]);
         close(master);
-        if (login_tty(slave) < 0) _exit(1);
+        if (setsid() < 0) _exit(1);
+        if (dup2(slave, STDIN_FILENO) < 0) _exit(1);
+        if (dup2(slave, STDOUT_FILENO) < 0) _exit(1);
+        if (dup2(slave, STDERR_FILENO) < 0) _exit(1);
+        if (slave > STDERR_FILENO) close(slave);
+        if (sync_pipe[1] >= 0) close(sync_pipe[1]);
         return 0;
     }
+
+    if (sync_pipe[1] >= 0) close(sync_pipe[1]);
+    if (sync_pipe[0] >= 0) {
+        char b;
+        while (read(sync_pipe[0], &b, 1) < 0 && errno == EINTR) {}
+        close(sync_pipe[0]);
+    }
+    /* Child has called setsid() so its pgrp == sid == pid; report it from the
+     * parent where UDS RPC is safe. */
+    tcsetpgrp(slave, pid);
 
     *amaster = master;
     close(slave);

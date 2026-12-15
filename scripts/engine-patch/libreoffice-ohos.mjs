@@ -1,6 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+const PATCH_MARKER = '/* pocket-harness-ohos: libreoffice-ohos v1 */';
+
 const [file, mode] = process.argv.slice(2);
 if (!file) throw new Error('Expected the bundled LibreOffice Kit lib/index.js path');
 if (mode !== undefined && mode !== '--render-only') throw new Error('Unknown LibreOffice Kit patch mode');
@@ -10,6 +12,7 @@ await Promise.all(files.map((path, index) => writeFile(path, patched[index])));
 
 async function patchEntry(path) {
   let source = await readFile(path, 'utf8');
+  if (source.includes(PATCH_MARKER)) return source;
 
   function replaceOnce(anchor, replacement) {
     if (source.split(anchor).length !== 2) throw new Error(`LibreOffice Kit source changed in ${path}: ${anchor}`);
@@ -28,7 +31,7 @@ async function patchEntry(path) {
 			}
 			if (engine.headlessOnly && process.env.OFFICE_LOAD_DIAGNOSTICS === "1" && ready.documentType === "spreadsheet")
 				console.error("officeRender calc-plan regions=" + planned.regions.length);`);
-  return source;
+  return `${PATCH_MARKER}\n${source}`;
 
   function applyRuntimePatch() {
   const resolverStart = '\tconst details = platform === "linux" ? report() : {};';
@@ -48,15 +51,15 @@ ${resolverStart}`);
   replaceOnce('const nativePreview = engine.backend === "native" &&',
     'const nativePreview = engine.backend === "native" && !engine.headlessOnly &&');
   replaceOnce('if (platform === "linux") env.LD_LIBRARY_PATH = programDirectory;',
-    'if (platform === "linux" && !source.IEC_SYSROOT) env.LD_LIBRARY_PATH = programDirectory;');
+    'if (platform === "linux" && !(source.IEC_SYSROOT || process.env.IEC_SYSROOT)) env.LD_LIBRARY_PATH = programDirectory;');
   const fontProfile = 'async function prepareNativeFontProfile(profile, substitutions, platform = process.platform) {';
   // 0.2.5 writes fonts.conf itself with O_EXCL. Select its contents in place.
   replaceOnce('if (platform === "linux") await writeFile(join(profile, "fonts.conf"), nativeFontConfig(substitutions), {',
     'if (process.env.IEC_SYSROOT || platform === "linux") await writeFile(join(profile, "fonts.conf"), process.env.IEC_SYSROOT ? buildOhosFontconfigXml(process.env) : nativeFontConfig(substitutions), {');
   const sharedFonts = '\t\t...shared.map((path) => posix.join(path, "fonts")),';
   replaceOnce(sharedFonts,
-    '\t\t...(env.IEC_SYSROOT ? ["/system/fonts", posix.join(env.IEC_SYSROOT, "engine", "libreoffice", "share", "fonts")] : []),\n' +
-    '\t\t...(env.DSH_HOME ? [posix.join(env.DSH_HOME, "fonts")] : []),\n' +
+    '\t\t...((env.IEC_SYSROOT || process.env.IEC_SYSROOT) ? ["/system/fonts", posix.join(env.IEC_SYSROOT || process.env.IEC_SYSROOT, "engine", "libreoffice", "share", "fonts")] : []),\n' +
+    '\t\t...((env.DSH_HOME || process.env.DSH_HOME) ? [posix.join(env.DSH_HOME || process.env.DSH_HOME, "fonts")] : []),\n' +
     sharedFonts);
   replaceOnce(fontProfile, `function buildOhosFontconfigXml(env) {
 	const escapeXml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\\"", "&quot;").replaceAll("'", "&apos;");
@@ -87,7 +90,7 @@ ${fontProfile}`);
 	if (!/^[a-z0-9]+$/i.test(format)) throw new TypeError("Invalid document format");
 	const path = join(profile, "source." + format);
 	await writeFile(path, bytes, { flag: "wx", mode: 384, signal });
-	signal.throwIfAborted();
+	signal?.throwIfAborted();
 	return { args: ["--input-path", path] };
 }
 ${inputArgs}`);

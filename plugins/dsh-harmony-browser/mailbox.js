@@ -40,7 +40,12 @@ function readResponse(file, id) {
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size > MAX_MESSAGE_BYTES || st.size < 2) throw new Error('Invalid response size');
     const bytes = Buffer.alloc(st.size + 1);
-    const n = fs.readSync(fd, bytes, 0, bytes.length, 0);
+    let n = 0;
+    while (n < bytes.length) {
+      const read = fs.readSync(fd, bytes, n, bytes.length - n, n);
+      if (read <= 0) break;
+      n += read;
+    }
     if (n !== st.size) throw new Error('Response changed while reading');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, n));
     const obj = JSON.parse(text);

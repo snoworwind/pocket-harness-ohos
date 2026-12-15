@@ -19,13 +19,14 @@ window.__ModuleLoader__.load({
 				if (window.__dshOverlayWatch) return;
 				window.__dshOverlayWatch = true;
 				let last = '';
+				let sampleTimer = 0;
 				const sample = function () {
 					try {
-						const drawer = document.querySelector('[role=dialog][aria-label="导航"]');
+						const drawer = document.querySelector('[role=dialog][aria-label="导航"], [role=dialog][aria-label="Navigation"]');
 						const nav = drawer !== null && drawer.getAttribute('aria-modal') === 'true';
-						const dialog = document.querySelector('[role=dialog]:not([aria-label="导航"])') !== null;
+						const dialog = document.querySelector('[role=dialog]:not([aria-label="导航"]):not([aria-label="Navigation"])') !== null;
 						const menu = document.querySelector('[role=menu]') !== null;
-						const collapse = document.querySelector('[aria-label="收起右侧边栏"]');
+						const collapse = document.querySelector('[aria-label="收起右侧边栏"], [aria-label="Collapse right sidebar"]');
 						const right = collapse !== null && window.getComputedStyle(collapse).visibility !== 'hidden'
 							&& collapse.getBoundingClientRect().width > 0;
 						const state = JSON.stringify({ nav: nav, dialog: dialog, menu: menu, right: right });
@@ -35,15 +36,28 @@ window.__ModuleLoader__.load({
 						}
 					} catch (error) { /* 页面结构变化时静默 */ }
 				};
-				const observer = new MutationObserver(sample);
+				const scheduleSample = function () {
+					if (sampleTimer) return;
+					sampleTimer = window.setTimeout(function () {
+						sampleTimer = 0;
+						sample();
+					}, 50);
+				};
+				const observer = new MutationObserver(scheduleSample);
 				observer.observe(document.documentElement, {
 					subtree: true,
 					childList: true,
 					attributes: true,
 					attributeFilter: ['aria-modal', 'aria-expanded', 'aria-hidden', 'class', 'style', 'role'],
 				});
-				window.setInterval(sample, 300);
+				const pollTimer = window.setInterval(sample, 300);
 				sample();
+				window.__dshOverlayWatchDispose = function () {
+					observer.disconnect();
+					window.clearInterval(pollTimer);
+					if (sampleTimer) { window.clearTimeout(sampleTimer); sampleTimer = 0; }
+					window.__dshOverlayWatch = false;
+				};
 			}
 
 			function installQuoteToolbarFix() {
@@ -142,18 +156,33 @@ window.__ModuleLoader__.load({
 						}
 					} catch (error) { /* 页面结构变化时静默 */ }
 				};
-				['selectionchange', 'mouseup', 'touchend', 'scroll'].forEach(function (name) {
-					document.addEventListener(name, function () {
-						ensureObserved(null);
-						window.setTimeout(place, 60);
-						window.setTimeout(place, 200);
-					}, true);
-				});
-				window.addEventListener('resize', function () {
+				let t60 = 0;
+				let t200 = 0;
+				const schedulePlace = function (withSecondPass) {
 					ensureObserved(null);
-					window.setTimeout(place, 60);
+					if (t60) window.clearTimeout(t60);
+					t60 = window.setTimeout(function () { t60 = 0; place(); }, 60);
+					if (withSecondPass) {
+						if (t200) window.clearTimeout(t200);
+						t200 = window.setTimeout(function () { t200 = 0; place(); }, 200);
+					}
+				};
+				const onDocEvent = function () { schedulePlace(true); };
+				const onResize = function () { schedulePlace(false); };
+				const docEvents = ['selectionchange', 'mouseup', 'touchend', 'scroll'];
+				docEvents.forEach(function (name) {
+					document.addEventListener(name, onDocEvent, true);
 				});
+				window.addEventListener('resize', onResize);
 				ensureObserved(null);
+				window.__dshQuoteToolbarFixDispose = function () {
+					surfaceObserver.disconnect();
+					docEvents.forEach(function (name) { document.removeEventListener(name, onDocEvent, true); });
+					window.removeEventListener('resize', onResize);
+					if (t60) { window.clearTimeout(t60); t60 = 0; }
+					if (t200) { window.clearTimeout(t200); t200 = 0; }
+					window.__dshQuoteToolbarFix = false;
+				};
 			}
 
 			watchOverlays();
@@ -186,14 +215,22 @@ window.__ModuleLoader__.load({
 			title: "鸿蒙适配 / 后台保活",
 			description: "开启后，应用会在后台维持定位连续任务，降低被系统冻结的概率。",
 			systemBarsTitle: "显示系统状态栏与底部手势条",
-			systemBarsDescription: "关闭沉浸式全屏。开启后可以看到时间、电量与底部手势条，页面内容会整体让开这两条系统栏。"
+			systemBarsDescription: "关闭沉浸式全屏。开启后可以看到时间、电量与底部手势条，页面内容会整体让开这两条系统栏。",
+			browserIntranetTitle: "允许 Agent 浏览器访问内网（不含本机回环）",
+			browserIntranetDescription: "允许访问 10.x / 172.16-31.x / 192.168.x / 100.64.x / *.local 等局域网与内网地址，按当前权限预设放行。",
+			browserAllPrivateTitle: "允许 Agent 浏览器访问全部内网地址（含本机回环）",
+			browserAllPrivateDescription: "允许访问包含 127.0.0.1 / localhost / ::1 在内的全部内网地址（用于预览本机开发服务；仍禁止访问 DSH 自身与中继端口）。"
 		};
 		/** English copy, checked against the Chinese keys. */
 		const en = {
 			title: "HarmonyOS adaptation / Background keep-alive",
 			description: "Keep location-based continuous tasks running in the background so the system is less likely to freeze the app.",
 			systemBarsTitle: "Show system status and navigation bars",
-			systemBarsDescription: "Leave immersive full screen. Enabling this shows the clock, battery and gesture bar, and the page is inset below them."
+			systemBarsDescription: "Leave immersive full screen. Enabling this shows the clock, battery and gesture bar, and the page is inset below them.",
+			browserIntranetTitle: "Allow Agent browser intranet access (excluding loopback)",
+			browserIntranetDescription: "Allow 10.x / 172.16-31.x / 192.168.x / 100.64.x / *.local intranet hosts under the active permission preset.",
+			browserAllPrivateTitle: "Allow Agent browser all private & loopback addresses",
+			browserAllPrivateDescription: "Allow all private addresses including 127.0.0.1 / localhost / ::1 for local dev servers (DSH and relay ports remain blocked)."
 		};
 		//#endregion
 		//#region @deepseek-ai/dsh-harmony-compat/HarmonyRow.js
@@ -247,6 +284,30 @@ window.__ModuleLoader__.load({
 				setValue: props.setShowSystemBars
 			});
 		}
+
+		/** Agent browser intranet access row (LAN / RFC 1918, excluding loopback). */
+		function BrowserIntranetRow(props) {
+			return (0, react_jsx_runtime.jsx)(HarmonySwitchRow, {
+				t: props.t,
+				useConfig: props.useConfig,
+				field: "browserAllowIntranet",
+				titleKey: "browserIntranetTitle",
+				descriptionKey: "browserIntranetDescription",
+				setValue: props.setBrowserAllowIntranet
+			});
+		}
+
+		/** Agent browser all private & loopback access row. */
+		function BrowserAllPrivateRow(props) {
+			return (0, react_jsx_runtime.jsx)(HarmonySwitchRow, {
+				t: props.t,
+				useConfig: props.useConfig,
+				field: "browserAllowAllPrivate",
+				titleKey: "browserAllPrivateTitle",
+				descriptionKey: "browserAllPrivateDescription",
+				setValue: props.setBrowserAllowAllPrivate
+			});
+		}
 		//#endregion
 		//#region @deepseek-ai/dsh-harmony-compat/index.js
 		/** Services used by the browser companion. */
@@ -281,6 +342,18 @@ window.__ModuleLoader__.load({
 					void form.set("showSystemBars", enabled);
 				}
 			});
+			const browserIntranetFace = () => ({
+				hooks: { config: form },
+				setBrowserAllowIntranet: (enabled) => {
+					void form.set("browserAllowIntranet", enabled);
+				}
+			});
+			const browserAllPrivateFace = () => ({
+				hooks: { config: form },
+				setBrowserAllowAllPrivate: (enabled) => {
+					void form.set("browserAllowAllPrivate", enabled);
+				}
+			});
 			ctx.effect(() => ctx.configForms.whileServed([namespace], () => ctx.slots.inject("settings.general.item", () => ctx.slots.register({
 				name: "settings.general.item",
 				id: namespace,
@@ -296,6 +369,20 @@ window.__ModuleLoader__.load({
 				locale,
 				inject: systemBarsFace
 			}, SystemBarsRow))), "harmony-compat: system bars settings row");
+			ctx.effect(() => ctx.configForms.whileServed([namespace], () => ctx.slots.inject("settings.general.item", () => ctx.slots.register({
+				name: "settings.general.item",
+				id: namespace + "-browser-intranet",
+				order: 97,
+				locale,
+				inject: browserIntranetFace
+			}, BrowserIntranetRow))), "harmony-compat: browser intranet settings row");
+			ctx.effect(() => ctx.configForms.whileServed([namespace], () => ctx.slots.inject("settings.general.item", () => ctx.slots.register({
+				name: "settings.general.item",
+				id: namespace + "-browser-all-private",
+				order: 98,
+				locale,
+				inject: browserAllPrivateFace
+			}, BrowserAllPrivateRow))), "harmony-compat: browser all private settings row");
 		}
 		//#endregion
 		exports.apply = apply;

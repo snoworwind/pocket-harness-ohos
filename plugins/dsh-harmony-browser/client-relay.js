@@ -3,6 +3,8 @@ import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 
+import { isBlockedHost } from './policy.js';
+
 const exact = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.hasOwn(o, k));
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const bytes = s => Buffer.byteLength(s, 'utf8');
@@ -48,7 +50,7 @@ export function connectRelay({ host, port, credential, sessionId, signal } = {})
         if (getAutoPermission !== undefined && typeof getAutoPermission !== 'function') return Promise.reject(failure('invalid_request', 'Invalid automatic-approval resolver'));
         if (operation === 'open') {
           let valid = typeof url === 'string' && bytes(url) <= 4096 && !/[\u0000-\u0020\u007f]/.test(url);
-          if (valid) { try { const u = new URL(url); valid = ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password; } catch { valid = false; } }
+          if (valid) { try { const u = new URL(url); valid = ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && !isBlockedHost(u.hostname); } catch { valid = false; } }
           if (!valid) return Promise.reject(failure('invalid_request', 'Invalid URL'));
         } else if (operation === 'scroll' && (!Object.hasOwn(options, 'direction') || !['up', 'down'].includes(direction))) return Promise.reject(failure('invalid_request', 'Invalid direction'));
         else if ((operation === 'click' || operation === 'hover') && (!Object.hasOwn(options, 'ref') || typeof ref !== 'string' || !/^e\d{1,3}$/.test(ref) || Number(ref.slice(1)) >= 80)) return Promise.reject(failure('invalid_request', 'Invalid element reference'));

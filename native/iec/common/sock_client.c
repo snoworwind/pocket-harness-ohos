@@ -23,7 +23,7 @@ static int read_full(int fd, void *buf, size_t n) {
 static int write_full(int fd, const void *buf, size_t n) {
     size_t off = 0;
     while (off < n) {
-        ssize_t w = write(fd, (const char *)buf + off, n - off);
+        ssize_t w = send(fd, (const char *)buf + off, n - off, MSG_NOSIGNAL);
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return -1;
         off += (size_t)w;
@@ -107,7 +107,7 @@ int sock_connect(sock_client *c, const char *path) {
     strcpy(addr.sun_path, path);
 
     c->version = SOCK_VERSION;
-    c->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    c->fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (c->fd < 0) return -1;
     if (connect(c->fd, (struct sockaddr *)&addr, sizeof addr) < 0) {
         close(c->fd);
@@ -178,7 +178,7 @@ int sock_call(sock_client *c, uint32_t op, const void *body, uint32_t len, sock_
 int sock_call_fds(sock_client *c, uint32_t op, const void *body, uint32_t len,
                   const int *fds, int nfds, sock_reply *out) {
     uint8_t *pkt;
-    uint32_t total = htonl(SOCK_HDR_LEN + len);
+    uint32_t total;
     uint16_t hl = htons(SOCK_HDR_LEN), ver = htons(c->version);
     uint32_t o = htonl(op), rsv = 0;
     uint8_t h[SOCK_HDR_LEN];
@@ -186,6 +186,11 @@ int sock_call_fds(sock_client *c, uint32_t op, const void *body, uint32_t len,
     uint16_t rhl;
 
     if (!out) return -1;
+    if (len > UINT32_MAX - SOCK_HDR_LEN) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+    total = htonl(SOCK_HDR_LEN + len);
     out->op = 0;
     out->len = 0;
     out->body = NULL;
@@ -193,7 +198,8 @@ int sock_call_fds(sock_client *c, uint32_t op, const void *body, uint32_t len,
     memset(out->fds, 0xff, sizeof out->fds);
 
     /* --- send --- */
-    pkt = malloc(SOCK_HDR_LEN + (len ? len : 1));
+    size_t pkt_len = (size_t)SOCK_HDR_LEN + (size_t)len;
+    pkt = malloc(pkt_len ? pkt_len : 1);
     if (!pkt) return -1;
     memcpy(pkt, &total, 4);
     memcpy(pkt + 4, &hl, 2);
@@ -201,7 +207,7 @@ int sock_call_fds(sock_client *c, uint32_t op, const void *body, uint32_t len,
     memcpy(pkt + 8, &o, 4);
     memcpy(pkt + 12, &rsv, 4);
     if (len && body) memcpy(pkt + SOCK_HDR_LEN, body, len);
-    if (send_packet(c->fd, pkt, SOCK_HDR_LEN + len, fds, nfds) < 0) {
+    if (send_packet(c->fd, pkt, pkt_len, fds, nfds) < 0) {
         free(pkt);
         return -1;
     }

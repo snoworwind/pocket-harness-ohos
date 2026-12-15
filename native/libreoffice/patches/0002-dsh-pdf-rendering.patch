@@ -73,7 +73,7 @@ to the AirWord Core baseline, after the external update restrictions.
          OutputDevice::StartTrackingFontMappingUse();
  
          if (const char* pExemptVerifyHost = ::getenv("LOK_EXEMPT_VERIFY_HOST"))
-@@ -3093,6 +3112,25 @@
+@@ -3093,6 +3112,27 @@
      }
  
      return nullptr;
@@ -88,6 +88,8 @@ to the AirWord Core baseline, after the external update restrictions.
 +extern "C" SAL_DLLPUBLIC_EXPORT LibreOfficeKitDocument* dsh_native_document_load_bytes(
 +    LibreOfficeKit* pThis, const unsigned char* pBytes, int nLength, const char* pOptions)
 +{
++    if (!pThis)
++        return nullptr;
 +    if (!pBytes || nLength <= 0)
 +    {
 +        static_cast<LibLibreOffice_Impl*>(pThis)->maLastExceptionMsg = u"Document bytes are empty."_ustr;
@@ -99,7 +101,7 @@ to the AirWord Core baseline, after the external update restrictions.
  }
  
  static int lo_runMacro(LibreOfficeKit* pThis, const char *pURL)
-@@ -8414,6 +8452,159 @@
+@@ -8414,6 +8454,159 @@
      return bInitialized;
  }
  

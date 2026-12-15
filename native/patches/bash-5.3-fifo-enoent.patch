@@ -5,7 +5,7 @@
    fd = open (pathname, open_for_read_in_child ? O_RDONLY : O_WRONLY);
    if (fd < 0)
      {
-+      if (errno == ENOENT)
++      if (errno == ENOENT && pathname && strstr (pathname, "/sh-np.") != 0)
 +	exit (0);
        /* Two separate strings for ease of translation. */
        if (open_for_read_in_child)

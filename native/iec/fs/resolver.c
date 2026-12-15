@@ -162,15 +162,61 @@ static int normalize(const ctx_t *c, const char *in, char *out, size_t outsz,
 /* in must be a normalized absolute path                               */
 /* ------------------------------------------------------------------ */
 
+/* Lexically collapse "//", ".", and ".." in an absolute path before prefix
+ * mapping so "/var/../etc/passwd" or "//bin/sh" cannot bypass maps. */
+static int collapse_lexical_abs(const ctx_t *c, const char *in, char *out,
+                                size_t outsz)
+{
+    if (outsz < 2)
+        return fail(c, ENAMETOOLONG, "路径过长: %s", in);
+    size_t o = 1;
+    out[0] = '/';
+    out[1] = '\0';
+    const char *p = in;
+    while (*p) {
+        while (*p == '/')
+            p++;
+        if (!*p)
+            break;
+        const char *s = p;
+        while (*p && *p != '/')
+            p++;
+        size_t len = (size_t)(p - s);
+        if (len == 1 && s[0] == '.')
+            continue;
+        if (len == 2 && s[0] == '.' && s[1] == '.') {
+            while (o > 1 && out[o - 1] != '/')
+                o--;
+            if (o > 1)
+                o--;
+            out[o] = '\0';
+            continue;
+        }
+        if (o + (o > 1) + len + 1 > outsz)
+            return fail(c, ENAMETOOLONG, "路径过长: %s", in);
+        if (o > 1)
+            out[o++] = '/';
+        memcpy(out + o, s, len);
+        o += len;
+        out[o] = '\0';
+    }
+    return 0;
+}
+
 static int apply_map(const ctx_t *c, const char *in, char *out, size_t outsz)
 {
+    char norm[WORK_MAX];
+    int rc = collapse_lexical_abs(c, in, norm, sizeof norm);
+    if (rc)
+        return rc;
+
     const iec_map_t *best = NULL;
     size_t best_len = 0;
 
     for (size_t i = 0; i < c->nmaps; i++) {
         const char *f = c->maps[i].from;
         size_t fl = trim_len(f);          /* "/" has length 0 and matches any path */
-        if (strncmp(in, f, fl) == 0 && (in[fl] == '\0' || in[fl] == '/') &&
+        if (strncmp(norm, f, fl) == 0 && (norm[fl] == '\0' || norm[fl] == '/') &&
             (!best || fl > best_len)) {
             best = &c->maps[i];
             best_len = fl;
@@ -179,10 +225,10 @@ static int apply_map(const ctx_t *c, const char *in, char *out, size_t outsz)
 
     int n;
     if (!best) {
-        n = snprintf(out, outsz, "%s", in);
+        n = snprintf(out, outsz, "%s", norm);
     } else {
         size_t tl = trim_len(best->to);
-        n = snprintf(out, outsz, "%.*s%s", (int)tl, best->to, in + best_len);
+        n = snprintf(out, outsz, "%.*s%s", (int)tl, best->to, norm + best_len);
     }
     if (n < 0 || (size_t)n >= outsz)
         return fail(c, ENAMETOOLONG, "映射后路径过长: %s", in);
@@ -407,11 +453,8 @@ static int seg_eq(const char *a, size_t al, const char *b, size_t bl)
     return al == bl && memcmp(a, b, al) == 0;
 }
 
-static int seen_before(const char *env, const char *seg, size_t len,
-                       const char *cwd)
+static int seen_before(const char *env, const char *seg, size_t len)
 {
-    if (len == 0 || seg_eq(seg, len, cwd, strlen(cwd)))
-        return 1;
     for (const char *s = env; s < seg; ) {
         const char *e = strchrnul(s, ':');
         if (seg_eq(s, (size_t)(e - s), seg, len))
@@ -451,23 +494,24 @@ int iec_resolve(const char *input, const iec_opts_t *opts,
     if (strchr(input, '/'))
         return resolve_in(&c, input, out, out_size);
 
-    /* Command: look in the current directory first, then search PATH */
-    if (try_dir(&c, c.cwd, strlen(c.cwd), input, cand, sizeof cand) == 0)
-        return copy_out(&c, cand, out, out_size);
-
+    /* Command: search PATH only (do not implicitly search cwd unless PATH
+     * explicitly contains "." or an empty entry). */
     const char *env = (opts && opts->path_env) ? opts->path_env
                                                : getenv("PATH");
-    if (!env)
-        env = "";
-    for (const char *seg = env; ; ) {
-        const char *end = strchrnul(seg, ':');
-        size_t len = (size_t)(end - seg);
-        if (!seen_before(env, seg, len, c.cwd) &&
-            try_dir(&c, seg, len, input, cand, sizeof cand) == 0)
-            return copy_out(&c, cand, out, out_size);
-        if (!*end)
-            break;
-        seg = end + 1;
+    if (env && *env) {
+        for (const char *seg = env; ; ) {
+            const char *end = strchrnul(seg, ':');
+            size_t len = (size_t)(end - seg);
+            if (!seen_before(env, seg, len)) {
+                const char *dir = len ? seg : c.cwd;
+                size_t dlen = len ? len : strlen(c.cwd);
+                if (try_dir(&c, dir, dlen, input, cand, sizeof cand) == 0)
+                    return copy_out(&c, cand, out, out_size);
+            }
+            if (!*end)
+                break;
+            seg = end + 1;
+        }
     }
     return fail(&c, ENOENT, "command not found: %s", input);
 }

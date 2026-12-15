@@ -5,7 +5,7 @@
  #else
      rtl::Bootstrap::setIniFilename(aAppProgramURL + "/" SAL_CONFIGFILE("soffice"));
 +#if defined(__OHOS__)
-+    if (const char* libUrl = std::getenv("POCKET_HARNESS_LO_LIBRARY_URL"))
++    if (const char* libUrl = std::getenv("POCKET_HARNESS_LO_LIBRARY_URL"); libUrl && std::string_view(libUrl).starts_with("file:///"))
 +    {
 +        const OUString url = OUString::fromUtf8(libUrl);
 +        rtl::Bootstrap::set(u"LO_LIB_DIR"_ustr, url);

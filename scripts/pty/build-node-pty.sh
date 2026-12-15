@@ -18,6 +18,13 @@ SRC=${PTY_SRC:-$R/official-engine/node_modules/node-pty}
 NAPIDIR=${NAPI_DIR:-/var/tmp/dsh-require-builtin/napi/node-addon-api}
 source "$REPO_ROOT/native/iec/scripts/lib/node-version.sh"
 NODE_SRC=${NODE_SRC:-${IEC_NODE_SRC:-$R/node-v$NODE_VERSION}}
+NODE_VER_HDR="$NODE_SRC/src/node_version.h"
+[ -f "$NODE_VER_HDR" ] || { echo "build-node-pty: missing $NODE_VER_HDR (expected Node $NODE_VERSION)" >&2; exit 1; }
+FOUND_NODE_VER=$(awk '/^#define NODE_(MAJOR|MINOR|PATCH)_VERSION /{v[$2]=$3} END{printf "%s.%s.%s", v["NODE_MAJOR_VERSION"], v["NODE_MINOR_VERSION"], v["NODE_PATCH_VERSION"]}' "$NODE_VER_HDR")
+if [ "$FOUND_NODE_VER" != "$NODE_VERSION" ]; then
+  echo "build-node-pty: Node header version mismatch: expected $NODE_VERSION (from node-version.sh), got $FOUND_NODE_VER at $NODE_SRC" >&2
+  exit 1
+fi
 # The shims come from the checkout this script belongs to, not from a stale copy
 # under NATIVE_ROOT: they change together with the exec/tty services.
 IEC_ROOT=${IEC_ROOT:-$REPO_ROOT/native/iec}
@@ -59,12 +66,12 @@ WRAP_FLAGS=()
 for name in "${WRAPS[@]}"; do WRAP_FLAGS+=("-Wl,--wrap=$name"); done
 
 "$CXX" --target="$PTY_TARGET" --sysroot="$SYSROOT" \
-  -O2 -fPIC -shared -std=c++17 -pthread "${PREFIX_MAP_FLAGS[@]}" \
+  -O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -shared -std=c++17 -pthread "${PREFIX_MAP_FLAGS[@]}" \
   -DNAPI_VERSION=9 -DNAPI_CPP_EXCEPTIONS -DNODE_ADDON_API_DISABLE_DEPRECATED \
   -I "$NAPIDIR" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
   -o "$OUT/pty.node" "$SRC/src/unix/pty.cc" \
   "$SHIM_BUILD/tty.o" "$SHIM_BUILD/exec.o" "$SHIM_BUILD/rpc.o" "$SHIM_BUILD/sock_client.o" \
-  -Wl,-Bsymbolic-functions -Wl,-z,now "${WRAP_FLAGS[@]}" -lutil
+  -Wl,-Bsymbolic-functions -Wl,-z,relro,-z,now "${WRAP_FLAGS[@]}" -lutil
 
 echo '=== 产物 ==='
 "$R/sdk/native/llvm/bin/llvm-readelf" -h "$OUT/pty.node" | grep -E 'Class|Machine|Type'
