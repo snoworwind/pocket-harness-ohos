@@ -1,10 +1,10 @@
 # 验证说明
 
-凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。当前真机测试设备为一台 HarmonyOS 7.0.0.130（API 26.0.1）手机；历史记录中还使用过 HarmonyOS 6.1.1（API 24）x86_64 模拟器。
+凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
 ## 2026-12-15 · 0.2.1.2 最终真机完整回归（main `caae675`，已验证）
 
-- **环境**：设备端 Agent 在最新 `main`（`caae675`）重新执行完整回归；仓库运行时清单与安装运行时均为 `0.3.0-rc.2-a5dd4c667cda`，Node.js `v26.15.0`。此前报告的 `137c3da` 是设备工作区本地仓库未更新，不代表最终源码。
+- **环境**：设备端 Agent 在最新 `main`（`caae675`）重新执行完整回归；测试时真机为 HarmonyOS 7.0.0.130（API 26.0.1）。仓库运行时清单与安装运行时均为 `0.3.0-rc.2-a5dd4c667cda`，Node.js `v26.15.0`。此前报告的 `137c3da` 是设备工作区本地仓库未更新，不代表最终源码。
 - **自动化**：真机 `node scripts/test.cjs` 为 **335 通过 / 11 跳过 / 0 失败**（约 102 秒）；`node scripts/test-fetch-polyfill.cjs` 原始命令直接通过（含 separate polyfill copy 用例），`node tests/fetch-redirect.cjs` 全部通过；`npm run secrets:scan` 与 Git 历史扫描通过。真机缺发布构建产物时 `audit:release` 报 `No staged artifacts found`，严格运行时清单检查因缺少不入库的运行时归档而失败，`--allow-missing` 按预期跳过；发布资产审计以构建机结果为准。
 - **PTY / 终端**：`scripts/pty/probe.cjs --matrix` 8 种交互/非交互、尺寸、语言组合全部通过；`scripts/pty/batch.cjs` 输出 `READY,A:hello,42,49`、退出码 0；`scripts/test-iec-soak.cjs 5 8` 以 5 秒 8 并发启动 62 个进程全部成功，0 失败，最大耗时 1,234 ms。同轮完成多轮读取、两行连续写入、`read -t 1`、Ctrl-C 后恢复、交互退出码 5 等回归。
 - **原生扩展、附件与运行时**：`harmony_image.node` 加载、PNG/JPEG 探测和解码、EXIF 方向修正（80×40 方向 6 → 40×80）、缩放、像素/尺寸上限拒绝、损坏图 `INVALID_IMAGE` 拒绝、原生 `normalizeImage` 去除元数据、附件补丁均通过；`require_builtin.node` 加载 4 模块，`runtime-preload.cjs` 与 `fetch-polyfill.cjs` 已加载，在无 WebAssembly 环境下 HTTP Fetch 成功。
