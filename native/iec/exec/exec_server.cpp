@@ -41,6 +41,7 @@
 
 struct SpawnResult {
     pid_t      pid = -1;
+    int        error_code = ENOENT;
     LaunchKind kind = LaunchKind::kAuto;    // what the child was actually started as
     int        exit_code = -1;
     std::string error;
@@ -86,7 +87,7 @@ constexpr int64_t kDeadProcTtlMs = 5 * 60 * 1000;
 
 static int64_t NowMillis();
 
-static void PruneProcMap() {
+static void PruneProcMap(size_t limit = kMaxProcEntries) {
     const int64_t now = NowMillis();
     for (auto it = procmap.begin(); it != procmap.end();) {
         if (!it->second.alive && it->second.ended_ms > 0 &&
@@ -98,7 +99,7 @@ static void PruneProcMap() {
     }
 
     // Capacity fallback: drop the oldest finished entries first.
-    while (procmap.size() > kMaxProcEntries) {
+    while (procmap.size() > limit) {
         auto oldest = procmap.end();
         for (auto it = procmap.begin(); it != procmap.end(); ++it) {
             if (it->second.alive) continue;
@@ -737,8 +738,10 @@ SpawnResult Spawn(SpawnRequest req) {
 
     // Capacity is enforced before the fork so a full table cannot leak a child
     // nobody can look up. Only finished entries are evicted here.
-    PruneProcMap();
+    // Reserve one slot only on admission, not on every reaper tick.
+    PruneProcMap(kMaxProcEntries - 1);
     if (procmap.size() >= kMaxProcEntries) {
+        res.error_code = EAGAIN;
         res.error = "process table is full";
         return res;
     }
@@ -1273,7 +1276,7 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
         // [0][errno][message NUL]: the first two words are the refusal shape the
         // client already understands, the text is what it can show a human.
         put32(reply.body, 0);
-        put32(reply.body, static_cast<uint32_t>(ENOENT));
+        put32(reply.body, static_cast<uint32_t>(res.error_code));
         const std::string why = res.error.empty() ? "cannot start" : res.error;
         reply.body.insert(reply.body.end(), why.begin(), why.end());
         reply.body.push_back('\0');
@@ -1312,47 +1315,23 @@ bool ExecServer::onWait(const Packet& req, Reply& reply) {
         return false;
     }
 
-    int status = 0;
-    pid_t reaped = waitpid(pid, &status, WNOHANG);
-    if (reaped == pid) {
-        // Exited by now, and this call is what collected it. The same recording
-        // the reaper does, so the entry reads the same either way.
-        RecordExit(it->second, status);
-        put32(reply.body, 1);
-        put32(reply.body, static_cast<uint32_t>(status));
-        return true;
-    }
-    if (reaped == 0) {
-        // Still running. There is no status yet, so the second word is sent as 0
-        // and the client goes by the state word alone.
-        put32(reply.body, 0);
-        put32(reply.body, 0);
-        return true;
+    // Only live forked children need polling. Native exits arrive via the
+    // callback, and onTick may already have collected a forked child's status.
+    ProcessInfo& info = it->second;
+    if (info.alive && info.prikind != PrimaryLaunchKind::kNcp) {
+        int status = 0;
+        const pid_t reaped = waitpid(pid, &status, WNOHANG);
+        if (reaped < 0) {
+            Logger::GetInstance()->LogE("[exec] waitpid(%d) failed: %s", (int)pid, strerror(errno));
+            return false;
+        }
+        if (reaped == pid) RecordExit(info, status);
     }
 
-    // A native child is never this process's to collect: waitpid() answers ECHILD
-    // for it from the first call. Until the platform has reported the ending, the
-    // program is still running, which is the same answer a forked child that has not
-    // exited gives.
-    if (it->second.prikind == PrimaryLaunchKind::kNcp) {
-        put32(reply.body, it->second.alive ? 0 : 1);
-        put32(reply.body, it->second.alive ? 0 : static_cast<uint32_t>(it->second.status));
-        return true;
-    }
-
-    // waitpid() failed. ECHILD says the pid is no longer this process's to
-    // collect, and onTick() is the only thing here that collects children, so the
-    // status it recorded is the answer. It is only used when the entry agrees that
-    // the child is gone: a live entry would mean the table and the kernel disagree,
-    // and then the recorded status is not something that was ever observed, so it
-    // must not be passed off as one.
-    if (errno == ECHILD && !it->second.alive) {
-        put32(reply.body, 1);
-        put32(reply.body, static_cast<uint32_t>(it->second.status));
-        return true;
-    }
-    Logger::GetInstance()->LogE("[exec] waitpid(%d) failed: %s", (int)pid, strerror(errno));
-    return false;
+    put32(reply.body, info.alive ? 0 : 1);
+    put32(reply.body, info.alive ? 0 : static_cast<uint32_t>(info.status));
+    if (!info.alive) procmap.erase(it);
+    return true;
 }
 
 // Delivers a signal to a program this server started, on behalf of the stand-in

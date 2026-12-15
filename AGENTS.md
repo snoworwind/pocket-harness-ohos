@@ -159,6 +159,8 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 
 ### 发布资产（GitHub Release）
 
+- 本地按 `dist/v<versionName>/` 归档发布包和 `SHA256SUMS`，不要把同名 ZIP 堆在 `dist/` 根目录。调试签名 HAP 留在构建输出，不上传。
+- 原生库有改动时，先用 GitHub Release 摘要确认上版 ZIP，再在副本上增删、替换变化条目，复用未变条目的压缩数据。逐文件核对新包与本次构建的库名及 SHA-256，核验 HAP 版本后仅保留最新一版本地发布产物；不要整目录清空，保留源码、签名配置和发布记录。
 - `PocketHarness-<version>-arm64-unsigned.hap`：取 `entry-default-unsigned.hap`，**未签名**。
 - `pocket-harness-native-arm64-v8a.zip`：扁平结构，包含 `entry/libs/arm64-v8a/*` 与 HAR 构建产物 `native/iec/platform/ohos/har/build/default/intermediates/libs/default/arm64-v8a/*`（`libc++_shared.so`、`libdsh_terminal.so`、`libiec_server.so`、`libncploader.so`），以及 `libarchive.so.13`。
 - 默认只发布 **arm64** 预编译包；需要 x86_64 运行时请按 `docs/X86_64-BUILD.md` 自行构建。
