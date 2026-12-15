@@ -2,6 +2,12 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-15 · 内置 Agent 浏览器说明同步
+
+- 更新内置 `rawfile/agents/AGENTS.md`：说明 `browser_open` 默认拒绝内网与回环地址、通用设置里的 `browserAllowIntranet` / `browserAllowAllPrivate` 开关及预设限制；移除已不存在的 `relay request failed`，改为按当前错误分类停止自动重试并确认会话、前台与浏览器面板状态。
+- 在 `tests/browser-data-isolation.cjs` 增加说明内容的静态断言；`node tests/browser-data-isolation.cjs` 通过，WSL `node scripts/test.cjs` 为 346 通过 / 0 跳过 / 0 失败。HAP clean 构建成功，内置说明与工作区字节一致，未签名 HAP 审计 276/356 条目、0 issues。未重编原生库，原生 ZIP 不变；本次修改尚未真机验收。
+- 更新后的未签名 HAP SHA-256 `790d922cbfe62b302e0e323affc69532e0be94dfb8abeeb7d3ade0588f90cbc8`（300,366,193 B）；原生库 ZIP 仍为 `bd21ef25bf33fbbf3663db17233916a93e2b8a7fa971262706080953c27c37a2`。旧草稿 Release 已删除，待合并后以新包重建草稿。
+
 ## 2026-12-15 · 发布前原生 Shim 全量重编（最终候选包）
 
 - **核对发现的旧产物**：草稿首版的 `pty.node` 与 27 个静态链接 TTY Shim 的原生库早于最终 `native/iec/tty/shim.c` 修改；`libbash.so` 已是最终版。仅校验归档和运行时清单的自洽性不能证明其中每个二进制都来自最终源码。
