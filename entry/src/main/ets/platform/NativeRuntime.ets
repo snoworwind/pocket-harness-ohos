@@ -211,6 +211,12 @@ export class NativeRuntime {
     this.ensureDir(this.root + '/home');
     this.ensureDir(this.root + '/tmp');
     this.ensureDir(this.context.filesDir + '/harness-home');
+    // 插件在请求启动前就检查目录权限，并优先使用未过期的 ready.json。
+    // 覆盖安装或异常退出后不能等到 startBrowserRelay 才修复这两种残留。
+    try {
+      // 首次安装仍由插件以 0700 原子创建，不预建宽权限目录。
+      if (fs.accessSync(this.context.filesDir + '/browser-managed')) { this.prepareBrowserDirectory(); }
+    } catch (_error) { /* 浏览器不可用不应阻止主服务启动 */ }
     // 持久化用户字体目录（$DSH_HOME/fonts），供 LibreOffice/Fontconfig 跨版本复用。
     this.ensureDir(this.context.filesDir + '/harness-home/fonts');
     this.installBuiltinAgents();
@@ -1381,26 +1387,26 @@ export class NativeRuntime {
     }
   }
   async ensureReady(): Promise<void> { await this.ensure(); }
+  private prepareBrowserDirectory(): string {
+    if (this.browserRelay) { throw new Error('浏览器中继尚未退出'); }
+    const base = this.context.filesDir + '/browser-managed';
+    this.ensureDir(base);
+    const stat = fs.lstatSync(base);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) { throw new Error('中继目录无效'); }
+    // CoreFileKit 的 mkdir 不保证 0700；插件与中继仍各自校验属主及权限。
+    try { legacyFileIo.chmodSync(base, 0o700); } catch (ignored) { /* 后续自检失败关闭 */ }
+    if (fs.accessSync(base + '/ready.json')) { fs.unlinkSync(base + '/ready.json'); }
+    return base;
+  }
   // 仅供未来授权层显式调用；stdout 是私有协议，可能包含凭据，绝不记录。
   // 调用方负责解析帧、授权请求、保管凭据并在不再需要时 close()。
   startBrowserRelay(output: (text: string) => void, exit: (code: number) => void): NativeProcess {
     if (!this.ready) { throw new Error('原生运行时未就绪'); }
-    if (this.browserRelay) { throw new Error('浏览器中继尚未退出'); }
-    const base = this.context.filesDir + '/browser-managed';
+    const base = this.prepareBrowserDirectory();
     const dir = base + '/relay-' + Date.now().toString() + '-' + Math.random().toString().slice(2);
     const path = dir + '/relay.cjs';
     let created = false;
     try {
-      this.ensureDir(base);
-      if (!fs.lstatSync(base).isDirectory()) { throw new Error('中继目录无效'); }
-      // CoreFileKit 的 mkdir 不保证 0700；旧版本可能在设备上留下 0777。relay.cjs
-      // 与插件都要求该目录没有 group/other 权限，否则凭据拒绝发布。每次启动中继
-      // 前显式收紧一次，避免“装了新包仍然连不上”的设备状态。
-      try { legacyFileIo.chmodSync(base, 0o700); } catch (ignored) { /* 后续自检失败关闭 */ }
-      // 上一个中继随应用被杀时来不及清理 ready.json；relay 用 O_EXCL 发布，
-      // 残留会让新中继启动即退出（表现为桥连上又立刻断开）。没有活动中继时
-      // 这些文件都是残留，先清掉。
-      try { if (fs.accessSync(base + '/ready.json')) { fs.unlinkSync(base + '/ready.json'); } } catch (ignored) {}
       try {
         for (const name of fs.listFileSync(base)) {
           if (name.indexOf('relay-') === 0 || name.indexOf('.ready-') === 0) {

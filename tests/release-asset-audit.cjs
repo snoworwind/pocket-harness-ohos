@@ -169,6 +169,19 @@ test('auditTarBuffer enforces normalized TAR ownership and ENGINE-MANIFEST.sha25
   assert.ok(badRes.findings.some((f) => f.includes('ENGINE-MANIFEST.sha256 mismatch')));
 });
 
+test('release audit rejects a source-only checkout and empty release archives', async () => {
+  const { auditStagedAssets, auditZipFile } = await loadAuditModule();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-audit-empty-'));
+  try {
+    assert.match(auditStagedAssets(tmpDir).findings.join('\n'), /No staged artifacts/);
+    const empty = path.join(tmpDir, 'empty.zip');
+    fs.writeFileSync(empty, buildZipBuffer([]));
+    assert.match(auditZipFile(empty).findings.join('\n'), /no auditable entries/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('auditZipFile checks forbidden files, flat structure, and embedded binaries', async () => {
   const { auditZipFile } = await loadAuditModule();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-audit-zip-'));

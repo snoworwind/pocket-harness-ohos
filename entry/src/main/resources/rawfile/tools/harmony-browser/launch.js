@@ -38,7 +38,7 @@ export async function requestBrowserLaunch(provider, { agent, signal, timeoutMs 
       try { return await provider.getCredentials({ agent, signal }); } catch { /* wait for the visible host */ }
       await waitAbortable(200, signal);
     }
-    throw new Error('Browser launch timed out');
+    throw Object.assign(new Error('Browser launch timed out'), { code: 'launch_timeout' });
   } finally {
     await handle?.close().catch(() => {});
     try { await unlink(tmp); } catch {}

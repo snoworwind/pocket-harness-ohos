@@ -2,7 +2,7 @@
 // M-02 回归测试：fetch 补丁跟随重定向时的凭据剥离、降级防护与协议限制。
 // 独立文件，可直接 `node tests/fetch-redirect.cjs` 运行；不改 scripts/test.cjs。
 process.env.DSH_FORCE_FETCH_POLYFILL = '1';
-require('../entry/src/main/resources/rawfile/harmony/fetch-polyfill.cjs');
+require('../entry/src/main/resources/rawfile/harmony/fetch-polyfill.cjs')();
 
 const assert = require('node:assert');
 const http = require('node:http');

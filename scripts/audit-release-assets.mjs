@@ -607,6 +607,7 @@ export function auditZipFile(zipPath, options = {}) {
       }
     }
 
+    if (!scannedCount) findings.push(`${label}: no auditable entries found`);
     return { entryCount: entries.length, scannedCount, findings };
   } finally {
     closeSync(fd);
@@ -672,6 +673,7 @@ export function auditStagedAssets(projectRoot = DEFAULT_ROOT, options = {}) {
     }
   }
 
+  if (!scannedFiles) findings.push('No staged artifacts found; prepare native libraries and runtime archives before auditing');
   return { scannedFiles, findings };
 }
 

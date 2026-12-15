@@ -15,7 +15,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
 | `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：返回手势状态、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
-| GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含 `native/patches/bash-5.3-fifo-enoent.patch` | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
+| GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含下述两项补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.0，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
 | OpenSSL（静态链接进 `libgit-remote-http.so`） | 3.0.22，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | libcurl（静态链接进 `libgit-remote-http.so`） | 8.22.0，<https://curl.se/download/curl-8.22.0.tar.gz> | curl | `LICENSES/curl.txt` |
@@ -84,7 +84,10 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 ## GNU Bash 的对应源码
 
-分发的 `libbash.so` 由 GNU Bash 5.3 源码叠加仓库内最小补丁（`native/patches/bash-5.3-fifo-enoent.patch`，使未打开读取端而被回收的 FIFO 进程替换静默退出）交叉编译得到：
+分发的 `libbash.so` 由 GNU Bash 5.3 源码叠加仓库内补丁交叉编译得到：
+
+- `native/patches/bash-5.3-fifo-enoent.patch`：未打开读取端而被回收的 FIFO 进程替换静默退出；
+- `native/patches/bash-5.3-tty-read.patch`：避免 `read` 在虚拟终端预读下一行命令；
 
 - 源码包：<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，构建脚本会记录其 SHA-256；
 - 编译参数与工具链见本仓库 `native/build-bash.sh`；

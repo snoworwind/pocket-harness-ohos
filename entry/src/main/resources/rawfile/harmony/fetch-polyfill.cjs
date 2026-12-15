@@ -17,7 +17,11 @@
  *
  * 只在 WebAssembly 不可用时安装；DSH_FORCE_FETCH_POLYFILL=1 可强制安装用于测试。
  */
-(function install() {
+// --require 可能早于测试设置强制安装变量；允许命中 CJS 缓存后再次显式初始化。
+module.exports = install;
+install();
+
+function install() {
   const force = process.env.DSH_FORCE_FETCH_POLYFILL === '1';
   if (!force && typeof globalThis.WebAssembly !== 'undefined') return;
   if (typeof globalThis.Response !== 'function' || typeof globalThis.ReadableStream !== 'function') {
@@ -398,15 +402,20 @@
     return { url: String(input), init: init || {} };
   }
 
-  globalThis.fetch = function fetch(input, init) {
+  function fetch(input, init) {
     try {
       const normalized = normalizeInput(input, init);
       return requestOnce(normalized.url, normalized.init, MAX_REDIRECTS, false);
     } catch (error) {
       return Promise.reject(error);
     }
-  };
-  globalThis.fetch.__harmonyPolyfill = true;
+  }
+  // 设备预加载的副本可能来自另一条路径。undici 钩子和已导入的模块都
+  // 持有首次安装的函数引用，重复加载只补充测试接口，不更换该引用。
+  if (!globalThis.fetch?.__harmonyPolyfill) {
+    fetch.__harmonyPolyfill = true;
+    globalThis.fetch = fetch;
+  }
   // 纯函数实现仅供主机侧单测（尤其是无法启动自签 HTTPS 服务时验证降级规则），
   // 不参与生产请求路径，也不改变 fetch 语义；只有强制安装时才会暴露。
   if (force) {
@@ -455,4 +464,4 @@
       console.error('[fetch-polyfill] 无法挂上 undici 覆盖钩子', error && error.message);
     }
   }
-})();
+}

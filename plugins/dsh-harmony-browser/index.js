@@ -153,15 +153,24 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
     let client;
     let outcome = 'ok';
     let outcomeCode;
+    let stage = 'credentials';
     try {
       let credentials;
       try { credentials = await capability.getCredentials({ agent, signal }); }
-      catch (error) { if (!launch) throw error; credentials = await launch(capability, { agent, signal }); }
+      catch (error) {
+        if (!launch) throw error;
+        live(agent, signal);
+        stage = 'launch';
+        credentials = await launch(capability, { agent, signal });
+      }
       live(agent, signal);
+      stage = 'connect';
       client = await connect({ host: credentials?.host, port: credentials?.port, credential: credentials?.credential, sessionId: agent.id, signal });
       live(agent, signal);
+      stage = 'request';
       const result = await client.request(operation, { ...args, signal, getAutoPermission });
       live(agent, signal);
+      stage = 'response';
       if (!result?.ok) {
         // The native bridge refuses with this fixed status when the page is not
         // confirmed yet (a navigation is still pending) or the browser/session
@@ -169,7 +178,8 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
         // page content. Without it the caller cannot tell a slow page from a
         // broken relay.
         if (result?.error === 'Denied') {
-          throw Object.assign(new Error('Native browser refused: the page is not confirmed yet (wait for it to finish loading, then retry, or tap the confirm-page button in the browser panel) or the browser/session is no longer visible.'), { code: 'denied' });
+          outcomeCode = 'denied';
+          throw Object.assign(new Error('Native browser refused: approval was not granted, the page is not confirmed yet, or the browser/session is no longer visible. Do not automatically retry.'), { code: 'denied' });
         }
         throw new Error('Browser relay returned an error; native approval is not verified');
       }
@@ -208,14 +218,30 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
     } catch (error) {
       // A definitive native refusal is not a transport failure: keep its concrete
       // reason instead of folding it into the generic relay error.
-      if (error?.code === 'denied') { outcome = 'error'; outcomeCode = 'denied'; throw error; }
-      if (signal.aborted || error?.code === 'unknown' || error?.code === 'aborted' || error?.code === 'closed' || error?.code === 'connection_failed' || error?.code === 'authentication_failed' || error?.code === 'protocol_error') {
+      if (outcomeCode === 'denied') { outcome = 'error'; throw error; }
+      if (signal.aborted || error?.code === 'unknown' || error?.code === 'aborted' ||
+          (stage === 'request' && !['busy', 'invalid_request', 'exhausted'].includes(error?.code))) {
         outcome = 'unknown'; outcomeCode = 'unknown';
         throw Object.assign(new Error('UNKNOWN: browser execution may have occurred; do not automatically retry'), { code: 'unknown' });
       }
-      outcome = 'error'; outcomeCode = typeof error?.code === 'string' ? error.code : 'failed';
-      // Do not expose credential-provider or transport errors, which could contain secrets.
-      throw new Error('Browser relay request failed; no automatic retry. Open the Agent browser panel and keep the app in the foreground, then try again.');
+      // Never pass through arbitrary provider/transport messages or codes, even to audit.
+      outcome = 'error';
+      outcomeCode = stage === 'launch' && error?.code === 'launch_timeout' ? 'launch_timeout' :
+        stage === 'connect' && error?.code === 'authentication_failed' ? 'authentication_failed' :
+        stage === 'request' && error?.code === 'busy' ? 'busy' : stage + '_failed';
+      const reason = {
+        credentials_failed: 'Private browser credentials unavailable.',
+        launch_failed: 'Could not publish the private browser launch request.',
+        launch_timeout: 'Timed out waiting for the native browser to publish credentials.',
+        connect_failed: 'Could not connect to the local browser relay.',
+        authentication_failed: 'Local browser relay authentication failed.',
+        busy: 'Another browser request is outstanding.',
+        request_failed: 'The relay rejected the request.',
+        response_failed: 'Invalid or unsuccessful native response; execution may have occurred.',
+      }[outcomeCode];
+      const hint = ['credentials', 'launch', 'connect'].includes(stage)
+        ? ' Keep this session in the foreground and check the Agent browser panel.' : '';
+      throw Object.assign(new Error(`${reason}${hint} No automatic retry.`), { code: outcomeCode });
     } finally {
       client?.close();
       recordAudit({ ...audit, outcome, code: outcomeCode });

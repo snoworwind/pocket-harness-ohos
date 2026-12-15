@@ -2,6 +2,34 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-15 · 交互式 Bash 同批输入（第三次构建）
+
+- **上一包真机已验证（用户复测）**：延迟输入、调整尺寸、中文和空格、多次 `read`、超时与退出码均正常。新发现同一写入中的回答和下一条命令跨 `read` / Readline 时，后者有回显但未执行。
+- **宿主对照**：同一 `scripts/pty/batch.cjs`，Linux 原生 PTY 正常；IEC 上一版只输出 READY、A:hello，等待 42 超时；仅增加 Bash 5.3 `read.def` 补丁后依次得到 READY、A:hello、42、49，正常退出。IEC 流式 socket 允许一次读取多个完整行，TTY 内建 `read` 现走逐字节路径，避免命令留在私有缓冲。三组延迟输入矩阵各 8/8。
+- **构建**：重新编译 ARM64 `libbash.so`，两包可执行段核对一致。未签名 HAP SHA-256 `bb15557c2f79f7c745af9e6ec9db3d7ce9465fcb873117a877137153346b69ec`。
+- **真机已验证（用户反馈）**：覆盖安装到手机（`0.2.1.2`，versionCode 19）后，设备端 Agent 未使用仓库提供的 `scripts/pty/batch.cjs` 或 `scripts/pty/probe.cjs --matrix`，而是通过其他方法复测，确认同批写入 `read` 的回答与下一条命令时丢失命令的问题已修复。
+- **测试边界**：上述真机结论来自用户反馈的替代复测，未取得设备端测试命令、原始输出和退出码；仓库专用探针未在本次真机运行，其通过结果仍仅限宿主对照。
+
+## 2026-12-15 · Bash PTY 延迟输入专项（第二次构建，后经用户真机复测确认）
+
+- Bash 5.3 的 `check_dev_tty` 以 `O_NONBLOCK` 探测 `/dev/tty`，IEC 对已有从端 `dup` 后再设置该位会同时修改 stdin。现在 `/dev/tty` 和已持有的 `/dev/pts/N` 副本继承原阻塞模式，只按请求设置描述符级 CLOEXEC；新端点仍处理非阻塞请求。
+- WSL 同一 Bash 5.3、Node 26.15.0、IEC 服务，仅切换 Bash 链入的 tty shim。`node scripts/pty/probe.cjs --matrix` 在 READY 后等待 300 ms，检查实际回读和退出状态。修前 `-c` 四项全部 EAGAIN，`-i` 四项通过；修后两种模式 × 调整/不调整尺寸 × 英文/中文 8/8，再加 `--high-fd` 8/8。不能据此推断最早出现问题的版本。
+- 交叉重编 ARM64 `libbash.so` 后 clean 构建，两包的 ELF 可执行段均与新库一致。未签名 HAP SHA-256 `ea8fd5effced4cd4a1882ba4d52c8b01e86e8b5a33c641e5643c65ba10cad4f4`。未改引擎归档，运行时标识不变。该包覆盖安装后经用户真机复测，确认非交互式延迟输入修复生效。
+
+## 2026-12-15 · 0.2.1.2 回归修复（构建及宿主已验证，真机未验收）
+
+- **PTY**：WSL Node 26.15.0 配合 IEC 服务，旧 shim 的高 fd 场景报 errno 22；修复后普通及 fd ≥ 256 均完成就绪、调整尺寸、中文回读、正常退出。停服时 JS 捕获 errno 5，探针 worker 退出 1，无信号。ARM64 扩展已重编入引擎，失败不再通过 C++ throw 跨越插件边界。报告未记录 fd 和 errno，不能认定高 fd 是原故障唯一原因。
+- **浏览器**：启动前收紧旧目录权限并清除无活动中继时的残留凭据，区分启动、连接、认证、请求与响应错误，不自动重放。宿主验证不证明真机原故障由上述残留导致。
+- **Fetch**：普通及 `--jitless -r ./entry/src/main/resources/rawfile/harmony/fetch-polyfill.cjs` 下，`scripts/test-fetch-polyfill.cjs` 和 `tests/fetch-redirect.cjs` 全通过，无需重置钩子。
+- **自动化**：WSL `node scripts/test.cjs` 346 通过、0 跳过。报告的 11 跳过可在缺引擎归档（附件 6、Markdown 1）及宿主图片扩展（4）时复现；补齐后相关三组 18/18 通过，非原设备 TAP 逐项确认。IEC 原生宿主 92 项无失败，fs shim 15 项无失败、跳过 1 项（无法构造不支持硬链接的文件系统）。
+- **构建**：严格清单和 clean 构建通过，包内版本 `0.2.1.2`（19），运行时 `0.3.0-rc.2-42075fda2209`。WSL 审计暂存 263 项、未签名 HAP 276/356 项，均 0 问题；空审计现会失败。本次未签名 HAP SHA-256 `912263e3a459cbd576a49a76e7a71205e94d7e7bdb57dc9b73eadafe8f7a2935`，包内引擎 SHA-256 `b7a0fc11a58e21f078be0f6d36c635b4bd9d12b419b020c5a8f387c4068e3499`。
+
+**放行前仍需真机**（本轮 hdc 无设备）：
+
+1. 基线与候选在同一工作目录分别执行 `node scripts/pty/probe.cjs`、`node scripts/pty/probe.cjs --high-fd`，记录 worker 状态、信号和错误码；侧栏新建、中文输入、缩放、退出、重开。再运行 `node scripts/test-iec-soak.cjs 600 8`，要求目标是 IEC 而非 host-only、零失败。
+2. 前台打开同一会话的 Agent 浏览器面板，在受控页面导航、观察、点击和填表；拒绝时确认无副作用，同意后核对结果，逐档核对实际网络访问及会话数据隔离。
+3. 覆盖安装后检查首次解包、冷启动、会话保留、前后台切换、保活和插件设置。依赖特定字体的 Office 文档仍需按目标字体比对分页。
+
 ## 2026-12-15 · IEC 进程表回收与高频命令真机验收（`0.2.1.1`，#41）
 
 - **真机已验证**：覆盖安装 `0.2.1.1`（versionCode 18）后，用户在同一会话中通过 `bash` 工具执行 `echo`、`pwd`、`node`、`python3`，均正常。

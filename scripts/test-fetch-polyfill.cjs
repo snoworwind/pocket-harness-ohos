@@ -1,9 +1,18 @@
 'use strict';
 // 主机侧回归测试：强制安装 fetch 补丁，对本地 HTTP 服务覆盖常用语义。
-process.env.DSH_FORCE_FETCH_POLYFILL = '1';
-require('../entry/src/main/resources/rawfile/harmony/fetch-polyfill.cjs');
-
 const assert = require('node:assert');
+const Module = require('node:module');
+const preloadedFetch = globalThis.fetch?.__harmonyPolyfill && globalThis.fetch;
+process.env.DSH_FORCE_FETCH_POLYFILL = '1';
+const install = require('../entry/src/main/resources/rawfile/harmony/fetch-polyfill.cjs');
+const firstFetch = preloadedFetch || globalThis.fetch;
+const firstLoad = Module._load;
+install();
+assert.strictEqual(globalThis.fetch, firstFetch);
+assert.strictEqual(Module._load, firstLoad);
+assert.ok(globalThis.__dshFetchPolyfillInternals);
+pass('repeat install preserves fetch and undici hook');
+
 const http = require('node:http');
 const zlib = require('node:zlib');
 const fs = require('node:fs');
@@ -235,6 +244,14 @@ function pass(name) { console.log('PASS', name); }
     // 16. undici 的 fetch 导出应被换成补丁实现（dsh-web-fetch-http 不走全局 fetch）
     const fixtureRoot = fs.mkdtempSync(path.join(__dirname, '.tmp-undici-'));
     try {
+      // 模拟设备运行时与仓库副本路径不同，不能依赖 CJS 缓存去重。
+      const copy = path.join(fixtureRoot, 'fetch-polyfill.cjs');
+      fs.copyFileSync(require.resolve('../entry/src/main/resources/rawfile/harmony/fetch-polyfill.cjs'), copy);
+      require(copy);
+      assert.strictEqual(globalThis.fetch, firstFetch);
+      assert.strictEqual(Module._load, firstLoad);
+      pass('separate polyfill copy preserves fetch and undici hook');
+
       const undiciDir = path.join(fixtureRoot, 'undici');
       fs.mkdirSync(undiciDir);
       const undiciEntry = path.join(undiciDir, 'index.js');
