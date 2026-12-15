@@ -2,10 +2,20 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。既往测试设备为一台 HarmonyOS 6.1（API 26）手机与 x86_64 模拟器。
 
+## 2026-12-15 · 0.2.1.2 最终真机完整回归（main `caae675`，已验证）
+
+- **环境**：设备端 Agent 在最新 `main`（`caae675`）重新执行完整回归；仓库运行时清单与安装运行时均为 `0.3.0-rc.2-a5dd4c667cda`，Node.js `v26.15.0`。此前报告的 `137c3da` 是设备工作区本地仓库未更新，不代表最终源码。
+- **自动化**：真机 `node scripts/test.cjs` 为 **335 通过 / 11 跳过 / 0 失败**（约 102 秒）；`node scripts/test-fetch-polyfill.cjs` 原始命令直接通过（含 separate polyfill copy 用例），`node tests/fetch-redirect.cjs` 全部通过；`npm run secrets:scan` 与 Git 历史扫描通过。真机缺发布构建产物时 `audit:release` 报 `No staged artifacts found`，严格运行时清单检查因缺少不入库的运行时归档而失败，`--allow-missing` 按预期跳过；发布资产审计以构建机结果为准。
+- **PTY / 终端**：`scripts/pty/probe.cjs --matrix` 8 种交互/非交互、尺寸、语言组合全部通过；`scripts/pty/batch.cjs` 输出 `READY,A:hello,42,49`、退出码 0；`scripts/test-iec-soak.cjs 5 8` 以 5 秒 8 并发启动 62 个进程全部成功，0 失败，最大耗时 1,234 ms。同轮完成多轮读取、两行连续写入、`read -t 1`、Ctrl-C 后恢复、交互退出码 5 等回归。
+- **原生扩展、附件与运行时**：`harmony_image.node` 加载、PNG/JPEG 探测和解码、EXIF 方向修正（80×40 方向 6 → 40×80）、缩放、像素/尺寸上限拒绝、损坏图 `INVALID_IMAGE` 拒绝、原生 `normalizeImage` 去除元数据、附件补丁均通过；`require_builtin.node` 加载 4 模块，`runtime-preload.cjs` 与 `fetch-polyfill.cjs` 已加载，在无 WebAssembly 环境下 HTTP Fetch 成功。
+- **Python、命令行与 Office**：Python 内置 `bz2`/`zipfile`/`sqlite3`/`lxml`/`Pillow`/`python-docx`/`openpyxl`/`python-pptx`/`pypdf` 及中文空格路径通过；`git`、`git-lfs 3.7.1`、`rg -P`、`gh release view v0.2.1.1` 通过；DOCX→PDF（1 页 21,109 B）、PDF 中文提取/渲染、PPTX 渲染、XLSX 重算保留公式 `=A1*B1` 且缓存 42、中文单元格均通过。Courier/Calibri/Arial 字体替换提示仍在，未影响功能。
+- **浏览器**：打开 `example.com` 并读取标题正文、点击跳转 IANA 页面、在 httpbin 表单填写中文并提交到 `/post` 均通过；回环地址被拒绝并返回 `Private or loopback URLs are not allowed`；浏览器、终端、harmony-compat 三个插件源码与 rawfile 副本一致。
+- **范围与清理**：全功能专项未发现新缺陷。授权同意/拒绝及三档网络开关的设备端行为、IEC 600 秒持续压测仍未由本轮确认。设备工作区已清理 `.test-artifacts/` 和 `.test-build/`，未删除 `$DSH_HOME` / `harness-home` 下文件。
+
 ## 2026-12-15 · 内置 Agent 浏览器说明同步
 
 - 更新内置 `rawfile/agents/AGENTS.md`：说明 `browser_open` 默认拒绝内网与回环地址、通用设置里的 `browserAllowIntranet` / `browserAllowAllPrivate` 开关及预设限制；移除已不存在的 `relay request failed`，改为按当前错误分类停止自动重试并确认会话、前台与浏览器面板状态。
-- 在 `tests/browser-data-isolation.cjs` 增加说明内容的静态断言；`node tests/browser-data-isolation.cjs` 通过，WSL `node scripts/test.cjs` 为 346 通过 / 0 跳过 / 0 失败。HAP clean 构建成功，内置说明与工作区字节一致，未签名 HAP 审计 276/356 条目、0 issues。未重编原生库，原生 ZIP 不变；本次修改尚未真机验收。
+- 在 `tests/browser-data-isolation.cjs` 增加说明内容的静态断言；`node tests/browser-data-isolation.cjs` 通过，WSL `node scripts/test.cjs` 为 346 通过 / 0 跳过 / 0 失败。HAP clean 构建成功，内置说明与工作区字节一致，未签名 HAP 审计 276/356 条目、0 issues。未重编原生库，原生 ZIP 不变；该提交随后包含在 `caae675` 真机完整回归中。
 - 更新后的未签名 HAP SHA-256 `790d922cbfe62b302e0e323affc69532e0be94dfb8abeeb7d3ade0588f90cbc8`（300,366,193 B）；原生库 ZIP 仍为 `bd21ef25bf33fbbf3663db17233916a93e2b8a7fa971262706080953c27c37a2`。旧草稿 Release 已删除，待合并后以新包重建草稿。
 
 ## 2026-12-15 · 发布前原生 Shim 全量重编（最终候选包）
@@ -13,7 +23,7 @@
 - **核对发现的旧产物**：草稿首版的 `pty.node` 与 27 个静态链接 TTY Shim 的原生库早于最终 `native/iec/tty/shim.c` 修改；`libbash.so` 已是最终版。仅校验归档和运行时清单的自洽性不能证明其中每个二进制都来自最终源码。
 - **重编**：基于提交 `1c08289` 的源码，重新编译 `pty.node` 及 27 个库（`libnode.so`、`libpython.so`、`libgit*.so`、压缩/归档工具和终端工具等），重打 `official-engine.tar.gz`（仅 `pty.node` 与 `ENGINE-MANIFEST.sha256` 变化）、`runtime-manifest.json`、未签名 HAP 及原生库 ZIP。最终 `pty.node` SHA-256 为 `446207efe448bee18cae8edca720a96b0f6ed715b704a9ad9185faeec6cce0c5`，引擎归档为 `3f3809fffc99acadd4833fe3736f6776da6999e4fd456f24b2d46c840fd17640`，运行时版本为 `0.3.0-rc.2-a5dd4c667cda`。
 - **最终核对**：HAP 内 264 个 `.so` 的可分配节与本地构建输出逐文件一致（263 个仅被 strip）；引擎清单 18,259 条全部匹配，84 个 rawfile 与工作区一致。最终未签名 HAP `df267140dfef6114f5287382a55a3716d39b76e2b757a59671508297eff1a791`；原生库 ZIP `bd21ef25bf33fbbf3663db17233916a93e2b8a7fa971262706080953c27c37a2`。草稿发布资产已替换为以上版本。
-- **验收边界**：本次重编后的最终包尚未重新安装到真机；此前真机确认对应 Bash 逻辑，宿主测试与发布资产审计覆盖源码和打包一致性，不替代最终包真机复验。
+- **验收边界**：本次重编结果随后已覆盖安装，并在 `caae675` 最终真机完整回归中验证（见本页顶部）；宿主测试与发布资产审计覆盖源码和打包一致性。
 
 ## 2026-12-15 · 交互式 Bash 同批输入（第三次构建）
 
