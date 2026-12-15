@@ -1143,7 +1143,8 @@ export class NativeRuntime {
       'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/rsync.txt', 'LICENSES/setuptools.txt',
       'LICENSES/shfmt.txt', 'LICENSES/sqlite.txt', 'LICENSES/toybox.txt',
       'LICENSES/tree.txt', 'LICENSES/vim.txt', 'LICENSES/wheel.txt',
-      'LICENSES/xz.txt', 'LICENSES/yq.txt', 'LICENSES/zlib.txt', 'LICENSES/zstd.txt'
+      'LICENSES/xz.txt', 'LICENSES/yq.txt', 'LICENSES/zlib.txt', 'LICENSES/zstd.txt',
+      'LICENSES/agent-browser-Apache-2.0.txt', 'LICENSES/browser-use-MIT.txt', 'LICENSES/playwright-Apache-2.0.txt'
     ];
     try {
       this.ensureDir(dest);

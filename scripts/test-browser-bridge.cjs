@@ -88,7 +88,7 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   control.pageEnd('https://old.test/'); assert.strictEqual(control.rebindPage(), null);
   control.pageEnd(currentUrl); assert(control.rebindPage());
   control.pageBegin('https://new.test/');
-  control.pageEnd(currentUrl); assert.strictEqual(control.rebindPage(), null, 'older different-URL end is ignored');
+  control.pageEnd(currentUrl); assert(control.rebindPage(), 'redirected end rebinds to the newly observed URL');
   control.navigationChanged(); assert.strictEqual(control.rebindPage(), null);
   control.pageBegin(currentUrl); control.pageEnd(currentUrl); assert(control.rebindPage());
   control.setVisible(false); control.setVisible(true); assert.strictEqual(control.rebindPage(), null);
@@ -118,7 +118,15 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   const doc = { title: 'Title', location: { href: 'https://page.test/' }, body };
   const view = { getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
   const observed = JSON.parse(vm.runInNewContext(JSON.parse(generated[1]), { document: doc, window: view }));
-  assert.deepStrictEqual(observed.items, [{ type: 'text', text: 'visible' }]);
+  assert.deepStrictEqual(observed.items, [
+    { type: 'text', text: 'visible' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e0' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e1' },
+    { type: 'element', tag: 'div', role: 'searchbox', ref: 'e2' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e3' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e4' }
+  ]);
+  assert.doesNotMatch(JSON.stringify(observed), /secret/);
   let s = setup();
   assert.strictEqual(s.output, undefined, 'must not start implicitly');
   await start(s);
@@ -220,7 +228,7 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   const bounded = JSON.parse(s.results[0].value);
   assert.strictEqual(bounded.truncated, true); assert(bounded.items.length < 75);
   assert(s.results[0].value.length <= 16000); s.bridge.stop();
-  for (const malformed of ['x'.repeat(150001), JSON.stringify({ items: [{ type: 'text', text: 'x'.repeat(301) }] }), JSON.stringify({ items: [{ type: 'element', tag: 'script' }] })]) {
+  for (const malformed of ['x'.repeat(150001), JSON.stringify({ items: [{ type: 'text', text: 'x'.repeat(301) }] }), JSON.stringify({ items: [{ type: 'element', tag: 'bad tag' }] })]) {
     s = setup(); s.snapshot = async () => malformed; await start(s); await request(s, 'a');
     assert(s.closed); assert.strictEqual(s.results.length, 0); assert.strictEqual(s.snapshotCalls, 1); s.bridge.stop();
   }
@@ -264,7 +272,7 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   await sendAction(s, { type: 'request', id: 'n1', sessionId: 'session1', operation: 'fill', ref: 'e1', text: b64('x') });
   assert.strictEqual(s.closed, false, 'a normal page refusal must not tear down the relay');
   assert.strictEqual(s.results[0].ok, true);
-  assert.match(s.results[0].value, /not applied.*not a text input/);
+  assert.match(s.results[0].value, /not applied.*not an editable input/);
   s.bridge.stop();
 
   s = setup(); s.inputStatus = 'readonly'; await start(s);

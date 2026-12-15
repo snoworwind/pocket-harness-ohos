@@ -6,7 +6,7 @@ const browser = fs.readFileSync('entry/src/main/ets/pages/Browser.ets', 'utf8');
 const index = fs.readFileSync('entry/src/main/ets/pages/Index.ets', 'utf8');
 assert.match(browser, /export class BrowserControl/);
 assert.match(browser, /currentGeneration\(\) !== generation/g);
-assert.match(browser, /onPageBegin\(\(event\) => \{\s*this\.loading = true;\s*this\.progress = Math\.max\(this\.progress, 5\);\s*if \(event\?\.url\) \{ this\.currentUrl = event\.url; \}\s*this\.control\.pageBegin\(event\?\.url \|\| ''\);/);
+assert.match(browser, /onPageBegin\(\(event\) => \{\s*this\.clearPendingUpload\(\);\s*this\.loading = true;\s*this\.progress = Math\.max\(this\.progress, 5\);\s*if \(event\?\.url\) \{ this\.currentUrl = event\.url; \}\s*this\.control\.pageBegin\(event\?\.url \|\| ''\);/);
 assert.match(browser, /Button\('确认'\)[\s\S]{0,220}?\.onClick\(\(\) => \{ this\.onConfirmPage\(\); \}\)/);
 assert.match(browser, /onPageEnd\(\(event\) => \{\s*this\.loading = false;[\s\S]*?this\.control\.pageEnd/);
 assert.doesNotMatch(browser, /onPageEnd\(\(event\) => \{[^}]*onConfirmPage/);

@@ -39,11 +39,11 @@ test('active cancellation closes bridge, queued request never executes', async (
   await assert.rejects(a, /aborted/); await assert.rejects(b, /closed/);
   await assert.rejects(core.request('observe'), /closed/); assert.equal(executed, 1);
 });
-test('registration adapter registers eleven definitions', async () => {
+test('registration adapter registers twenty-one definitions', async () => {
   const defs = []; const session = { id: 'session-a' }; const seen = [];
   const core = createBrowserCore({ authorize: async (r, options) => { seen.push(options.agent); return true; }, execute: async (r, options) => { seen.push(options.agent); return r.operation; } });
   registerBrowserTools({ tools: { register: d => defs.push(d) }, agents: { get: id => id === session.id ? session : undefined } }, d => d, core);
-  assert.deepEqual(defs.map(d => d.name), ['browser_open', 'browser_observe', 'browser_scroll', 'browser_click', 'browser_hover', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate']);
+  assert.deepEqual(defs.map(d => d.name), ['browser_open', 'browser_observe', 'browser_scroll', 'browser_scroll_element', 'browser_click', 'browser_dblclick', 'browser_hover', 'browser_check', 'browser_drag', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate', 'browser_wait', 'browser_click_at', 'browser_set_value', 'browser_upload', 'browser_screenshot', 'browser_downloads']);
   // dsh-tools 的隐式参数 schema 只接受省略 required 或 required: true；一旦写出
   // required: false，defineTool 就抛错，整批浏览器工具随之注册失败（真机事故）。
   for (const definition of defs) {

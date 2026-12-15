@@ -221,7 +221,11 @@ test('every operation gets the decision its impact and preset imply', async () =
     open: { url: 'https://example.test/' }, observe: {}, text: { offset: 0, limit: 10 },
     scroll: { direction: 'up' }, fill: { ref: 'e0', text: 'YQ==' }, type: { ref: 'e0', text: 'YQ==' },
     select: { ref: 'e0', text: 'YQ==' }, press: { key: 'Enter' }, hover: { ref: 'e0' },
-    click: { ref: 'e0' }, navigate: { action: 'back' }
+    click: { ref: 'e0' }, dblclick: { ref: 'e0' }, check: { ref: 'e0', checked: true },
+    drag: { fromRef: 'e0', toRef: 'e1' }, scroll_element: { ref: 'e0', direction: 'down' },
+    wait: { mode: 'dom_idle', timeoutMs: 1000 }, navigate: { action: 'back' },
+    click_at: { x: 10, y: 20 }, set_value: { ref: 'e0', text: 'MjAyNi0xMi0xNA==' },
+    upload: { ref: 'e0', paths: ['/tmp/demo.txt'] }, screenshot: {}, downloads: {}
   };
   assert.deepEqual(Object.keys(safe).sort(), Object.keys(OPERATION_IMPACT).sort(),
     'the matrix must cover every operation the policy knows about');

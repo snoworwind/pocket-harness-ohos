@@ -80,6 +80,9 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | Mozilla CA 根证书集（`cacert.pem`） | Mozilla，纯数据 | MPL-2.0（数据本身为公开证书） | <https://www.mozilla.org/MPL/2.0/> |
 | Carlito / Caladea / Liberation Fonts（Office 度量兼容字体） | LibreOffice 外部字体包（`fetch-fonts.sh` SHA-256 校验） | SIL OFL 1.1 | 随引擎归档附带对应 `LICENSE`/`COPYING`/`OFL` |
 | OpenSymbol（`opens___.ttf`） | LibreOffice Core `extras/source/truetype/symbol/` | MPL-2.0 | `LICENSES/MPL-2.0.txt` |
+| Microsoft Playwright（浏览器插件适配片段：`observe.js` Shadow DOM 穿透命中检测、`inert`/`fieldset` 禁用继承、安全无障碍名称与 `activeElement` 穿透） | <https://github.com/microsoft/playwright> | Apache-2.0 | `LICENSES/playwright-Apache-2.0.txt` |
+| Vercel Labs agent-browser（浏览器插件适配片段：`observe.js` 关联 `<label>` 点击命中关系与滚入视口后遮挡判定） | <https://github.com/vercel-labs/agent-browser> | Apache-2.0 | `LICENSES/agent-browser-Apache-2.0.txt` |
+| Browser-Use（浏览器插件适配片段：`observe.js` `dom_idle` 动画样式节流与无变化属性写入过滤） | <https://github.com/browser-use/browser-use> | MIT | `LICENSES/browser-use-MIT.txt` |
 | 可选附加 CA（`extra-ca.pem`） | 用户自行提供（不随仓库分发） | 由提供者负责 | 用于会拦截 HTTPS 的开发环境 |
 
 ## GNU Bash 的对应源码

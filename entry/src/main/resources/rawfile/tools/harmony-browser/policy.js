@@ -33,13 +33,23 @@ export const OPERATION_IMPACT = Object.freeze({
   observe: 'read',
   text: 'read',
   scroll: 'read',
+  scroll_element: 'read',
+  wait: 'read',
+  screenshot: 'read',
+  downloads: 'read',
   fill: 'mutate',
   type: 'mutate',
   select: 'mutate',
-  // Enter on a form control may submit it; treat keys as externally visible.
+  set_value: 'mutate',
+  check: 'mutate',
+  // Enter on a form control may submit it; treat keys and pointer actions as externally visible.
   press: 'external',
   hover: 'external',
   click: 'external',
+  click_at: 'external',
+  upload: 'external',
+  dblclick: 'external',
+  drag: 'external',
   navigate: 'external',
   open: 'external',
 });
@@ -104,6 +114,11 @@ export function isBlockedHost(hostname, opts = readBrowserNetworkPolicy()) {
   return true;
 }
 
+function validRefShape(ref) {
+  const match = typeof ref === 'string' ? /^e(\d{1,3})$/.exec(ref) : null;
+  return !!match && Number(match[1]) < 80;
+}
+
 // Return a human-readable reason when the request is dangerous, else null.
 // This is the equivalent of Codex's dangerous_command_match: it runs before the
 // approval policy is consulted, so a dangerous request can never be Allow.
@@ -117,21 +132,61 @@ export function detectDanger(operation, request) {
     if (isBlockedHost(url.hostname)) return 'private or loopback address is not allowed';
     return null;
   }
-  if (operation === 'fill' || operation === 'type' || operation === 'select') {
+  if (operation === 'fill') {
+    // Text arrives pre-encoded by the caller; empty string is allowed to clear a field.
+    if (!validRefShape(request.ref)) return 'invalid element reference';
+    if (typeof request.text !== 'string') return 'missing encoded text';
+    return null;
+  }
+  if (operation === 'type' || operation === 'select' || operation === 'set_value') {
     // Text arrives pre-encoded by the caller; a missing blob means the caller
     // skipped validation, which must fail closed.
+    if (!validRefShape(request.ref)) return 'invalid element reference';
     if (typeof request.text !== 'string' || !request.text) return 'missing encoded text';
+    return null;
+  }
+  if (operation === 'click_at') {
+    if (!Number.isInteger(request.x) || request.x < 0 || request.x > 10000) return 'invalid x coordinate';
+    if (!Number.isInteger(request.y) || request.y < 0 || request.y > 10000) return 'invalid y coordinate';
+    return null;
+  }
+  if (operation === 'upload') {
+    if (!validRefShape(request.ref)) return 'invalid element reference';
+    if (!Array.isArray(request.paths) || request.paths.length < 1 || request.paths.length > 5) return 'invalid upload paths';
+    for (const item of request.paths) {
+      if (typeof item !== 'string' || !item.startsWith('/') || item.length > 512 || /[\u0000-\u001f\u007f]/.test(item) || item.split('/').includes('..')) {
+        return 'invalid upload file path';
+      }
+    }
+    return null;
+  }
+  if (operation === 'screenshot' || operation === 'downloads') return null;
+  if (operation === 'check') {
+    if (!validRefShape(request.ref)) return 'invalid element reference';
+    if (typeof request.checked !== 'boolean') return 'invalid checked state';
     return null;
   }
   if (operation === 'press') {
     if (typeof request.key !== 'string' || !request.key) return 'missing key';
     return null;
   }
-  if (operation === 'click' || operation === 'hover') {
-    // The bound must match observe.js (MAX_ITEMS = 80). Checking only the shape
-    // would let e80..e999 through whenever a caller skips index.js validation.
-    const match = typeof request.ref === 'string' ? /^e(\d{1,3})$/.exec(request.ref) : null;
-    if (!match || Number(match[1]) >= 80) return 'invalid element reference';
+  if (operation === 'click' || operation === 'dblclick' || operation === 'hover') {
+    if (!validRefShape(request.ref)) return 'invalid element reference';
+    return null;
+  }
+  if (operation === 'drag') {
+    if (!validRefShape(request.fromRef) || !validRefShape(request.toRef)) return 'invalid drag element reference';
+    return null;
+  }
+  if (operation === 'scroll_element') {
+    if (!validRefShape(request.ref)) return 'invalid element reference';
+    if (!['up', 'down'].includes(request.direction)) return 'invalid scroll direction';
+    return null;
+  }
+  if (operation === 'wait') {
+    if (!['dom_idle', 'text', 'url'].includes(request.mode)) return 'invalid wait mode';
+    if (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs < 200 || request.timeoutMs > 15000) return 'invalid wait timeout';
+    if (request.mode !== 'dom_idle' && (typeof request.text !== 'string' || !request.text)) return 'missing encoded wait target';
     return null;
   }
   if (operation === 'navigate') {
@@ -147,7 +202,11 @@ export function detectDanger(operation, request) {
     if (!Number.isSafeInteger(request.limit) || request.limit < 1) return 'invalid text limit';
     return null;
   }
-  if (operation === 'observe') return null;
+  if (operation === 'observe') {
+    if (request.viewportOnly !== undefined && typeof request.viewportOnly !== 'boolean') return 'invalid viewportOnly flag';
+    if (request.scopeRef !== undefined && !validRefShape(request.scopeRef)) return 'invalid scopeRef';
+    return null;
+  }
   return `unsupported operation ${operation}`;
 }
 

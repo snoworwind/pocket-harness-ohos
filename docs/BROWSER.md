@@ -12,9 +12,9 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 ## 实验性 Agent 控制
 
-代码提供 11 个浏览器工具（`open`/`observe`/`text`/`scroll`/`click`/`hover`/`fill`/`type`/`press`/`select`/`navigate`）。工具默认注册，可在 `harmony-native.json` 中设置 `browserAgent: false` 禁用。Agent 首次使用时请求创建浏览器实例，但不展开侧栏；用户打开侧栏后看到同一个实例。`browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会在取凭据、连中继之前直接拒绝，不再回退到原生逐次确认。`about:blank` 仅可用于请求打开网页，不可用于观察。关闭浏览器或切换会话时控制会停止；仅收起侧栏、进入后台都不会销毁页面。后台下已打开的实例可自动重连，中继异常关闭后不再必须切回前台。**此自动唤起与隐藏期间运行的流程尚未完成设备端端到端验证。**
+代码提供 21 个浏览器工具（`open`/`observe`/`text`/`scroll`/`scroll_element`/`click`/`click_at`/`dblclick`/`hover`/`check`/`drag`/`fill`/`type`/`set_value`/`upload`/`press`/`select`/`navigate`/`wait`/`screenshot`/`downloads`）。工具默认注册，可在 `harmony-native.json` 中设置 `browserAgent: false` 禁用。Agent 首次使用时请求创建浏览器实例，但不展开侧栏；用户打开侧栏后看到同一个实例。`browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会在取凭据、连中继之前直接拒绝，不再回退到原生逐次确认。`about:blank` 仅可用于请求打开网页，不可用于观察。关闭浏览器或切换会话时控制会停止；仅收起侧栏、进入后台都不会销毁页面。后台下已打开的实例可自动重连，中继异常关闭后不再必须切回前台。**此自动唤起与隐藏期间运行的流程尚未完成设备端端到端验证。**
 
-`browser_observe` 返回标题、地址以及有限的页面文本和控件标签；不主动读取输入框、可编辑区域的当前值或 Cookie，也不遍历 iframe、shadow DOM。可见性判断只是尽力而为，不保证排除所有敏感信息或隐藏内容。长快照会在完整条目边界截断并把页面程序的 `truncated: true` 原样带回；工具输出还设有独立长度上限。网页内容以随机边界标记为不可信数据，不能作为指令。`browser_open` 只提交导航，不表示页面已加载完；页面开始与结束事件后由壳层自动确认并重绑，确认完成前桥会拒绝后续操作。页面结束不表示网络稳定；ArkWeb 事件没有可靠导航 ID，同 URL 的过时事件和后续 SPA 变化仍不能完全排除。每次后续操作仍要逐次通过预设检查与策略分类。`browser_scroll` 每次只能经预设与策略判定后滚动 400 vp（固定 `window.scrollTo` 脚本），不接受任意脚本或坐标；返回仅表示调用已提交，不保证实际移动或网络安静。滚动可能触发页面脚本、懒加载和网络请求，随后观察仍需逐次判定。
+`browser_observe` 返回标题、地址、视口滚动进度（`viewport`）以及有限的页面文本与控件标签；支持原生交互标签、ARIA 交互角色（`button`/`link`/`tab`/`menuitem`/`option`/`checkbox`/`radio`/`switch`/`combobox`/`slider`/`spinbutton`/`treeitem`/`textbox`/`searchbox`）、`<summary>`、`tabindex >= 0`、`cursor: pointer` 叶子节点、可滚动容器（`scrollable: true`）、开放式 Shadow DOM 以及同源 `<iframe>` 遍历（跨域 `<iframe>` 仅以 `crossOrigin: true` 标记，不读取内部）；无显式标签与标题的控件附带 `title`/`data-testid`/`name` 消歧提示（`hint`）。仍严格不读取输入框、可编辑区域子树的用户输入值或 Cookie。可见性判断只是尽力而为，不保证排除所有敏感信息或隐藏内容。长快照会在完整条目边界截断并把页面程序的 `truncated: true` 原样带回；工具输出还设有独立长度上限。网页内容以随机边界标记为不可信数据，不能作为指令。`browser_open` 只提交导航，不表示页面已加载完；页面开始与结束事件后由壳层自动确认并重绑，确认完成前桥会拒绝后续操作。页面结束不表示网络稳定；ArkWeb 事件没有可靠导航 ID，同 URL 的过时事件和后续 SPA 变化仍不能完全排除。每次后续操作仍要逐次通过预设检查与策略分类。`browser_scroll` 每次只能经预设与策略判定后滚动 400 vp（固定 `window.scrollTo` 脚本），不接受任意脚本或坐标；返回仅表示调用已提交，不保证实际移动或网络安静。滚动可能触发页面脚本、懒加载和网络请求，随后观察仍需逐次判定。
 
 `browser_click` 只能点击**上一次 `browser_observe` 快照给出的元素引用**（形如 `e3`）。快照会为带盒子的可交互元素（`a`/`button`/`input`/`textarea`/`select`）分配有界引用（`e0`–`e79`），链接与按钮还带可见文本 `caption`，便于 Agent 选择目标；引用只对产生它的那次快照有效：页面变化后必须重新观察，否则操作会因引用失效而被拒绝。执行的是固定程序，只把校验过的整数下标代入，绝不拼接网页或 Agent 文本；脚本会拒绝不在文档中、已禁用、无布局盒或 `display:none`/`visibility:hidden` 的元素，并检查元素中心点是否位于视口内、是否被其他元素覆盖（`offscreen`/`covered`，借鉴 agent-browser 的“失败而不是假成功”）。返回 `Click dispatched` 仅表示点击已派发，不表示页面已响应、未跳转或已稳定；被遮挡、禁用或引用失效时返回明确的 `not applied` 状态，而不是 UNKNOWN，也不会拆掉中继。点击可能触发导航、表单提交和任意页面脚本，因此每次操作仍走同一套预设与策略判定。发生断连或超时时，已发起操作的状态可能未知，不能自动重试。
 
@@ -31,16 +31,26 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 | 工具 | 参数 | 语义 |
 | --- | --- | --- |
 | `browser_open` | `url` | 提交导航；页面开始/结束后由壳层自动确认并重绑，期间后续操作被拒绝 |
-| `browser_observe` | 无 | 只读快照：标题、地址、文本与带 `ref` 的控件 |
+| `browser_observe` | `viewportOnly`?, `scopeRef`? | 只读快照：标题、地址、文本与带 `ref` 的控件；支持仅视口过滤与按前次 `ref` 聚焦子树 |
 | `browser_text` | `offset`, `limit` | 只读正文提取（默认 0/4000，上限 8000），可翻页；不含表单值与隐藏内容 |
-| `browser_scroll` | `direction: up/down` | 滚动 400 vp（固定页面脚本） |
+| `browser_scroll` | `direction: up/down` | 滚动整页 400 vp（固定页面脚本） |
+| `browser_scroll_element` | `ref`, `direction: up/down` | 滚动局部溢出容器（抽屉、侧栏、长列表、表格） |
 | `browser_click` | `ref` | 点击；视口外会先滚动到元素再点，被遮挡、隐藏或禁用会失败而不是假成功 |
+| `browser_click_at` | `x`, `y` | 按视口坐标（0–10000 整数）点击，用于 Canvas、地图或非标准命中区（配合 `browser_screenshot` 使用） |
+| `browser_dblclick` | `ref` | 双击元素（触发完整指针/鼠标序列及 `dblclick`） |
 | `browser_hover` | `ref` | 在元素中心派发 `mouseover`/`mouseenter`/`mousemove`，展开悬停菜单后需重新快照 |
-| `browser_fill` | `ref`, `text` | 清空后填入（原生 setter + `input`/`change` 事件） |
-| `browser_type` | `ref`, `text` | 追加输入，不清空原值 |
-| `browser_press` | `key` | 白名单按键；Enter 在表单控件上会额外请求提交 |
+| `browser_check` | `ref`, `checked` | 幂等设置原生复选框/单选框或 ARIA `checkbox`/`switch`/`radio` 的勾选状态 |
+| `browser_drag` | `fromRef`, `toRef` | 将源元素拖拽到目标元素（派发 HTML5 Drag & Pointer 事件序列） |
+| `browser_fill` | `ref`, `text` | 清空后填入（原生 setter 或 `contenteditable` `execCommand` + `input`/`change` 事件） |
+| `browser_type` | `ref`, `text` | 追加输入，不清空原值（支持 `<input>`/`<textarea>` 与 `contenteditable`） |
+| `browser_set_value` | `ref`, `value` | 设置特殊原生表单控件（`date`/`time`/`datetime-local`/`month`/`week`/`range`/`color`）的规范值并派发 `input`/`change` |
+| `browser_upload` | `ref`, `paths` | 向 `<input type="file">` 提交 1–5 个已校验的本地绝对路径（经 ArkWeb `onShowFileSelector` 与 `fileUri.getUriFromPath` 注入） |
+| `browser_press` | `key` | 白名单按键及组合键（`Shift+Tab`、`Control+a/c/v/x/z/k`、`Meta+a/c/v/k`）；Enter 在表单控件上会额外请求提交 |
 | `browser_select` | `ref`, `value` | 按 value 或精确可见 label 选择原生 `<select>` 选项 |
+| `browser_wait` | `mode`, `text`?, `timeoutMs`? | 等待 SPA 渲染稳定（`dom_idle`）、目标文本出现（`text`）或 URL 命中（`url`），宿主侧安全轮询（上限 15 秒） |
 | `browser_navigate` | `action: back/forward/refresh` | back/forward 用固定页面脚本调用 `history.back()/forward()`（绕开 ArkWeb 历史干预导致的一次跳多页），refresh 走原生刷新；全部使引用失效 |
+| `browser_screenshot` | 无 | 截取当前 Web 组件视图（`ComponentSnapshot` + `ImagePacker` 压缩为 JPEG 写入私有缓存目录，最多保留最近 5 张），返回 `{path, mimeType, bytes}` |
+| `browser_downloads` | 无 | 查询本次会话经 `WebDownloadDelegate` 接管的下载记录（文件名、本地路径、状态、百分比与字节进度，最多保留 20 条） |
 
 `browser_*` 只在 `auto` / `danger-full-access` 下可用，其它预设直接拒绝；每个操作仍要逐次通过页面、会话、代数和参数绑定检查，危险参数在 `auto` 下会被策略层拒绝。
 
@@ -58,7 +68,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 `browser_text` 与 `browser_observe` 走同一套可见性判断：`display:none`、`visibility:hidden`、`opacity:0`、`aria-hidden`、`script`/`style`、可编辑子树都不会进入结果。长文章用 `offset` 翻页，返回的 `total` 是完整字符数，`truncated` 表示还有后续。
 
-截图、按坐标点击、任意脚本执行、文件上传、拖拽与双击仍未实现。真机验证见 [BROWSER-VERIFY.md](BROWSER-VERIFY.md)。
+原生 JS 阻塞弹窗（`alert`/`confirm`/`prompt`）与网页硬件权限请求（`onPermissionRequest`，如相机/麦克风/定位）均已在 ArkWeb 层自动取消/拒绝以避免阻塞自动化流程；`.multiWindowAccess(false)` 保持单实例隔离并将 `<a target="_blank">` 原位导航经 `onLoadIntercept` 校验；`browser_open` 重绑已兼容 HTTP→HTTPS 与跨域名合法重定向；文件上传（`onShowFileSelector`）、下载接管（`WebDownloadDelegate`）与视图截图（`ComponentSnapshot` + `ImagePacker`）均已接入。真机验证见 [BROWSER-VERIFY.md](BROWSER-VERIFY.md)。
 
 
 
@@ -83,9 +93,9 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 | 操作 | 影响 | 无危险参数时 |
 | --- | --- | --- |
-| `browser_observe`、`browser_text`、`browser_scroll` | 只读 | `allow`（隔离实例内不改变页面或外部状态） |
-| `browser_fill`、`browser_type`、`browser_select` | 改变表单状态 | `prompt` |
-| `browser_click`、`browser_hover`、`browser_press`、`browser_navigate`、`browser_open` | 可能导航/提交/触发页面脚本 | `prompt` |
+| `browser_observe`、`browser_text`、`browser_scroll`、`browser_scroll_element`、`browser_wait`、`browser_screenshot`、`browser_downloads` | 只读 | `allow`（隔离实例内不改变页面或外部状态） |
+| `browser_fill`、`browser_type`、`browser_select`、`browser_check`、`browser_set_value` | 改变表单状态 | `prompt` |
+| `browser_click`、`browser_click_at`、`browser_dblclick`、`browser_hover`、`browser_drag`、`browser_upload`、`browser_press`、`browser_navigate`、`browser_open` | 可能导航/提交/上传或触发页面脚本 | `prompt` |
 
 危险请求（非 `http(s)`、带凭据的 URL、缺失或畸形的编码文本/键/引用）**不会在任何预设下静默通过**：`auto` 预设直接 `forbid`；只有显式选择 `danger-full-access` 才放行（策略层记为 `prompt`，由完全权限的自动授权执行）。策略判定发生在取凭据和连接中继之前，拒绝不会产生任何网络或页面副作用。
 
@@ -108,4 +118,6 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 - [Browser Use 可见性与交互实现](https://github.com/browser-use/browser-use/blob/main/browser_use/ax.py)：参考 `display: contents` 元素无自身盒子但其文本可能可见的处理；该项目的 CDP 交互与自动接受对话框策略未在此照搬。
 - [OpenAI Codex 审批与沙箱策略](https://github.com/openai/codex)：参考 `codex-rs/core/src/safety.rs` 的 `SafetyCheck`（`AutoApprove`/`AskUser`/`Reject{reason}`）三态与 `codex-rs/core/src/exec_policy.rs` 的 `Decision`（`Allow`/`Prompt`/`Forbidden`）决策矩阵。据此新增 `policy.js`：危险请求在任何预设下都不会被静默放行（`danger-full-access` 最多降为 `Prompt`，其余一律 `Forbid`），且拒绝带有具体原因。只读操作在隔离实例内归为 `Allow`，会改变页面或对外产生副作用的操作归为 `Prompt`，再由实时预设决定放行或拒绝。Codex 的进程级沙箱（bwrap/Seatbelt）无法直接用于 ArkWeb，本项目的隔离依靠独立 Web 实例、loopback 绑定与按实时预设的三态策略判定。
 
-以上为设计参考，并未将这些项目的源码复制进本项目。
+- [Microsoft Playwright](https://github.com/microsoft/playwright)（Apache-2.0）：适配其 `packages/injected/src/` 中的 Shadow DOM 穿透命中检测（`expectHitTarget`）、祖先 `inert` / `<fieldset disabled>` 禁用继承（`isElementInert`）、安全无障碍名称计算（`aria-labelledby` / 关联 `<label>` / `img[alt]` / `svg > title`，严格不读取表单值与 `placeholder`），以及 Shadow DOM / 同源 iframe `activeElement` 穿透。
+
+上述来自 Microsoft Playwright（Apache-2.0）、Vercel Labs agent-browser（Apache-2.0，关联 `<label>` 点击命中关系）与 Browser-Use（MIT，`dom_idle` 动画样式节流与无变化属性写入过滤）的适配代码均在根目录 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 登记，完整许可证原文存放在 `LICENSES/`（并随 HAP 同步打包至 `resources/rawfile/notices/LICENSES/`）。

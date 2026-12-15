@@ -1,11 +1,22 @@
 import { webview } from '@kit.ArkWeb';
 import { url } from '@kit.ArkTS';
+import { image } from '@kit.ImageKit';
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
 import { clearAgentBrowserData } from './BrowserData';
 import { BROWSER_CLICK_INDEX_PLACEHOLDER, BROWSER_CLICK_SCRIPT_TEMPLATE, BROWSER_INDEX_PLACEHOLDER,
   BROWSER_INPUT_SCRIPT_TEMPLATE, BROWSER_KEY_PLACEHOLDER, BROWSER_MODE_PLACEHOLDER,
-  BROWSER_OBSERVE_SCRIPT, BROWSER_PRESS_SCRIPT_TEMPLATE, BROWSER_SELECT_SCRIPT_TEMPLATE,
-  BROWSER_TEXT_PLACEHOLDER, BROWSER_ALLOWED_KEYS, BROWSER_HOVER_SCRIPT_TEMPLATE,
-  BROWSER_TEXT_SCRIPT_TEMPLATE, BROWSER_TEXT_OFFSET_PLACEHOLDER, BROWSER_TEXT_LIMIT_PLACEHOLDER } from './BrowserObserveScript';
+  BROWSER_OBSERVE_SCRIPT, BROWSER_OBSERVE_SCRIPT_TEMPLATE,
+  BROWSER_OBSERVE_VIEWPORT_ONLY_PLACEHOLDER, BROWSER_OBSERVE_SCOPE_INDEX_PLACEHOLDER,
+  BROWSER_PRESS_SCRIPT_TEMPLATE, BROWSER_SELECT_SCRIPT_TEMPLATE,
+  BROWSER_TEXT_PLACEHOLDER, BROWSER_ALLOWED_KEYS, BROWSER_ALLOWED_WAIT_MODES, BROWSER_HOVER_SCRIPT_TEMPLATE,
+  BROWSER_TEXT_SCRIPT_TEMPLATE, BROWSER_TEXT_OFFSET_PLACEHOLDER, BROWSER_TEXT_LIMIT_PLACEHOLDER,
+  BROWSER_DBLCLICK_SCRIPT_TEMPLATE, BROWSER_CHECK_SCRIPT_TEMPLATE, BROWSER_CHECKED_PLACEHOLDER,
+  BROWSER_DRAG_SCRIPT_TEMPLATE, BROWSER_FROM_INDEX_PLACEHOLDER, BROWSER_TO_INDEX_PLACEHOLDER,
+  BROWSER_SCROLL_ELEMENT_SCRIPT_TEMPLATE, BROWSER_SCROLL_OFFSET_PLACEHOLDER,
+  BROWSER_WAIT_PROBE_SCRIPT_TEMPLATE, BROWSER_WAIT_MODE_PLACEHOLDER,
+  BROWSER_CLICK_AT_SCRIPT_TEMPLATE, BROWSER_X_PLACEHOLDER, BROWSER_Y_PLACEHOLDER,
+  BROWSER_SET_VALUE_SCRIPT_TEMPLATE, BROWSER_UPLOAD_TRIGGER_SCRIPT_TEMPLATE } from './BrowserObserveScript';
 
 // Chrome/ArkWeb 的「历史操作干预」会让 controller.backward()/forward() 跳过
 // 没有用户手势产生的历史项（Agent 的 loadUrl 与 el.click() 都属于此类），
@@ -15,12 +26,42 @@ const BROWSER_HISTORY_BACK_SCRIPT: string =
   '(function(){try{window.history.back();return true;}catch(e){return false;}})()';
 const BROWSER_HISTORY_FORWARD_SCRIPT: string =
   '(function(){try{window.history.forward();return true;}catch(e){return false;}})()';
+const BROWSER_WEB_COMPONENT_ID: string = 'ph-agent-browser-web';
 
 // 仅供宿主持有；调用者负责先完成用户授权。代数随实例、可见性和导航变化失效。
 export interface BrowserObservation {
   generation: number;
   title: string;
   url: string;
+}
+
+export interface BrowserDownloadEntry {
+  guid: string;
+  fileName: string;
+  path: string;
+  status: string;
+  percentComplete: number;
+  receivedBytes: number;
+  totalBytes: number;
+}
+
+interface ScreenshotPayload {
+  path: string;
+  mimeType: string;
+  bytes: number;
+  imageWidth: number;
+  imageHeight: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
+
+interface ViewportSizeResult {
+  w?: number;
+  h?: number;
+}
+
+interface DownloadsPayload {
+  downloads: BrowserDownloadEntry[];
 }
 
 export class BrowserControl {
@@ -33,7 +74,7 @@ export class BrowserControl {
   private isHostVisible: () => boolean = () => false;
   private openPage: (target: string) => boolean = () => false;
   private readPage: () => BrowserObservation | null = () => null;
-  private runSnapshot: () => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runSnapshot: (viewportOnly?: boolean, scopeRef?: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
   private scrollPage: (offset: number) => void = () => { throw new Error('Browser unavailable'); };
   private runClick: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
   private runInput: (ref: string, base64: string, mode: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
@@ -43,10 +84,21 @@ export class BrowserControl {
   private runText: (offset: number, limit: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
   private navigatePage: (action: string) => boolean = () => false;
   private resetView: () => void = () => {};
+  private runDblClick: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runCheck: (ref: string, checked: boolean) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runDrag: (fromRef: string, toRef: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runScrollElement: (ref: string, offset: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runWaitProbe: (mode: string, base64: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runClickAt: (x: number, y: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runSetValue: (ref: string, base64: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runUpload: (ref: string, paths: string[]) => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runScreenshot: () => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private runDownloads: () => Promise<string> = async () => { throw new Error('Browser unavailable'); };
+  private diagnostics: string[] = [];
 
   attach(isHostVisible: () => boolean, openPage: (target: string) => boolean,
     readPage: () => BrowserObservation | null,
-    runSnapshot: () => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runSnapshot: (viewportOnly?: boolean, scopeRef?: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
     scrollPage: (offset: number) => void = () => { throw new Error('Browser unavailable'); },
     runClick: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
     runInput: (ref: string, base64: string, mode: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
@@ -55,7 +107,17 @@ export class BrowserControl {
     runHover: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
     runText: (offset: number, limit: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
     navigatePage: (action: string) => boolean = () => false,
-    resetView: () => void = () => {}): void {
+    resetView: () => void = () => {},
+    runDblClick: (ref: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runCheck: (ref: string, checked: boolean) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runDrag: (fromRef: string, toRef: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runScrollElement: (ref: string, offset: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runWaitProbe: (mode: string, base64: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runClickAt: (x: number, y: number) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runSetValue: (ref: string, base64: string) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runUpload: (ref: string, paths: string[]) => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runScreenshot: () => Promise<string> = async () => { throw new Error('Browser unavailable'); },
+    runDownloads: () => Promise<string> = async () => { throw new Error('Browser unavailable'); }): void {
     this.generation++;
     this.pendingNavigation = false;
     this.beginUrl = '';
@@ -75,6 +137,17 @@ export class BrowserControl {
     this.runText = runText;
     this.navigatePage = navigatePage;
     this.resetView = resetView;
+    this.runDblClick = runDblClick;
+    this.runCheck = runCheck;
+    this.runDrag = runDrag;
+    this.runScrollElement = runScrollElement;
+    this.runWaitProbe = runWaitProbe;
+    this.runClickAt = runClickAt;
+    this.runSetValue = runSetValue;
+    this.runUpload = runUpload;
+    this.runScreenshot = runScreenshot;
+    this.runDownloads = runDownloads;
+    this.diagnostics = [];
   }
 
   detach(): void {
@@ -97,6 +170,17 @@ export class BrowserControl {
     this.runText = async () => { throw new Error('Browser unavailable'); };
     this.navigatePage = () => false;
     this.resetView = () => {};
+    this.runDblClick = async () => { throw new Error('Browser unavailable'); };
+    this.runCheck = async () => { throw new Error('Browser unavailable'); };
+    this.runDrag = async () => { throw new Error('Browser unavailable'); };
+    this.runScrollElement = async () => { throw new Error('Browser unavailable'); };
+    this.runWaitProbe = async () => { throw new Error('Browser unavailable'); };
+    this.runClickAt = async () => { throw new Error('Browser unavailable'); };
+    this.runSetValue = async () => { throw new Error('Browser unavailable'); };
+    this.runUpload = async () => { throw new Error('Browser unavailable'); };
+    this.runScreenshot = async () => { throw new Error('Browser unavailable'); };
+    this.runDownloads = async () => { throw new Error('Browser unavailable'); };
+    this.diagnostics = [];
   }
 
   setVisible(visible: boolean): void {
@@ -131,8 +215,12 @@ export class BrowserControl {
   }
 
   pageEnd(pageUrl: string): void {
-    if (this.pendingNavigation && this.beginUrl !== '' && this.beginUrl === pageUrl &&
-      this.currentGeneration() !== null) { this.endedGeneration = this.generation; }
+    if (this.pendingNavigation && this.beginUrl !== '' &&
+      (this.beginUrl === pageUrl || /^https?:\/\//i.test(pageUrl)) &&
+      this.currentGeneration() !== null) {
+      this.beginUrl = pageUrl;
+      this.endedGeneration = this.generation;
+    }
   }
 
   rebindPage(): BrowserObservation | null {
@@ -177,9 +265,10 @@ export class BrowserControl {
 
   // The caller must have consumed native approval and must validate the session
   // and URL/title again after awaiting. No retry on errors or binding changes.
-  async snapshot(generation: number): Promise<string> {
+  async snapshot(generation: number, viewportOnly?: boolean, scopeRef?: string): Promise<string> {
     if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
-    const result = await this.runSnapshot();
+    if (scopeRef !== undefined) { this.validRefIndex(scopeRef); }
+    const result = await this.runSnapshot(viewportOnly === true, scopeRef);
     if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
     return result;
   }
@@ -192,6 +281,16 @@ export class BrowserControl {
     if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
     this.validRefIndex(ref);
     const result = await this.runClick(ref);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async clickAt(generation: number, x: number, y: number): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    if (!Number.isInteger(x) || x < 0 || x > 10000 || !Number.isInteger(y) || y < 0 || y > 10000) {
+      throw new Error('Invalid coordinates');
+    }
+    const result = await this.runClickAt(x, y);
     if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
     return result;
   }
@@ -218,6 +317,47 @@ export class BrowserControl {
     this.validBase64(base64);
     if (mode !== 'fill' && mode !== 'type') { throw new Error('Invalid input mode'); }
     const result = await this.runInput(ref, base64, mode);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async setValue(generation: number, ref: string, base64: string): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    this.validRefIndex(ref);
+    this.validBase64(base64);
+    const result = await this.runSetValue(ref, base64);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async upload(generation: number, ref: string, paths: string[]): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    this.validRefIndex(ref);
+    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 5) {
+      throw new Error('Invalid upload paths');
+    }
+    for (let i = 0; i < paths.length; i++) {
+      const p = paths[i];
+      if (typeof p !== 'string' || !p.startsWith('/') || p.length > 512 ||
+        /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0) {
+        throw new Error('Invalid upload path');
+      }
+    }
+    const result = await this.runUpload(ref, paths.slice());
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async screenshot(generation: number): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    const result = await this.runScreenshot();
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async downloads(generation: number): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    const result = await this.runDownloads();
     if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
     return result;
   }
@@ -268,6 +408,79 @@ export class BrowserControl {
     if (action !== 'back' && action !== 'forward' && action !== 'refresh') { throw new Error('Invalid navigation action'); }
     this.navigationChanged();
     if (!this.navigatePage(action)) { throw new Error('Navigation unavailable'); }
+  }
+
+  async dblclick(generation: number, ref: string): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    this.validRefIndex(ref);
+    const result = await this.runDblClick(ref);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async check(generation: number, ref: string, checked: boolean): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    this.validRefIndex(ref);
+    if (typeof checked !== 'boolean') { throw new Error('Invalid checked state'); }
+    const result = await this.runCheck(ref, checked);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async drag(generation: number, fromRef: string, toRef: string): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    this.validRefIndex(fromRef);
+    this.validRefIndex(toRef);
+    const result = await this.runDrag(fromRef, toRef);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async scrollElement(generation: number, ref: string, direction: string): Promise<string> {
+    if (this.currentGeneration() !== generation || (direction !== 'up' && direction !== 'down')) {
+      throw new Error('Browser binding changed');
+    }
+    this.validRefIndex(ref);
+    const result = await this.runScrollElement(ref, direction === 'up' ? -400 : 400);
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    return result;
+  }
+
+  async waitFor(generation: number, mode: string, base64: string, timeoutMs: number): Promise<string> {
+    if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+    if (BROWSER_ALLOWED_WAIT_MODES.indexOf(mode) < 0) { throw new Error('Invalid wait mode'); }
+    this.validBase64(base64);
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 200 || timeoutMs > 15000) { throw new Error('Invalid wait timeout'); }
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+      const raw = await this.runWaitProbe(mode, base64);
+      if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+      let status: string = raw;
+      if (typeof raw === 'string' && raw.startsWith('"')) {
+        try { status = JSON.parse(raw) as string; } catch (_error) { status = 'error'; }
+      }
+      if (status === 'ready' || status === 'error') { return status; }
+      if (Date.now() >= deadline) { return 'timeout'; }
+      await new Promise<void>((resolve: () => void) => { setTimeout(() => resolve(), 150); });
+    }
+  }
+
+  recordDiagnostic(entry: string): void {
+    const clean = entry.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+    if (clean === '') { return; }
+    this.diagnostics.push(clean);
+    if (this.diagnostics.length > 20) { this.diagnostics.shift(); }
+  }
+
+  getDiagnostics(): string[] {
+    return this.diagnostics.slice();
+  }
+
+  takeDiagnostics(): string[] {
+    const out = this.diagnostics.slice(-10);
+    this.diagnostics = [];
+    return out;
   }
 
   // 关闭浏览器只清数据和重置页面，不卸载隐藏 Web：后台重新唤起时仍有已
@@ -323,12 +536,27 @@ export struct BrowserView {
   @Prop blockedLocalPort: number = 0;
   @State private notice: string = '';
   private lastSessionId: string = '';
+  private pendingUploadPaths: string[] | null = null;
+  private uploadExpiryTimer: number = -1;
+  private downloadDelegate: webview.WebDownloadDelegate = new webview.WebDownloadDelegate();
+  private downloadDelegateAttached: boolean = false;
+  private screenshotSeq: number = 0;
+  private downloadItems: BrowserDownloadEntry[] = [];
 
   aboutToAppear(): void {
     this.lastSessionId = this.sessionId;
     this.control.attach(this.isHostVisible, (target: string): boolean => this.openAuthorized(target),
       (): BrowserObservation | null => this.observePage(),
-      (): Promise<string> => this.controller.runJavaScript(BROWSER_OBSERVE_SCRIPT),
+      (viewportOnly?: boolean, scopeRef?: string): Promise<string> => {
+        if (!viewportOnly && !scopeRef) {
+          return this.controller.runJavaScript(BROWSER_OBSERVE_SCRIPT);
+        }
+        const scopeIdx = scopeRef ? String(Number(scopeRef.slice(1))) : '-1';
+        const script = BROWSER_OBSERVE_SCRIPT_TEMPLATE
+          .replace(BROWSER_OBSERVE_VIEWPORT_ONLY_PLACEHOLDER, viewportOnly === true ? 'true' : 'false')
+          .replace(BROWSER_OBSERVE_SCOPE_INDEX_PLACEHOLDER, scopeIdx);
+        return this.controller.runJavaScript(script);
+      },
       (offset: number): void => {
         // 真机上 controller.scrollBy() 会出现报告成功但页面不动；页面脚本
         // scrollTo 已实测可滚动，且 offset 只来自内部的 ±400，不拼接页面输入。
@@ -376,11 +604,63 @@ export struct BrowserView {
           return true;
         } catch (error) { return false; }
       },
-      (): void => { this.clearSessionData(false); });
+      (): void => { this.clearSessionData(false); },
+      (ref: string): Promise<string> => {
+        const index = Number(ref.slice(1));
+        const script = BROWSER_DBLCLICK_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, String(index));
+        return this.controller.runJavaScript(script);
+      },
+      (ref: string, checked: boolean): Promise<string> => {
+        const index = Number(ref.slice(1));
+        const script = BROWSER_CHECK_SCRIPT_TEMPLATE
+          .replace(BROWSER_INDEX_PLACEHOLDER, String(index))
+          .replace(BROWSER_CHECKED_PLACEHOLDER, checked ? 'true' : 'false');
+        return this.controller.runJavaScript(script);
+      },
+      (fromRef: string, toRef: string): Promise<string> => {
+        const fromIndex = Number(fromRef.slice(1));
+        const toIndex = Number(toRef.slice(1));
+        const script = BROWSER_DRAG_SCRIPT_TEMPLATE
+          .replace(BROWSER_FROM_INDEX_PLACEHOLDER, String(fromIndex))
+          .replace(BROWSER_TO_INDEX_PLACEHOLDER, String(toIndex));
+        return this.controller.runJavaScript(script);
+      },
+      (ref: string, offset: number): Promise<string> => {
+        const index = Number(ref.slice(1));
+        const script = BROWSER_SCROLL_ELEMENT_SCRIPT_TEMPLATE
+          .replace(BROWSER_INDEX_PLACEHOLDER, String(index))
+          .replace(BROWSER_SCROLL_OFFSET_PLACEHOLDER, String(offset));
+        return this.controller.runJavaScript(script);
+      },
+      (mode: string, base64: string): Promise<string> => {
+        const script = BROWSER_WAIT_PROBE_SCRIPT_TEMPLATE
+          .replace(BROWSER_WAIT_MODE_PLACEHOLDER, mode)
+          .replace(BROWSER_TEXT_PLACEHOLDER, base64);
+        return this.controller.runJavaScript(script);
+      },
+      (x: number, y: number): Promise<string> => {
+        const script = BROWSER_CLICK_AT_SCRIPT_TEMPLATE
+          .replace(BROWSER_X_PLACEHOLDER, String(x))
+          .replace(BROWSER_Y_PLACEHOLDER, String(y));
+        return this.controller.runJavaScript(script);
+      },
+      (ref: string, base64: string): Promise<string> => {
+        const index = Number(ref.slice(1));
+        const script = BROWSER_SET_VALUE_SCRIPT_TEMPLATE
+          .replace(BROWSER_INDEX_PLACEHOLDER, String(index))
+          .replace(BROWSER_TEXT_PLACEHOLDER, base64);
+        return this.controller.runJavaScript(script);
+      },
+      (ref: string, paths: string[]): Promise<string> => this.triggerFileUpload(ref, paths),
+      (): Promise<string> => this.captureScreenshot(),
+      (): Promise<string> => Promise.resolve(this.listDownloads()));
     this.control.setVisible(this.active);
   }
 
   aboutToDisappear(): void {
+    this.clearPendingUpload();
+    this.downloadDelegateAttached = false;
+    this.downloadItems = [];
     this.control.detach();
     // 关闭浏览器即丢弃本会话的 Agent 浏览器数据；只清 incognito，不碰 DSH。
     clearAgentBrowserData();
@@ -396,9 +676,210 @@ export struct BrowserView {
     this.notice = '';
   }
 
+  private getCacheDir(): string {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      return ctx && typeof ctx.cacheDir === 'string' ? ctx.cacheDir : '';
+    } catch (_error) {
+      return '';
+    }
+  }
+
+  private clearPendingUpload(): void {
+    this.pendingUploadPaths = null;
+    if (this.uploadExpiryTimer >= 0) {
+      clearTimeout(this.uploadExpiryTimer);
+      this.uploadExpiryTimer = -1;
+    }
+  }
+
+  private async triggerFileUpload(ref: string, paths: string[]): Promise<string> {
+    this.clearPendingUpload();
+    this.pendingUploadPaths = paths.slice();
+    this.uploadExpiryTimer = setTimeout(() => { this.clearPendingUpload(); }, 5000);
+    const index = Number(ref.slice(1));
+    const script = BROWSER_UPLOAD_TRIGGER_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, String(index));
+    let raw: string;
+    try {
+      raw = await this.controller.runJavaScript(script);
+    } catch (error) {
+      this.clearPendingUpload();
+      throw error;
+    }
+    let decoded: string = raw;
+    if (typeof raw === 'string' && raw.startsWith('"')) {
+      try { decoded = JSON.parse(raw) as string; } catch (_error) { decoded = 'error'; }
+    }
+    if (decoded !== 'upload_triggered') {
+      this.clearPendingUpload();
+    }
+    return raw;
+  }
+
+  private sanitizeFileName(raw: string): string {
+    const base = raw.replace(/[\\/]/g, '_').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\.\./g, '_').trim();
+    if (base === '' || base === '.') { return 'download-' + String(Date.now()); }
+    return base.slice(0, 120);
+  }
+
+  private findOrCreateDownloadEntry(guid: string, fileName: string, targetPath: string): BrowserDownloadEntry {
+    for (let i = 0; i < this.downloadItems.length; i++) {
+      if (this.downloadItems[i].guid === guid) { return this.downloadItems[i]; }
+    }
+    const entry: BrowserDownloadEntry = {
+      guid: guid,
+      fileName: fileName,
+      path: targetPath,
+      status: 'downloading',
+      percentComplete: 0,
+      receivedBytes: 0,
+      totalBytes: 0
+    };
+    this.downloadItems.push(entry);
+    if (this.downloadItems.length > 20) { this.downloadItems.shift(); }
+    return entry;
+  }
+
+  private attachDownloadDelegate(): void {
+    if (this.downloadDelegateAttached) { return; }
+    this.downloadDelegateAttached = true;
+    try {
+      this.downloadDelegate.onBeforeDownload((webDownloadItem: webview.WebDownloadItem) => {
+        try {
+          const cacheDir = this.getCacheDir();
+          if (cacheDir === '') {
+            webDownloadItem.cancel();
+            return;
+          }
+          const dir = cacheDir + '/browser-downloads';
+          try { if (!fs.accessSync(dir)) { fs.mkdirSync(dir); } } catch (_e) { try { fs.mkdirSync(dir); } catch (_e2) {} }
+          const safeName = this.sanitizeFileName(webDownloadItem.getSuggestedFileName() || '');
+          const targetPath = dir + '/' + String(Date.now()) + '-' + safeName;
+          const guid = webDownloadItem.getGuid() || targetPath;
+          this.findOrCreateDownloadEntry(guid, safeName, targetPath);
+          webDownloadItem.start(targetPath);
+          this.notice = '开始下载：' + safeName;
+          this.control.recordDiagnostic('download:started ' + safeName);
+        } catch (_error) {
+          try { webDownloadItem.cancel(); } catch (_e) {}
+        }
+      });
+      this.downloadDelegate.onDownloadUpdated((webDownloadItem: webview.WebDownloadItem) => {
+        try {
+          const guid = webDownloadItem.getGuid();
+          for (let i = 0; i < this.downloadItems.length; i++) {
+            if (this.downloadItems[i].guid === guid) {
+              this.downloadItems[i].percentComplete = webDownloadItem.getPercentComplete();
+              this.downloadItems[i].receivedBytes = webDownloadItem.getReceivedBytes();
+              this.downloadItems[i].totalBytes = webDownloadItem.getTotalBytes();
+              break;
+            }
+          }
+        } catch (_error) {}
+      });
+      this.downloadDelegate.onDownloadFinish((webDownloadItem: webview.WebDownloadItem) => {
+        try {
+          const guid = webDownloadItem.getGuid();
+          const fullPath = webDownloadItem.getFullPath();
+          for (let i = 0; i < this.downloadItems.length; i++) {
+            if (this.downloadItems[i].guid === guid) {
+              this.downloadItems[i].status = 'finished';
+              this.downloadItems[i].percentComplete = 100;
+              if (fullPath) { this.downloadItems[i].path = fullPath; }
+              this.notice = '下载完成：' + this.downloadItems[i].fileName;
+              this.control.recordDiagnostic('download:finished ' + this.downloadItems[i].fileName);
+              break;
+            }
+          }
+        } catch (_error) {}
+      });
+      this.downloadDelegate.onDownloadFailed((webDownloadItem: webview.WebDownloadItem) => {
+        try {
+          const guid = webDownloadItem.getGuid();
+          for (let i = 0; i < this.downloadItems.length; i++) {
+            if (this.downloadItems[i].guid === guid) {
+              this.downloadItems[i].status = 'failed';
+              this.control.recordDiagnostic('download:failed ' + this.downloadItems[i].fileName);
+              break;
+            }
+          }
+        } catch (_error) {}
+      });
+      this.controller.setDownloadDelegate(this.downloadDelegate);
+    } catch (_error) {
+      this.downloadDelegateAttached = false;
+    }
+  }
+
+  private listDownloads(): string {
+    const payload: DownloadsPayload = { downloads: this.downloadItems.slice() };
+    return JSON.stringify(payload);
+  }
+
+  private async captureScreenshot(): Promise<string> {
+    const cacheDir = this.getCacheDir();
+    if (cacheDir === '') { throw new Error('Cache directory unavailable'); }
+    const dir = cacheDir + '/browser-screenshots';
+    try { if (!fs.accessSync(dir)) { fs.mkdirSync(dir); } } catch (_e) { try { fs.mkdirSync(dir); } catch (_e2) {} }
+    const pixelMap: image.PixelMap = await this.getUIContext().getComponentSnapshot().get(
+      BROWSER_WEB_COMPONENT_ID, { scale: 0.5, waitUntilRenderFinished: true });
+    const packer: image.ImagePacker = image.createImagePacker();
+    try {
+      const packOpts: image.PackingOption = { format: 'image/jpeg', quality: 65 };
+      const data: ArrayBuffer = await packer.packToData(pixelMap, packOpts);
+      const filePath = dir + '/shot-' + String(Date.now()) + '-' + String(++this.screenshotSeq) + '.jpg';
+      const file = fs.openSync(filePath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(file.fd, data);
+      } finally {
+        fs.closeSync(file);
+      }
+      // Retain only the 5 most recent screenshots to keep cache bounded.
+      try {
+        const names = fs.listFileSync(dir).filter((n: string) => n.startsWith('shot-') && n.endsWith('.jpg')).sort();
+        while (names.length > 5) {
+          const old = names.shift();
+          if (old) { try { fs.unlinkSync(dir + '/' + old); } catch (_e) {} }
+        }
+      } catch (_e) {}
+      let imageWidth = 0;
+      let imageHeight = 0;
+      try {
+        const info: image.ImageInfo = await pixelMap.getImageInfo();
+        imageWidth = info.size.width;
+        imageHeight = info.size.height;
+      } catch (_e) {}
+      const payload: ScreenshotPayload = {
+        path: filePath,
+        mimeType: 'image/jpeg',
+        bytes: data.byteLength,
+        imageWidth,
+        imageHeight
+      };
+      try {
+        const rawVp: string = await this.controller.runJavaScript(
+          '(function(){return JSON.stringify({w:Math.round(window.innerWidth||0),h:Math.round(window.innerHeight||0)});})()'
+        );
+        const parsedOuter: Object = JSON.parse(rawVp) as Object;
+        const vpStr: string = typeof parsedOuter === 'string' ? parsedOuter : rawVp;
+        const vp: ViewportSizeResult = JSON.parse(vpStr) as ViewportSizeResult;
+        if (typeof vp.w === 'number' && vp.w > 0 && typeof vp.h === 'number' && vp.h > 0) {
+          payload.viewportWidth = vp.w;
+          payload.viewportHeight = vp.h;
+        }
+      } catch (_e) {}
+      return JSON.stringify(payload);
+    } finally {
+      try { await packer.release(); } catch (_e) {}
+      try { await pixelMap.release(); } catch (_e) {}
+    }
+  }
+
   // 清空 Agent 浏览器自己的 incognito cookie/storage，并把页面退回空白页，
   // 避免上一个会话的页面继续显示给下一个会话。
   private clearSessionData(showNotice: boolean): void {
+    this.clearPendingUpload();
+    this.downloadItems = [];
     clearAgentBrowserData();
     this.resetPage();
     if (showNotice) {
@@ -407,6 +888,7 @@ export struct BrowserView {
   }
 
   private resetPage(): void {
+    this.clearPendingUpload();
     this.address = '';
     this.error = '';
     this.title = '';
@@ -719,6 +1201,7 @@ export struct BrowserView {
 
       Stack({ alignContent: Alignment.TopStart }) {
         Web({ src: 'about:blank', controller: this.controller, incognitoMode: true })
+        .id(BROWSER_WEB_COMPONENT_ID)
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(false)
@@ -740,7 +1223,66 @@ export struct BrowserView {
           }
         })
         .onTitleReceive((event) => { this.title = event?.title || ''; })
+        .onPermissionRequest((event) => {
+          try {
+            event?.request?.deny();
+            this.notice = '已自动拒绝网页权限请求以避免阻塞。';
+            this.control.recordDiagnostic('permission:denied');
+          } catch (_error) {}
+        })
+        .onShowFileSelector((event) => {
+          const armed = this.pendingUploadPaths;
+          if (armed === null || armed.length === 0) {
+            return false;
+          }
+          this.clearPendingUpload();
+          try {
+            const uris: string[] = [];
+            for (let i = 0; i < armed.length; i++) {
+              uris.push(fileUri.getUriFromPath(armed[i]));
+            }
+            event?.result?.handleFileList(uris);
+            this.notice = '已向网页提交 ' + String(uris.length) + ' 个文件。';
+            this.control.recordDiagnostic('upload:handed ' + String(uris.length));
+            return true;
+          } catch (_error) {
+            return false;
+          }
+        })
+        .onAlert((event) => {
+          try {
+            event?.result?.handleCancel();
+            this.notice = '已自动关闭网页弹窗（alert）以避免阻塞。';
+            this.control.recordDiagnostic('dialog:alert dismissed');
+          } catch (_error) {}
+          return true;
+        })
+        .onConfirm((event) => {
+          try {
+            event?.result?.handleCancel();
+            this.notice = '已自动取消网页确认弹窗（confirm）以避免阻塞。';
+            this.control.recordDiagnostic('dialog:confirm dismissed');
+          } catch (_error) {}
+          return true;
+        })
+        .onPrompt((event) => {
+          try {
+            event?.result?.handleCancel();
+            this.notice = '已自动取消网页输入弹窗（prompt）以避免阻塞。';
+            this.control.recordDiagnostic('dialog:prompt dismissed');
+          } catch (_error) {}
+          return true;
+        })
+        .onBeforeUnload((event) => {
+          try {
+            event?.result?.handleConfirm();
+            this.notice = '已自动确认离开页面弹窗（beforeunload）以避免阻塞。';
+            this.control.recordDiagnostic('dialog:beforeunload confirmed');
+          } catch (_error) {}
+          return true;
+        })
         .onLoadIntercept((event: OnLoadInterceptEvent) => {
+          this.attachDownloadDelegate();
           try {
             const target = event.data.getRequestUrl();
             if (!event.data.isMainFrame()) {
@@ -758,14 +1300,35 @@ export struct BrowserView {
           }
         })
         .onErrorReceive((event) => {
-          try { if (!event || event.request.isMainFrame()) { this.control.consumeRebind(); this.onNavigationFailure(); } }
-          catch (_error) { this.control.consumeRebind(); this.onNavigationFailure(); }
+          try {
+            if (!event || event.request.isMainFrame()) {
+              const code = event ? event.error.getErrorCode() : 0;
+              this.control.recordDiagnostic('network:error ' + String(code));
+              this.control.consumeRebind();
+              this.onNavigationFailure();
+            }
+          } catch (_error) {
+            this.control.recordDiagnostic('network:error');
+            this.control.consumeRebind();
+            this.onNavigationFailure();
+          }
         })
         .onHttpErrorReceive((event) => {
-          try { if (!event || event.request.isMainFrame()) { this.control.consumeRebind(); this.onNavigationFailure(); } }
-          catch (_error) { this.control.consumeRebind(); this.onNavigationFailure(); }
+          try {
+            if (!event || event.request.isMainFrame()) {
+              const status = event ? event.response.getResponseCode() : 0;
+              this.control.recordDiagnostic('http:' + String(status));
+              this.control.consumeRebind();
+              this.onNavigationFailure();
+            }
+          } catch (_error) {
+            this.control.recordDiagnostic('http:error');
+            this.control.consumeRebind();
+            this.onNavigationFailure();
+          }
         })
         .onPageBegin((event) => {
+          this.clearPendingUpload();
           this.loading = true;
           this.progress = Math.max(this.progress, 5);
           if (event?.url) { this.currentUrl = event.url; }

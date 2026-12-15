@@ -36,13 +36,13 @@ test('enabled async apply registers tools without returning an invalid effect', 
     return dispose;
   } } };
   assert.equal(await plugin.apply(ctx, { enabled: true }), undefined);
-  assert.deepEqual([...active.keys()], ['browser_open', 'browser_observe', 'browser_scroll', 'browser_click', 'browser_hover', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate']);
+  assert.deepEqual([...active.keys()], ['browser_open', 'browser_observe', 'browser_scroll', 'browser_scroll_element', 'browser_click', 'browser_dblclick', 'browser_hover', 'browser_check', 'browser_drag', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate', 'browser_wait', 'browser_click_at', 'browser_set_value', 'browser_upload', 'browser_screenshot', 'browser_downloads']);
   for (const dispose of disposers) dispose();
   assert.equal(active.size, 0);
 });
 test('live agent and signal required, session propagated, response untrusted', async () => {
   const { ctx, defs, agent, calls, connect } = setup(); registerRelayTools(ctx, d => d, connect);
-  assert.deepEqual(defs.map(d => d.name), ['browser_open', 'browser_observe', 'browser_scroll', 'browser_click', 'browser_hover', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate']);
+  assert.deepEqual(defs.map(d => d.name), ['browser_open', 'browser_observe', 'browser_scroll', 'browser_scroll_element', 'browser_click', 'browser_dblclick', 'browser_hover', 'browser_check', 'browser_drag', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate', 'browser_wait', 'browser_click_at', 'browser_set_value', 'browser_upload', 'browser_screenshot', 'browser_downloads']);
   assert.throws(() => defs[0].execute({ url: 'https://example.com' }, { agent: { id: agent.id } }), /live agent/);
   await assert.rejects(defs[1].execute({}, { agent }), /signal/);
   const signal = new AbortController().signal;
