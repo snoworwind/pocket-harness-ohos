@@ -35,6 +35,7 @@ SYSROOT=${OHOS_SYSROOT:-$R/sdk/native/sysroot}
 PTY_TARGET=${PTY_TARGET:-${TARGET:-aarch64-linux-ohos}}
 SHIM_BUILD="$OUT/shim"
 mkdir -p "$OUT" "$SHIM_BUILD"
+python3 "$REPO_ROOT/scripts/pty/prepare-pty.py" "$SRC/src/unix/pty.cc" "$OUT/pty.cc"
 
 # The shims are compiled exactly the way the other command objects build them:
 # link-time interception, so pty.cc's calls are rewritten to __wrap_<name>.
@@ -67,9 +68,9 @@ for name in "${WRAPS[@]}"; do WRAP_FLAGS+=("-Wl,--wrap=$name"); done
 
 "$CXX" --target="$PTY_TARGET" --sysroot="$SYSROOT" \
   -O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -shared -std=c++17 -pthread "${PREFIX_MAP_FLAGS[@]}" \
-  -DNAPI_VERSION=9 -DNAPI_CPP_EXCEPTIONS -DNODE_ADDON_API_DISABLE_DEPRECATED \
+  -DNAPI_VERSION=9 -DNAPI_DISABLE_CPP_EXCEPTIONS -fno-exceptions \
   -I "$NAPIDIR" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
-  -o "$OUT/pty.node" "$SRC/src/unix/pty.cc" \
+  -o "$OUT/pty.node" "$OUT/pty.cc" \
   "$SHIM_BUILD/tty.o" "$SHIM_BUILD/exec.o" "$SHIM_BUILD/rpc.o" "$SHIM_BUILD/sock_client.o" \
   -Wl,-Bsymbolic-functions -Wl,-z,relro,-z,now "${WRAP_FLAGS[@]}" -lutil
 
@@ -77,8 +78,14 @@ echo '=== 产物 ==='
 "$R/sdk/native/llvm/bin/llvm-readelf" -h "$OUT/pty.node" | grep -E 'Class|Machine|Type'
 "$R/sdk/native/llvm/bin/llvm-readelf" -d "$OUT/pty.node" | grep NEEDED
 "$R/sdk/native/llvm/bin/llvm-nm" -D --defined-only "$OUT/pty.node" | grep -E 'napi_register_module|napi_module' | head -3
-echo '=== pty 调用是否已落到 shim（期望 __wrap_* 定义、无 U forkpty/openpty） ==='
-"$R/sdk/native/llvm/bin/llvm-nm" -D "$OUT/pty.node" | grep -E '(__wrap_)?(forkpty|openpty|posix_openpt|execvp)$' || true
+echo '=== 核验 PTY 和 exec 的 shim 绑定 ==='
+symbols=$("$R/sdk/native/llvm/bin/llvm-nm" -D "$OUT/pty.node")
+for name in forkpty openpty posix_openpt execvp; do
+  if ! grep -E " T __wrap_${name}$" <<<"$symbols" || grep -E " U ${name}$" <<<"$symbols"; then
+    echo "build-node-pty: bad shim binding: $name" >&2
+    exit 1
+  fi
+done
 echo "size: $(stat -c%s "$OUT/pty.node")"
 
 # The engine archive is assembled from addon-stage, which is where the original

@@ -76,8 +76,36 @@ test('page output uses fresh randomized boundaries and bounded escaped data', ()
 });
 
 test('credential errors are not exposed', async () => {
-  const { ctx, defs, agent, connect } = setup(); ctx.harmonyBrowserRelay.getCredentials = async () => { throw Error('secret credential'); }; registerRelayTools(ctx, d => d, connect);
-  await assert.rejects(defs[1].execute({}, { agent, signal: new AbortController().signal }), e => !e.message.includes('secret'));
+  const { ctx, defs, agent, connect } = setup(); ctx.harmonyBrowserRelay.getCredentials = async () => { throw Object.assign(Error('secret credential'), { code: 'denied' }); }; registerRelayTools(ctx, d => d, connect);
+  await assert.rejects(defs[1].execute({}, { agent, signal: new AbortController().signal }), e => e.code === 'credentials_failed' && !e.message.includes('secret'));
+});
+
+test('launch, handshake and native failures have distinct safe diagnostics; never replay', async () => {
+  for (const [stage, input, expected] of [
+    ['launch', 'secret', 'launch_failed'], ['launch', 'launch_timeout', 'launch_timeout'],
+    ['connect', 'connection_failed', 'connect_failed'], ['connect', 'authentication_failed', 'authentication_failed'],
+    ['request', 'busy', 'busy'], ['request', 'connection_failed', 'unknown'],
+    ['response', 'Denied', 'denied'], ['response', 'secret', 'response_failed'],
+  ]) {
+    const { ctx, defs, agent } = setup();
+    let launches = 0, connections = 0, requests = 0;
+    const fail = () => { throw Object.assign(Error('secret'), { code: input }); };
+    if (stage === 'launch') ctx.harmonyBrowserRelay.getCredentials = fail;
+    registerRelayTools(ctx, d => d, async () => {
+      connections++;
+      if (stage === 'connect') fail();
+      return { async request() {
+        requests++;
+        if (stage === 'request') fail();
+        return { ok: false, error: input };
+      }, close() {} };
+    }, ctx.harmonyBrowserRelay, async () => { launches++; fail(); });
+    await assert.rejects(defs[0].execute({ url: 'https://example.com/' }, { agent, signal: new AbortController().signal }),
+      e => e.code === expected && !e.message.includes('secret') && /retry/i.test(e.message));
+    assert.equal(launches, Number(stage === 'launch'));
+    assert.equal(connections, Number(stage !== 'launch'));
+    assert.equal(requests, Number(stage === 'request' || stage === 'response'));
+  }
 });
 
 test('a missing relay asks the host to launch the browser, then connects with the credentials it publishes', async () => {

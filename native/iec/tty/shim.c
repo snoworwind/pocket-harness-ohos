@@ -231,6 +231,13 @@ static int rpc_call_fds(uint32_t op, const int *fds, int nfds,
     return iec_rpc_call_fds(TTY_SOCK_PATH, op, NULL, 0, fds, nfds, out, out_max, out_len);
 }
 
+static void remember_non_tty(int fd) {
+    if (fd >= SHIM_MAX_FD) return;
+    pthread_mutex_lock(&g_fd_mu);
+    g_fd[fd].state = kFdNotOurs;
+    pthread_mutex_unlock(&g_fd_mu);
+}
+
 /* Which pty a descriptor is, asked of the service, for when the table does not
  * know.
  *
@@ -256,16 +263,19 @@ static int identify(int fd) {
 
     int known = pts_of(fd);              /* the table may already know this fd */
     if (known >= 0) return known;
-    if (fd < 0 || fd >= SHIM_MAX_FD) return -1;
-    pthread_mutex_lock(&g_fd_mu);
-    int not_ours = (g_fd[fd].state == kFdNotOurs);
-    pthread_mutex_unlock(&g_fd_mu);
-    if (not_ours) return -1;
+    if (fd < 0) return -1;
+    /* The table is a cache, not a limit on SCM_RIGHTS descriptor numbers.
+     * A busy Node host may receive the master above the cache; in that case
+     * grantpt/ptsname/resize must still ask the server, not libc. */
+    if (fd < SHIM_MAX_FD) {
+        pthread_mutex_lock(&g_fd_mu);
+        int not_ours = (g_fd[fd].state == kFdNotOurs);
+        pthread_mutex_unlock(&g_fd_mu);
+        if (not_ours) return -1;
+    }
 
     if (fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)) {
-        pthread_mutex_lock(&g_fd_mu);
-        g_fd[fd].state = kFdNotOurs;
-        pthread_mutex_unlock(&g_fd_mu);
+        remember_non_tty(fd);
         return -1;
     }
 
@@ -273,9 +283,7 @@ static int identify(int fd) {
      * next question can still be answered if the service is there by then. */
     if (rpc_call_fds(OP_IDENTIFY, &fd, 1, resp, sizeof resp, &len) < 0) return -1;
     if (len < sizeof resp) {            /* an empty reply is "not one of mine" */
-        pthread_mutex_lock(&g_fd_mu);
-        g_fd[fd].state = kFdNotOurs;
-        pthread_mutex_unlock(&g_fd_mu);
+        remember_non_tty(fd);
         return -1;
     }
 
@@ -421,9 +429,11 @@ int IEC_EXPORT(open)(const char *path, int flags, ...) {
             errno = ENXIO;
             return -1;
         }
+        /* dup shares file status flags with stdin. A transient O_NONBLOCK
+         * open (e.g. Bash check_dev_tty) must not change the original socket.
+         * The duplicate inherits blocking mode; CLOEXEC is per descriptor. */
         fd = (flags & O_CLOEXEC) ? fcntl(local, F_DUPFD_CLOEXEC, 0) : dup(local);
         if (fd < 0) return -1;
-        apply_open_flags(fd, flags);
         tty_set(fd, n, 0);
         return fd;
     }
@@ -451,7 +461,7 @@ int IEC_EXPORT(open)(const char *path, int flags, ...) {
         if (local >= 0) {
             fd = (flags & O_CLOEXEC) ? fcntl(local, F_DUPFD_CLOEXEC, 0) : dup(local);
             if (fd >= 0) {
-                apply_open_flags(fd, flags);
+                /* Same shared status flags as the /dev/tty alias above. */
                 tty_set(fd, n, 0);
             }
             return fd;
@@ -747,22 +757,13 @@ int IEC_EXPORT(openpty)(int *amaster, int *aslave, char *name,
     master = open(PTMX_PATH, O_RDWR | O_NOCTTY);
     if (master < 0) return -1;
 
-    if (grantpt(master) < 0 || unlockpt(master) < 0) {
-        close(master);
-        return -1;
-    }
+    if (grantpt(master) < 0 || unlockpt(master) < 0) goto failed;
 
     pname = ptsname(master);
-    if (!pname) {
-        close(master);
-        return -1;
-    }
+    if (!pname) goto failed;
 
     slave = open(pname, O_RDWR | O_NOCTTY);
-    if (slave < 0) {
-        close(master);
-        return -1;
-    }
+    if (slave < 0) goto failed;
 
     if (name) strcpy(name, pname);
     if (termp) tcsetattr(slave, TCSAFLUSH, termp);
@@ -771,6 +772,13 @@ int IEC_EXPORT(openpty)(int *amaster, int *aslave, char *name,
     *amaster = master;
     *aslave = slave;
     return 0;
+
+failed: {
+    int saved = errno;
+    close(master);
+    errno = saved;
+    return -1;
+}
 }
 
 int IEC_EXPORT(login_tty)(int fd) {

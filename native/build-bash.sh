@@ -27,15 +27,14 @@ if [ "$actual_sha256" != "$BASH_TARBALL_SHA256" ]; then
 fi
 printf '%s  bash-5.3.tar.gz\n' "$actual_sha256" > source.sha256
 if [ ! -f bash-5.3/configure ]; then tar -xzf bash-5.3.tar.gz; fi
-PATCH="$HERE/patches/bash-5.3-fifo-enoent.patch"
-if [ -f "$PATCH" ]; then
-  if patch -p1 -d bash-5.3 --dry-run --silent < "$PATCH" >/dev/null 2>&1; then
+for PATCH in "$HERE/patches/bash-5.3-fifo-enoent.patch" "$HERE/patches/bash-5.3-tty-read.patch"; do
+  if patch -p1 -N -d bash-5.3 --dry-run --silent < "$PATCH" >/dev/null 2>&1; then
     patch -p1 -d bash-5.3 < "$PATCH" >/dev/null
   elif ! patch -p1 -R -d bash-5.3 --dry-run --silent < "$PATCH" >/dev/null 2>&1; then
     echo "error: cannot apply or reverse $PATCH" >&2
     exit 1
   fi
-fi
+done
 cat > cc <<EOF
 #!/bin/sh
 exec "$CLANG" --target=$TARGET --sysroot="$SYSROOT" -fuse-ld=lld "\$@"

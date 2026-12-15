@@ -1,0 +1,13 @@
+--- a/builtins/read.def
++++ b/builtins/read.def
+@@ -666,6 +666,9 @@
+   else if ((nchars > 0) || (delim != '\n') || input_is_pipe)
+ #else
+-  else if (((nchars > 0 || delim != '\n') && input_is_tty) || input_is_pipe)
++  /* IEC delivers canonical lines over a stream socket. Unlike a kernel tty,
++     one read can return several lines. Do not strand the next command in
++     zreadc's private buffer when control passes back to Readline. */
++  else if (input_is_tty || input_is_pipe)
+     unbuffered_read = 1;
+ #endif
+   if (prompt && edit == 0)
