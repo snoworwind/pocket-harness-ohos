@@ -544,8 +544,7 @@ void TestPyRunnerLimits() {
           "py_runner 文件 stdin 形态仍被接受");
 }
 
-void TestExtraFds() {
-    auto build_exec_req = [](const std::vector<uint32_t>& targets,
+static const auto build_exec_req = [](const std::vector<uint32_t>& targets,
                              const std::string& file,
                              const std::vector<std::string>& argv) {
         std::vector<uint8_t> buf;
@@ -570,6 +569,41 @@ void TestExtraFds() {
         return buf;
     };
 
+void TestProcessTable() {
+    const auto req = build_exec_req({}, "/bin/false", {"false"});
+    constexpr int count = 1100;  // 超过 1024，且远短于终态 TTL。
+    for (bool collect : {true, false}) {
+        int started = 0;
+        for (; started < count; ++started) {
+            uint8_t pid[4], answer[8];
+            if (iec_rpc_fixed(EXEC_SOCK_PATH, OP_EXECUTE, req.data(), req.size(),
+                              pid, sizeof pid) != 0 || !iec_get32(pid)) break;
+            // 第二轮不取历史状态，只验证最后一次启动仍可正常等待。
+            if (!collect && started != count - 1) continue;
+            bool done = false;
+            for (int retry = 0; retry < 2000; ++retry) {
+                if (iec_rpc_fixed(EXEC_SOCK_PATH, OP_WAIT, pid, sizeof pid,
+                                  answer, sizeof answer) != 0) break;
+                if (iec_get32(answer) == 1) {
+                    const int status = iec_get32(answer + 4);
+                    done = WIFEXITED(status) && WEXITSTATUS(status) == 1;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (!done) break;
+            if (started == count - 1) {
+                Check(iec_rpc_fixed(EXEC_SOCK_PATH, OP_WAIT, pid, sizeof pid,
+                                    answer, sizeof answer) < 0,
+                      "OP_WAIT 收取终态后不能再次等待同一 pid");
+            }
+        }
+        Check(started == count, std::string(collect ? "逐个等待" : "不取历史状态") +
+              "连续启动短进程: " + std::to_string(started) + "/" + std::to_string(count));
+    }
+}
+
+void TestExtraFds() {
     // 1) 正向：转发额外 fd（目标 58），子进程 `sh -c 'cat <&58'` 能读出完整内容。
     {
         int in_pipe[2] = {-1, -1};
@@ -781,6 +815,7 @@ int main(int argc, char** argv) {
     // The tty ownership check needs the real service too, and it runs after the
     // cwd cases so a failure there cannot leave pty descriptors behind.
     TestTtyOwnership();
+    TestProcessTable();
 
     // 服务端故意屏蔽 SIGTERM/SIGINT，收尾只能 SIGKILL；这里两边都属于本测试。
     kill(server, SIGKILL);
