@@ -26,7 +26,7 @@ NAPI_API="$ADDON_SRC/napi/node-addon-api"
 TARGET="--target=${TARGET:-aarch64-linux-ohos}"
 ADDON_ARCH="${ADDON_ARCH:-arm64}"
 
-for tool in "$CC" "$CXX" "$NODE_SRC/src/node_api.h" "$SYSTEM_PKG/src/flock.c" "$REPO/packages/native/binding.gyp" "$NAPI_API/napi.h"; do
+for tool in "$CC" "$CXX" "$NODE_SRC/src/node_api.h" "$SYSTEM_PKG/src/flock.c" "$REPO/packages/native/src/node_api_addon.cc" "$NAPI_API/napi.h"; do
   [ -e "$tool" ] || { echo "build-addons: 缺少 $tool" >&2; exit 1; }
 done
 
