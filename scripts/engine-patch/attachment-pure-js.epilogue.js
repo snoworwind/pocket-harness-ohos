@@ -17,9 +17,16 @@ let __phImageAddonCache = void 0;
 function __phLoadImageAddon() {
 	if (__phImageAddonCache !== void 0) return __phImageAddonCache;
 	try {
-		const target = typeof process !== "undefined" && process.env && process.env.PH_HARMONY_IMAGE_ADDON
+		const envOverride = typeof process !== "undefined" && process.env &&
+			(process.env.NODE_ENV === "test" || process.env.PH_ALLOW_CUSTOM_IMAGE_ADDON === "1") &&
+			process.env.PH_HARMONY_IMAGE_ADDON
 			? process.env.PH_HARMONY_IMAGE_ADDON
-			: "@pocket-harness/harmony-image";
+			: "";
+		if (envOverride && (envOverride.includes("\0") || envOverride.split(/[\\/]/).includes(".."))) {
+			__phImageAddonCache = null;
+			return null;
+		}
+		const target = envOverride || "@pocket-harness/harmony-image";
 		const loader = createLazyRequire(target, import.meta.url);
 		const mod = loader();
 		if (mod && typeof mod.probe === "function" && typeof mod.decodeVerify === "function" && typeof mod.transform === "function") {
@@ -115,17 +122,23 @@ function __phParsePng(data) {
 	const colourType = data[25];
 	let hasAlpha = colourType === 4 || colourType === 6;
 	let carriesMetadata = false;
+	let sawIend = false;
 	let at = 8;
 	while (at + 12 <= data.length) {
 		const length = __phU32BE(data, at);
 		const type = __phAscii(data, at + 4, 4);
 		if (type === void 0) return null;
-		if (type === "IEND") break;
+		if (type === "IEND") {
+			if (length !== 0 || at + 12 > data.length) return null;
+			sawIend = true;
+			break;
+		}
 		if (type === "iCCP" || type === "eXIf" || type === "tEXt" || type === "zTXt" || type === "iTXt") carriesMetadata = true;
 		if (type === "tRNS") hasAlpha = true;
 		if (length > data.length - at - 12) return null;
 		at += 12 + length;
 	}
+	if (!sawIend) return null;
 	return {
 		mediaType: "image/png",
 		width,
@@ -144,15 +157,10 @@ function __phParseJpeg(data) {
 	let at = 2;
 	let carriesMetadata = false;
 	while (at + 1 < data.length) {
-		if (data[at] !== 0xff) {
-			at += 1;
-			continue;
-		}
+		if (data[at] !== 0xff) return null;
+		while (at + 1 < data.length && data[at + 1] === 0xff) at += 1;
+		if (at + 1 >= data.length) return null;
 		const marker = data[at + 1];
-		if (marker === 0xff) {
-			at += 1;
-			continue;
-		}
 		at += 2;
 		if (marker === 0xd8 || marker === 0x01 || marker >= 0xd0 && marker <= 0xd7) continue;
 		if (marker === 0xd9 || marker === 0xda) break;
@@ -254,12 +262,44 @@ function __phParseGif(data) {
 	const width = __phU16LE(data, 6);
 	const height = __phU16LE(data, 8);
 	if (width === 0 || height === 0) return null;
+	let at = 13;
+	const gctFlag = (data[10] & 0x80) !== 0;
+	if (gctFlag) {
+		const gctSize = 3 * (1 << ((data[10] & 0x07) + 1));
+		if (at + gctSize > data.length) return null;
+		at += gctSize;
+	}
 	let frames = 0;
 	let hasAlpha = false;
-	for (let i = 0; i + 3 < data.length; i += 1) {
-		if (data[i] === 0x21 && data[i + 1] === 0xf9 && data[i + 2] === 0x04) {
+	while (at < data.length) {
+		const intro = data[at++];
+		if (intro === 0x3b) break;
+		if (intro === 0x21) {
+			if (at >= data.length) break;
+			const label = data[at++];
+			if (label === 0xf9 && at + 5 <= data.length && data[at] === 0x04) {
+				if ((data[at + 1] & 0x01) !== 0) hasAlpha = true;
+			}
+			while (at < data.length) {
+				const sub = data[at++];
+				if (sub === 0) break;
+				at += sub;
+			}
+		} else if (intro === 0x2c) {
 			frames += 1;
-			if ((data[i + 3] & 0x01) !== 0) hasAlpha = true;
+			if (at + 9 > data.length) break;
+			const packed = data[at + 8];
+			at += 9;
+			if ((packed & 0x80) !== 0) at += 3 * (1 << ((packed & 0x07) + 1));
+			if (at >= data.length) break;
+			at += 1; // LZW minimum code size
+			while (at < data.length) {
+				const sub = data[at++];
+				if (sub === 0) break;
+				at += sub;
+			}
+		} else {
+			break;
 		}
 	}
 	return {
@@ -381,6 +421,17 @@ normalizeImage = async function normalizeImage(data, detected, policy) {
 			throw __phMapAddonError(error, "ATTACHMENT_WRITE_FAILED");
 		}
 	}
+	if (policy) {
+		if (policy.maxBytes !== void 0 && data.byteLength > policy.maxBytes) {
+			throw new AttachmentError("Image exceeds byte limit and HarmonyOS encoder is unavailable.", "ATTACHMENT_WRITE_FAILED");
+		}
+		if (policy.maxPixels !== void 0 && detected.width * detected.height > policy.maxPixels) {
+			throw new AttachmentError("Image exceeds pixel limit and HarmonyOS encoder is unavailable.", "IMAGE_TOO_MANY_PIXELS");
+		}
+		if (policy.maxDimension !== void 0 && Math.max(detected.width, detected.height) > policy.maxDimension) {
+			throw new AttachmentError("Image exceeds dimension limit and HarmonyOS encoder is unavailable.", "IMAGE_DIMENSION_TOO_LARGE");
+		}
+	}
 	return {
 		data,
 		mediaType: detected.mediaType,
@@ -393,14 +444,18 @@ async function __phEncodeRequest(attachment, dimensions, hasAlpha, target) {
 	const addon = __phLoadImageAddon();
 	if (addon !== null) {
 		const byWidth = attachment.ref.width >= attachment.ref.height;
-		return addon.transform(attachment.data, {
-			maxWidth: byWidth ? dimensions.width : 0,
-			maxHeight: byWidth ? 0 : dimensions.height,
-			rotateExif: false,
-			hasAlpha: Boolean(hasAlpha),
-			qualities: [85, 75, 60],
-			maxBytes: target.imageTargetBytes
-		});
+		try {
+			return await addon.transform(attachment.data, {
+				maxWidth: byWidth ? dimensions.width : 0,
+				maxHeight: byWidth ? 0 : dimensions.height,
+				rotateExif: false,
+				hasAlpha: Boolean(hasAlpha),
+				qualities: [85, 75, 60],
+				maxBytes: target.imageTargetBytes
+			});
+		} catch (error) {
+			throw __phMapAddonError(error, "ATTACHMENT_WRITE_FAILED");
+		}
 	}
 	// Without an encoder the retry loop cannot shrink the source.
 	if (attachment.data.byteLength > target.maxImageBytes ||

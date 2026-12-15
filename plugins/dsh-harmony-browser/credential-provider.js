@@ -15,6 +15,7 @@ export function createCredentialProvider(ctx) {
       if (!agent || typeof agent.id !== 'string' || ctx?.agents?.get(agent.id) !== agent || !signal || signal.aborted || typeof signal.addEventListener !== 'function') throw failure();
     };
     let handle;
+    let bytes;
     try {
       live();
       const home = process.env.DSH_HOME;
@@ -31,7 +32,7 @@ export function createCredentialProvider(ctx) {
       handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const opened = await handle.stat();
       if (!validFile(opened) || opened.dev !== before.dev || opened.ino !== before.ino) throw failure();
-      const bytes = Buffer.alloc(LIMIT + 1);
+      bytes = Buffer.alloc(LIMIT + 1);
       let used = 0;
       while (used < bytes.length) {
         const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null);
@@ -47,6 +48,9 @@ export function createCredentialProvider(ctx) {
       live();
       return { host: data.host, port: data.port, credential: data.credential };
     } catch { throw failure(); }
-    finally { if (handle) await handle.close().catch(() => {}); }
+    finally {
+      if (bytes) bytes.fill(0);
+      if (handle) await handle.close().catch(() => {});
+    }
   } });
 }

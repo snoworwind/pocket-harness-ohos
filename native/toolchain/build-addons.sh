@@ -41,9 +41,11 @@ PREFIX_MAP_FLAGS=(
   "-ffile-prefix-map=$NODE_SRC=/build/node"
   "-ffile-prefix-map=$HOME=/build/home"
 )
+HARDEN_CFLAGS=(-fstack-protector-strong -D_FORTIFY_SOURCE=2)
+HARDEN_LDFLAGS=(-Wl,-z,relro,-z,now)
 
 echo '=== flock（@deepseek-ai/node-addon-system）==='
-"$CC" $TARGET --sysroot="$SYSROOT" "${PREFIX_MAP_FLAGS[@]}" -O2 -fPIC -shared -D_GNU_SOURCE -DNAPI_VERSION=9 \
+"$CC" $TARGET --sysroot="$SYSROOT" "${PREFIX_MAP_FLAGS[@]}" "${HARDEN_CFLAGS[@]}" "${HARDEN_LDFLAGS[@]}" -O2 -fPIC -shared -D_GNU_SOURCE -DNAPI_VERSION=9 \
   -I "$NODE_SRC/src" -o "$BUILD/system.node" "$SYSTEM_PKG/src/flock.c"
 echo "system.node $(stat -c%s "$BUILD/system.node") 字节"
 
@@ -64,12 +66,12 @@ SOURCES=(
   runtime_context/runtime_profile_napi.cc runtime_compat_napi.cc
 )
 for rel in "${SOURCES[@]}"; do
-  "$CXX" $TARGET --sysroot="$SYSROOT" "${PREFIX_MAP_FLAGS[@]}" -O2 -fPIC -fno-exceptions -fvisibility=hidden -std=c++17 \
+  "$CXX" $TARGET --sysroot="$SYSROOT" "${PREFIX_MAP_FLAGS[@]}" "${HARDEN_CFLAGS[@]}" -O2 -fPIC -fno-exceptions -fvisibility=hidden -std=c++17 \
     -DNAPI_VERSION=9 -DNODE_ADDON_API_DISABLE_CPP_EXCEPTIONS -DNARB_BACKEND=1 -DNARB_PRODUCT=1 \
     -I "$REPO/packages/native/src" -I "$NAPI_API" -I "$NODE_SRC/src" -I "$NODE_SRC/deps/v8/include" \
     -c "$REPO/packages/native/src/$rel" -o "$BUILD/obj/${rel//\//_}.o"
 done
-"$CXX" $TARGET --sysroot="$SYSROOT" -shared -fPIC -o "$BUILD/require_builtin.node" "$BUILD"/obj/*.o
+"$CXX" $TARGET --sysroot="$SYSROOT" "${HARDEN_LDFLAGS[@]}" -shared -fPIC -o "$BUILD/require_builtin.node" "$BUILD"/obj/*.o
 echo "require_builtin.node $(stat -c%s "$BUILD/require_builtin.node") 字节"
 # 产品号必须是 require-builtin（1）：引擎加载时会校验，编成 internal-loader（2）会报
 # "native binding product mismatch ... expected require-builtin, got internal-loader"。

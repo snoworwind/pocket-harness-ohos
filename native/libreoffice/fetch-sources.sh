@@ -35,14 +35,27 @@ sha256_of() {
 
 download() {
   local url=$1 out=$2
+  local tmp="${out}.part"
   if [[ -n "$DOWNLOAD_PROXY" ]]; then url="${DOWNLOAD_PROXY%/}/$url"; fi
   echo "downloading $url"
+  rm -f "$tmp"
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 5 --retry-all-errors -o "$out" "$url"
+    curl -fL --retry 5 --retry-all-errors -o "$tmp" "$url"
   elif command -v wget >/dev/null 2>&1; then
-    wget -O "$out" "$url"
+    wget -O "$tmp" "$url"
   else
     echo "curl or wget is required" >&2
+    exit 2
+  fi
+  mv -f "$tmp" "$out"
+}
+
+verify_git_head() {
+  local dest=$1 revision=$2
+  local actual
+  actual=$(git -C "$dest" rev-parse HEAD)
+  if [[ "$actual" != "$revision" ]]; then
+    echo "git revision mismatch in $dest: got $actual, expected $revision" >&2
     exit 2
   fi
 }
@@ -56,6 +69,7 @@ checkout_git() {
     fi
     git -C "$dest" fetch --depth 1 origin "$revision"
     git -C "$dest" checkout -q FETCH_HEAD
+    verify_git_head "$dest" "$revision"
     return
   fi
   rm -rf "$dest"
@@ -67,9 +81,11 @@ checkout_git() {
     rm -rf "$dest"
     git clone -q "$repo" "$dest"
     git -C "$dest" checkout -q "$revision"
+    verify_git_head "$dest" "$revision"
     return
   fi
   git -C "$dest" checkout -q FETCH_HEAD
+  verify_git_head "$dest" "$revision"
 }
 
 # --- LibreOffice core (tarball, sha256 verified) ----------------------------

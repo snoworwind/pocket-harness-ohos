@@ -43,6 +43,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <thread>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -285,18 +286,28 @@ void signalFg(Pty& e, int sig) {
                                     sig, (int)e.fg_pgrp);
         return;
     }
+    const pid_t pgrp = e.fg_pgrp;
+    const pid_t sid = e.fg_sid;
     if (sig == SIGTSTP) {
-        uint8_t req[12], reply[4];
-        iec_put32(req, e.fg_pgrp);
-        iec_put32(req + 4, e.fg_sid);
-        iec_put32(req + 8, sig);
-        const int rc = iec_rpc_fixed(EXEC_SOCK_PATH, OP_PTY_SIGNAL, req,
-                                     sizeof req, reply, sizeof reply);
-        Logger::GetInstance()->LogI("[tty] stop group %d: exec server %s",
-                                    (int)e.fg_pgrp, rc == 0 ? "stopped it" : "did not match");
-        if (rc == 0) return;
+        // Dispatch the UDS RPC to ExecServer off the single TtyServer event-loop
+        // thread so a slow or busy ExecServer cannot stall terminal I/O.
+        std::thread([pgrp, sid, sig]() {
+            uint8_t req[12], reply[4];
+            iec_put32(req, static_cast<uint32_t>(pgrp));
+            iec_put32(req + 4, static_cast<uint32_t>(sid));
+            iec_put32(req + 8, static_cast<uint32_t>(sig));
+            const int rc = iec_rpc_fixed(EXEC_SOCK_PATH, OP_PTY_SIGNAL, req,
+                                         sizeof req, reply, sizeof reply);
+            Logger::GetInstance()->LogI("[tty] stop group %d: exec server %s",
+                                        (int)pgrp,
+                                        rc == 0 ? "stopped it" : "did not match");
+            if (rc != 0 && trustedFgPgrp(pgrp, sid)) {
+                kill(-pgrp, sig);
+            }
+        }).detach();
+        return;
     }
-    kill(-e.fg_pgrp, sig);
+    kill(-pgrp, sig);
 }
 
 // ------------------------------------------------------------------
@@ -359,7 +370,7 @@ void filterInput(Pty& e, const uint8_t* in, size_t len) {
 
         if ((e.tio.c_iflag & ICRNL) && c == '\r') c = '\n';
 
-        if ((e.tio.c_lflag & ISIG) &&
+        if ((e.tio.c_lflag & ISIG) && c != _POSIX_VDISABLE &&
             (c == e.tio.c_cc[VINTR] || c == e.tio.c_cc[VQUIT] ||
              c == e.tio.c_cc[VSUSP])) {
             int sig = c == e.tio.c_cc[VINTR] ? SIGINT
@@ -496,11 +507,11 @@ bool TtyServer::onOpenPtmx(const Packet& req, Reply& reply) {
     int a[2] = {-1, -1};
     int b[2] = {-1, -1};
 
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, a) < 0) {
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, a) < 0) {
         Logger::GetInstance()->LogE("[server] socketpair: %s", strerror(errno));
         return false;
     }
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, b) < 0) {
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, b) < 0) {
         Logger::GetInstance()->LogE("[server] socketpair: %s", strerror(errno));
         close(a[0]);
         close(a[1]);
@@ -645,20 +656,42 @@ bool TtyServer::onTcsetpgrp(const Packet& req, Reply& reply) {
     if (RejectNonOwner(*e, req, "tcsetpgrp")) return false;
 
     pid_t group = static_cast<pid_t>(get32(req.body.data() + 4));
-    pid_t sid = req.body.size() >= 12
-                    ? static_cast<pid_t>(get32(req.body.data() + 8)) : 0;
+    const pid_t caller = static_cast<pid_t>(req.caller);
+    const pid_t caller_sid = (caller > 0) ? getsid(caller) : -1;
+    // Derive session from kernel peer credentials rather than blindly trusting
+    // a client-supplied sid.
+    pid_t sid = (caller_sid > 0) ? caller_sid : 0;
+
     // A program the exec server started names its own group here, not the one
     // its shell foregrounded. The exec server knows the stand-in that really is
     // that group, so ask it rather than storing a group no terminal signal could
     // ever be aimed at.
     if (group > 0) {
-        uint8_t ask[8], answer[8];
-        iec_put32(ask, static_cast<uint32_t>(group));
-        iec_put32(ask + 4, static_cast<uint32_t>(sid));
-        if (iec_rpc_fixed(EXEC_SOCK_PATH, OP_PTY_PGRP, ask, sizeof ask,
-                          answer, sizeof answer) == 0) {
-            group = static_cast<pid_t>(iec_get32(answer));
-            sid = static_cast<pid_t>(iec_get32(answer + 4));
+        if (caller == e->owner_pid && iec_parent_pid(group) == caller &&
+            getsid(group) == group) {
+            // forkpty() parent reporting its newly-setsid()'d child session.
+            sid = group;
+        } else {
+            uint8_t ask[8], answer[8];
+            iec_put32(ask, static_cast<uint32_t>(group));
+            iec_put32(ask + 4, static_cast<uint32_t>(sid));
+            if (iec_rpc_fixed(EXEC_SOCK_PATH, OP_PTY_PGRP, ask, sizeof ask,
+                              answer, sizeof answer) == 0) {
+                const pid_t mapped_group = static_cast<pid_t>(iec_get32(answer));
+                const pid_t mapped_sid = static_cast<pid_t>(iec_get32(answer + 4));
+                if (mapped_group > 0 && mapped_sid > 0 &&
+                    getsid(mapped_group) == mapped_sid) {
+                    group = mapped_group;
+                    sid = mapped_sid;
+                }
+            }
+        }
+        if (group == getpgrp() || group == getpid() ||
+            sid <= 0 || getsid(group) != sid) {
+            Logger::GetInstance()->LogW(
+                "[tty] tcsetpgrp rejected: group %d not in verified session %d (caller %d)",
+                (int)group, (int)sid, (int)caller);
+            return false;
         }
     }
     e->fg_pgrp = group;

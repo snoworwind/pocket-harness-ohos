@@ -43,6 +43,9 @@ constexpr mode_t kAeIfdir = 0040000;
 constexpr mode_t kAeIflnk = 0120000;
 
 constexpr const char* kIecSymlinkSuffix = ".IEC_SYMLINK";
+constexpr size_t kMaxDirDepth = 128;
+constexpr size_t kMaxArchiveEntries = 500000;
+constexpr uint64_t kMaxArchiveTotalBytes = 4ULL * 1024 * 1024 * 1024;
 
 struct ArchiveApi {
     void* handle = nullptr;
@@ -163,115 +166,190 @@ bool WriteAll(int fd, const void* data, size_t size) {
     return true;
 }
 
-// 缓存本次解包已确认存在的目录。tar 按路径排序，连续条目几乎总在同一父目录下，
-// last_dir 快速路径可在绝大多数文件上以一次字符串比较跳过哈希与 mkdir。
+// 缓存本次解包已确认存在的目录（使用 root_fd + openat(O_NOFOLLOW|O_DIRECTORY)
+// 逐级打开/创建，杜绝中间符号链接目录引发的 Zip Slip，同时迭代实现并限制深度）。
 class DirCache {
   public:
     explicit DirCache(const std::string& root)
         : root_(StripTrailingSlashes(root)) {
-        known_.reserve(1024);
-        known_.insert(root_);
-        last_dir_ = root_;
+        if (mkdir(root_.c_str(), 0755) != 0 && errno != EEXIST) {
+            Logger::GetInstance()->LogE("[iec] archive mkdir root %s: %s",
+                                        root_.c_str(), strerror(errno));
+            return;
+        }
+        root_fd_ = open(root_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (root_fd_ < 0) {
+            Logger::GetInstance()->LogE("[iec] archive open root %s: %s",
+                                        root_.c_str(), strerror(errno));
+        }
     }
 
-    bool EnsureDir(const std::string& raw_dir) {
-        const std::string dir = StripTrailingSlashes(raw_dir);
-        if (dir.empty() || dir == last_dir_) return true;
-        if (known_.find(dir) != known_.end()) {
-            last_dir_ = dir;
-            return true;
-        }
-
-        // 先递归确保父目录存在，再建当前目录。
-        const size_t slash = dir.rfind('/');
-        if (slash != std::string::npos && slash > 0) {
-            const std::string parent = dir.substr(0, slash);
-            if (!EnsureDir(parent)) return false;
-        }
-
-        if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST) {
-            Logger::GetInstance()->LogE("[iec] archive mkdir %s: %s",
-                                        dir.c_str(), strerror(errno));
-            return false;
-        }
-        known_.insert(dir);
-        last_dir_ = dir;
-        return true;
+    ~DirCache() {
+        if (last_dir_fd_ >= 0 && last_dir_fd_ != root_fd_) close(last_dir_fd_);
+        if (root_fd_ >= 0) close(root_fd_);
     }
 
-    bool EnsureParent(const std::string& path) {
-        const size_t slash = path.rfind('/');
-        if (slash == std::string::npos || slash == 0) return true;
-        // 避免高频路径上的临时 std::string 分配：先与 last_dir_ 原地比对。
-        if (last_dir_.size() == slash &&
-            path.compare(0, slash, last_dir_) == 0) {
-            return true;
+    DirCache(const DirCache&) = delete;
+    DirCache& operator=(const DirCache&) = delete;
+
+    bool Valid() const { return root_fd_ >= 0; }
+
+    // 确保相对路径 rel_dir 存在且所有中间段均为真实目录，返回对应目录 fd（由 DirCache 持有）。
+    int EnsureRelDir(const std::string& rel_dir) {
+        if (root_fd_ < 0) return -1;
+        if (rel_dir.empty()) return root_fd_;
+        if (last_dir_fd_ >= 0 && rel_dir == last_dir_) return last_dir_fd_;
+
+        int cur_fd = OpenRelDirOwned(rel_dir, true);
+        if (cur_fd < 0) return -1;
+
+        if (last_dir_fd_ >= 0 && last_dir_fd_ != root_fd_) {
+            close(last_dir_fd_);
         }
-        return EnsureDir(path.substr(0, slash));
+        last_dir_ = rel_dir;
+        last_dir_fd_ = cur_fd;
+        return last_dir_fd_;
+    }
+
+    // 打开相对路径 rel_dir，返回调用方必须关闭的独立 fd（当 rel_dir 为空时 dup root_fd_）。
+    int OpenRelDirOwned(const std::string& rel_dir, bool create) {
+        if (root_fd_ < 0) return -1;
+        if (rel_dir.empty()) return fcntl(root_fd_, F_DUPFD_CLOEXEC, 0);
+
+        int cur_fd = root_fd_;
+        size_t depth = 0;
+        size_t i = 0;
+        while (i < rel_dir.size()) {
+            while (i < rel_dir.size() && rel_dir[i] == '/') i++;
+            if (i >= rel_dir.size()) break;
+            size_t j = i;
+            while (j < rel_dir.size() && rel_dir[j] != '/') j++;
+            const std::string seg = rel_dir.substr(i, j - i);
+            i = j;
+            if (seg == ".") continue;
+            if (seg == "..") {
+                if (cur_fd != root_fd_) close(cur_fd);
+                return -1;
+            }
+            if (++depth > kMaxDirDepth) {
+                Logger::GetInstance()->LogE(
+                    "[iec] archive dir depth exceeds limit (%zu): %s",
+                    kMaxDirDepth, rel_dir.c_str());
+                if (cur_fd != root_fd_) close(cur_fd);
+                return -1;
+            }
+
+            int next_fd = openat(cur_fd, seg.c_str(),
+                                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (next_fd < 0 && create && errno == ENOENT) {
+                if (mkdirat(cur_fd, seg.c_str(), 0755) != 0 && errno != EEXIST) {
+                    Logger::GetInstance()->LogE("[iec] archive mkdirat %s: %s",
+                                                seg.c_str(), strerror(errno));
+                    if (cur_fd != root_fd_) close(cur_fd);
+                    return -1;
+                }
+                next_fd = openat(cur_fd, seg.c_str(),
+                                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            }
+            if (next_fd < 0) {
+                Logger::GetInstance()->LogE("[iec] archive openat dir %s: %s",
+                                            seg.c_str(), strerror(errno));
+                if (cur_fd != root_fd_) close(cur_fd);
+                return -1;
+            }
+            if (cur_fd != root_fd_) close(cur_fd);
+            cur_fd = next_fd;
+        }
+        if (cur_fd == root_fd_) return fcntl(root_fd_, F_DUPFD_CLOEXEC, 0);
+        return cur_fd;
     }
 
   private:
     std::string root_;
+    int root_fd_ = -1;
     std::string last_dir_;
-    std::unordered_set<std::string> known_;
+    int last_dir_fd_ = -1;
 };
 
-bool WriteSymlinkMarker(const std::string& path, const char* target) {
+void SplitRelParentAndBase(const std::string& rel, std::string* parent,
+                           std::string* base) {
+    const size_t slash = rel.rfind('/');
+    if (slash == std::string::npos) {
+        parent->clear();
+        *base = rel;
+    } else {
+        *parent = rel.substr(0, slash);
+        *base = rel.substr(slash + 1);
+    }
+}
+
+bool WriteSymlinkMarker(int dir_fd, const std::string& base,
+                        const std::string& display_path, const char* target) {
     // 清理同名普通文件（如有），避免 marker 与同名文件并存。
-    unlink(path.c_str());
-    const std::string marker = path + kIecSymlinkSuffix;
-    const int fd = open(marker.c_str(),
-                        O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
-                        0600);
+    unlinkat(dir_fd, base.c_str(), 0);
+    const std::string marker = base + kIecSymlinkSuffix;
+    const int fd = openat(dir_fd, marker.c_str(),
+                          O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                          0600);
     if (fd < 0) {
         Logger::GetInstance()->LogE("[iec] archive symlink marker %s: %s",
-                                    marker.c_str(), strerror(errno));
+                                    display_path.c_str(), strerror(errno));
         return false;
     }
     const size_t len = std::strlen(target);
     bool ok = WriteAll(fd, target, len);
     if (close(fd) != 0) ok = false;
     if (!ok) {
-        unlink(marker.c_str());
+        unlinkat(dir_fd, marker.c_str(), 0);
         Logger::GetInstance()->LogE("[iec] archive symlink marker write %s: %s",
-                                    marker.c_str(), strerror(errno));
+                                    display_path.c_str(), strerror(errno));
     }
     return ok;
 }
 
-bool CreateSymlink(const std::string& path, const char* target) {
+bool CreateSymlink(int dir_fd, const std::string& base,
+                   const std::string& display_path, const char* target) {
 #ifdef __OHOS__
     // 鸿蒙沙箱禁止 symlink(2)，直接落 .IEC_SYMLINK 标记文件。
-    return WriteSymlinkMarker(path, target);
+    return WriteSymlinkMarker(dir_fd, base, display_path, target);
 #else
-    unlink(path.c_str());
-    if (symlink(target, path.c_str()) == 0) return true;
+    unlinkat(dir_fd, base.c_str(), 0);
+    if (symlinkat(target, dir_fd, base.c_str()) == 0) return true;
     if (errno == EACCES || errno == EPERM || errno == ENOSYS) {
-        return WriteSymlinkMarker(path, target);
+        return WriteSymlinkMarker(dir_fd, base, display_path, target);
     }
     Logger::GetInstance()->LogE("[iec] archive symlink %s -> %s: %s",
-                                path.c_str(), target, strerror(errno));
+                                display_path.c_str(), target, strerror(errno));
     return false;
 #endif
 }
 
 bool ExtractRegularFile(const ArchiveApi& api, Archive* a,
-                        const std::string& path, mode_t perm,
-                        int64_t expected_size) {
+                        int dir_fd, const std::string& base,
+                        const std::string& display_path, mode_t perm,
+                        int64_t expected_size, uint64_t* total_bytes) {
+    if (expected_size < 0 ||
+        static_cast<uint64_t>(expected_size) > kMaxArchiveTotalBytes ||
+        *total_bytes > kMaxArchiveTotalBytes - static_cast<uint64_t>(expected_size)) {
+        Logger::GetInstance()->LogE("[iec] archive size limit exceeded at %s",
+                                    display_path.c_str());
+        return false;
+    }
+
     mode_t mode = perm & 0777;
     if (mode == 0) mode = 0644;
     mode |= 0600;
 
-    int fd = open(path.c_str(),
-                  O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
+    int fd = openat(dir_fd, base.c_str(),
+                    O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
     if (fd < 0 && errno == ELOOP) {
-        unlink(path.c_str());
-        fd = open(path.c_str(),
-                  O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
+        unlinkat(dir_fd, base.c_str(), 0);
+        fd = openat(dir_fd, base.c_str(),
+                    O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
     }
     if (fd < 0) {
         Logger::GetInstance()->LogE("[iec] archive open %s: %s",
-                                    path.c_str(), strerror(errno));
+                                    display_path.c_str(), strerror(errno));
         return false;
     }
 
@@ -296,10 +374,21 @@ bool ExtractRegularFile(const ArchiveApi& api, Archive* a,
                     break;
                 }
             }
+            if (offset < 0 ||
+                static_cast<uint64_t>(offset) > kMaxArchiveTotalBytes ||
+                len > kMaxArchiveTotalBytes - static_cast<uint64_t>(offset) ||
+                *total_bytes + static_cast<uint64_t>(len) > kMaxArchiveTotalBytes) {
+                Logger::GetInstance()->LogE(
+                    "[iec] archive data exceeds total byte cap at %s",
+                    display_path.c_str());
+                ok = false;
+                break;
+            }
             if (offset > written) {
                 if (lseek(fd, static_cast<off_t>(offset), SEEK_SET) < 0) {
                     Logger::GetInstance()->LogE("[iec] archive seek %s: %s",
-                                                path.c_str(), strerror(errno));
+                                                display_path.c_str(),
+                                                strerror(errno));
                     ok = false;
                     break;
                 }
@@ -308,25 +397,36 @@ bool ExtractRegularFile(const ArchiveApi& api, Archive* a,
             if (len > 0) {
                 if (!WriteAll(fd, buff, len)) {
                     Logger::GetInstance()->LogE("[iec] archive write data %s: %s",
-                                                path.c_str(), strerror(errno));
+                                                display_path.c_str(),
+                                                strerror(errno));
                     ok = false;
                     break;
                 }
                 written += static_cast<int64_t>(len);
+                *total_bytes += static_cast<uint64_t>(len);
             }
         }
         if (ok && expected_size > written) {
-            if (ftruncate(fd, static_cast<off_t>(expected_size)) != 0) {
-                Logger::GetInstance()->LogE("[iec] archive truncate %s: %s",
-                                            path.c_str(), strerror(errno));
+            const uint64_t pad = static_cast<uint64_t>(expected_size - written);
+            if (*total_bytes > kMaxArchiveTotalBytes - pad) {
+                Logger::GetInstance()->LogE(
+                    "[iec] archive sparse truncate exceeds cap at %s",
+                    display_path.c_str());
                 ok = false;
+            } else if (ftruncate(fd, static_cast<off_t>(expected_size)) != 0) {
+                Logger::GetInstance()->LogE("[iec] archive truncate %s: %s",
+                                            display_path.c_str(),
+                                            strerror(errno));
+                ok = false;
+            } else {
+                *total_bytes += pad;
             }
         }
     }
 
     if (close(fd) != 0) {
         Logger::GetInstance()->LogE("[iec] archive close %s: %s",
-                                    path.c_str(), strerror(errno));
+                                    display_path.c_str(), strerror(errno));
         ok = false;
     }
     return ok;
@@ -354,11 +454,20 @@ bool ExtractTar(const unsigned char* data, size_t size,
 
     const std::string clean_dest = StripTrailingSlashes(dest);
     DirCache dirs(clean_dest);
+    if (!dirs.Valid()) {
+        api.read_free(a);
+        return false;
+    }
 
     bool ok = true;
     ArchiveEntry* entry = nullptr;
     std::string path;
+    std::string rel_parent;
+    std::string base;
     path.reserve(512);
+    size_t entry_count = 0;
+    uint64_t total_bytes = 0;
+
     for (;;) {
         const int r = api.read_next_header(a, &entry);
         if (r == kArchiveEof) break;
@@ -366,6 +475,12 @@ bool ExtractTar(const unsigned char* data, size_t size,
             const char* err = api.error_string(a);
             Logger::GetInstance()->LogE("[iec] archive header: %s",
                                         err ? err : "(unknown)");
+            ok = false;
+            break;
+        }
+        if (++entry_count > kMaxArchiveEntries) {
+            Logger::GetInstance()->LogE("[iec] archive exceeds max entry count (%zu)",
+                                        kMaxArchiveEntries);
             ok = false;
             break;
         }
@@ -388,7 +503,18 @@ bool ExtractTar(const unsigned char* data, size_t size,
             continue;
         }
 
-        // 硬链接：校验目标仍在 dest 内，直接 link(2)。
+        const std::string rel = path.substr(clean_dest.size() + 1);
+        if (iec::HasIecSymlinkSuffix(rel)) {
+            Logger::GetInstance()->LogE(
+                "[iec] archive: rejecting .IEC_SYMLINK path %s",
+                name ? name : "(null)");
+            ok = false;
+            break;
+        }
+        SplitRelParentAndBase(rel, &rel_parent, &base);
+        if (base.empty() || base == "." || base == "..") continue;
+
+        // 硬链接：校验目标仍在 dest 内，经 openat/linkat 避免中间符号链接穿越。
         const char* hardlink = api.entry_hardlink(entry);
         if (hardlink) {
             std::string target;
@@ -400,18 +526,42 @@ bool ExtractTar(const unsigned char* data, size_t size,
                 break;
             }
             target = NormalizeJoinedPath(clean_dest, std::move(target));
-            if (!dirs.EnsureParent(path)) {
+            if (target.size() <= clean_dest.size() + 1) {
                 ok = false;
                 break;
             }
-            unlink(path.c_str());
-            if (link(target.c_str(), path.c_str()) != 0) {
+            const std::string target_rel = target.substr(clean_dest.size() + 1);
+            if (iec::HasIecSymlinkSuffix(target_rel)) {
+                Logger::GetInstance()->LogE(
+                    "[iec] archive: rejecting .IEC_SYMLINK hardlink target %s",
+                    hardlink);
+                ok = false;
+                break;
+            }
+            std::string target_parent, target_base;
+            SplitRelParentAndBase(target_rel, &target_parent, &target_base);
+            const int target_dir_fd = dirs.OpenRelDirOwned(target_parent, false);
+            if (target_dir_fd < 0) {
+                ok = false;
+                break;
+            }
+            const int dir_fd = dirs.EnsureRelDir(rel_parent);
+            if (dir_fd < 0) {
+                close(target_dir_fd);
+                ok = false;
+                break;
+            }
+            unlinkat(dir_fd, base.c_str(), 0);
+            if (linkat(target_dir_fd, target_base.c_str(), dir_fd, base.c_str(),
+                       0) != 0) {
                 Logger::GetInstance()->LogE(
                     "[iec] archive hardlink %s -> %s: %s",
                     path.c_str(), target.c_str(), strerror(errno));
+                close(target_dir_fd);
                 ok = false;
                 break;
             }
+            close(target_dir_fd);
             continue;
         }
 
@@ -428,8 +578,8 @@ bool ExtractTar(const unsigned char* data, size_t size,
                 ok = false;
                 break;
             }
-            if (!dirs.EnsureParent(path) ||
-                !CreateSymlink(path, symlink_target)) {
+            const int dir_fd = dirs.EnsureRelDir(rel_parent);
+            if (dir_fd < 0 || !CreateSymlink(dir_fd, base, path, symlink_target)) {
                 ok = false;
                 break;
             }
@@ -437,7 +587,7 @@ bool ExtractTar(const unsigned char* data, size_t size,
         }
 
         if (filetype == kAeIfdir) {
-            if (!dirs.EnsureDir(path)) {
+            if (dirs.EnsureRelDir(rel) < 0) {
                 ok = false;
                 break;
             }
@@ -445,9 +595,11 @@ bool ExtractTar(const unsigned char* data, size_t size,
         }
 
         if (filetype == kAeIfreg || filetype == 0) {
-            if (!dirs.EnsureParent(path) ||
-                !ExtractRegularFile(api, a, path, api.entry_perm(entry),
-                                    api.entry_size(entry))) {
+            const int dir_fd = dirs.EnsureRelDir(rel_parent);
+            if (dir_fd < 0 ||
+                !ExtractRegularFile(api, a, dir_fd, base, path,
+                                    api.entry_perm(entry),
+                                    api.entry_size(entry), &total_bytes)) {
                 ok = false;
                 break;
             }

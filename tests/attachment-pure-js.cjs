@@ -293,17 +293,17 @@ test('request projection passes stored image bytes through unchanged', async (t)
   const loaded = await load();
   if (loaded === null) return t.skip(engineArchiveSkip);
   const { prepareImageFile, readRequestImageFile } = loaded.api;
-  const data = new Uint8Array(makeJpeg(2600, 1800, { app1: true }));
+  const data = new Uint8Array(makeJpeg(2200, 1800, { app1: true }));
   const prepared = await prepareImageFile({ data, mediaType: 'image/jpeg' }, LIMITS, POLICY);
   const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-attachment-cache-'));
   try {
-    const target = { width: 2600, height: 1800, imageTargetBytes: 1024, maxImageBytes: 2048 };
+    const target = { width: 2200, height: 1800, imageTargetBytes: 1024, maxImageBytes: 2048 };
     const policy = { minShrinkFactor: 1.1, byteHeadroom: 0.9 };
     const request = loaded.legacy
-      ? await readRequestImageFile(cacheRoot, prepared, { width: 2600, height: 1800, maxBytes: 2048 })
+      ? await readRequestImageFile(cacheRoot, prepared, { width: 2200, height: 1800, maxBytes: 2048 })
       : await readRequestImageFile(cacheRoot, prepared, target, policy);
     assert.equal(request.data, data);
-    assert.equal(request.width, 2600);
+    assert.equal(request.width, 2200);
     assert.equal(request.height, 1800);
     assert.equal(request.mediaType, 'image/jpeg');
     assert.equal(request.attachment, prepared.ref);

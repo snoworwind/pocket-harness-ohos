@@ -27,7 +27,7 @@ static inline uint32_t ph_read_u32(const uint8_t *p, int big_endian) {
  * or 0 if not present / malformed.
  */
 static inline int ph_parse_tiff_orientation(const uint8_t *tiff, size_t len) {
-  if (!tiff || len < 8) return 0;
+  if (!tiff || len < 10) return 0;
   int big_endian = 0;
   if (tiff[0] == 'I' && tiff[1] == 'I') {
     big_endian = 0;
@@ -38,18 +38,20 @@ static inline int ph_parse_tiff_orientation(const uint8_t *tiff, size_t len) {
   }
   if (ph_read_u16(tiff + 2, big_endian) != 42) return 0;
   uint32_t ifd0_offset = ph_read_u32(tiff + 4, big_endian);
-  if (ifd0_offset < 8 || ifd0_offset + 2 > len) return 0;
+  if (ifd0_offset < 8 || (size_t)ifd0_offset > len - 2) return 0;
 
   uint16_t entry_count = ph_read_u16(tiff + ifd0_offset, big_endian);
   size_t entries_start = (size_t)ifd0_offset + 2;
+  size_t remaining = len - entries_start;
   for (uint16_t i = 0; i < entry_count; i++) {
-    size_t pos = entries_start + (size_t)i * 12;
-    if (pos + 12 > len) break;
+    size_t rel = (size_t)i * 12;
+    if (rel > remaining || remaining - rel < 12) break;
+    size_t pos = entries_start + rel;
     uint16_t tag = ph_read_u16(tiff + pos, big_endian);
     if (tag == 0x0112) { /* Orientation */
       uint16_t type = ph_read_u16(tiff + pos + 2, big_endian);
       uint32_t count = ph_read_u32(tiff + pos + 4, big_endian);
-      if (type == 3 && count >= 1) { /* SHORT */
+      if (type == 3 && count == 1) { /* SHORT */
         uint16_t val = ph_read_u16(tiff + pos + 8, big_endian);
         if (val >= 1 && val <= 8) return (int)val;
       }
@@ -80,6 +82,10 @@ static inline uint8_t *ph_apply_orientation(
     const uint8_t *src, int w, int h, int channels, int orientation,
     int *out_w, int *out_h) {
   if (!src || w <= 0 || h <= 0 || (channels != 3 && channels != 4)) return NULL;
+  if ((size_t)w > SIZE_MAX / (size_t)channels ||
+      (size_t)h > SIZE_MAX / ((size_t)w * (size_t)channels)) {
+    return NULL;
+  }
   if (orientation < 2 || orientation > 8) {
     size_t total = (size_t)w * (size_t)h * (size_t)channels;
     uint8_t *dst = (uint8_t *)malloc(total);

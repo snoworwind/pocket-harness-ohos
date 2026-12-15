@@ -80,6 +80,7 @@ void RedirectExitSlot(ExitPatch* state, void** slot) {
         return;
     }
     *slot = reinterpret_cast<void*>(&iec_py_exit);
+    (void)mprotect(page_addr, static_cast<size_t>(page), PROT_READ);
     state->patched = true;
 }
 
@@ -378,6 +379,7 @@ void HandleClient(int fd) {
         if (out_pipe[1] > 2) close(out_pipe[1]);
         if (err_pipe[0] > 2) close(err_pipe[0]);
         if (err_pipe[1] > 2) close(err_pipe[1]);
+        if (in_file > 2) close(in_file);
         if (fd > 2) close(fd);
         for (const std::string& e : envs) {
             const size_t eq = e.find('=');
@@ -624,8 +626,12 @@ bool StartPyRunner() {
     addr.sun_family = AF_UNIX;
     std::snprintf(addr.sun_path, sizeof addr.sun_path, "%s", sock_path.c_str());
     unlink(sock_path.c_str());
-    if (bind(listen_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) != 0 ||
-        listen(listen_fd, 16) != 0) {
+    if (bind(listen_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) != 0) {
+        close(listen_fd);
+        return false;
+    }
+    chmod(sock_path.c_str(), 0600);
+    if (listen(listen_fd, 16) != 0) {
         close(listen_fd);
         return false;
     }
@@ -678,6 +684,13 @@ bool StartPyRunner() {
         if (rc == 0) continue;
         const int fd = accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
+        struct ucred cred {};
+        socklen_t cred_len = sizeof cred;
+        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 ||
+            cred.uid != geteuid()) {
+            close(fd);
+            continue;
+        }
         // A client that stops reading a large reply must not keep a handler
         // blocked in write() for ever.
         struct timeval snd_timeout {kWriteTimeoutSec, 0};

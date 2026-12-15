@@ -122,9 +122,9 @@ export function buildObserveScript() {
   // References live only for the lifetime of the latest snapshot. Assigning the
   // array is best-effort: a hostile page may have frozen or replaced it, in which
   // case clicks report 'stale' rather than acting on an unexpected element.
-  const refs = `const refs=[];try{globalThis.${REFS_KEY}=refs;}catch{}const register=(node)=>{const ref='e'+refs.length;refs.push(node);return ref;};`;
+  const refs = `const refs=[];const register=(node)=>{const ref='e'+refs.length;refs.push(node);return ref;};`;
   const source = observePage.toString().replace(/\r\n/g, '\n');
-  return `(function(){${constants}${tags}${refs}const observePage=${source};return JSON.stringify(observePage(document,window,register));})()`;
+  return `(function(){${constants}${tags}${refs}const observePage=${source};const out=observePage(document,window,register);try{Object.freeze(refs);globalThis.${REFS_KEY}=refs;}catch{}return JSON.stringify(out);})()`;
 }
 
 // The click program is fixed: the only interpolated value is a bounded integer
@@ -221,10 +221,22 @@ export function encodeText(text) {
 }
 
 function decodeSnippet(placeholder) {
-  // base64 -> bytes -> UTF-8. atob yields Latin-1, so decode explicitly.
-  return 'const bin=atob("' + placeholder + '");const bytes=new Uint8Array(bin.length);' +
-    'for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);' +
-    'const text=new TextDecoder().decode(bytes);';
+  // Self-contained base64 -> UTF-8 decoder: does not call global atob/TextDecoder
+  // so hostile page overrides cannot intercept entered text.
+  return 'const _abc="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";' +
+    'const _s="' + placeholder + '";const _b=[];' +
+    'for(let _i=0;_i<_s.length;_i+=4){' +
+    'const _a=_abc.indexOf(_s.charAt(_i)),_c=_abc.indexOf(_s.charAt(_i+1)),' +
+    '_d=_abc.indexOf(_s.charAt(_i+2)),_e=_abc.indexOf(_s.charAt(_i+3));' +
+    'if(_a<0||_c<0)break;_b.push((_a<<2)|(_c>>4));' +
+    'if(_d>=0){_b.push(((_c&15)<<4)|(_d>>2));if(_e>=0)_b.push(((_d&3)<<6)|_e);}}' +
+    'let text="";for(let _j=0;_j<_b.length;){' +
+    'const _x=_b[_j++];' +
+    'if(_x<128){text+=String.fromCharCode(_x);}' +
+    'else if((_x&0xE0)===0xC0){text+=String.fromCharCode(((_x&31)<<6)|(_b[_j++]&63));}' +
+    'else if((_x&0xF0)===0xE0){text+=String.fromCharCode(((_x&15)<<12)|((_b[_j++]&63)<<6)|(_b[_j++]&63));}' +
+    'else{const _cp=(((_x&7)<<18)|((_b[_j++]&63)<<12)|((_b[_j++]&63)<<6)|(_b[_j++]&63))-0x10000;' +
+    'text+=String.fromCharCode(0xD800+(_cp>>10),0xDC00+(_cp&0x3FF));}}';
 }
 
 export function buildInputScript(ref, base64, mode) {
@@ -323,7 +335,7 @@ function pressScriptFor(key) {
 
 export function buildSelectScript(ref, base64) {
   const index = validateRef(ref);
-  if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length > MAX_TEXT * 3) {
+  if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length > MAX_TEXT * 4) {
     throw new Error('Invalid encoded value');
   }
   return selectScriptFor(index, base64);

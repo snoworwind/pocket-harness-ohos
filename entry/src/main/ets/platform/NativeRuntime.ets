@@ -15,6 +15,7 @@ import BuildProfile from 'BuildProfile';
 interface NativeCommand { name: string; library: string; entry: string; arity?: number }
 interface RuntimeManifest { version: string; engineVersion: string; nodeVersion: string; commands: NativeCommand[] }
 interface UiFlags { keepAlive: boolean; showSystemBars: boolean }
+export interface BrowserNetworkFlags { allowIntranet: boolean; allowAllPrivate: boolean }
 interface ServerIdentity { serverInfo: ServerInfo }
 interface ServerInfo { name: string; version: string }
 // .installed 的新格式；旧版本这里只有一行 manifest.version 文本。
@@ -52,17 +53,18 @@ const PRUNE_REVISIT = '\u0000';
 export function redactLogText(text: string): string {
   if (text.length === 0) { return text; }
   let out = text;
-  // Authorization 头（含 Basic/Bearer/Token 等任意值形态）；值到行尾或引号为止。
-  out = out.replace(/(authorization\s*:\s*)([^\r\n"']+)/gi, '$1***');
-  // 只出现 header 值时仍可能以 "Bearer xxx" 形式被打印。
-  out = out.replace(/(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***');
-  // JSON/带引号的键："token": "..."、"password": "..."。
-  out = out.replace(/("(?:[A-Za-z0-9_.-]*(?:token|password|secret|api[_-]?key|access[_-]?key|private[_-]?key))"\s*:\s*")([^"]*)(")/gi, '$1***$3');
+  // Authorization / Cookie / Set-Cookie 头（含 JSON 带引号键与 Basic/Bearer/Token 等任意值形态）。
+  out = out.replace(/("?(?:authorization|proxy-authorization|cookie|set-cookie)"?\s*:\s*")([^"]*)(")/gi, '$1***$3');
+  out = out.replace(/((?:authorization|proxy-authorization|cookie|set-cookie)\s*:\s*)([^\r\n"']+)/gi, '$1***');
+  // 只出现 header 值时仍可能以 "Bearer xxx" 或 "Basic xxx" 形式被打印。
+  out = out.replace(/((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***');
+  // JSON/带引号的键："token": "..."、"password": "..."、"credential": "..."。
+  out = out.replace(/("(?:[A-Za-z0-9_.-]*(?:token|password|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key))"\s*:\s*")([^"]*)(")/gi, '$1***$3');
   // 键不带引号但值是引号包起来的：password: "..." / secret = '...'。
-  out = out.replace(/([A-Za-z0-9_.-]*(?:token|password|secret|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*")([^"]*)(")/gi, '$1***$3');
-  out = out.replace(/([A-Za-z0-9_.-]*(?:token|password|secret|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*')([^']*)(')/gi, "$1***$3");
+  out = out.replace(/([A-Za-z0-9_.-]*(?:token|password|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*")([^"]*)(")/gi, '$1***$3');
+  out = out.replace(/([A-Za-z0-9_.-]*(?:token|password|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*')([^']*)(')/gi, "$1***$3");
   // key=value / key: value（URL query、环境变量、命令行赋值）：值截到分隔符。
-  out = out.replace(/(^|[^A-Za-z0-9])([A-Za-z0-9_.-]*(?:token|password|secret|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*)([^\s&,;"'\\]+)/gi, '$1$2***');
+  out = out.replace(/(^|[^A-Za-z0-9])([A-Za-z0-9_.-]*(?:token|password|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*)([^\s&,;"'\\]+)/gi, '$1$2***');
   return out;
 }
 
@@ -72,6 +74,7 @@ export class NativeProcess implements EnginePipe {
   private timer: number = -1;
   private ended: boolean = false;
   private stopping: boolean = false;
+  private released: boolean = false;
   private writes: Promise<void> = Promise.resolve();
   private decoder = util.TextDecoder.create('utf-8');
   private errDecoder = util.TextDecoder.create('utf-8');
@@ -103,11 +106,16 @@ export class NativeProcess implements EnginePipe {
       }
       if (!chunk.running && chunk.outEof && chunk.errEof) {
         this.output(this.decoder.decodeToString(new Uint8Array(0), { stream: false }));
-        this.ended = true; clearInterval(this.timer); execRelease(this.id);
+        this.ended = true; clearInterval(this.timer);
+        if (!this.released) { this.released = true; execRelease(this.id); }
         this.exit(chunk.code, this.stderr);
       }
     } catch (error) {
       this.close(); this.ended = true; clearInterval(this.timer);
+      if (!this.released) {
+        this.released = true;
+        try { execRelease(this.id); } catch (ignored) { /* 已释放 */ }
+      }
       this.exit(-1, (error as Error).message);
     }
   }
@@ -158,7 +166,11 @@ export class NativeRuntime {
   // 终端页复用同一个运行时实例：ensure() 已经做过 probeCaps/startIecServer，
   // 再 new 一个实例会在 UI 线程重复探测，造成输入阻塞。
   get rootDir(): string { return this.root; }
-  get environment(): Record<string, string> { return this.env; }
+  get environment(): Record<string, string> {
+    const copy: Record<string, string> = {};
+    for (const key of Object.keys(this.env)) { copy[key] = this.env[key]; }
+    return copy;
+  }
   // 当前是否在整棵解包/重装运行时：启动页据此决定要不要提示「首次启动」。
   get isInstalling(): boolean { return this.installing; }
   constructor(context: common.UIAbilityContext) { this.context = context; }
@@ -190,7 +202,7 @@ export class NativeRuntime {
     // 上次进程被强杀/覆盖安装时，原生执行服务可能还活着并占着 socket；
     // 先删掉残留的 socket 文件，新进程就能重新 bind（旧进程只是守着旧 inode）。
     for (const name of ['iec-tty.sock', 'iec-exec.sock']) {
-      try { fs.unlinkSync(`/data/storage/el2/base/files/${name}`); } catch (error) { /* 不存在即可 */ }
+      try { fs.unlinkSync(this.context.filesDir + '/' + name); } catch (error) { /* 不存在即可 */ }
     }
     if (!startIecServer()) { throw new Error('原生终端执行服务启动失败'); }
     perfMark('iec.ready');
@@ -441,7 +453,7 @@ export class NativeRuntime {
         this.pruneQueue.push(base + '/' + name);
       }
     } catch (error) { /* 清理失败不影响运行 */ }
-    this.pruneSlice();
+    if (this.pruneTimer < 0) { this.pruneSlice(); }
   }
   private pruneSlice(): void {
     if (this.pruneQueue.length === 0) { return; }
@@ -565,6 +577,17 @@ export class NativeRuntime {
     } catch (error) { /* 缺失或无效配置沿用默认关闭 */ }
     return flags;
   }
+  readBrowserNetworkFlags(): BrowserNetworkFlags {
+    const flags: BrowserNetworkFlags = { allowIntranet: false, allowAllPrivate: false };
+    try {
+      const file = this.context.filesDir + '/harness-home/harmony-native.json';
+      if (!fs.accessSync(file)) { return flags; }
+      const parsed = JSON.parse(fs.readTextSync(file)) as Record<string, boolean>;
+      flags.allowIntranet = parsed.browserAllowIntranet === true;
+      flags.allowAllPrivate = parsed.browserAllowAllPrivate === true;
+    } catch (error) { /* 缺失或无效配置沿用默认关闭 */ }
+    return flags;
+  }
   // L-03：auto-review 是实验性“自动批准”预设（danger-full-access + LLM 裁决），
   // 默认不注册。需要恢复使用过 auto 预设的旧会话时，在
   // <filesDir>/harness-home/harmony-native.json 里写 {"autoReview": true} 再重启应用。
@@ -626,7 +649,6 @@ export class NativeRuntime {
     const marker = this.context.filesDir + '/.harmony-home-migrated';
     try {
       if (fs.accessSync(marker) || !fs.accessSync(base)) { return; }
-      const home = this.context.filesDir + '/home';
       const walk = (dir: string): void => {
         for (const name of fs.listFileSync(dir)) {
           const path = dir + '/' + name;
@@ -636,16 +658,20 @@ export class NativeRuntime {
           let text = '';
           try { text = fs.readTextSync(path); } catch (error) { continue; }
           if (text.indexOf('/runtime-') < 0) { continue; }
-          const replaced = text.replace(/\/runtime-[A-Za-z0-9.\-]+\/home/g, home);
+          const replaced = text.replace(/\/runtime-[A-Za-z0-9.\-]+\/home/g, '/home');
           if (replaced !== text) {
-            try { const file = fs.openSync(path, fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC); fs.writeSync(file.fd, replaced); fs.closeSync(file); } catch (error) { /* 单个文件失败不影响其它 */ }
+            try {
+              const tmp = path + '.migrate.tmp';
+              const file = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+              try { fs.writeSync(file.fd, replaced); } finally { fs.closeSync(file); }
+              fs.renameSync(tmp, path);
+            } catch (error) { /* 单个文件失败不影响其它 */ }
           }
         }
       };
       walk(base);
       const markerFile = fs.openSync(marker, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(markerFile.fd, 'v1');
-      fs.closeSync(markerFile);
+      try { fs.writeSync(markerFile.fd, 'v1'); } finally { fs.closeSync(markerFile); }
     } catch (error) { /* 迁移失败不影响启动 */ }
   }
   private capture(command: string, args: string[]): Promise<string> {
@@ -725,7 +751,7 @@ export class NativeRuntime {
       const timer = setTimeout(() => {
         if (settled) { return; }
         settled = true; this.web?.close(); this.web = undefined;
-        reject(new Error('官方 Web 服务 180 秒内没有就绪：' + seen.slice(-600)));
+        reject(new Error('官方 Web 服务 180 秒内没有就绪：' + redactLogText(seen.slice(-600))));
       }, 180000);
       const binary = this.root + '/engine/node_modules/@deepseek-ai/dsh/lib/bin.js';
       // 鸿蒙适配插件以 profile bundle 的形式登记（见 installHarmonyPlugin），
@@ -738,11 +764,10 @@ export class NativeRuntime {
           // 服务就绪后继续记录日志，停止更新启动页和扫描启动 URL。
           if (settled) { return; }
           seen = (seen + text).slice(-16000);
-          onLog(text);
-          // 官方打印形如 "dsh web: http://127.0.0.1:53877/?token=..."，token 是
-          // 打开界面的唯一凭据，必须整条交给 Web 组件；服务端会用它换 cookie 再
-          // 重定向到干净的 ./。
-          const match = /dsh web: (\S+)/.exec(seen);
+          onLog(redactLogText(text));
+          // 官方打印形如 "dsh web: http://127.0.0.1:53877/?token=...\n"，要求匹配到
+          // 空白/换行，避免 stdout 分片截断 token 导致半截 URL 鉴权失败。
+          const match = /dsh web: (\S+)[\r\n\s]/.exec(seen);
           if (match) {
             settled = true; clearTimeout(timer);
             this.webUrl = match[1];
@@ -757,12 +782,13 @@ export class NativeRuntime {
           // 引擎的 stderr 可能有几百行，界面只放得下开头几行；完整内容落到文件里，
           // 真机排查时用 hdc 直接取（files/logs/web-error.log）。
           this.writeLog('web-error.log', 'exit=' + code.toString() + '\n' + error + '\n\n--- stdout ---\n' + seen);
-          reject(new Error('官方 Web 服务已退出（' + code.toString() + '）：' + error.slice(0, 1200)));
+          reject(new Error('官方 Web 服务已退出（' + code.toString() + '）：' + redactLogText(error.slice(0, 1200))));
         }, (text: string) => { this.appendLog('web-stderr.log', text); });
     });
   }
   stopWebUI(): void {
     if (this.maintenanceTimer >= 0) { clearTimeout(this.maintenanceTimer); this.maintenanceTimer = -1; }
+    if (this.pruneTimer >= 0) { clearTimeout(this.pruneTimer); this.pruneTimer = -1; }
     this.web?.close(); this.web = undefined; this.webUrl = '';
   }
   // 鸿蒙适配插件：随 HAP 以 rawfile 分发（优先），引擎归档里的旧副本只当兜底。
@@ -799,8 +825,7 @@ export class NativeRuntime {
           if (filtered.length !== bundles.length) {
             profile['bundles'] = filtered;
             const file = fs.openSync(manifestPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-            fs.writeSync(file.fd, JSON.stringify(manifest, null, 2) + '\n');
-            fs.closeSync(file);
+            try { fs.writeSync(file.fd, JSON.stringify(manifest, null, 2) + '\n'); } finally { fs.closeSync(file); }
           }
         }
       }
@@ -878,8 +903,7 @@ export class NativeRuntime {
     if (text.length > 0 && !text.endsWith('\n')) { text += '\n'; }
     text += row;
     const file = fs.openSync(patchPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-    fs.writeSync(file.fd, text);
-    fs.closeSync(file);
+    try { fs.writeSync(file.fd, text); } finally { fs.closeSync(file); }
   }
   // 只有 harmony-native.json 的 autoReview=true 才会走到这里（见 ensure()）。
   // 旧会话的权限预设可能记成 "auto"。这个预设由 dsh-experimental-auto-review 提供
@@ -910,8 +934,7 @@ export class NativeRuntime {
       let next = text.split(row).join('');
       if (next.trim().length === 0) { next = '[]\n'; }
       const file = fs.openSync(patchPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, next);
-      fs.closeSync(file);
+      try { fs.writeSync(file.fd, next); } finally { fs.closeSync(file); }
     } catch (error) { /* 清理失败只意味着旧插入行仍在 */ }
   }
   // 原生终端插件：随 HAP 以 rawfile 分发，启动时同步进 profile 的 node_modules，
@@ -969,8 +992,7 @@ export class NativeRuntime {
       }
       if (changed) {
         const file = fs.openSync(patchPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-        fs.writeSync(file.fd, text);
-        fs.closeSync(file);
+        try { fs.writeSync(file.fd, text); } finally { fs.closeSync(file); }
       }
     } catch (error) { /* 插件没装上只是没有侧栏终端入口 */ }
   }
@@ -1239,7 +1261,7 @@ export class NativeRuntime {
     this.ready = false;
     this.root = '';
     this.env = {};
-    await this.ensure();
+    await this.ensure(onInstalling);
     if (onInstalling !== undefined) { onInstalling(false); }
   }
   // 引擎的 stdout/stderr 追加写文件，排查终端/API 报错时能直接看。
@@ -1261,8 +1283,7 @@ export class NativeRuntime {
         size = 0;
       }
       const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.APPEND);
-      fs.writeSync(file.fd, safe);
-      fs.closeSync(file);
+      try { fs.writeSync(file.fd, safe); } finally { fs.closeSync(file); }
       this.logBytes[name] = size + bytes;
     } catch (error) { /* 日志失败不影响运行 */ }
   }
@@ -1273,8 +1294,7 @@ export class NativeRuntime {
       const dir = this.context.filesDir + '/logs';
       if (!fs.accessSync(dir)) { fs.mkdirSync(dir, true); }
       const file = fs.openSync(dir + '/' + name, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, redactLogText(text));
-      fs.closeSync(file);
+      try { fs.writeSync(file.fd, redactLogText(text)); } finally { fs.closeSync(file); }
     } catch (error) { /* 日志写不进去不能影响主流程 */ }
   }
   // 启动时准备日志目录并检查上次遗留的 dsh.log：连续写入只在累计超限时轮转，

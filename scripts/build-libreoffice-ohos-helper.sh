@@ -49,8 +49,8 @@ fi
 "$OHOS_LLVM_BIN/clang++" --target=aarch64-linux-ohos \
   --sysroot="$OHOS_SDK/native/sysroot" -fuse-ld=lld -Qunused-arguments \
   "${prefix_map_flags[@]}" \
-  -std=c++17 -O2 -fPIC -fvisibility=hidden -shared \
-  -Wl,--no-undefined,-soname,libdshoffice.so \
+  -std=c++17 -O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fvisibility=hidden -shared \
+  -Wl,--no-undefined,-z,relro,-z,now,-soname,libdshoffice.so \
   -I"$core/include" -I"$worker_source" -I"$kit/engine/native" -x c++ - -ldl -o "$library" <<'CPP'
 #include <cstddef>
 #include <cxxabi.h>

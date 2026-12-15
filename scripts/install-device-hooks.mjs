@@ -57,6 +57,10 @@ const node = path.join(sysroot, 'bin', 'node');
 
 if (!existsSync(hooksDir)) mkdirSync(hooksDir, { recursive: true });
 
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
 /** shebang 后的一行注释要说明「升级会失效，重跑本脚本」。 */
 function wrapper(comment, command) {
   return [
@@ -65,7 +69,7 @@ function wrapper(comment, command) {
     '# 应用升级会整棵重建 runtime-<ver>；若钩子报 127，重跑：',
     '#   node scripts/install-device-hooks.mjs',
     '# ' + comment,
-    'exec ' + JSON.stringify(node) + ' ' + command,
+    'exec ' + shellQuote(node) + ' ' + command,
     ''
   ].join('\n');
 }

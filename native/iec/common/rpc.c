@@ -63,10 +63,16 @@ int iec_rpc_call_fds(const char *path, uint32_t op, const void *body, uint32_t l
         return -1;
     }
 
+    if (out && r.len > out_max) {
+        if (out_len) *out_len = out_max;
+        sock_reply_free(&r);
+        sock_close(&c);
+        errno = EMSGSIZE;
+        return -1;
+    }
     if (out_len) *out_len = r.len;
     if (out && r.len) {
-        uint32_t n = r.len < out_max ? r.len : out_max;
-        memcpy(out, r.body, n);
+        memcpy(out, r.body, r.len);
     }
     sock_reply_free(&r);
     sock_close(&c);

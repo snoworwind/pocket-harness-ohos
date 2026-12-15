@@ -47,6 +47,9 @@ node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配
 ### WSL / Linux（原生库）
 
 `native/iec` 的算法/服务端可在宿主测试；交叉编译需要 OHOS SDK 与构建根目录：把 `scripts/env.sh.example` 复制为 `scripts/env.sh`，按本机情况设置 `OHOS_SDK`、`NATIVE_BASE` 等路径。
+- **Node / 引擎版本唯一真源**：Node 版本以 `native/iec/scripts/lib/node-version.sh`（`NODE_VERSION`）为准，引擎版本以 `scripts/pack-native.sh`（`ENGINE_VERSION`）为准。若本机存在多套构建树（例如旧版 Node 与新版 Node 共存），重编 `libnode.so`、`pty.node`、`harmony_image.node` 或执行 `pack-native.sh` 前必须先核对 `NATIVE_ROOT`、`IEC_NODE_SRC`、`IEC_NODE_BUILD` 与当前 `NODE_VERSION` / `ENGINE_VERSION` 一致（相关脚本已内置版本强校验，不匹配会直接失败）。
+- **`iec/scripts/env.sh` 覆写顺序**：在机器本地的 `iec/scripts/env.sh` 中，若需要 `source env.sh.example`，必须先设置 `OHOS_SDK` 等本地覆盖值再 `source env.sh.example`；反之 `env.sh.example` 里的 `${OHOS_SDK:-/apps/harmony/...}` 会先把默认路径填进去，导致后面的 `: "${OHOS_SDK:=...}"` 失效。
+- **构建信息清理**：交叉编译必须保留 `IEC_PREFIX_MAP_FLAGS`（`-ffile-prefix-map=...`）将构建目录、SDK 路径与 `$HOME` 映射到 `/build/...`，避免把本机路径与用户名编进 `.so`；打包后必须通过 `npm run audit:release` 检查二进制字符串与 tar 归档元数据。
 
 - 从 Windows 仓库同步源码到 Linux 构建树时**必须转成 LF**；不要把 Windows 生成的 `build-cmake/` 带过去。
 - 单个命令库：`bash native/iec/scripts/optional/build_<tool>.sh`（如 `build_git.sh`、`build_gitlfs.sh`、`build_gh.sh`、`build_python.sh`）；ripgrep 用 `bash scripts/rg/build-ripgrep.sh`，node-pty 用 `bash scripts/pty/build-node-pty.sh`。

@@ -26,6 +26,10 @@
 
 #include "exif.h"
 
+#define PH_MAX_IMAGE_PIXELS 100000000ULL
+#define PH_MAX_GIF_FRAMES 1024
+#define PH_MAX_GIF_TOTAL_PIXELS 100000000ULL
+
 /* ── Error codes matching @deepseek-ai/dsh-attachment-local ─────────────────── */
 typedef enum {
   PH_OK = 0,
@@ -205,8 +209,8 @@ static ph_status_t decode_png_rgba_or_rgb(
     return make_error(PH_ERR_INVALID_IMAGE, err_buf, err_cap, "png_create_info_struct failed.");
   }
 
-  uint8_t *pixels = NULL;
-  png_bytep *rows = NULL;
+  uint8_t * volatile pixels = NULL;
+  png_bytep * volatile rows = NULL;
   if (setjmp(png_jmpbuf(png))) {
     free(rows);
     free(pixels);
@@ -250,7 +254,9 @@ static ph_status_t decode_png_rgba_or_rgb(
 
   png_read_update_info(png, info);
   png_size_t rowbytes = png_get_rowbytes(png, info);
-  if ((uint64_t)w * (uint64_t)h > 100000000ULL ||
+  if (rowbytes == 0 ||
+      (uint64_t)w * (uint64_t)target_channels != (uint64_t)rowbytes ||
+      (uint64_t)w * (uint64_t)h > PH_MAX_IMAGE_PIXELS ||
       (uint64_t)h > SIZE_MAX / (uint64_t)rowbytes) {
     png_error(png, "PNG dimensions or allocation out of bounds.");
   }
@@ -273,7 +279,6 @@ static ph_status_t decode_png_rgba_or_rgb(
     free(pixels);
     return PH_OK;
   }
-  (void)target_channels;
   *out_pixels = pixels;
   *out_w = (int)w;
   *out_h = (int)h;
@@ -411,8 +416,8 @@ static ph_status_t decode_jpeg_rgb_or_rgba(
   jerr.pub.error_exit = ph_jpeg_error_exit;
   jerr.pub.emit_message = ph_jpeg_emit_message;
 
-  uint8_t *pixels = NULL;
-  uint8_t *scanline = NULL;
+  uint8_t * volatile pixels = NULL;
+  uint8_t * volatile scanline = NULL;
   if (setjmp(jerr.jmp)) {
     free(scanline);
     free(pixels);
@@ -707,16 +712,78 @@ static ph_status_t probe_gif(const uint8_t *data, size_t len, ph_image_info_t *i
   return PH_OK;
 }
 
+static int count_gif_frames(const uint8_t *data, size_t len, int max_frames, int *out_frames) {
+  if (len < 13) return 0;
+  uint8_t packed = data[10];
+  size_t pos = 13;
+  if (packed & 0x80) {
+    size_t gct_bytes = (size_t)3 * ((size_t)1 << ((packed & 0x07) + 1));
+    if (pos + gct_bytes > len) return 0;
+    pos += gct_bytes;
+  }
+  int frames = 0;
+  while (pos < len) {
+    uint8_t intro = data[pos++];
+    if (intro == 0x3b) {
+      break;
+    } else if (intro == 0x21) {
+      if (pos >= len) break;
+      pos++;
+      if (!skip_gif_subblocks(data, len, &pos)) break;
+    } else if (intro == 0x2c) {
+      if (pos + 9 > len) break;
+      frames++;
+      if (frames > max_frames) {
+        *out_frames = frames;
+        return 1;
+      }
+      uint8_t lpacked = data[pos + 8];
+      pos += 9;
+      if (lpacked & 0x80) {
+        size_t lct_bytes = (size_t)3 * ((size_t)1 << ((lpacked & 0x07) + 1));
+        if (pos + lct_bytes > len) break;
+        pos += lct_bytes;
+      }
+      if (pos >= len) break;
+      pos++;
+      if (!skip_gif_subblocks(data, len, &pos)) break;
+    } else {
+      break;
+    }
+  }
+  *out_frames = frames;
+  return 1;
+}
+
 static ph_status_t decode_gif_rgb_or_rgba(
     const uint8_t *data, size_t len, int want_alpha, int verify_only,
     uint8_t **out_pixels, int *out_w, int *out_h, char *err_buf, size_t err_cap) {
-  if (len > (size_t)INT_MAX) {
-    return make_error(PH_ERR_INVALID_IMAGE, err_buf, err_cap, "GIF input too large.");
+  if (len < 13 || len > (size_t)INT_MAX) {
+    return make_error(PH_ERR_INVALID_IMAGE, err_buf, err_cap, "GIF input invalid or too large.");
   }
+  uint32_t hdr_w = read_u16_le(data + 6);
+  uint32_t hdr_h = read_u16_le(data + 8);
+  if (hdr_w == 0 || hdr_h == 0) {
+    return make_error(PH_ERR_INVALID_IMAGE, err_buf, err_cap, "Invalid GIF dimensions.");
+  }
+  uint64_t frame_pixels = (uint64_t)hdr_w * (uint64_t)hdr_h;
+  if (frame_pixels > PH_MAX_IMAGE_PIXELS) {
+    return make_error(PH_ERR_TOO_MANY_PIXELS, err_buf, err_cap, "GIF dimensions exceed safety limit.");
+  }
+
   int *delays = NULL;
   int w = 0, h = 0, frames = 0, comp = 0;
   int req_comp = want_alpha ? 4 : 3;
   if (verify_only) {
+    int scanned_frames = 0;
+    if (!count_gif_frames(data, len, PH_MAX_GIF_FRAMES, &scanned_frames) || scanned_frames <= 0) {
+      return make_error(PH_ERR_INVALID_IMAGE, err_buf, err_cap, "Malformed or empty GIF data.");
+    }
+    if (scanned_frames > PH_MAX_GIF_FRAMES ||
+        (uint64_t)scanned_frames > PH_MAX_GIF_TOTAL_PIXELS / frame_pixels) {
+      return make_error(PH_ERR_TOO_MANY_PIXELS, err_buf, err_cap,
+                        "GIF frame count or total decoded pixels exceed safety limit.");
+    }
     stbi_uc *all = stbi_load_gif_from_memory(data, (int)len, &delays, &w, &h, &frames, &comp, 4);
     free(delays);
     if (!all || w <= 0 || h <= 0 || frames <= 0) {
@@ -771,6 +838,11 @@ static ph_status_t decode_any(const uint8_t *data, size_t len, ph_format_t fmt,
   }
 }
 
+typedef struct {
+  unsigned char *mem;
+  unsigned long mem_size;
+} ph_jpeg_mem_out_t;
+
 static int encode_jpeg_rgb(const uint8_t *rgb, int w, int h, int quality,
                            uint8_t **out_buf, size_t *out_len) {
   struct jpeg_compress_struct cinfo;
@@ -780,17 +852,18 @@ static int encode_jpeg_rgb(const uint8_t *rgb, int w, int h, int quality,
   cinfo.err = jpeg_std_error(&jerr.pub);
   jerr.pub.error_exit = ph_jpeg_error_exit;
 
-  unsigned char *mem = NULL;
-  unsigned long mem_size = 0;
+  ph_jpeg_mem_out_t *dest = (ph_jpeg_mem_out_t *)calloc(1, sizeof(ph_jpeg_mem_out_t));
+  if (!dest) return 0;
 
   if (setjmp(jerr.jmp)) {
-    free(mem);
+    free(dest->mem);
+    free(dest);
     jpeg_destroy_compress(&cinfo);
     return 0;
   }
 
   jpeg_create_compress(&cinfo);
-  jpeg_mem_dest(&cinfo, &mem, &mem_size);
+  jpeg_mem_dest(&cinfo, &dest->mem, &dest->mem_size);
   cinfo.image_width = (JDIMENSION)w;
   cinfo.image_height = (JDIMENSION)h;
   cinfo.input_components = 3;
@@ -807,8 +880,9 @@ static int encode_jpeg_rgb(const uint8_t *rgb, int w, int h, int quality,
   jpeg_finish_compress(&cinfo);
   jpeg_destroy_compress(&cinfo);
 
-  *out_buf = (uint8_t *)mem;
-  *out_len = (size_t)mem_size;
+  *out_buf = (uint8_t *)dest->mem;
+  *out_len = (size_t)dest->mem_size;
+  free(dest);
   return 1;
 }
 
@@ -1044,8 +1118,8 @@ static napi_value start_probe_job(napi_env env, napi_callback_info cb_info, int 
       if (napi_get_named_property(env, argv[1], "maxPixels", &prop) == napi_ok &&
           napi_typeof(env, prop, &pt) == napi_ok && pt == napi_number) {
         double v = 0;
-        napi_get_value_double(env, prop, &v);
-        if (v >= 0) {
+        if (napi_get_value_double(env, prop, &v) == napi_ok &&
+            isfinite(v) && v >= 0.0 && v < 18446744073709551616.0) {
           job->has_max_pixels = 1;
           job->max_pixels = (uint64_t)v;
         }
@@ -1053,8 +1127,8 @@ static napi_value start_probe_job(napi_env env, napi_callback_info cb_info, int 
       if (napi_get_named_property(env, argv[1], "maxDimension", &prop) == napi_ok &&
           napi_typeof(env, prop, &pt) == napi_ok && pt == napi_number) {
         double v = 0;
-        napi_get_value_double(env, prop, &v);
-        if (v >= 0 && v <= (double)UINT32_MAX) {
+        if (napi_get_value_double(env, prop, &v) == napi_ok &&
+            isfinite(v) && v >= 0.0 && v <= (double)UINT32_MAX) {
           job->has_max_dimension = 1;
           job->max_dimension = (uint32_t)v;
         }
@@ -1120,6 +1194,12 @@ static void transform_execute(napi_env env, void *data) {
   ph_image_info_t info;
   job->status = probe_any(job->input, job->input_len, &info, job->err_msg, sizeof(job->err_msg));
   if (job->status != PH_OK) return;
+
+  if ((uint64_t)info.width * (uint64_t)info.height > PH_MAX_IMAGE_PIXELS) {
+    job->status = make_error(PH_ERR_TOO_MANY_PIXELS, job->err_msg, sizeof(job->err_msg),
+                             "Image exceeds internal decode safety limit.");
+    return;
+  }
 
   ph_format_t fmt = detect_format(job->input, job->input_len);
   int channels = job->has_alpha ? 4 : 3;
@@ -1237,25 +1317,31 @@ static void transform_complete(napi_env env, napi_status status, void *data) {
   } else {
     void *ab_ptr = NULL;
     napi_value ab, u8, obj, v;
-    napi_create_arraybuffer(env, job->out_len, &ab_ptr, &ab);
-    if (job->out_len > 0 && ab_ptr) {
-      memcpy(ab_ptr, job->out_data, job->out_len);
+    if (napi_create_arraybuffer(env, job->out_len, &ab_ptr, &ab) != napi_ok ||
+        (job->out_len > 0 && !ab_ptr)) {
+      napi_reject_deferred(env, job->deferred, build_coded_error(env, PH_ERR_FAILED, "Failed to allocate output ArrayBuffer."));
+    } else {
+      if (job->out_len > 0) {
+        memcpy(ab_ptr, job->out_data, job->out_len);
+      }
+      if (napi_create_typedarray(env, napi_uint8_array, job->out_len, ab, 0, &u8) != napi_ok) {
+        napi_reject_deferred(env, job->deferred, build_coded_error(env, PH_ERR_FAILED, "Failed to create output Uint8Array."));
+      } else {
+        napi_create_object(env, &obj);
+        napi_set_named_property(env, obj, "data", u8);
+
+        napi_create_string_utf8(env, job->out_media_type, NAPI_AUTO_LENGTH, &v);
+        napi_set_named_property(env, obj, "mediaType", v);
+
+        napi_create_int32(env, job->out_width, &v);
+        napi_set_named_property(env, obj, "width", v);
+
+        napi_create_int32(env, job->out_height, &v);
+        napi_set_named_property(env, obj, "height", v);
+
+        napi_resolve_deferred(env, job->deferred, obj);
+      }
     }
-    napi_create_typedarray(env, napi_uint8_array, job->out_len, ab, 0, &u8);
-
-    napi_create_object(env, &obj);
-    napi_set_named_property(env, obj, "data", u8);
-
-    napi_create_string_utf8(env, job->out_media_type, NAPI_AUTO_LENGTH, &v);
-    napi_set_named_property(env, obj, "mediaType", v);
-
-    napi_create_int32(env, job->out_width, &v);
-    napi_set_named_property(env, obj, "width", v);
-
-    napi_create_int32(env, job->out_height, &v);
-    napi_set_named_property(env, obj, "height", v);
-
-    napi_resolve_deferred(env, job->deferred, obj);
   }
 
   napi_delete_async_work(env, job->work);
@@ -1269,8 +1355,11 @@ static int get_opt_int(napi_env env, napi_value obj, const char *name, int def_v
   napi_valuetype pt;
   if (napi_get_named_property(env, obj, name, &prop) == napi_ok &&
       napi_typeof(env, prop, &pt) == napi_ok && pt == napi_number) {
-    int32_t v = 0;
-    if (napi_get_value_int32(env, prop, &v) == napi_ok) return (int)v;
+    double dv = 0;
+    if (napi_get_value_double(env, prop, &dv) == napi_ok &&
+        isfinite(dv) && dv >= (double)INT32_MIN && dv <= (double)INT32_MAX) {
+      return (int)dv;
+    }
   }
   return def_val;
 }
@@ -1332,7 +1421,8 @@ static napi_value js_transform(napi_env env, napi_callback_info cb_info) {
       if (napi_get_named_property(env, argv[1], "maxBytes", &mb_prop) == napi_ok &&
           napi_typeof(env, mb_prop, &mbt) == napi_ok && mbt == napi_number) {
         double mb = 0;
-        if (napi_get_value_double(env, mb_prop, &mb) == napi_ok && mb > 0) {
+        if (napi_get_value_double(env, mb_prop, &mb) == napi_ok &&
+            isfinite(mb) && mb > 0.0 && mb < (double)SIZE_MAX) {
           job->max_bytes = (size_t)mb;
         }
       }
@@ -1348,10 +1438,9 @@ static napi_value js_transform(napi_env env, napi_callback_info cb_info) {
           for (uint32_t i = 0; i < arr_len && count < MAX_QUALITIES; i++) {
             napi_value elem;
             if (napi_get_element(env, q_prop, i, &elem) == napi_ok) {
-              int32_t q = 85;
-              if (napi_get_value_int32(env, elem, &q) == napi_ok) {
-                if (q < 1) q = 1;
-                if (q > 100) q = 100;
+              double qd = 0;
+              if (napi_get_value_double(env, elem, &qd) == napi_ok && isfinite(qd)) {
+                int q = (qd < 1.0) ? 1 : (qd > 100.0 ? 100 : (int)qd);
                 job->qualities[count++] = q;
               }
             }

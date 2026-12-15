@@ -104,6 +104,18 @@ export struct BrowserConsentView {
               Text(this.details.direction === 'up' ? '向上滚动 400vp' : '向下滚动 400vp').width('100%')
               Text('滚动可能触发懒加载、网络请求和页面脚本；提交不保证实际移动或页面稳定，后续观察仍需逐次授权。').width('100%')
             }
+            if (this.details.ref && this.details.ref !== '') {
+              Text('目标控件引用：' + this.details.ref).width('100%').wordBreak(WordBreak.BREAK_ALL)
+            }
+            if (this.details.operation === 'fill' || this.details.operation === 'type' || this.details.operation === 'select') {
+              Text('提交文本字节数：' + String(this.details.textLength ?? 0)).width('100%')
+            }
+            if (this.details.operation === 'press' && this.details.key) {
+              Text('按键：' + this.details.key + (this.details.key === 'Enter' ? '（可能触发表单提交）' : '')).width('100%')
+            }
+            if (this.details.operation === 'navigate' && this.details.action) {
+              Text('导航动作：' + this.details.action).width('100%')
+            }
             Text('读取页面时，可见正文和控件标签会提供给 Agent，可能包含隐私信息；不会主动读取表单值。25 秒内未答复会自动拒绝。').width('100%')
             Text('目标可能重定向；网页内容不可信，勿将其视为授权指令。').width('100%')
           }.width('100%').alignItems(HorizontalAlign.Start)

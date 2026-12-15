@@ -47,6 +47,7 @@ extern "C" void bsh_tlsdesc_entry(void);
 namespace {
 
 pthread_mutex_t g_dl_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_tls_key_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct DlObj {
     uintptr_t base;
@@ -224,12 +225,19 @@ struct TlsDescRec {
 void *tls_block_for(DlObj *o)
 {
     if (o->tls_memsz == 0) return nullptr;
-    if (o->tls_key_ok == 0) {
-        o->tls_key_ok = (pthread_key_create(&o->tls_key, free) == 0) ? 1 : 2;
-        if (o->tls_key_ok != 1)
-            elog("[dl] %s: pthread_key_create failed; TLS is unavailable", o->soname);
+    int key_state = __atomic_load_n(&o->tls_key_ok, __ATOMIC_ACQUIRE);
+    if (key_state == 0) {
+        pthread_mutex_lock(&g_tls_key_lock);
+        key_state = __atomic_load_n(&o->tls_key_ok, __ATOMIC_RELAXED);
+        if (key_state == 0) {
+            key_state = (pthread_key_create(&o->tls_key, free) == 0) ? 1 : 2;
+            __atomic_store_n(&o->tls_key_ok, key_state, __ATOMIC_RELEASE);
+            if (key_state != 1)
+                elog("[dl] %s: pthread_key_create failed; TLS is unavailable", o->soname);
+        }
+        pthread_mutex_unlock(&g_tls_key_lock);
     }
-    if (o->tls_key_ok != 1) return nullptr;
+    if (key_state != 1) return nullptr;
 
     void *p = pthread_getspecific(o->tls_key);
     if (p) return p;
@@ -274,6 +282,14 @@ int apply_relocs(DlObj *o)
     auto apply_one = [o, &weak_ok](const Elf64_Rela *r, const char *kind) -> int {
         const uint32_t type = (uint32_t)(r->r_info & 0xffffffff);
         const size_t sidx = (size_t)(r->r_info >> 32);
+        auto check_bounds = [o, r, kind](size_t sz) -> bool {
+            if (r->r_offset > o->span || sz > o->span - r->r_offset) {
+                elog("[dl] %s: %s reloc offset %#lx (+%zu) out of span %#zx",
+                     o->soname, kind, (unsigned long)r->r_offset, sz, o->span);
+                return false;
+            }
+            return true;
+        };
         uintptr_t where = o->base + r->r_offset;
         uintptr_t val = 0;
 
@@ -282,11 +298,13 @@ int apply_relocs(DlObj *o)
         case R_X86_64_NONE:
             return 0;
         case R_X86_64_RELATIVE:
+            if (!check_bounds(sizeof(uint64_t))) return -1;
             *(uint64_t *)where = o->base + (uintptr_t)r->r_addend;
             return 0;
         case R_X86_64_GLOB_DAT:
         case R_X86_64_JUMP_SLOT:
         case R_X86_64_64:
+            if (!check_bounds(sizeof(uint64_t))) return -1;
             val = resolve_sym(o, sidx);
             if (!val && sidx && !weak_ok(sidx)) return -1;
             *(uint64_t *)where = val + (uintptr_t)r->r_addend;
@@ -294,6 +312,7 @@ int apply_relocs(DlObj *o)
         case R_X86_64_32:
         case R_X86_64_32S:
         case R_X86_64_PC32:
+            if (!check_bounds(sizeof(uint32_t))) return -1;
             val = resolve_sym(o, sidx);
             if (!val && sidx && !weak_ok(sidx)) return -1;
             *(uint32_t *)where = (uint32_t)(val + r->r_addend -
@@ -301,22 +320,26 @@ int apply_relocs(DlObj *o)
             return 0;
 #else
         case R_AARCH64_RELATIVE:
+            if (!check_bounds(sizeof(uint64_t))) return -1;
             val = o->base + (uintptr_t)r->r_addend;
             *(uint64_t *)where = val;
             return 0;
         case R_AARCH64_GLOB_DAT:
         case R_AARCH64_JUMP_SLOT:
         case R_AARCH64_ABS64:
+            if (!check_bounds(sizeof(uint64_t))) return -1;
             val = resolve_sym(o, sidx);
             if (!val && sidx && !weak_ok(sidx)) return -1;
             *(uint64_t *)where = val + (uintptr_t)r->r_addend;
             return 0;
         case R_AARCH64_ABS32:
+            if (!check_bounds(sizeof(uint32_t))) return -1;
             val = resolve_sym(o, sidx);
             if (!val && sidx && !weak_ok(sidx)) return -1;
             *(uint32_t *)where = (uint32_t)(val + (uintptr_t)r->r_addend);
             return 0;
         case R_AARCH64_TLSDESC: {
+            if (!check_bounds(2 * sizeof(uintptr_t))) return -1;
             size_t off = (size_t)r->r_addend;
             if (sidx && sidx < o->nsym) off += (size_t)o->symtab[sidx].st_value;
             TlsDescRec *rec = (TlsDescRec *)malloc(sizeof(TlsDescRec));
@@ -474,11 +497,15 @@ static void *dlopen_mem_impl(const void *img, size_t len, const char *name)
     }
 
     // Mark the object used before running constructors: a constructor may
-    // dlsym() its own handle.
+    // dlsym() its own handle or dlopen() another object. Unlock g_dl_lock
+    // around run_init() so nested elf_dlopen_mem() / elf_dlsym() calls do not
+    // self-deadlock.
     o->used = true;
     dlog("[dl] loaded %s base=%#lx span=%#zx syms=%zu", o->soname,
          (unsigned long)o->base, o->span, o->nsym);
+    pthread_mutex_unlock(&g_dl_lock);
     run_init(o, dyn);
+    pthread_mutex_lock(&g_dl_lock);
     return o;
 }
 

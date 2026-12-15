@@ -26,6 +26,7 @@ export class BackgroundKeepAlive {
   private tail: Promise<void> = Promise.resolve();
 
   start(context: common.UIAbilityContext): Promise<boolean> {
+    if (this.active) { return Promise.resolve(true); }
     const generation = ++this.generation;
     const run = this.tail.then(
       () => this.doStart(context, generation),

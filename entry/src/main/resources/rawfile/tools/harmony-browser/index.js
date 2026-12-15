@@ -1,7 +1,7 @@
 import { connectRelay } from './client-relay.js';
 import { createCredentialProvider } from './credential-provider.js';
 import { encodeText, validateKey, validateRef } from './observe.js';
-import { BrowserDecision, classifyOperation } from './policy.js';
+import { BrowserDecision, classifyOperation, isBlockedHost } from './policy.js';
 import { encodedTextLength, recordAudit, urlAuditFields } from './audit.js';
 import { randomBytes } from 'node:crypto';
 import { requestBrowserLaunch } from './launch.js';
@@ -68,11 +68,6 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
     // that changes later must not retroactively approve a call that never went
     // through the Auto reviewer's tools/pre-execute gate.
     const initialPreset = browserSessionPreset(ctx, agent);
-    const getAutoPermission = () => {
-      live(agent, signal);
-      if (!browserAutoApprovalAllowed(initialPreset)) return false;
-      return browserSessionPreset(ctx, agent) === initialPreset;
-    };
     // Validate before acquiring a credential or contacting the relay.
     // A malformed or unsafe argument is still an attempt worth recording: it
     // never reaches the policy layer, so without this the trail would be blind
@@ -116,7 +111,7 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       args = { offset, limit };
     } else if (operation !== 'observe' || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) throw new Error('Invalid arguments');
     } catch (error) {
-      recordAudit({ operation, outcome: 'invalid', code: 'invalid_arguments' });
+      recordAudit({ operation, sessionId: agent.id, outcome: 'invalid', code: 'invalid_arguments' });
       throw error;
     }
     // The isolated browser is only offered under a preset that already permits
@@ -126,7 +121,7 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
     // the relay is contacted. The native dialog is no longer a fallback for
     // them, so the tool cannot be used to browse under a stricter preset.
     if (!browserAutoApprovalAllowed(initialPreset)) {
-      recordAudit({ operation, decision: BrowserDecision.Forbid,
+      recordAudit({ operation, sessionId: agent.id, decision: BrowserDecision.Forbid,
         reason: 'browser tools require the auto or danger-full-access preset', outcome: 'forbid' });
       throw new Error('Browser tools require the auto or danger-full-access permission preset; switch this session\'s preset first.');
     }
@@ -134,9 +129,15 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
     // credential is fetched or the relay is contacted, so no preset can turn it
     // into a silent allow. The reason is concrete, not a generic denial.
     const policy = classifyOperation(operation, args, { preset: initialPreset });
+    const getAutoPermission = () => {
+      live(agent, signal);
+      if (policy.decision !== BrowserDecision.Allow) return false;
+      if (!browserAutoApprovalAllowed(initialPreset)) return false;
+      return browserSessionPreset(ctx, agent) === initialPreset;
+    };
     // Build the audit line from validated arguments only; it never carries page
     // content, entered text or credentials (see audit.js).
-    const audit = { operation, decision: policy.decision };
+    const audit = { operation, sessionId: agent.id, decision: policy.decision };
     if (policy.decision !== BrowserDecision.Allow) audit.reason = policy.reason;
     if (operation === 'open') Object.assign(audit, urlAuditFields(args.url));
     if (operation === 'click' || operation === 'hover' || operation === 'fill' ||
@@ -184,16 +185,17 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       }
       if (operation === 'text') {
         const rendered = renderUntrustedBrowserResult(result.value, 32000);
-        return result.value.includes('"truncated":true')
+        let isTruncated = false;
+        try { isTruncated = JSON.parse(result.value)?.truncated === true; } catch {}
+        return isTruncated
           ? rendered + '\nNOTE: text window ended before the page did; request the next window with a higher offset.'
           : rendered;
       }
       if (operation === 'observe') {
-        const rendered = renderUntrustedBrowserResult(result.value);
-        // "truncated":true is emitted by our fixed snapshot program, not page
-        // prose. A hostile page could forge the substring, but the worst case is
-        // one extra observation, so a cheap check is enough here.
-        return result.value.includes('"truncated":true')
+        const rendered = renderUntrustedBrowserResult(result.value, 16000);
+        let isTruncated = false;
+        try { isTruncated = JSON.parse(result.value)?.truncated === true; } catch {}
+        return isTruncated
           ? rendered + '\nNOTE: snapshot was truncated at the element/node limit; scroll or observe again to see the rest.'
           : rendered;
       }
@@ -230,6 +232,7 @@ export function validateUrl(value) {
   let url;
   try { url = new URL(value); } catch { throw new Error('Invalid URL'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Only HTTP(S) URLs without credentials are allowed');
+  if (isBlockedHost(url.hostname)) throw new Error('Private or loopback URLs are not allowed');
   // Percent-encoding inflates non-ASCII paths ~9x, so the bound must be checked
   // on the canonical form that actually travels over the relay; otherwise an
   // oversized URL only fails later with a misleading transport error.
@@ -295,7 +298,7 @@ export function createBrowserCore(binding, { timeoutMs = 30000, maxPending = 16 
         validateRef(args.ref);
         request = Object.freeze({ operation, ref: args.ref, text: encodeText(args.value) });
       } else if (operation === 'text') {
-        if (keys.length !== 2 || keys[0] !== 'offset' || keys[1] !== 'limit') throw new Error('Expected offset and limit only');
+        if (keys.length !== 2 || !Object.hasOwn(args, 'offset') || !Object.hasOwn(args, 'limit')) throw new Error('Expected offset and limit only');
         if (!Number.isSafeInteger(args.offset) || args.offset < 0 || args.offset > 200000) throw new Error('Invalid text offset');
         if (!Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > 8000) throw new Error('Invalid text limit');
         request = Object.freeze({ operation, offset: args.offset, limit: args.limit });

@@ -4,6 +4,8 @@
 #include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -85,15 +87,22 @@ ssize_t recvWithFds(int fd, void* data, size_t len, std::vector<int>& out_fds) {
     return r;
 }
 
-int PeerPidOf(int fd) {
+bool VerifyPeerAndGetPid(int fd, int* out_pid) {
     struct ucred cred;
     socklen_t len = sizeof cred;
 
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0) {
         Logger::GetInstance()->LogW("[server] SO_PEERCRED failed: %s", strerror(errno));
-        return 0;
+        return false;
     }
-    return static_cast<int>(cred.pid);
+    if (cred.uid != geteuid()) {
+        Logger::GetInstance()->LogW("[server] rejecting peer uid=%u (expected %u)",
+                                    static_cast<unsigned>(cred.uid),
+                                    static_cast<unsigned>(geteuid()));
+        return false;
+    }
+    if (out_pid) *out_pid = static_cast<int>(cred.pid);
+    return true;
 }
 
 }  // namespace
@@ -178,9 +187,14 @@ void SockServer::start() {
     listen_fd_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (listen_fd_ < 0) throw std::runtime_error(std::string("socket: ") + strerror(errno));
     unlink(path_.c_str());  // clean up a leftover old socket file
-    if (bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0 ||
-        listen(listen_fd_, 16) < 0)
-        throw std::runtime_error(std::string("bind/listen: ") + strerror(errno));
+    if (bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0)
+        throw std::runtime_error(std::string("bind: ") + strerror(errno));
+    if (chmod(path_.c_str(), 0600) < 0) {
+        Logger::GetInstance()->LogW("[server] chmod 0600 %s failed: %s",
+                                    path_.c_str(), strerror(errno));
+    }
+    if (listen(listen_fd_, 16) < 0)
+        throw std::runtime_error(std::string("listen: ") + strerror(errno));
     bound_ = true;
     // The server is usually put in the background; the logger flushes stderr.
     Logger::GetInstance()->LogI("[server] listening on %s", path_.c_str());
@@ -229,9 +243,17 @@ void SockServer::run() {
                     Logger::GetInstance()->LogW("[server] too many clients, dropping connection");
                     close(c);
                 } else {
+                    int peer_pid = 0;
+                    if (!VerifyPeerAndGetPid(c, &peer_pid)) {
+                        close(c);
+                        continue;
+                    }
+                    // Bound sendAll() blocking time on a stalled client.
+                    struct timeval snd_tv {5, 0};
+                    setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &snd_tv, sizeof snd_tv);
                     // The peer credentials are taken once, here, and travel with the
                     // connection for as long as it lives; see Packet::caller.
-                    conns[c].peer_pid = PeerPidOf(c);
+                    conns[c].peer_pid = peer_pid;
                 }
                 continue;
             }
@@ -255,8 +277,20 @@ void SockServer::run() {
             }
             Conn& c = it->second;
             // Fds are attached to the first byte of the message, which starts at
-            // this offset in the connection's byte stream.
-            if (!got.empty()) c.fds[c.consumed + c.buf.size()] = std::move(got);
+            // this offset in the connection's byte stream. Close any overwritten
+            // or excess pending fds so a client cannot exhaust EMFILE.
+            if (!got.empty()) {
+                const size_t fd_off = c.consumed + c.buf.size();
+                auto existing = c.fds.find(fd_off);
+                if (existing != c.fds.end()) {
+                    closeFds(existing->second);
+                    existing->second = std::move(got);
+                } else if (c.fds.size() >= 4) {
+                    closeFds(got);
+                } else {
+                    c.fds[fd_off] = std::move(got);
+                }
+            }
             c.buf.insert(c.buf.end(), tmp, tmp + r);
             if (!drain(fd, c)) to_close.push_back(fd);
         }
@@ -326,6 +360,13 @@ bool SockServer::drain(int fd, Conn& c) {
 
         c.buf.erase(c.buf.begin(), c.buf.begin() + total);
         c.consumed += total;
+
+        // Close any unexpected SCM_RIGHTS fds that arrived mid-packet rather
+        // than on a packet boundary, so they cannot accumulate in c.fds.
+        for (auto fdit = c.fds.begin(); fdit != c.fds.end() && fdit->first < c.consumed; ) {
+            closeFds(fdit->second);
+            fdit = c.fds.erase(fdit);
+        }
 
         dispatch(fd, p);
         closeFds(p.fds);  // the handler owns what it dups; the rest is ours to close

@@ -15,7 +15,6 @@
 // are printed relative to the handler so llvm-symbolizer can resolve them
 // against the object this file is linked into.
 #include <errno.h>
-#include <execinfo.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -69,26 +68,58 @@ char* getpass(const char* prompt) {
     return buf;
 }
 
-/* Fatal signal: print the signal, the fault address and every frame relative to
- * this handler. The offset is enough for llvm-symbolizer to name the function
- * when pointed at the object, and it avoids dladdr() (and _GNU_SOURCE). */
+static void fatal_write_str(const char* s) {
+    size_t len = 0;
+    while (s[len] != '\0') len++;
+    if (len > 0) {
+        ssize_t w = write(STDERR_FILENO, s, len);
+        (void)w;
+    }
+}
+
+static void fatal_write_dec(int v) {
+    char buf[16];
+    size_t i = sizeof buf;
+    unsigned int u;
+    if (v < 0) {
+        fatal_write_str("-");
+        u = (unsigned int)(-(v + 1)) + 1u;
+    } else {
+        u = (unsigned int)v;
+    }
+    do {
+        buf[--i] = (char)('0' + (u % 10u));
+        u /= 10u;
+    } while (u > 0 && i > 0);
+    ssize_t w = write(STDERR_FILENO, buf + i, sizeof buf - i);
+    (void)w;
+}
+
+static void fatal_write_hex(uintptr_t v) {
+    static const char kHex[] = "0123456789abcdef";
+    char buf[2 + sizeof(uintptr_t) * 2];
+    buf[0] = '0';
+    buf[1] = 'x';
+    for (int i = (int)(sizeof(uintptr_t) * 2) - 1; i >= 0; i--) {
+        buf[2 + i] = kHex[v & 0xfu];
+        v >>= 4;
+    }
+    ssize_t w = write(STDERR_FILENO, buf, sizeof buf);
+    (void)w;
+}
+
+/* Fatal signal: async-signal-safe minimal report using write(2) only (no
+ * backtrace() or snprintf(), which may allocate or lock in a signal handler). */
 static void IecFatalHandler(int sig, siginfo_t* si, void* uc) {
     (void)uc;
-    void* bt[40];
-    int n = backtrace(bt, sizeof bt / sizeof bt[0]);
-    unsigned long anchor = (unsigned long)(uintptr_t)&IecFatalHandler;
-    char buf[192];
-    int len = snprintf(buf, sizeof buf,
-                       "\n[IEC] FATAL signal %d addr=%p anchor=%p frames=%d\n",
-                       sig, si ? si->si_addr : NULL, (void*)anchor, n);
-    if (len > 0) { ssize_t w = write(2, buf, (size_t)len); (void)w; }
-    for (int i = 0; i < n; i++) {
-        long delta = (long)(uintptr_t)bt[i] - (long)anchor;
-        len = snprintf(buf, sizeof buf, "[IEC]   #%d %p delta=%+ld\n",
-                       i, bt[i], delta);
-        if (len > 0) { ssize_t w = write(2, buf, (size_t)len); (void)w; }
-    }
-    _exit(139);
+    fatal_write_str("\n[IEC] FATAL signal ");
+    fatal_write_dec(sig);
+    fatal_write_str(" addr=");
+    fatal_write_hex(si ? (uintptr_t)si->si_addr : 0u);
+    fatal_write_str(" anchor=");
+    fatal_write_hex((uintptr_t)&IecFatalHandler);
+    fatal_write_str("\n");
+    _exit(128 + (sig & 0x7f));
 }
 
 /* A stack overflow can exhaust the stack the handler would run on, leaving

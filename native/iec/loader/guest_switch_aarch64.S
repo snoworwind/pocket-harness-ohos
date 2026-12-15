@@ -15,6 +15,17 @@
 // serialized with g_inproc_lock; fork-based child runs use per-process
 // copies and are unaffected.
 elf_switch_to_guest:
+    sub  sp, sp, #160
+    stp  x19, x20, [sp, #0]
+    stp  x21, x22, [sp, #16]
+    stp  x23, x24, [sp, #32]
+    stp  x25, x26, [sp, #48]
+    stp  x27, x28, [sp, #64]
+    stp  x29, x30, [sp, #80]
+    stp  d8,  d9,  [sp, #96]
+    stp  d10, d11, [sp, #112]
+    stp  d12, d13, [sp, #128]
+    stp  d14, d15, [sp, #144]
     adrp x2, elf_host_ctx
     add  x2, x2, :lo12:elf_host_ctx
     mov  x3, sp
@@ -28,9 +39,18 @@ elf_switch_to_guest:
     adrp x2, elf_host_ctx
     add  x2, x2, :lo12:elf_host_ctx
     ldr  x3, [x2]
-    ldr  x4, [x2, #8]
     mov  sp, x3
-    mov  x30, x4
+    ldp  d14, d15, [sp, #144]
+    ldp  d12, d13, [sp, #128]
+    ldp  d10, d11, [sp, #112]
+    ldp  d8,  d9,  [sp, #96]
+    ldp  x29, x30, [sp, #80]
+    ldp  x27, x28, [sp, #64]
+    ldp  x25, x26, [sp, #48]
+    ldp  x23, x24, [sp, #32]
+    ldp  x21, x22, [sp, #16]
+    ldp  x19, x20, [sp, #0]
+    add  sp, sp, #160
     mov  x0, #0
     ret
     .size elf_switch_to_guest, .-elf_switch_to_guest

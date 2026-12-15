@@ -43,6 +43,7 @@ canonicalPath = function canonicalPathCached(path) {
 collectInstallationScopePackages = function collectInstallationScopePackagesCached(installAnchor, skippedBundles) {
   __phSetImmutablePrefix(installAnchor);
   const skippedKey = Array.from(skippedBundles ?? []).sort().join(",");
+  const runtimeKey = (typeof process !== "undefined" && process.env && process.env.IEC_SYSROOT) ? process.env.IEC_SYSROOT : "";
   let cachePath = null;
   let appVersion = "";
   try {
@@ -54,8 +55,9 @@ collectInstallationScopePackages = function collectInstallationScopePackagesCach
   if (cachePath !== null) {
     try {
       const cached = JSON.parse(readFileSync(cachePath, "utf8"));
-      if (cached && cached.v === 1 && cached.installAnchor === installAnchor &&
+      if (cached && cached.v === 2 && cached.installAnchor === installAnchor &&
           cached.appVersion === appVersion && cached.skipped === skippedKey &&
+          cached.runtimeKey === runtimeKey &&
           Array.isArray(cached.packageNames) && Array.isArray(cached.packageDirs) &&
           Array.isArray(cached.declarers) && Array.isArray(cached.versions)) {
         return {
@@ -69,18 +71,23 @@ collectInstallationScopePackages = function collectInstallationScopePackagesCach
   }
   const result = __phOrigCollectInstallationScopePackages(installAnchor, skippedBundles);
   if (cachePath !== null) {
+    const tmpPath = cachePath + "." + String(process.pid) + "." + Math.random().toString(36).slice(2) + ".tmp";
     try {
-      writeFileSync(cachePath, JSON.stringify({
-        v: 1,
+      writeFileSync(tmpPath, JSON.stringify({
+        v: 2,
         installAnchor,
         appVersion,
+        runtimeKey,
         skipped: skippedKey,
         packageNames: Array.from(result.packageNames),
         packageDirs: Array.from(result.packageDirs.entries()),
         declarers: Array.from(result.declarers.entries()),
         versions: Array.from(result.versions.entries())
       }));
-    } catch {}
+      renameSync(tmpPath, cachePath);
+    } catch {
+      try { unlinkSync(tmpPath); } catch {}
+    }
   }
   return result;
 };
@@ -127,7 +134,7 @@ export function applyBootPerfPatch(source) {
 
 export function applyClientModulesPerfPatch(source) {
   if (source.includes(CLIENT_MARKER)) return { source, changed: false };
-  if (!/\bvar\s+ClientModuleRegistry\s*=/.test(source) || !/\bnearestPackage\s*\(/.test(source)) {
+  if (!/\b(?:var|let|const|class)\s+ClientModuleRegistry\b/.test(source) || !/\bnearestPackage\s*\(/.test(source)) {
     throw new Error('boot-perf-cache: ClientModuleRegistry.nearestPackage not found in dsh-client-modules');
   }
   return { source: `${source.replace(/\s*$/, '')}\n${CLIENT_EPILOGUE}`, changed: true };

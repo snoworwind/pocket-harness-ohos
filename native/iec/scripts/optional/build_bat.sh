@@ -140,8 +140,9 @@ export "CFLAGS_${RUST_TARGET//-/_}=--target=$OHOS_TARGET --sysroot=$NATIVE_ROOT/
 export LIBZ_SYS_STATIC=1
 export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld --remap-path-prefix=$BUILD=/build/bat --remap-path-prefix=$CARGO_HOME=/build/cargo --remap-path-prefix=$RUSTUP_HOME=/build/rustup --remap-path-prefix=$HOME=/build/home"
 
-echo "=== cargo build bat ($RUST_TARGET) ==="
-if ! cargo build --release --lib --target "$RUST_TARGET" --locked \
+echo "=== cargo fetch upstream bat (--locked) & build bat-iec ($RUST_TARGET, --offline) ==="
+if ! (cargo fetch --locked --manifest-path "$SRC/Cargo.toml" && \
+	cargo build --release --lib --target "$RUST_TARGET" --offline) \
 	> "$BUILD/cargo.log" 2>&1; then
 	tail -30 "$BUILD/cargo.log" >&2
 	echo "cargo build failed (full log: $BUILD/cargo.log)" >&2

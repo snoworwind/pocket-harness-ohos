@@ -4,6 +4,7 @@
  * comparison: digit runs are compared numerically, everything else bytewise.
  */
 #include <ctype.h>
+#include <stddef.h>
 
 int strverscmp(const char *a, const char *b)
 {
@@ -12,10 +13,20 @@ int strverscmp(const char *a, const char *b)
 
 	while (*x && *y) {
 		if (isdigit(*x) && isdigit(*y)) {
-			unsigned long nx = 0, ny = 0;
-			while (isdigit(*x)) nx = nx * 10 + (unsigned long)(*x++ - '0');
-			while (isdigit(*y)) ny = ny * 10 + (unsigned long)(*y++ - '0');
-			if (nx != ny) return nx < ny ? -1 : 1;
+			while (*x == '0') x++;
+			while (*y == '0') y++;
+			const unsigned char *sx = x;
+			const unsigned char *sy = y;
+			while (isdigit(*x)) x++;
+			while (isdigit(*y)) y++;
+			size_t lx = (size_t)(x - sx);
+			size_t ly = (size_t)(y - sy);
+			if (lx != ly) return lx < ly ? -1 : 1;
+			while (sx < x) {
+				if (*sx != *sy) return *sx < *sy ? -1 : 1;
+				sx++;
+				sy++;
+			}
 			continue;
 		}
 		if (*x != *y) return *x < *y ? -1 : 1;

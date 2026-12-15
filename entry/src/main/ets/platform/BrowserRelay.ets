@@ -37,6 +37,12 @@ export interface BrowserRelayRequest {
   limit?: number;
 }
 
+export interface BrowserNetworkPolicy {
+  allowIntranet: boolean;
+  allowAllPrivate: boolean;
+  blockedLocalPort?: number;
+}
+
 export interface BrowserRelayCallbacks {
   deliverReady: (ready: BrowserRelayReady) => Promise<void>;
   // Called for every request. `automatic` is true only when the calling
@@ -53,6 +59,7 @@ export interface BrowserRelayCallbacks {
   hover: (ref: string) => Promise<string>;
   text: (offset: number, limit: number) => Promise<string>;
   navigate: (action: string) => Promise<string>;
+  networkPolicy?: () => BrowserNetworkPolicy;
   onClosed?: () => void;
 }
 
@@ -304,7 +311,24 @@ export class BrowserRelay {
       try {
         const parsed = new url.URL(frame.url);
         const protocol = parsed.protocol.toLowerCase().replace(/:$/, '');
-        if ((protocol !== 'http' && protocol !== 'https') || !parsed.hostname || parsed.username || parsed.password) {
+        const kind = this.classifyHost(parsed.hostname);
+        const policy: BrowserNetworkPolicy = this.callbacks.networkPolicy
+          ? this.callbacks.networkPolicy()
+          : { allowIntranet: false, allowAllPrivate: false, blockedLocalPort: 0 };
+        let blocked = kind === 'invalid';
+        if (kind === 'intranet') {
+          blocked = !(policy.allowIntranet || policy.allowAllPrivate);
+        } else if (kind === 'loopback') {
+          if (!policy.allowAllPrivate) {
+            blocked = true;
+          } else {
+            const reqPort = parsed.port !== '' ? Number(parsed.port) : (protocol === 'https' ? 443 : 80);
+            if (policy.blockedLocalPort && policy.blockedLocalPort > 0 && reqPort === policy.blockedLocalPort) {
+              blocked = true;
+            }
+          }
+        }
+        if ((protocol !== 'http' && protocol !== 'https') || blocked || parsed.username || parsed.password) {
           this.close(); return;
         }
       } catch (_error) { this.close(); return; }
@@ -316,6 +340,39 @@ export class BrowserRelay {
       operation: frame.operation, url: frame.url, direction: frame.direction, ref: frame.ref,
       text: frame.text, key: frame.key, action: frame.action, offset: frame.offset, limit: frame.limit };
     this.execute(request).catch(() => this.close());
+  }
+
+  private classifyHost(hostname: string): string {
+    let host = hostname.toLowerCase().trim();
+    if (host.startsWith('[') && host.endsWith(']')) { host = host.slice(1, -1); }
+    host = host.replace(/\.+$/, '');
+    if (host === '') { return 'invalid'; }
+    if (host === 'localhost' || host.endsWith('.localhost')) { return 'loopback'; }
+    if (host.endsWith('.local') || host.endsWith('.internal')) { return 'intranet'; }
+    if (host.indexOf(':') >= 0) {
+      if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host) || /^fe[89ab]/i.test(host)) { return 'loopback'; }
+      if (/^f[cd]/i.test(host)) { return 'intranet'; }
+      if (/^ff/i.test(host)) { return 'invalid'; }
+      const v4m = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
+      if (v4m) { return this.classifyHost(v4m[1]); }
+      const v4h = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+      if (v4h) {
+        const hi = parseInt(v4h[1], 16), lo = parseInt(v4h[2], 16);
+        return this.classifyHost(((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff));
+      }
+      return 'public';
+    }
+    if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) { return 'invalid'; }
+    const parts = host.split('.');
+    if (parts.length === 4 && parts.every((p: string) => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
+      const o = parts.map((p: string) => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : parseInt(p, 10)));
+      if (o.some((n: number) => !Number.isFinite(n) || n < 0 || n > 255)) { return 'invalid'; }
+      if (o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)) { return 'loopback'; }
+      if (o[0] === 10 || (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||
+        (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)) { return 'intranet'; }
+      if (o[0] >= 224) { return 'invalid'; }
+    }
+    return 'public';
   }
 
   private async execute(request: BrowserRelayRequest): Promise<void> {

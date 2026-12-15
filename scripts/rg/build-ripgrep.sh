@@ -130,7 +130,7 @@ PY
 
 LINKER_VAR="CARGO_TARGET_$(echo "$RUST_TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER"
 export "$LINKER_VAR=$NATIVE_ROOT/compiler/bin/clang"
-export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld --remap-path-prefix=$BUILD=/build/ripgrep --remap-path-prefix=$CARGO_HOME=/build/cargo --remap-path-prefix=$RUSTUP_HOME=/build/rustup --remap-path-prefix=$HOME=/build/home"
+export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIVE_ROOT/sdk/native/sysroot -C link-arg=-fuse-ld=lld -C link-arg=-Wl,-z,relro,-z,now --remap-path-prefix=$BUILD=/build/ripgrep --remap-path-prefix=$CARGO_HOME=/build/cargo --remap-path-prefix=$RUSTUP_HOME=/build/rustup --remap-path-prefix=$HOME=/build/home"
 
 CARGO_FEATURES=()
 if [ "$PCRE2" = 1 ]; then

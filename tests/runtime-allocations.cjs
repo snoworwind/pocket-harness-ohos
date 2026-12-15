@@ -135,6 +135,7 @@ test('web server stops updating the splash after resolving its URL but still log
   const display = [], log = [];
   const host = loadMethod('platform/NativeRuntime', 'private startWebAttempt(', {
     setTimeout, clearTimeout,
+    redactLogText: text => text,
     NativeProcess: class { constructor(cmd, args, cwd, env, stdout) { emit = stdout; } },
   });
   host.root = '/runtime';

@@ -103,8 +103,7 @@ export class PluginGuard {
   markBootStarted(): void {
     try {
       const file = fs.openSync(this.marker, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, Date.now().toString());
-      fs.closeSync(file);
+      try { fs.writeSync(file.fd, Date.now().toString()); } finally { fs.closeSync(file); }
     } catch (error) { /* 标记失败不影响启动 */ }
   }
 
@@ -330,8 +329,7 @@ export class PluginGuard {
   markAutoRestoreAttempted(): void {
     try {
       const file = fs.openSync(this.autoRestoreMarker, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, Date.now().toString());
-      fs.closeSync(file);
+      try { fs.writeSync(file.fd, Date.now().toString()); } finally { fs.closeSync(file); }
     } catch (error) { /* 标记失败最多多试一次 */ }
     const records = this.readQuarantineRecords();
     for (const record of records) { record.autoRestored = true; }
@@ -368,14 +366,17 @@ export class PluginGuard {
         const path = dir + '/' + entry;
         const stat = fs.lstatSync(path);
         if (stat.isDirectory()) {
-          if (entry !== 'node_modules' || true) { this.inspectNative(path, name, problems); }
+          if (entry !== '.git') { this.inspectNative(path, name, problems); }
           continue;
         }
         if (!entry.endsWith('.node')) { continue; }
         const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
         const head = new Uint8Array(20);
-        fs.readSync(file.fd, head);
-        fs.closeSync(file);
+        try {
+          fs.readSync(file.fd, head.buffer);
+        } finally {
+          fs.closeSync(file);
+        }
         if (head[0] !== 0x7f || head[1] !== 0x45 || head[2] !== 0x4c || head[3] !== 0x46) {
           problems.push(name + '：' + entry + ' 不是 ELF 文件');
           continue;

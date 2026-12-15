@@ -234,25 +234,16 @@ static pid_t ParentPidFor(const SpawnRequest& req) {
 /* Routers for All Spawn Kind                                         */
 /* ------------------------------------------------------------------ */
 
-pid_t SpawnExec(const SpawnRequest& req) {
-    // execve() takes plain C arrays, and a vector<string> is not one. The strings
-    // themselves stay valid for the duration of the call, which is all that is
-    // needed: a successful execve never comes back here.
-    std::vector<char*> argv;
-    std::vector<char*> envp;
-    argv.reserve(req.argv.size() + 1);
-    envp.reserve(req.env.size() + 1);
-    for (const std::string& s : req.argv) argv.push_back(const_cast<char*>(s.c_str()));
-    for (const std::string& s : req.env)  envp.push_back(const_cast<char*>(s.c_str()));
-    argv.push_back(nullptr);
-    envp.push_back(nullptr);
-
+pid_t SpawnExec(const SpawnRequest& req, char* const* prebuilt_argv,
+                char* const* prebuilt_envp) {
+    // Runs in the child after fork() of a multithreaded server: argv and envp
+    // are pre-built in the parent so no malloc() occurs here.
     if (!req.cwd.empty() && chdir(req.cwd.c_str()) != 0) {
         static const char msg[] = "[exec] chdir failed, started in default path.\n";
         if (write(STDERR_FILENO, msg, sizeof msg - 1)) {}
     }
 
-    execve(req.path.c_str(), argv.data(), envp.data());
+    execve(req.path.c_str(), prebuilt_argv, prebuilt_envp);
     return -1;   // reached only when execve failed
 }
 
@@ -421,10 +412,11 @@ void BuildInheritedEnvironment(const SpawnRequest& req,
     ptrs->push_back(nullptr);
 }
 
-[[noreturn]] void StartByKind(LaunchKind kind, const SpawnRequest& req) {
+[[noreturn]] void StartByKind(LaunchKind kind, const SpawnRequest& req,
+                              char* const* exec_argv, char* const* exec_envp) {
     switch (kind) {
         case LaunchKind::kExec:
-            SpawnExec(req);   /* returns when execve failed */
+            SpawnExec(req, exec_argv, exec_envp);   /* returns when execve failed */
             {
                 static const char msg[] = "[exec] exec failed\n";
                 if (write(STDERR_FILENO, msg, sizeof msg - 1)) {}
@@ -470,6 +462,10 @@ void BuildInheritedEnvironment(const SpawnRequest& req,
     }
 }
 
+[[noreturn]] void StartByKind(LaunchKind kind, const SpawnRequest& req) {
+    StartByKind(kind, req, nullptr, nullptr);
+}
+
 /* Set once the platform has refused a native child process on this device.
  *
  * The probe only proves the API is present; an application can still be told
@@ -511,9 +507,12 @@ static int g_janitor = -1;
 static void StartJanitor() {
     if (g_janitor >= 0) return;
     int fds[2];
-    // A socket, not a pipe: send() can suppress SIGPIPE with MSG_NOSIGNAL, and a
-    // janitor that died must not take the server down on the next write.
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return;
+    // SOCK_SEQPACKET preserves message boundaries so partial reads cannot
+    // misalign pid_t words or falsely trigger shutdown, and SOCK_CLOEXEC keeps
+    // the descriptor out of unrelated children.
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, fds) != 0) {
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) return;
+    }
 
     const pid_t pid = fork();
     if (pid < 0) {
@@ -537,15 +536,50 @@ static void StartJanitor() {
         enum { kMaxGroups = 4096 };
         static pid_t groups[kMaxGroups];
         size_t count = 0;
-        pid_t word = 0;
         for (;;) {
-            const ssize_t n = read(keep, &word, sizeof word);
-            if (n == (ssize_t)sizeof word) {
-                if (count < kMaxGroups) groups[count++] = word;
-                continue;
+            pid_t word = 0;
+            size_t got = 0;
+            bool eof = false;
+            while (got < sizeof word) {
+                const ssize_t n =
+                    read(keep, reinterpret_cast<char*>(&word) + got, sizeof word - got);
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    eof = true;
+                    break;
+                }
+                if (n == 0) {
+                    eof = true;
+                    break;
+                }
+                got += static_cast<size_t>(n);
             }
-            if (n < 0 && errno == EINTR) continue;
-            break;  // end-of-file: the application is gone
+            if (eof) break;  // end-of-file: the application is gone
+            if (word < 0) {
+                const pid_t rem = -word;
+                for (size_t i = 0; i < count; i++) {
+                    if (groups[i] == rem) {
+                        groups[i] = groups[--count];
+                        break;
+                    }
+                }
+            } else if (word > 1) {
+                if (count >= kMaxGroups) {
+                    // Recycle slots whose process groups have already exited.
+                    for (size_t i = 0; i < count; ) {
+                        if (kill(-groups[i], 0) < 0 && errno == ESRCH) {
+                            groups[i] = groups[--count];
+                        } else {
+                            ++i;
+                        }
+                    }
+                }
+                bool dup = false;
+                for (size_t i = 0; i < count; i++) {
+                    if (groups[i] == word) { dup = true; break; }
+                }
+                if (!dup && count < kMaxGroups) groups[count++] = word;
+            }
         }
         for (size_t i = 0; i < count; i++)
             if (groups[i] > 1) kill(-groups[i], SIGKILL);
@@ -563,6 +597,37 @@ static void RecordJobGroup(pid_t pid) {
     if (g_janitor < 0 || pid <= 0) return;
     const pid_t word = pid;
     (void)!send(g_janitor, &word, sizeof word, MSG_NOSIGNAL);
+}
+
+static void UnrecordJobGroup(pid_t pid) {
+    if (g_janitor < 0 || pid <= 0) return;
+    const pid_t word = -pid;
+    (void)!send(g_janitor, &word, sizeof word, MSG_NOSIGNAL);
+}
+
+static std::unordered_map<pid_t, unsigned long long> g_proc_start_ticks;
+
+static unsigned long long ReadProcStartTime(pid_t pid) {
+    if (pid <= 0) return 0;
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char buf[1024];
+    const ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    const char* rparen = strrchr(buf, ')');
+    if (!rparen) return 0;
+    const char* p = rparen + 1;
+    for (int field = 3; field <= 22; ++field) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) return 0;
+        if (field == 22) return strtoull(p, nullptr, 10);
+        while (*p && *p != ' ' && *p != '\t') p++;
+    }
+    return 0;
 }
 
 static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
@@ -617,8 +682,20 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
         // whole launcher model; that boundary is documented in the report.
         std::vector<std::string> child_env_storage;
         std::vector<char*> child_env_ptrs;
-        if (kind != LaunchKind::kExec)
+        std::vector<char*> exec_argv_ptrs;
+        std::vector<char*> exec_envp_ptrs;
+        if (kind != LaunchKind::kExec) {
             BuildInheritedEnvironment(*req, &child_env_storage, &child_env_ptrs);
+        } else {
+            exec_argv_ptrs.reserve(req->argv.size() + 1);
+            for (const std::string& s : req->argv)
+                exec_argv_ptrs.push_back(const_cast<char*>(s.c_str()));
+            exec_argv_ptrs.push_back(nullptr);
+            exec_envp_ptrs.reserve(req->env.size() + 1);
+            for (const std::string& s : req->env)
+                exec_envp_ptrs.push_back(const_cast<char*>(s.c_str()));
+            exec_envp_ptrs.push_back(nullptr);
+        }
 
         const pid_t parent_pid = getpid();
         pid_t pid = fork();
@@ -696,7 +773,7 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
             }
         }
         if (devnull >= 0) close(devnull);
-        StartByKind(kind, *req);
+        StartByKind(kind, *req, exec_argv_ptrs.data(), exec_envp_ptrs.data());
     }
 
     if (requested == PrimaryLaunchKind::kInProc) {
@@ -769,6 +846,7 @@ SpawnResult Spawn(SpawnRequest req) {
     info.alive = true;
     info.terminal_root = req.controlling_tty;
     procmap[info.pid] = info;
+    g_proc_start_ticks[info.pid] = ReadProcStartTime(info.pid);
     // The janitor keeps the list of groups to end if the application dies; see
     // StartJanitor(). Recorded for every route, including one whose pid may not
     // lead a group: the group form then answers ESRCH and nothing is killed.
@@ -791,10 +869,14 @@ SpawnResult Spawn(SpawnRequest req) {
 // a child that ignored what it was sent, say).
 void Terminate(pid_t pid) {
     if (pid <= 0) return;
+    const unsigned long long start_ticks = ReadProcStartTime(pid);
+    if (start_ticks == 0) return;
     kill(pid, SIGTERM);
-    std::thread([pid]() {
+    std::thread([pid, start_ticks]() {
         usleep(800 * 1000);
-        if (kill(pid, 0) == 0) kill(pid, SIGKILL);
+        if (ReadProcStartTime(pid) == start_ticks && kill(pid, 0) == 0) {
+            kill(pid, SIGKILL);
+        }
     }).detach();
 }
 
@@ -898,6 +980,8 @@ static void RecordExit(ProcessInfo& info, int status) {
                    : WIFSIGNALED(status) ? 128 + WTERMSIG(status)
                                          : -1;
     info.ended_ms = NowMillis();
+    g_proc_start_ticks.erase(info.pid);
+    UnrecordJobGroup(info.pid);
 }
 
 // Folds the endings of native child processes into the table. They are not this
@@ -957,7 +1041,7 @@ void ExecServer::onTick() {
 
             const auto found = procmap.find(it->pid);
             if (found != procmap.end() && found->second.alive &&
-                found->second.job == it->job &&
+                JobOwns(found->second.job, it->job) &&
                 found->second.start_time_ms == it->start_ms) {
                 // A group of its own if it leads one; the pid form covers the
                 // routes that do not (a native child process, for one).
@@ -1318,6 +1402,15 @@ bool ExecServer::onWait(const Packet& req, Reply& reply) {
     // Only live forked children need polling. Native exits arrive via the
     // callback, and onTick may already have collected a forked child's status.
     ProcessInfo& info = it->second;
+    const pid_t caller = static_cast<pid_t>(req.caller);
+    if (caller > 0 && caller != getpid() &&
+        info.standin_pid > 0 && caller != info.standin_pid &&
+        caller != info.parent_pid) {
+        Logger::GetInstance()->LogW(
+            "[exec] wait for pid %d refused: caller %d is not owner %d",
+            (int)pid, (int)caller, (int)info.standin_pid);
+        return false;
+    }
     if (info.alive && info.prikind != PrimaryLaunchKind::kNcp) {
         int status = 0;
         const pid_t reaped = waitpid(pid, &status, WNOHANG);
@@ -1426,6 +1519,31 @@ bool ExecServer::onSignal(const Packet& req, Reply& reply) {
         return false;
     }
 
+    const ProcessInfo& info = it->second;
+    const pid_t caller = static_cast<pid_t>(req.caller);
+    if (caller > 0 && caller != getpid() &&
+        info.standin_pid > 0 && caller != info.standin_pid &&
+        caller != info.parent_pid) {
+        Logger::GetInstance()->LogW(
+            "[exec] signal %d for pid %d refused: caller %d is not owner %d",
+            signo, (int)pid, (int)caller, (int)info.standin_pid);
+        return false;
+    }
+
+    // Already reaped or recycled PID: treat like ESRCH so we never signal a
+    // stranger that reused the pid.
+    if (!info.alive) return true;
+    const auto st_it = g_proc_start_ticks.find(pid);
+    if (st_it != g_proc_start_ticks.end() && st_it->second != 0) {
+        const unsigned long long cur = ReadProcStartTime(pid);
+        if (cur != 0 && cur != st_it->second) {
+            Logger::GetInstance()->LogW(
+                "[exec] signal %d for pid %d skipped: starttime mismatch",
+                signo, (int)pid);
+            return true;
+        }
+    }
+
     // ESRCH is not a failure. The child can exit between the stand-in catching the
     // signal and this request arriving, and that race is the normal case for a
     // signal that ends a program: the status it left behind is what the next
@@ -1461,6 +1579,17 @@ bool ExecServer::onSignalJob(const Packet& req, Reply& reply) {
         Logger::GetInstance()->LogE("[exec] signal job: empty id");
         return false;
     }
+    const pid_t caller = static_cast<pid_t>(req.caller);
+    if (caller > 0 && caller != getpid()) {
+        const auto cit = procmap.find(caller);
+        if (cit != procmap.end() && !cit->second.job.empty() &&
+            !JobOwns(job, cit->second.job)) {
+            Logger::GetInstance()->LogW(
+                "[exec] signal job %s refused: caller %d belongs to job %s",
+                job.c_str(), (int)caller, cit->second.job.c_str());
+            return false;
+        }
+    }
 
     const std::vector<pid_t> pids = JobPids(job);
     if (!pids.empty()) SignalPids(pids, signo);
@@ -1493,6 +1622,17 @@ bool ExecServer::onTerminateJob(const Packet& req, Reply& reply) {
     if (job.empty()) {
         Logger::GetInstance()->LogE("[exec] terminate job: empty id");
         return false;
+    }
+    const pid_t caller = static_cast<pid_t>(req.caller);
+    if (caller > 0 && caller != getpid()) {
+        const auto cit = procmap.find(caller);
+        if (cit != procmap.end() && !cit->second.job.empty() &&
+            !JobOwns(job, cit->second.job)) {
+            Logger::GetInstance()->LogW(
+                "[exec] terminate job %s refused: caller %d belongs to job %s",
+                job.c_str(), (int)caller, cit->second.job.c_str());
+            return false;
+        }
     }
 
     const std::vector<pid_t> pids = JobPids(job);

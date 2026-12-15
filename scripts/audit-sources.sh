@@ -7,7 +7,8 @@
 #   NATIVE_ROOT 原生构建树（默认 $ROOT 的同级 deepseek-harmony-native，可覆盖）
 #   WORKDIR    解包临时目录（默认 mktemp -d）
 #   READELF    llvm-readelf/readelf（默认从 PATH 找）
-set -u
+set -euo pipefail
+FAILED=0
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HAP="${HAP:-$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap}"
 NATIVE_ROOT="${NATIVE_ROOT:-$(cd "$ROOT/.." && pwd)/deepseek-harmony-native}"
@@ -29,15 +30,15 @@ find "$WA/libs" -name '*.so*' -printf '%f %s\n' 2>/dev/null | sort
 
 echo
 echo '=== 2. 预期集合核对 ==='
-EXPECTED='libnode.so libpython.so libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so libgrepcmd.so libiec_server.so libncploader.so libdsh_terminal.so libc++_shared.so'
+EXPECTED='libnode.so libpython.so libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so libgrepcmd.so libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libdshoffice.so libsofficeapp.so libpdfiumlo.so libiec_server.so libncploader.so libdsh_terminal.so libc++_shared.so'
 for name in $EXPECTED; do
-  if [ -f "$WA/libs/arm64-v8a/$name" ]; then echo "ok   $name"; else echo "MISS $name"; fi
+  if [ -f "$WA/libs/arm64-v8a/$name" ]; then echo "ok   $name"; else echo "MISS $name"; FAILED=1; fi
 done
 ACTUAL=$(find "$WA/libs/arm64-v8a" -name '*.so*' -printf '%f\n' | sort)
 WANT=$(printf '%s\n' $EXPECTED | sort)
 EXTRA=$(comm -13 <(echo "$WANT") <(echo "$ACTUAL"))
 MISSING=$(comm -23 <(echo "$WANT") <(echo "$ACTUAL"))
-[ -z "$MISSING" ] || echo "缺少：$MISSING"
+if [ -n "$MISSING" ]; then echo "缺少：$MISSING"; FAILED=1; fi
 [ -z "$EXTRA" ] && echo '无额外 .so' || echo "额外 .so：$EXTRA"
 
 echo
@@ -49,11 +50,19 @@ echo '=== 4. npm 归档比对（应为 Node 源码构建产物）==='
 REBUILT="$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz"
 if [ -f "$REBUILT" ]; then
   sha256sum "$WA/resources/rawfile/tools/npm.tar.gz" "$REBUILT" 2>/dev/null | awk '{print "  "$0}'
-  if cmp -s <(zstd -dc "$WA/resources/rawfile/tools/npm.tar.gz") <(gzip -dc "$REBUILT"); then
+  # Compare normalized member lists + contents (pack-native.sh runs normalize-tar.py)
+  zstd -dc "$WA/resources/rawfile/tools/npm.tar.gz" > "$WA/npm-hap.tar"
+  gzip -dc "$REBUILT" > "$WA/npm-rebuilt-raw.tar"
+  if command -v python3 >/dev/null 2>&1 && [ -f "$ROOT/scripts/normalize-tar.py" ]; then
+    python3 "$ROOT/scripts/normalize-tar.py" "$WA/npm-rebuilt-raw.tar" "$WA/npm-rebuilt.tar"
+  else
+    cp -f "$WA/npm-rebuilt-raw.tar" "$WA/npm-rebuilt.tar"
+  fi
+  if cmp -s "$WA/npm-hap.tar" "$WA/npm-rebuilt.tar"; then
     echo '  npm 与本次构建一致'
   else
     echo '  npm 与本次构建不一致'
-    exit 1
+    FAILED=1
   fi
 else
   echo "  跳过：找不到本次构建的 npm.tar.gz（NATIVE_ROOT=$NATIVE_ROOT）"
@@ -63,9 +72,12 @@ echo
 echo '=== 5. 引擎完整性清单 ==='
 SUMS="$WA/resources/rawfile/tools/official-engine.sha256"
 if [ -f "$SUMS" ]; then
-  ( cd "$WA/resources/rawfile/tools" && sha256sum -c official-engine.sha256 ) | sed 's/^/  /'
+  if ! ( cd "$WA/resources/rawfile/tools" && sha256sum -c official-engine.sha256 ) | sed 's/^/  /'; then
+    FAILED=1
+  fi
 else
   echo '  MISS official-engine.sha256（pack-native.sh 应生成）'
+  FAILED=1
 fi
 
 echo
@@ -91,6 +103,7 @@ if [ -n "$READELF" ]; then
     old=$("$READELF" --dyn-syms -W "$WA/libs/arm64-v8a/$so" 2>/dev/null | grep -c 'UND.*_ZNSt3__1' || true)
     new=$("$READELF" --dyn-syms -W "$WA/libs/arm64-v8a/$so" 2>/dev/null | grep -c 'UND.*_ZNSt4__n1' || true)
     printf '  %-18s std::__1=%s std::__n1=%s\n' "$so" "${old:-0}" "${new:-0}"
+    if [ "${old:-0}" -gt 0 ]; then FAILED=1; fi
   done
 else
   echo '  跳过：找不到 llvm-readelf/readelf'
@@ -105,9 +118,12 @@ if [ -n "$READELF" ]; then
     relro=no; now=no
     "$READELF" -l -W "$f" 2>/dev/null | grep -q 'GNU_RELRO' && relro=yes
     "$READELF" -d -W "$f" 2>/dev/null | grep -qE 'BIND_NOW|FLAGS.*NOW' && now=yes
-    nx=no
-    if "$READELF" -l -W "$f" 2>/dev/null | awk '/GNU_STACK/{print $7}' | grep -q 'E'; then
+    stack_flags=$("$READELF" -l -W "$f" 2>/dev/null | awk '/GNU_STACK/{print $7}')
+    if [ -z "$stack_flags" ]; then
+      nx=unknown
+    elif printf '%s\n' "$stack_flags" | grep -q 'E'; then
       nx=no
+      FAILED=1
     else
       nx=yes
     fi
@@ -118,3 +134,5 @@ if [ -n "$READELF" ]; then
 else
   echo '  跳过：找不到 llvm-readelf/readelf'
 fi
+
+exit "$FAILED"

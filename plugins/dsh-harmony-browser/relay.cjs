@@ -128,19 +128,86 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop('termi
 
 const token = crypto.randomBytes(32).toString('hex');
 const sockets = new Set();
+const unauthenticatedSockets = new Set();
 const ids = new Set();
 let active = null, stopped = false;
 const exact = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(o, k));
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 const size = s => Buffer.byteLength(s, 'utf8');
+function readBrowserNetworkPolicy() {
+  try {
+    const home = process.env.DSH_HOME;
+    if (!home || !path.isAbsolute(home)) return { allowIntranet: false, allowAllPrivate: false };
+    const parsed = JSON.parse(fs.readFileSync(path.join(home, 'harmony-native.json'), 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { allowIntranet: false, allowAllPrivate: false };
+    }
+    return {
+      allowIntranet: parsed.browserAllowIntranet === true,
+      allowAllPrivate: parsed.browserAllowAllPrivate === true,
+    };
+  } catch {
+    return { allowIntranet: false, allowAllPrivate: false };
+  }
+}
+function classifyHost(hostname) {
+  if (typeof hostname !== 'string') return 'invalid';
+  let host = hostname.toLowerCase().trim();
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  host = host.replace(/\.+$/, '');
+  if (!host) return 'invalid';
+  if (host === 'localhost' || host.endsWith('.localhost')) return 'loopback';
+  if (host.endsWith('.local') || host.endsWith('.internal')) return 'intranet';
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)) return 'loopback';
+    if (/^fe[89ab]/i.test(host)) return 'loopback';
+    if (/^f[cd]/i.test(host)) return 'intranet';
+    if (/^ff/i.test(host)) return 'invalid';
+    const v4m = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
+    if (v4m) return classifyHost(v4m[1]);
+    const v4h = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+    if (v4h) {
+      const hi = parseInt(v4h[1], 16), lo = parseInt(v4h[2], 16);
+      return classifyHost(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    }
+    return 'public';
+  }
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) return 'invalid';
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every(p => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
+    const o = parts.map(p => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : parseInt(p, 10)));
+    if (o.some(n => !Number.isFinite(n) || n < 0 || n > 255)) return 'invalid';
+    if (o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)) return 'loopback';
+    if (o[0] === 10 || (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||
+      (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)) return 'intranet';
+    if (o[0] >= 224) return 'invalid';
+  }
+  return 'public';
+}
+function isBlockedUrl(u) {
+  const kind = classifyHost(u.hostname);
+  if (kind === 'public') return false;
+  if (kind === 'invalid') return true;
+  const policy = readBrowserNetworkPolicy();
+  if (kind === 'intranet') return !(policy.allowIntranet || policy.allowAllPrivate);
+  if (kind === 'loopback') {
+    if (!policy.allowAllPrivate) return true;
+    // Never allow reaching the relay's own loopback port even when all-private is enabled.
+    const ownPort = server?.address?.()?.port;
+    const reqPort = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80);
+    if (ownPort && reqPort === ownPort) return true;
+    return false;
+  }
+  return true;
+}
 function stop(reason) {
   if (stopped) return;
   stopped = true;
-  if (reason) process.stderr.write('relay: ' + reason + '\n');
   if (active) clearTimeout(active.timer);
   if (expiryTimer) clearTimeout(expiryTimer);
   if (publicationTimer) clearInterval(publicationTimer);
-  try { cleanupPublication(); } catch { process.stderr.write('relay: publication cleanup failed\n'); }
+  try { cleanupPublication(); } catch { try { process.stderr.write('relay: publication cleanup failed\n'); } catch {} }
+  if (reason) { try { process.stderr.write('relay: ' + reason + '\n'); } catch {} }
   for (const s of sockets) s.destroy();
   server.close();
   process.stdin.pause();
@@ -204,14 +271,25 @@ frames(process.stdin, 131072, obj => {
   return true;
 }, () => stop('invalid stdin frame; execution unknown'));
 const server = net.createServer(socket => {
-  if (stopped || sockets.size >= 16) { socket.destroy(); return; }
+  if (stopped) { socket.destroy(); return; }
+  if (sockets.size >= 16) {
+    // Evict oldest unauthenticated socket if slots are full so idle unauthenticated peers cannot DoS.
+    const oldest = unauthenticatedSockets.values().next().value;
+    if (oldest) { unauthenticatedSockets.delete(oldest); oldest.destroy(); }
+    else { socket.destroy(); return; }
+  }
+  if (unauthenticatedSockets.size >= 4) {
+    const oldest = unauthenticatedSockets.values().next().value;
+    if (oldest) { unauthenticatedSockets.delete(oldest); oldest.destroy(); }
+  }
   sockets.add(socket);
+  unauthenticatedSockets.add(socket);
   socket.setNoDelay(true);
   let authenticated = false;
   const helloTimer = setTimeout(() => socket.destroy(), 3000);
   socket.on('error', () => {});
   socket.on('close', () => {
-    clearTimeout(helloTimer); sockets.delete(socket);
+    clearTimeout(helloTimer); sockets.delete(socket); unauthenticatedSockets.delete(socket);
     if (active?.socket === socket) stop('client disconnected; execution unknown');
   });
   const send = obj => {
@@ -224,10 +302,11 @@ const server = net.createServer(socket => {
       if (!exact(obj, ['type','version','credential']) || obj.type !== 'hello' || obj.version !== 1 ||
           typeof obj.credential !== 'string' || !/^[a-f0-9]{64}$/.test(obj.credential) ||
           !crypto.timingSafeEqual(Buffer.from(obj.credential, 'hex'), Buffer.from(token, 'hex'))) { socket.destroy(); return false; }
-      authenticated = true; clearTimeout(helloTimer); send({type:'ready',version:1}); return true;
+      authenticated = true; unauthenticatedSockets.delete(socket); clearTimeout(helloTimer); send({type:'ready',version:1}); return true;
     }
     if (obj?.type === 'receipt') {
-      if (!exact(obj, ['type','id']) || !validId(obj.id) || !active || !active.result || active.socket !== socket || active.id !== obj.id) {
+      if (!active || active.socket !== socket) { socket.destroy(); return false; }
+      if (!exact(obj, ['type','id']) || !validId(obj.id) || !active.result || active.id !== obj.id) {
         stop('invalid receipt'); return false;
       }
       try { socket.write(JSON.stringify({type:'received',id:obj.id}) + '\n'); }
@@ -235,8 +314,8 @@ const server = net.createServer(socket => {
       clearTimeout(active.timer); active = null; return true;
     }
     if (exact(obj, ['type','id','automatic']) && obj.type === 'policy') {
-      if (typeof obj.automatic !== 'boolean' || !validId(obj.id) || !active || !active.awaitingPolicy ||
-          active.socket !== socket || active.id !== obj.id) {
+      if (!active || active.socket !== socket) { socket.destroy(); return false; }
+      if (typeof obj.automatic !== 'boolean' || !validId(obj.id) || !active.awaitingPolicy || active.id !== obj.id) {
         stop('invalid approval reply'); return false;
       }
       active.awaitingPolicy = false;
@@ -266,7 +345,7 @@ const server = net.createServer(socket => {
     }
     else if (valid && obj.operation === 'open') {
       valid = exact(obj, ['type','id','sessionId','operation','url']) && typeof obj.url === 'string' && size(obj.url) <= 4096 && !/[\u0000-\u0020\u007f]/.test(obj.url);
-      if (valid) { try { const u = new URL(obj.url); valid = ['http:','https:'].includes(u.protocol) && !u.username && !u.password; } catch { valid = false; } }
+      if (valid) { try { const u = new URL(obj.url); valid = ['http:','https:'].includes(u.protocol) && !u.username && !u.password && !isBlockedUrl(u); } catch { valid = false; } }
     } else valid = false;
     if (!valid || ids.has(obj.id) || ids.size >= 10000) { socket.destroy(); return false; }
     ids.add(obj.id);

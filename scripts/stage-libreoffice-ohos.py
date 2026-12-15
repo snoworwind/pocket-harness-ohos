@@ -56,7 +56,11 @@ def sanitize_host_metadata(runtime_dir):
         text = target.read_text(encoding="utf-8", errors="surrogateescape")
         updated = re.sub(r"/(?:home|Users)/(?!builder\b)[A-Za-z0-9._-]+", "/build/home", text)
         for name in sorted(home_names, key=len, reverse=True):
-            updated = updated.replace(name, "builder")
+            updated = re.sub(
+                r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])",
+                "builder",
+                updated,
+            )
         if updated != text:
             target.write_text(updated, encoding="utf-8", errors="surrogateescape")
 

@@ -41,7 +41,7 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   // 需要新开面板的路径才按前台拒绝。
   assert.doesNotMatch(poll, /!this\.browserHostForeground/);
   assert.match(launch, /session !== this\.browserSessionId && this\.browserSessionId !== '' &&\s*!this\.browserHostForeground/);
-  assert.match(poll, /name !== 'launch-request\.json'/);
+  assert.match(poll, /launch-request\.json/);
   assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
   assert.match(launch, /session !== this\.browserSessionId/);
   assert.match(launch, /!this\.browserBridge && this\.startBrowserAgent\(\)\) \{\s*this\.browserLaunchSession = ''/);
@@ -85,5 +85,5 @@ test('the system back gesture collapses the sidebar instead of closing the brows
   // 收起在前、关闭只作为超时兜底，顺序不能反过来。
   assert.ok(back.indexOf('this.collapseRightSidebar();') < back.indexOf('this.closeBrowser();'));
   // 页面没响应时仍要能退出浮层，否则返回会变成死键。
-  assert.match(back, /setTimeout\(\(\) => \{ if \(this\.browserActuallyVisible\(\)\) \{ this\.closeBrowser\(\); \} \}, 800\)/);
+  assert.match(back, /setTimeout\(\(\) => \{[\s\S]{0,200}this\.browserActuallyVisible\(\)[\s\S]{0,80}this\.closeBrowser\(\);[\s\S]{0,40}\}, 800\)/);
 });

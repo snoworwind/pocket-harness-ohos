@@ -16,6 +16,9 @@
 // This module is a pure classifier. It never touches the network, the page or
 // the native bridge; the caller decides what to do with the decision.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 export const BrowserDecision = Object.freeze({
   Allow: 'allow',
   Prompt: 'prompt',
@@ -41,7 +44,65 @@ export const OPERATION_IMPACT = Object.freeze({
   open: 'external',
 });
 
-const DANGEROUS_SCHEMES = new Set(['javascript:', 'data:', 'file:', 'blob:', 'filesystem:', 'about:']);
+export function readBrowserNetworkPolicy() {
+  try {
+    const home = process.env.DSH_HOME;
+    if (!home || !path.isAbsolute(home)) return { allowIntranet: false, allowAllPrivate: false };
+    const parsed = JSON.parse(readFileSync(path.join(home, 'harmony-native.json'), 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { allowIntranet: false, allowAllPrivate: false };
+    }
+    return {
+      allowIntranet: parsed.browserAllowIntranet === true,
+      allowAllPrivate: parsed.browserAllowAllPrivate === true,
+    };
+  } catch {
+    return { allowIntranet: false, allowAllPrivate: false };
+  }
+}
+
+export function classifyHost(hostname) {
+  if (typeof hostname !== 'string') return 'invalid';
+  let host = hostname.toLowerCase().trim();
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  host = host.replace(/\.+$/, '');
+  if (!host) return 'invalid';
+  if (host === 'localhost' || host.endsWith('.localhost')) return 'loopback';
+  if (host.endsWith('.local') || host.endsWith('.internal')) return 'intranet';
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)) return 'loopback';
+    if (/^fe[89ab]/i.test(host)) return 'loopback';
+    if (/^f[cd]/i.test(host)) return 'intranet';
+    if (/^ff/i.test(host)) return 'invalid';
+    const v4m = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
+    if (v4m) return classifyHost(v4m[1]);
+    const v4h = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+    if (v4h) {
+      const hi = parseInt(v4h[1], 16), lo = parseInt(v4h[2], 16);
+      return classifyHost(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    }
+    return 'public';
+  }
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) return 'invalid';
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every(p => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
+    const o = parts.map(p => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : parseInt(p, 10)));
+    if (o.some(n => !Number.isFinite(n) || n < 0 || n > 255)) return 'invalid';
+    if (o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)) return 'loopback';
+    if (o[0] === 10 || (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||
+      (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)) return 'intranet';
+    if (o[0] >= 224) return 'invalid';
+  }
+  return 'public';
+}
+
+export function isBlockedHost(hostname, opts = readBrowserNetworkPolicy()) {
+  const kind = classifyHost(hostname);
+  if (kind === 'public') return false;
+  if (kind === 'intranet') return !(opts?.allowIntranet === true || opts?.allowAllPrivate === true);
+  if (kind === 'loopback') return opts?.allowAllPrivate !== true;
+  return true;
+}
 
 // Return a human-readable reason when the request is dangerous, else null.
 // This is the equivalent of Codex's dangerous_command_match: it runs before the
@@ -52,8 +113,8 @@ export function detectDanger(operation, request) {
     let url;
     try { url = new URL(request.url); } catch { return 'invalid URL'; }
     if (!['http:', 'https:'].includes(url.protocol)) return `scheme ${url.protocol} is not allowed (only http/https)`;
-    if (DANGEROUS_SCHEMES.has(url.protocol)) return `scheme ${url.protocol} is not allowed`;
     if (url.username || url.password) return 'URLs carrying credentials are not allowed';
+    if (isBlockedHost(url.hostname)) return 'private or loopback address is not allowed';
     return null;
   }
   if (operation === 'fill' || operation === 'type' || operation === 'select') {
