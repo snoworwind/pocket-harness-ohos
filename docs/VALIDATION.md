@@ -2,6 +2,19 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · Agent 浏览器全部 21 个工具真机完整回归（用户报告，已验证）
+
+用户提供的真机报告：在 `danger-full-access` 预设、`browserAllowIntranet` 与 `browserAllowAllPrivate` 均关闭、未修改任何 DSH 设置的条件下，使用 Selenium 官方测试页、example.com 和一张测试后已删除的临时测试页完成全部 21 个 `browser_*` 工具测试，**未发现阻断性故障**；结束时浏览器停在 `https://example.com/`。
+
+- 导航与等待：HTTP/HTTPS `browser_open`、`browser_navigate` 后退/前进/刷新、`browser_wait` 的 `dom_idle`/文本/URL 及 1 秒超时全部通过。
+- 观察与提取：全量 `browser_observe`、`viewportOnly`、`scopeRef`、节点过多时 `truncated: true`、开放 Shadow DOM、同源 iframe 合并、跨域 iframe 的 `crossOrigin: true` 标记、`browser_text` 的 offset/limit 分页通过；可滚动区域标记为 `scrollable`。
+- 截图、坐标与鼠标：截图 1317×2127 像素对应 980×1582 CSS 视口；换算后的 `browser_click_at(46,467)` 命中按钮中心；`browser_click`、`browser_dblclick`、`browser_hover` 均触发页面变化。
+- 表单与键盘：`browser_fill` 支持 input/textarea/contenteditable，`browser_type` 可追加中文和 emoji，`browser_select` 选择成功且不存在的选项报错，`browser_set_value` 对 date/range/color 生效、对普通文本框被拒绝，`browser_check` 支持原生复选/单选/ARIA switch 和 Shadow DOM 内复选框；Backspace、Enter、Tab/Shift+Tab、Control+a 后全选并清除均成功。
+- 滚动、拖拽、上传、下载：整页及可滚动 div/textarea 滚到 400；拖拽后页面显示 dropped；单文件与 2 文件上传成功、无效路径报错；下载记录显示 `file_1.txt` 状态 finished、14/14 字节。
+- 错误处理：离屏点击、等待超时、禁用/只读控件填写、对非复选控件调用 check、不存在的 select 选项、不存在的上传文件、不支持 set_value 的元素、非 HTTP(S)（file/ftp/data/javascript/about:blank）、带凭据 URL、回环和内网地址均按预期被拒绝。
+
+保留的已知限制：离屏 `browser_click` 有时自动滚动后成功、有时返回 `outside the viewport`，`browser_check` 也可能因离屏失败（滚动并重新 observe 后成功）；`contenteditable` 内容不会被 `browser_text` 提取，但 `browser_fill` 自检成功且截图确认写入；`about:blank` 不能经 `browser_open` 打开，因此该入口未复测；跨域 iframe 仅有 `crossOrigin` 标记；`truncated: true` 表示结果被截断，精简页面后可完整观察；当前没有 JS 对话框处理接口，本轮未触发（避免页面卡住）。测试中出现一次自动审查传输错误，重试后恢复；未切换预设验证其它预设的权限拒绝。清理：临时公开测试页已删除并确认返回 404，`$TMPDIR` 临时文件已清理；下载测试产生的 14 字节 `file_1.txt` 仍保留在浏览器下载缓存。
+
 ## 2026-12-16 · 版本号提升到 0.2.2.0（20）（宿主构建通过，真机待验收）
 
 `AppScope/app.json5` 的 `versionName` 从 `0.2.1.2` 提升到 `0.2.2.0`，`versionCode` 从 19 提升到 20；`README.md` 与 `README.en.md` 的当前版本同步更新。Windows 宿主测试 304 通过、65 跳过；WSL 369 通过；干净构建及签名通过，HAP 内 `module.json` 已核对为 `0.2.2.0` / `20`。新版本号 HAP 尚未安装到手机。

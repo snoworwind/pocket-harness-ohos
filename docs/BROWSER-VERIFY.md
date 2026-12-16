@@ -1,6 +1,8 @@
 # Agent 浏览器真机验证清单
 
-Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳过）只覆盖协议与固定脚本的语义，**不能替代 ArkWeb 真机行为**。以下清单用于在设备上逐项确认。
+Node 侧宿主测试（Windows 上 369 项：304 通过 / 65 项 POSIX-only 跳过）只覆盖协议与固定脚本的语义，**不能替代 ArkWeb 真机行为**。以下清单用于在设备上逐项确认。
+
+> 最新真机全量回归（2026-12-16）：全部 21 个 `browser_*` 工具通过，未发现阻断性故障；环境、逐类结果和保留限制见 [VALIDATION.md](VALIDATION.md) 顶部。
 
 ## 0. 构建与安装
 
@@ -20,7 +22,7 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 
 | 检查 | 期望 |
 | --- | --- |
-| 工具列表 | `browser_open` / `browser_observe` / `browser_text` 等 11 个工具都在（不再因 schema 报错整批消失） |
+| 工具列表 | `browser_open` / `browser_observe` / `browser_text` 等 21 个工具都在（不再因 schema 报错整批消失） |
 | 地址栏左侧 | 返回/前进是完整的矢量折线箭头，不是一条细缝、不被裁切 |
 | 地址栏输入 `example.com` | 自动补成 `https://example.com` 并加载；输入 `file:///x` 仍被拒绝 |
 | 浏览网页时按系统返回手势 | 只收起右侧栏；重新展开后页面、滚动位置与 Agent 连接都还在 |
@@ -38,7 +40,7 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 | `browser_open` 到附件下载地址并开始下载 | 下载开始即释放自动确认等待，随后 `browser_downloads` 直接列出已完成文件；空白页也可读下载记录，无需重开页面 |
 | 下载后 `browser_wait` 超时 | 返回可重试的超时并释放 pending，不再长期停留在 `page is not confirmed` |
 | 导航未确认时调用 `browser_observe` | 提示明确是“导航仍在等待确认”，并建议 `browser_wait` 或重新 `browser_open` |
-| 空白页调用 `browser_observe` / `browser_wait` | 提示明确是“无可观察页面”，并建议 `browser_open`；`browser_downloads` 仍可读取 |
+| 空白页调用 `browser_observe` / `browser_wait` | 提示明确是“无可观察页面”，并建议 `browser_open`；`browser_downloads` 仍可读取。注意 `browser_open` 拒绝 `about:blank`，不能用来构造此检查；空白页来自初始、下载或清理后的内部状态 |
 | 内嵌技能同步 | 启动后 DSH 的 skill 目录出现 `pocket-harness-browser`、`pocket-harness-documents`、`pocket-harness-python-docs`，描述可被模型看到；加载浏览器技能后含引用时效、等待上限、截图旧帧、下载/空白页和导航竞态等限制。三份技能每次启动校验覆盖，已有同名非归属目录不被写入 |
 | `viewportOnly: true` 观察同源 iframe 内的按钮 | `box` 已包含外层 iframe 的 x/y 偏移；用 box 中心换算 `browser_click_at` 能命中目标 |
 | 收起侧栏或切到后台后滚动页面并截图 | 返回的图片应是滚动后的当前帧，不应连续是上一页旧帧；图片尺寸与 CSS viewport 按比例换算后点击能命中 |
@@ -64,11 +66,13 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 
 - **browser_observe**：长页面超过 80 个控件时返回 `truncated: true`；隐藏元素、`aria-hidden`、`display:none` 不出现；输入框的**值**不出现。
 - **browser_text**：正文按文档顺序；表单值、`script`/`style`、隐藏区域不出现；`offset` 翻页衔接无重复无丢失。
+- **contenteditable**：`browser_text`/`browser_observe` 不提取可编辑子树文本（按设计）；`browser_fill`/`browser_type` 可以写入，需用截图或页面自身状态确认内容。
 - **browser_fill / browser_type**：在 React/Vue 受控输入框里能写入；超过 `maxlength` 时字段被截断并返回 `truncated`；输入掩码改写返回 `rewritten`；回读**不回显内容**。
 - **browser_press**：Enter 在表单里触发提交（返回 `submitted`）；Tab 按文档顺序移动焦点（固定脚本近似，不处理 tabindex 排序）。
 - **browser_select**：按 value 与按 label 都能选中；歧义时返回 `ambiguous`。
 - **browser_hover**：在带下拉菜单的站点上悬停后重新 observe，菜单项出现（若未出现，记录站点名——合成 hover 不移动真实光标）。
-- **browser_click**：元素在视口外时自动滚动后点击成功；被浮层遮挡时返回 `covered`（工具输出 `not applied: another element covers it`）而不是假成功，也不会把中继拆掉。
+- **browser_click**：离屏行为不一致——2026-12-16 真机回归中有自动滚动后成功，也有返回 `outside the viewport`；操作前先滚动并重新 observe。被浮层遮挡时返回 `covered`（工具输出 `not applied: another element covers it`）而不是假成功，也不会把中继拆掉。
+- **browser_check**：离屏时可能失败；先滚动并重新 observe 后重试，批量操作尽量串行。
 - **browser_navigate**：back/forward/refresh 均生效；back/forward 只走一格；导航后旧 `ref` 一律 `stale`（返回明确的 `not applied` 状态）。
 
 ## 3. 安全与失败路径
@@ -116,7 +120,7 @@ hdc shell ps -ef | grep relay
 - **relay 未启动**：`browserAgent` 开关未开，或启动时被权限预设拒绝。
 - **每次操作都失败**：会话不可见（切到后台），`visibleSessionId` 不匹配。
 - **引用一直 stale**：页面有定时刷新或 SPA 重渲染，需要在操作前立即 observe。
-- **输入不生效**：目标不是原生 `<input>`/`<textarea>`（自定义富文本需先 click 聚焦）。
+- **输入不生效**：确认 ref 指向 `<input>`/`<textarea>`/`contenteditable`，检查工具返回的自检状态，并用截图或页面状态核对；`contenteditable` 文本不会出现在 `browser_text` 中，但 `browser_fill`/`browser_type` 可以写入。
 
 ## 6. 验证记录模板
 

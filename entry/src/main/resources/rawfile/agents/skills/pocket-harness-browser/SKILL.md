@@ -12,7 +12,7 @@ description: Use when using the Pocket Harness Agent browser (browser_* tools) o
 - `browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会被直接拒绝（不取凭据、不连中继），需要先切换预设。`auto` / `danger-full-access` 下由权限与策略层自动放行，不需要让用户逐次点「允许」；危险参数在 `auto` 下仍会被拒绝。
 - 常用流程：`browser_open` → 等页面完成（或 `browser_wait`）→ `browser_observe`（取 `e0…` 引用）→ 按引用操作（`browser_click`/`browser_dblclick`/`browser_hover`/`browser_check`/`browser_drag`/`browser_scroll_element`/`browser_fill`/`browser_type`/`browser_select`/`browser_set_value`/`browser_press`/`browser_upload`）→ 再 `browser_observe`。`browser_open`/`browser_navigate` 返回只表示已提交导航；加载完成前其它操作会被拒绝。
 - 每次 `browser_observe` 都会重新分配 `e0…` 引用，只对最近一次快照有效；`viewportOnly` 过滤后的编号也会变化，操作前要重新观察。
-- `browser_open` 只接受无凭据的 http(s) URL，并默认拒绝内网与回环地址。用户明确需要时，可在「通用设置」开启 `browserAllowIntranet`（允许内网地址，不含回环）或 `browserAllowAllPrivate`（允许全部内网地址及回环）；仍需当前会话处于 `auto` 或 `danger-full-access` 预设。DSH 自身和中继端口始终禁止访问。`about:blank` 只用于空白初始页，不能观察。
+- `browser_open` 只接受无凭据的 http(s) URL，并默认拒绝内网与回环地址。用户明确需要时，可在「通用设置」开启 `browserAllowIntranet`（允许内网地址，不含回环）或 `browserAllowAllPrivate`（允许全部内网地址及回环）；仍需当前会话处于 `auto` 或 `danger-full-access` 预设。DSH 自身和中继端口始终禁止访问。`about:blank` 只用于空白初始页，不能观察，也不能通过 `browser_open` 打开（会被当成非 HTTP(S) 地址拒绝）。
 
 ## 等待、滚动与导航
 
@@ -29,7 +29,8 @@ description: Use when using the Pocket Harness Agent browser (browser_* tools) o
 
 ## 交互约束
 
-- `browser_click` 和 `browser_check` 要求目标位于当前视口内，否则先滚动并重新观察；`browser_click_at` 只接受当前视口坐标。
+- 离屏交互行为不完全一致：`browser_click` 有时会自动滚动后成功，有时返回 `outside the viewport`；`browser_check` 也可能因离屏失败，滚动并重新 `browser_observe` 后重试成功。不要依赖隐式滚动；操作前先 `browser_scroll` 把目标带入视口并重新观察，批量操作尽量串行。`browser_click_at` 只接受当前视口坐标。
+- `browser_fill`/`browser_type` 支持 `contenteditable` 并返回自检成功，但 `browser_observe`/`browser_text` 不会提取可编辑子树文本（按设计）；需用 `browser_screenshot` 或页面自身状态确认写入内容。
 - `browser_fill`/`browser_type`/`browser_select`/`browser_set_value` 对离屏元素可能仍可生效，行为并不一致，不要假设它们一定被滚动拒绝。
 - 输入类工具文本值 ≤512 字符；`browser_upload` 接收 1–5 个本机绝对路径文件（总大小 ≤4 MiB）。
 
@@ -44,4 +45,5 @@ description: Use when using the Pocket Harness Agent browser (browser_* tools) o
 - 收起侧栏、切换标签或关闭「共享浏览器」标签不会销毁页面或停止中继；只有主界面后台状态条「停止」或浏览器工具栏「清数据」会停止/清空数据。Agent 启动浏览器不会主动展开侧栏或切换标签；用户可通过后台状态条「查看」主动打开同一实例。
 - 应用允许后台运行；空闲五分钟会让中继连接凭据过期，但下次工具调用可自动重连，页面与数据不丢。
 - 拒绝原因若包含 `no observable page`，先用 `browser_open` 打开真实页面；若包含 `navigation is still waiting to be confirmed`，用 `browser_wait` 再等或 `browser_open` 重新加载；其它授权、会话或可见性拒绝按具体提示恢复。
+- 当前工具集没有 JS 对话框处理接口；`alert`/`confirm`/`prompt` 会被 ArkWeb 层自动取消/拒绝，本轮全量回归未触发对话框交互，不要依赖与原生对话框交互。
 - 极少数导航竞态可能在 `observe` 出现 URL 与 title/DOM 不一致，或后台截图拿到旧帧；可用 `browser_open` 重新加载当前页面，再用 `browser_observe` 确认，勿假设旧引用仍有效。
