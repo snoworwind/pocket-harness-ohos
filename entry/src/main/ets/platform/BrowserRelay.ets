@@ -63,6 +63,9 @@ export interface BrowserRelayCallbacks {
   // Session's live permission preset allowed skipping the native dialog; the
   // implementation must still perform its page/session binding checks.
   authorize: (request: BrowserRelayRequest, automatic: boolean) => Promise<boolean>;
+  // Optional reason for the just-failed authorize() call. Only the known
+  // constants are forwarded; anything else is the fixed generic refusal.
+  denialReason?: () => string;
   open: (url: string) => Promise<string>;
   observe: (viewportOnly?: boolean, scopeRef?: string) => Promise<string>;
   scroll: (direction: string) => Promise<string>;
@@ -505,7 +508,8 @@ export class BrowserRelay {
         try { this.callbacks.abandonPendingNavigation?.(request.sessionId); } catch (_error) { /* cleanup must not hide the timeout */ }
       } else if (!(await this.callbacks.authorize(request, automatic))) {
         if (this.stopped) { return; }
-        value = 'Denied';
+        const reason = this.callbacks.denialReason?.() || '';
+        value = reason === 'NavigationPending' || reason === 'PageUnavailable' ? reason : 'Denied';
       } else {
         if (this.stopped) { return; }
         value = request.operation === 'open' ? await this.callbacks.open(request.url as string) :

@@ -245,3 +245,19 @@ test('a preset other than Auto or full access never reaches the relay', async ()
   assert.match(out, /UNTRUSTED/);
   assert.deepEqual(seen, ['connect']);
 });
+
+test('native denial reasons map to distinct actionable browser messages', async () => {
+  for (const [reason, pattern] of [
+    ['NavigationPending', /navigation is still waiting to be confirmed/],
+    ['PageUnavailable', /no observable page/],
+    ['Denied', /approval was not granted/],
+  ]) {
+    const { ctx, defs, agent } = setup();
+    registerRelayTools(ctx, d => d, async () => ({
+      async request() { return { ok: false, error: reason }; },
+      close() {}
+    }));
+    await assert.rejects(defs.find(d => d.name === 'browser_observe').execute({}, { agent, signal: new AbortController().signal }),
+      error => error.code === 'denied' && /^Native browser refused:/.test(error.message) && pattern.test(error.message));
+  }
+});

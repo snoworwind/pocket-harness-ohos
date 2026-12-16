@@ -37,6 +37,9 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 | 打开持续加载/慢页面后调用 `browser_wait` 至超时 | 返回带 `page navigation is still unconfirmed` 的普通超时，不再只是 `denied`；超时释放挂起状态，随后 `observe` 或 `browser_open` 可重新执行并通过正常检查 |
 | `browser_open` 到附件下载地址并开始下载 | 下载开始即释放自动确认等待，随后 `browser_downloads` 直接列出已完成文件；空白页也可读下载记录，无需重开页面 |
 | 下载后 `browser_wait` 超时 | 返回可重试的超时并释放 pending，不再长期停留在 `page is not confirmed` |
+| 导航未确认时调用 `browser_observe` | 提示明确是“导航仍在等待确认”，并建议 `browser_wait` 或重新 `browser_open` |
+| 空白页调用 `browser_observe` / `browser_wait` | 提示明确是“无可观察页面”，并建议 `browser_open`；`browser_downloads` 仍可读取 |
+| 内置 AGENTS.md 同步 | 启动后 `$DSH_HOME/AGENTS.md` 含引用时效、等待上限、截图旧帧、下载/空白页和导航竞态等已知限制 |
 | `viewportOnly: true` 观察同源 iframe 内的按钮 | `box` 已包含外层 iframe 的 x/y 偏移；用 box 中心换算 `browser_click_at` 能命中目标 |
 | 收起侧栏或切到后台后滚动页面并截图 | 返回的图片应是滚动后的当前帧，不应连续是上一页旧帧；图片尺寸与 CSS viewport 按比例换算后点击能命中 |
 | 隐藏/后台截图返回异常尺寸或超时 | 自动回退到 ComponentSnapshot，不应让整个截图请求挂起或令中继断开 |

@@ -116,6 +116,7 @@ export class BrowserBridge {
   // native button. Manual presets keep the status-quo one-tap confirmation.
   private approvedAutomatic: boolean = false;
   private pendingAutomatic: boolean = false;
+  private denialReason: string = '';
   private autoConfirmTimer: number = -1;
   private autoConfirmDeadline: number = 0;
   private autoConfirmSlowed: boolean = false;
@@ -148,6 +149,7 @@ export class BrowserBridge {
         pendingAutoNavigation: (sessionId: string): boolean => this.navigationSubmitted && this.pendingAutomatic &&
           this.pendingSession === sessionId && this.host.visibleSessionId() === sessionId && this.control.rebindPage() === null,
         abandonPendingNavigation: (sessionId: string): void => this.abandonPendingNavigation(sessionId),
+        denialReason: (): string => this.denialReason,
         authorize: (request: BrowserRelayRequest, automatic: boolean): Promise<boolean> => this.authorize(request, automatic),
         open: (target: string): Promise<string> => this.open(target),
         observe: (viewportOnly?: boolean, scopeRef?: string): Promise<string> => this.observe(viewportOnly, scopeRef),
@@ -306,18 +308,23 @@ export class BrowserBridge {
   private async authorize(request: BrowserRelayRequest, automatic: boolean = false): Promise<boolean> {
     this.approved = undefined;
     this.approvedAutomatic = false;
+    this.denialReason = '';
     if (this.stopped || !request.sessionId ||
       this.host.visibleSessionId() !== request.sessionId) { return false; }
     if (request.operation !== 'open') { this.confirmPendingAutomatic(); }
     if (this.navigationSubmitted) {
-      if (request.operation !== 'open') { return false; }
+      if (request.operation !== 'open') { this.denialReason = 'NavigationPending'; return false; }
       this.resetNavigationState();
     }
     const generation = this.control.currentGeneration();
     if (generation === null) { return false; }
     const page: BrowserObservation | null = this.control.observe(generation);
-    if (page === null || !this.matches(generation, request.sessionId) ||
-      (page.url === 'about:blank' && request.operation !== 'open' && request.operation !== 'downloads')) { return false; }
+    if (page === null) { this.denialReason = 'PageUnavailable'; return false; }
+    if (!this.matches(generation, request.sessionId)) { return false; }
+    if (page.url === 'about:blank' && request.operation !== 'open' && request.operation !== 'downloads') {
+      this.denialReason = 'PageUnavailable';
+      return false;
+    }
     const target = request.url || '';
     const direction = request.direction || '';
     const ref = request.ref || '';

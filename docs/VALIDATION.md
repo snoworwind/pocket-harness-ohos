@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 拒绝原因细分与内置 AGENTS.md 已知限制（宿主验证，真机未验收）
+
+原生桥现在为空白/不可观察页面返回 `PageUnavailable`，为仍在等待自动确认的导航返回 `NavigationPending`，其它授权/会话/页面过期仍使用通用 `Denied`。插件把前两者映射为不同且可操作的调用提示，不改授权边界，也不发送网页文本。内嵌 `entry/src/main/resources/rawfile/agents/AGENTS.md` 同步补充引用只在最近快照有效、`browser_wait` 15 秒上限、iframe 坐标、下载与空白页行为、后台截图偶发旧帧、极少数导航竞态和状态条生命周期说明；首次启动后随 rawfile 同步到 `$DSH_HOME/AGENTS.md`。Windows 宿主测试 304 通过、65 跳过；WSL 369 全部通过；桥接模拟与干净构建通过。手机本轮未连接，真机提示显示与新说明实际注入未验收。
+
 ## 2026-12-16 · 附件导航释放自动确认与空白页下载记录（宿主验证，真机未验收）
 
 针对新版手机报告：WebDownloadDelegate 的 onBeforeDownload 开始下载时通知 BrowserBridge 释放该次附件导航的自动确认等待；只读 `browser_downloads` 在 `about:blank` 上仍允许查询，其他页面操作限制不变。不会把旧页面标为已确认，后续每次操作仍重新经过会话、页面和策略检查。`scripts/test-browser-bridge.cjs` 覆盖下载开始后 `downloads` 成功、空白页下载历史可读以及超时释放；Windows 宿主测试 303 通过、65 跳过，WSL 368 通过，干净构建通过。手机本轮未连接，真机下载路径未验收。

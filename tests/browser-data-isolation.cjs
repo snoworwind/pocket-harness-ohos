@@ -67,6 +67,14 @@ for (const tool of ['browser_open', 'browser_observe', 'browser_scroll', 'browse
 assert.match(agents, /viewportWidth\/imageWidth/);
 assert.match(agents, /viewportHeight\/imageHeight/);
 assert.doesNotMatch(agents, /先确认会话、应用在前台且浏览器面板可见/);
+assert.match(agents, /每次 `browser_observe` 都会重新分配 `e0…` 引用/);
+assert.match(agents, /`browser_wait` 单次 `timeoutMs` 上限 15000/);
+assert.match(agents, /应用在后台、浏览器面板不可见或页面刚完成导航尚未重绘时，`browser_screenshot` 偶发仍显示上一帧/);
+assert.match(agents, /no observable page/);
+assert.match(agents, /navigation is still waiting to be confirmed/);
+assert.match(agents, /`browser_downloads` 只读查看本次浏览器下载记录/);
+assert.match(agents, /同源 iframe 内元素支持引用与坐标操作/);
+assert.match(agents, /关闭「共享浏览器」标签不会销毁页面或停止中继/);
 
 // 每次启动只在内容变化时重写，但仍会覆盖用户/Agent 的改动。
 assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return; \}/);

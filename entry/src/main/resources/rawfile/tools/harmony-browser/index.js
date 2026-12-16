@@ -241,14 +241,18 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
       live(agent, signal);
       stage = 'response';
       if (!result?.ok) {
-        // The native bridge refuses with this fixed status when the page is not
-        // confirmed yet (a navigation is still pending) or the browser/session
-        // is not visible. Naming that branch is safe: it is a constant, never
-        // page content. Without it the caller cannot tell a slow page from a
-        // broken relay.
-        if (result?.error === 'Denied') {
+        // The native bridge supplies fixed, non-page-derived refusal reasons.
+        // Keep the original generic message for unknown/legacy relays, while
+        // telling the caller whether it needs to wait/open a page or has an
+        // authorization/visibility problem. Never forward error payload text.
+        if (result?.error === 'Denied' || result?.error === 'NavigationPending' || result?.error === 'PageUnavailable') {
           outcomeCode = 'denied';
-          throw Object.assign(new Error('Native browser refused: approval was not granted, the page is not confirmed yet, or the browser/session is no longer visible. Do not automatically retry.'), { code: 'denied' });
+          const message = result.error === 'NavigationPending'
+            ? 'Native browser refused: the page navigation is still waiting to be confirmed. Call browser_wait or browser_open again before observing or acting. Do not automatically retry the refused action.'
+            : result.error === 'PageUnavailable'
+              ? 'Native browser refused: there is no observable page (about:blank or no usable document). Call browser_open to load a page before observing or acting; browser_downloads may still be used.'
+              : 'Native browser refused: approval was not granted, the page is not confirmed yet, or the browser/session is no longer visible. Do not automatically retry.';
+          throw Object.assign(new Error(message), { code: 'denied' });
         }
         throw new Error('Browser relay returned an error; native approval is not verified');
       }

@@ -223,11 +223,18 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   await tick(); await tick(); assert.strictEqual(s.results[0].ok, false); assert.strictEqual(s.scrolls, undefined); s.bridge.stop();
   s = setup(); s.url = 'about:blank'; await start(s); await request(s, 'a');
   assert.strictEqual(s.snapshotCalls, 0); assert.strictEqual(s.results[0].ok, false);
+  assert.strictEqual(s.results[0].error, 'PageUnavailable');
   await request(s, 'b', 'open', 'session1', 'https://target.test/');
   assert.strictEqual(s.opens.length, 1); s.bridge.stop();
   s = setup(); s.url = 'about:blank'; await start(s); await request(s, 'dlblank', 'downloads');
   assert.strictEqual(s.results.at(-1).ok, true, 'read-only download history remains available on about:blank');
   assert.strictEqual(s.downloadsCalls, 1);
+  s.bridge.stop();
+  s = setup(); s.automatic = true; await start(s);
+  await request(s, 'np1', 'open', 'session1', 'https://pending.test/');
+  await request(s, 'np2');
+  assert.strictEqual(s.results.at(-1).ok, false);
+  assert.strictEqual(s.results.at(-1).error, 'NavigationPending');
   s.bridge.stop();
   s = setup(); s.snapshot = async () => JSON.stringify({ items: Array.from({ length: 75 }, () => ({ type: 'text', text: 'x'.repeat(280) })) });
   await start(s); await request(s, 'a');
