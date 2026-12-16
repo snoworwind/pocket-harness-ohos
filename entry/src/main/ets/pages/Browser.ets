@@ -704,7 +704,7 @@ export struct BrowserView {
       raw = await this.controller.runJavaScript(script);
     } catch (error) {
       this.clearPendingUpload();
-      throw error;
+      throw error as Error;
     }
     let decoded: string = raw;
     if (typeof raw === 'string' && raw.startsWith('"')) {

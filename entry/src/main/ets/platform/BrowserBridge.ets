@@ -739,7 +739,11 @@ export class BrowserBridge {
       }
     } catch (_error) {}
     const buildEnvelope = (list: SnapshotItem[], isTruncated: boolean): string => {
-      const payload: Record<string, Object> = { untrusted: true, title: title, url: pageUrl, items: list };
+      const payload: Record<string, Object> = {};
+      payload['untrusted'] = true;
+      payload['title'] = title;
+      payload['url'] = pageUrl;
+      payload['items'] = list;
       if (viewport !== undefined) { payload['viewport'] = viewport; }
       if (diagnostics.length > 0) { payload['diagnostics'] = diagnostics; }
       if (modalOpen) { payload['modalOpen'] = true; }
