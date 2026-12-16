@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 版本号提升到 0.2.2.0（20）（宿主构建通过，真机待验收）
+
+`AppScope/app.json5` 的 `versionName` 从 `0.2.1.2` 提升到 `0.2.2.0`，`versionCode` 从 19 提升到 20；`README.md` 与 `README.en.md` 的当前版本同步更新。Windows 宿主测试 304 通过、65 跳过；WSL 369 通过；干净构建及签名通过，HAP 内 `module.json` 已核对为 `0.2.2.0` / `20`。新版本号 HAP 尚未安装到手机。
+
 ## 2026-12-16 · 手册迁移为 DSH 官方按需 skills（宿主验证，真机未验收）
 
 将 `browser.md`、`documents.md`、`python.md` 从自维护手册迁移为 `rawfile/agents/skills/pocket-harness-{browser,documents,python-docs}/SKILL.md`，带合法的 YAML frontmatter `name`/`description`。启动时 `NativeRuntime.installBuiltinSkills()` 把它们写入 DSH 官方 user-level 根目录 `$DSH_HOME/skills/`，由 `dsh-skill-filesystem` 自动发现并只向模型展示 `name`/`description`，相关任务再通过 `skill` 工具加载正文。`AGENTS.md` 只保留短说明和这三个技能名的导航，不再维护手册文件路径。各技能子目录带 `.pocket-harness-builtin` 归属标记；与用户同名目录、符号链接等冲突时跳过写入，不覆盖用户 skill。官方 bundled/preset skill 本身不在该目录，也不使用此标记；DSH 允许高优先级项目 skill 遮蔽同名技能。本机用随包 YAML 解析器验证了三个 frontmatter，Windows 宿主测试 304 通过、65 跳过；WSL 369 通过；ArkTS 干净构建通过。真机能否在 skill 目录中立即看到并加载这三个技能未验收。
