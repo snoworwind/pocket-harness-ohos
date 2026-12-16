@@ -15,6 +15,9 @@ const data = fs.readFileSync(path.join(root, 'entry/src/main/ets/pages/BrowserDa
 const index = fs.readFileSync(path.join(root, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
 const runtime = fs.readFileSync(path.join(root, 'entry/src/main/ets/platform/NativeRuntime.ets'), 'utf8');
 const agents = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/AGENTS.md'), 'utf8');
+const browserManual = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/manuals/browser.md'), 'utf8');
+const documentsManual = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/manuals/documents.md'), 'utf8');
+const pythonManual = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/manuals/python.md'), 'utf8');
 
 assert.match(browser, /@Watch\('sessionChanged'\) @Prop sessionId: string = ''/);
 assert.match(browser, /Web\(\{ src: 'about:blank', controller: this\.controller, incognitoMode: true \}\)/);
@@ -49,34 +52,48 @@ assert.doesNotMatch(data, /clearAllCookies\(/);
 assert.doesNotMatch(index, /incognitoMode/);
 assert.match(index, /sessionId: this\.browserSessionId/);
 
-// 内置全局说明要告诉 Agent：浏览器数据只随关闭/清数据清除，切换会话不清。
-assert.match(agents, /浏览器数据属于浏览器实例/);
-assert.match(agents, /切换 DSH 会话不会清/);
-assert.match(agents, /browserAllowIntranet/);
-assert.match(agents, /browserAllowAllPrivate/);
+// 每次对话读到的是短导航页；浏览器详细说明按需读取，数据隔离约定放在手册里。
+assert.ok(Buffer.byteLength(agents, 'utf8') < 3000, 'AGENTS.md must stay a short index');
+for (const manual of ['manuals/browser.md', 'manuals/documents.md', 'manuals/python.md']) {
+  assert.ok(agents.includes(manual), 'AGENTS.md must link to ' + manual);
+}
+assert.match(agents, /只在任务涉及相应主题时读取对应手册/);
+assert.match(agents, /每次启动都会校验并覆盖本文件及同目录 `manuals\/\*\.md`/);
+assert.doesNotMatch(agents, /browser_open|browser_observe|document_convert/);
+assert.match(browserManual, /浏览器数据属于浏览器实例/);
+assert.match(browserManual, /切换 DSH 会话不会清/);
+assert.match(browserManual, /browserAllowIntranet/);
+assert.match(browserManual, /browserAllowAllPrivate/);
 assert.match(agents, /No automatic retry/);
 assert.doesNotMatch(agents, /relay request failed/);
-// 内置说明要与 21 项工具链和后台可操作性同步，不能再停在旧的 11 项流程。
+// 按需手册要与 21 项工具链和后台可操作性同步，不能再停在旧的 11 项流程。
 for (const tool of ['browser_open', 'browser_observe', 'browser_scroll', 'browser_scroll_element',
   'browser_click', 'browser_click_at', 'browser_dblclick', 'browser_hover', 'browser_check',
   'browser_drag', 'browser_text', 'browser_fill', 'browser_type', 'browser_set_value',
   'browser_upload', 'browser_press', 'browser_select', 'browser_navigate', 'browser_wait',
   'browser_screenshot', 'browser_downloads']) {
-  assert.ok(agents.includes(tool), '内置 AGENTS.md must mention ' + tool);
+  assert.ok(browserManual.includes(tool), 'browser manual must mention ' + tool);
 }
-assert.match(agents, /viewportWidth\/imageWidth/);
-assert.match(agents, /viewportHeight\/imageHeight/);
-assert.doesNotMatch(agents, /先确认会话、应用在前台且浏览器面板可见/);
-assert.match(agents, /每次 `browser_observe` 都会重新分配 `e0…` 引用/);
-assert.match(agents, /`browser_wait` 单次 `timeoutMs` 上限 15000/);
-assert.match(agents, /应用在后台、浏览器面板不可见或页面刚完成导航尚未重绘时，`browser_screenshot` 偶发仍显示上一帧/);
-assert.match(agents, /no observable page/);
-assert.match(agents, /navigation is still waiting to be confirmed/);
-assert.match(agents, /`browser_downloads` 只读查看本次浏览器下载记录/);
-assert.match(agents, /同源 iframe 内元素支持引用与坐标操作/);
-assert.match(agents, /关闭「共享浏览器」标签不会销毁页面或停止中继/);
+assert.match(browserManual, /viewportWidth\/imageWidth/);
+assert.match(browserManual, /viewportHeight\/imageHeight/);
+assert.doesNotMatch(browserManual, /先确认会话、应用在前台且浏览器面板可见/);
+assert.match(browserManual, /每次 `browser_observe` 都会重新分配 `e0…` 引用/);
+assert.match(browserManual, /单次 `timeoutMs` 上限 15000/);
+assert.match(browserManual, /应用在后台、浏览器面板不可见或页面刚完成导航尚未重绘时，`browser_screenshot` 偶发仍显示上一帧/);
+assert.match(browserManual, /no observable page/);
+assert.match(browserManual, /navigation is still waiting to be confirmed/);
+assert.match(browserManual, /`browser_downloads` 只读查看本次浏览器下载记录/);
+assert.match(browserManual, /同源 iframe 内元素支持引用与坐标操作/);
+assert.match(browserManual, /关闭「共享浏览器」标签不会销毁页面或停止中继/);
+assert.match(documentsManual, /document_convert/);
+assert.match(documentsManual, /原生图表不可用/);
+assert.match(pythonManual, /python-docx/);
+assert.match(pythonManual, /Pillow/);
 
-// 每次启动只在内容变化时重写，但仍会覆盖用户/Agent 的改动。
+// 每次启动也覆盖按需手册；仍只在内容变化时改写，避免重复刷盘。
+assert.match(runtime, /const manuals = \['browser\.md', 'documents\.md', 'python\.md'\];/);
+assert.match(runtime, /this\.installBuiltinText\('agents\/manuals\/' \+ name, home \+ '\/manuals\/' \+ name\)/);
+assert.match(runtime, /installBuiltinText\(resource: string, target: string\)/);
 assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return; \}/);
 
 console.log('agent browser incognito isolation static contract passed');

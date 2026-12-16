@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 内嵌说明拆分导航页与按需使用手册（宿主验证，真机未验收）
+
+将随启动写入的 `$DSH_HOME/AGENTS.md` 收敛为每次对话都需要知道的短说明和手册目录；浏览器、LibreOffice 文档、Python 文档与图像库拆为 `$DSH_HOME/manuals/browser.md`、`documents.md`、`python.md`。`NativeRuntime.installBuiltinAgents()` 启动时逐个校验并覆盖 AGENTS.md 与三份手册（内容相同则不写），构建产物已确认包含四个 rawfile 文件。`AGENTS.md` 从约 3 KB 缩短到约 1.7 KB，具体用法留在按需手册；`tests/browser-data-isolation.cjs` 断言导航页保持简短、三份手册被链接并被安装循环覆盖，同时验证手册内容。Windows 宿主测试 304 通过、65 跳过；WSL 369 全部通过；ArkTS 干净构建通过。真机手册实际落入沙箱行为未验收。
+
 ## 2026-12-16 · 拒绝原因细分与内置 AGENTS.md 已知限制（宿主验证，真机未验收）
 
 原生桥现在为空白/不可观察页面返回 `PageUnavailable`，为仍在等待自动确认的导航返回 `NavigationPending`，其它授权/会话/页面过期仍使用通用 `Denied`。插件把前两者映射为不同且可操作的调用提示，不改授权边界，也不发送网页文本。内嵌 `entry/src/main/resources/rawfile/agents/AGENTS.md` 同步补充引用只在最近快照有效、`browser_wait` 15 秒上限、iframe 坐标、下载与空白页行为、后台截图偶发旧帧、极少数导航竞态和状态条生命周期说明；首次启动后随 rawfile 同步到 `$DSH_HOME/AGENTS.md`。Windows 宿主测试 304 通过、65 跳过；WSL 369 全部通过；桥接模拟与干净构建通过。手机本轮未连接，真机提示显示与新说明实际注入未验收。
