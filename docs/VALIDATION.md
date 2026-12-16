@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 手册改用 Pocket Harness 专属目录并保护已有用户文件（宿主验证，真机未验收）
+
+前一版把内置手册写到通用的 `$DSH_HOME/manuals/`，可能与用户已有文件冲突。现改为 `$DSH_HOME/.pocket-harness/manuals/`，并在 `.pocket-harness/.builtin-manuals` 写入归属标记。若根目录或手册目录是符号链接/非目录、归属标记缺失或内容不符，或专属根目录已存在但非空且无归属标记，则跳过手册写入并保留用户目录；旧的 `$DSH_HOME/manuals/` 不再写入也不删除。AGENTS 导航、仓库文档与 `tests/browser-data-isolation.cjs` 已同步新路径和冲突检查。
+
 ## 2026-12-16 · 内嵌说明拆分导航页与按需使用手册（宿主验证，真机未验收）
 
 将随启动写入的 `$DSH_HOME/AGENTS.md` 收敛为每次对话都需要知道的短说明和手册目录；浏览器、LibreOffice 文档、Python 文档与图像库拆为 `$DSH_HOME/manuals/browser.md`、`documents.md`、`python.md`。`NativeRuntime.installBuiltinAgents()` 启动时逐个校验并覆盖 AGENTS.md 与三份手册（内容相同则不写），构建产物已确认包含四个 rawfile 文件。`AGENTS.md` 从约 3 KB 缩短到约 1.7 KB，具体用法留在按需手册；`tests/browser-data-isolation.cjs` 断言导航页保持简短、三份手册被链接并被安装循环覆盖，同时验证手册内容。Windows 宿主测试 304 通过、65 跳过；WSL 369 全部通过；ArkTS 干净构建通过。真机手册实际落入沙箱行为未验收。

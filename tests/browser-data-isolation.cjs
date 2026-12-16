@@ -58,7 +58,8 @@ for (const manual of ['manuals/browser.md', 'manuals/documents.md', 'manuals/pyt
   assert.ok(agents.includes(manual), 'AGENTS.md must link to ' + manual);
 }
 assert.match(agents, /只在任务涉及相应主题时读取对应手册/);
-assert.match(agents, /每次启动都会校验并覆盖本文件及同目录 `manuals\/\*\.md`/);
+assert.ok(agents.includes('$DSH_HOME/.pocket-harness/manuals/*.md'));
+assert.ok(agents.includes('$DSH_HOME/.pocket-harness/manuals/browser.md'));
 assert.doesNotMatch(agents, /browser_open|browser_observe|document_convert/);
 assert.match(browserManual, /浏览器数据属于浏览器实例/);
 assert.match(browserManual, /切换 DSH 会话不会清/);
@@ -92,7 +93,14 @@ assert.match(pythonManual, /Pillow/);
 
 // 每次启动也覆盖按需手册；仍只在内容变化时改写，避免重复刷盘。
 assert.match(runtime, /const manuals = \['browser\.md', 'documents\.md', 'python\.md'\];/);
-assert.match(runtime, /this\.installBuiltinText\('agents\/manuals\/' \+ name, home \+ '\/manuals\/' \+ name\)/);
+assert.match(runtime, /const root = home \+ '\/\.pocket-harness';/);
+assert.match(runtime, /const dir = root \+ '\/manuals';/);
+assert.match(runtime, /const marker = root \+ '\/\.builtin-manuals';/);
+assert.match(runtime, /this\.installBuiltinText\('agents\/manuals\/' \+ name, dir \+ '\/' \+ name\)/);
+assert.match(runtime, /markerStat\.isSymbolicLink\(\) \|\| !markerStat\.isFile\(\) \|\| fs\.readTextSync\(marker\) !== markerText/);
+assert.match(runtime, /if \(fs\.listFileSync\(root\)\.length > 0\)/);
+assert.match(runtime, /if \(dirStat\.isSymbolicLink\(\) \|\| !dirStat\.isDirectory\(\)\) \{ return; \}/);
+assert.doesNotMatch(runtime, /home \+ '\/manuals'/);
 assert.match(runtime, /installBuiltinText\(resource: string, target: string\)/);
 assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return; \}/);
 

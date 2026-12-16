@@ -1,6 +1,6 @@
 # Pocket Harness 内置说明（请勿编辑）
 
-> 应用每次启动都会校验并覆盖本文件及同目录 `manuals/*.md`。项目规则写在工作区的 `AGENTS.md`，优先于本说明。
+> 应用每次启动都会校验并覆盖本文件及专属手册目录 `$DSH_HOME/.pocket-harness/manuals/*.md`。项目规则写在工作区的 `AGENTS.md`，优先于本说明。
 
 ## 每个任务都需要知道
 
@@ -13,7 +13,7 @@
 
 ## 使用手册
 
-只在任务涉及相应主题时读取对应手册，不要一次全部读取。文件位于 `$DSH_HOME/manuals/`，例如 `cat "$DSH_HOME/manuals/browser.md"`。
+只在任务涉及相应主题时读取对应手册，不要一次全部读取。文件位于 `$DSH_HOME/.pocket-harness/manuals/`，例如 `cat "$DSH_HOME/.pocket-harness/manuals/browser.md"`。
 
 - **Agent 浏览器**：`manuals/browser.md` — `browser_*` 的权限、常用流程、坐标/等待、下载与恢复、已知限制。
 - **LibreOffice 文档**：`manuals/documents.md` — `office` skill、转换/渲染/重算及已知限制。

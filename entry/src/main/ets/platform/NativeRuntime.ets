@@ -1211,12 +1211,46 @@ export class NativeRuntime {
   // 变成持久记忆；用户自己的规则应写到工作区的 AGENTS.md（优先级更高）。
   private installBuiltinAgents(): void {
     const home = this.context.filesDir + '/harness-home';
-    const manuals = ['browser.md', 'documents.md', 'python.md'];
     this.installBuiltinText('agents/AGENTS.md', home + '/AGENTS.md');
+    this.installBuiltinManuals(home);
+  }
+  // 手册使用 Pocket Harness 专属目录，不占用用户的 $DSH_HOME/manuals。
+  // 归属标记缺失或路径不是普通目录时保守跳过，绝不覆盖已有用户文件。
+  private installBuiltinManuals(home: string): void {
+    const root = home + '/.pocket-harness';
+    const dir = root + '/manuals';
+    const marker = root + '/.builtin-manuals';
+    const markerText = 'pocket-harness-builtin-manuals v1\n';
+    const manuals = ['browser.md', 'documents.md', 'python.md'];
     try {
-      this.ensureDir(home + '/manuals');
+      if (fs.accessSync(root)) {
+        const rootStat = fs.lstatSync(root);
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+          console.warn('[agents] 内置手册目录不是普通目录，跳过写入');
+          return;
+        }
+      } else {
+        this.ensureDir(root);
+      }
+      if (fs.accessSync(marker)) {
+        const markerStat = fs.lstatSync(marker);
+        if (markerStat.isSymbolicLink() || !markerStat.isFile() || fs.readTextSync(marker) !== markerText) {
+          console.warn('[agents] 内置手册目录归属未知，跳过写入');
+          return;
+        }
+      } else {
+        if (fs.listFileSync(root).length > 0) {
+          console.warn('[agents] 内置手册目录归属未知，跳过写入');
+          return;
+        }
+        if (writeTxtFile(marker, markerText) !== 0) { return; }
+      }
+      if (fs.accessSync(dir)) {
+        const dirStat = fs.lstatSync(dir);
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) { return; }
+      } else { this.ensureDir(dir); }
       for (const name of manuals) {
-        this.installBuiltinText('agents/manuals/' + name, home + '/manuals/' + name);
+        this.installBuiltinText('agents/manuals/' + name, dir + '/' + name);
       }
     } catch (_error) { /* 手册目录不可写不应阻止运行时启动 */ }
   }
