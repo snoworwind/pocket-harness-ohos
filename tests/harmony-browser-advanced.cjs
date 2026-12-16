@@ -152,6 +152,29 @@ test('observePage traverses open Shadow DOM and same-origin iframes while markin
   assert.equal(opaque.label, 'OAuth Frame');
 });
 
+test('viewportOnly boxes for nested same-origin iframe elements use top-level viewport coordinates', async () => {
+  const { observePage } = await load('observe.js');
+  const innerButton = makeEl('button', [makeText('Frame CTA')], {}, {},
+    { rect: { left: 5, top: 7, width: 60, height: 24 } });
+  const innerFrame = makeEl('iframe', [], { title: 'Inner preview' }, {},
+    { rect: { left: 30, top: 40, width: 200, height: 150 },
+      contentDocument: { body: makeEl('body', [innerButton]) }, contentWindow: makeView({ innerWidth: 200, innerHeight: 150 }) });
+  const outerFrame = makeEl('iframe', [], { title: 'Outer preview' }, {},
+    { rect: { left: 100, top: 200, width: 400, height: 300 },
+      contentDocument: { body: makeEl('body', [innerFrame]) }, contentWindow: makeView({ innerWidth: 400, innerHeight: 300 }) });
+  const offscreenButton = makeEl('button', [makeText('Offscreen frame CTA')], {}, {},
+    { rect: { left: 5, top: 10, width: 50, height: 20 } });
+  const offscreenFrame = makeEl('iframe', [], { title: 'Below preview' }, {},
+    { rect: { left: 100, top: 900, width: 200, height: 100 },
+      contentDocument: { body: makeEl('body', [offscreenButton]) }, contentWindow: makeView({ innerWidth: 200, innerHeight: 100 }) });
+  const snap = observePage(makeDoc(makeEl('body', [outerFrame, offscreenFrame])), makeView({ innerWidth: 800, innerHeight: 800 }), null, true);
+  const visible = snap.items.find(i => i.type === 'element' && i.caption === 'Frame CTA');
+  assert.ok(visible, 'visible nested iframe control is present');
+  assert.deepEqual(visible.box, [135, 247, 60, 24], 'offsets accumulate through nested frames');
+  assert.ok(!snap.items.some(i => i.caption === 'Offscreen frame CTA'), 'iframe-local coordinates must not mask an offscreen frame');
+  assert.ok(!snap.items.some(i => i.type === 'text' && i.text === 'Offscreen frame CTA'), 'text in offscreen frame is excluded');
+});
+
 // --- 2. contenteditable fill/type & modifier keyboard combos ---
 
 test('buildInputScript supports contenteditable elements via execCommand and fallback', async () => {
@@ -1290,7 +1313,7 @@ test('buildClickAtScript focuses target and dispatches primary PointerEvent and 
   assert.equal(clk.detail, 1);
 });
 
-test('Browser.ets captureScreenshot includes imageInfo dimensions and CSS viewport size, and BrowserBridge forwards viewportWidth', () => {
+test('Browser.ets captureScreenshot includes dimensions and uses the renderer snapshot when hidden', () => {
   const root = path.resolve(__dirname, '..');
   const browserSrc = fs.readFileSync(path.join(root, 'entry/src/main/ets/pages/Browser.ets'), 'utf8');
   const bridgeSrc = fs.readFileSync(path.join(root, 'entry/src/main/ets/platform/BrowserBridge.ets'), 'utf8');
@@ -1300,6 +1323,15 @@ test('Browser.ets captureScreenshot includes imageInfo dimensions and CSS viewpo
   assert.match(browserSrc, /viewportWidth/);
   assert.match(browserSrc, /viewportHeight/);
   assert.match(bridgeSrc, /viewport\.viewportWidth\s*=\s*Math\.round/);
+  assert.match(browserSrc, /\.webPageSnapshot\(\{/);
+  assert.match(browserSrc, /capturePageSnapshot\(\)/);
+  assert.match(browserSrc, /!this\.presented \|\| !this\.hostForeground \|\| viewport\.hidden === true/);
+  assert.match(browserSrc, /size: \{ width: '100%', height: '100%' \}/);
+  assert.match(browserSrc, /finish\(null\); \}, 2500\)/, 'a stalled snapshot falls back instead of hanging screenshots');
+  assert.match(browserSrc, /wrongSize/);
+  const indexSrc = fs.readFileSync(path.join(root, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  assert.match(indexSrc, /@State private browserHostForeground: boolean = true;/);
+  assert.match(indexSrc, /hostForeground: this\.browserHostForeground,/);
 });
 
 test('Browser.ets handles onBeforeUnload, records HTTP/network diagnostics, and BrowserControl.takeDiagnostics drains queue', () => {

@@ -56,6 +56,9 @@ export interface BrowserNetworkPolicy {
 export interface BrowserRelayCallbacks {
   deliverReady: (ready: BrowserRelayReady) => Promise<void>;
   pendingAutoNavigation?: (sessionId: string) => boolean;
+  // 自动确认等待已耗尽：释放卡住的 pending 绑定，但不把页面当作已确认。
+  // 下一次操作仍必须重新通过正常的页面、会话和策略检查。
+  abandonPendingNavigation?: (sessionId: string) => void;
   // Called for every request. `automatic` is true only when the calling
   // Session's live permission preset allowed skipping the native dialog; the
   // implementation must still perform its page/session binding checks.
@@ -485,7 +488,7 @@ export class BrowserRelay {
           if (this.stopped) { return; }
           if (pending(request.sessionId)) {
             // 这不是授权或可见性被拒绝。等待时限已到，页面仍在自动确认中；
-            // 返回常规 wait 超时，让调用方稍后重试 wait，而不是误以为授权失效。
+            // 返回可识别的 wait 超时并释放 pending，避免后续操作永久被拒绝。
             waitExpired = true;
           } else {
             request.timeoutMs = Math.max(200, deadline - Date.now());
@@ -497,8 +500,9 @@ export class BrowserRelay {
         }
       }
       if (waitExpired) {
-        value = 'Wait timed out before condition (' + (request.mode as string) + ') was met.';
+        value = 'Wait timed out before condition (' + (request.mode as string) + ') was met; page navigation is still unconfirmed. Retry browser_wait, or call browser_open again to reload the page.';
         ok = true;
+        try { this.callbacks.abandonPendingNavigation?.(request.sessionId); } catch (_error) { /* cleanup must not hide the timeout */ }
       } else if (!(await this.callbacks.authorize(request, automatic))) {
         if (this.stopped) { return; }
         value = 'Denied';

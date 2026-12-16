@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 旧测试报告的自动确认恢复、iframe 坐标与后台截图（宿主验证，真机未验收）
+
+依据上一轮手机 Agent 的完整工具报告修复三处：`browser_wait` 等待导航自动确认超时后会释放 pending 绑定、返回明确超时并允许下一次请求重新通过正常策略检查；同源多级 iframe 内元素的 `viewportOnly.box` 累加顶层视口偏移，离屏 iframe 的内容不再混入；浏览器不可见或应用后台时截图优先请求 ArkWeb `webPageSnapshot`（2.5 秒超时），失败或宽高比不符时回退 ComponentSnapshot。`observe.js` 与随包 `observe.js`、生成的 `BrowserObserveScript.ets` 已同步。Windows 宿主测试 303 通过、65 跳过，WSL 368 全部通过，`scripts/test-browser-bridge.cjs` 通过，ArkTS 干净构建通过。本轮设备未连接，以上真机行为未验收；下载附件后的恢复、真实 iframe box 点击及后台截图新鲜度需在真机复测。
+
 ## 2026-12-16 · 后台浏览器等待超时与中继过期重连（真机已验证）
 
 覆盖安装修复版并强制重启应用，右侧栏保持收起。真机 Agent 对 Selenium `web-form.html` 依次执行 `browser_open`、`browser_wait(dom_idle, 15000)`、`browser_observe`、`browser_screenshot`，全部成功，侧栏没有自动展开。空闲超过五分钟后，原生面板显示“Agent 未连接”；此时再调用 `browser_observe` 和 `browser_screenshot` 成功重连，仍是原页面。另在 `https://httpbin.org/delay/3?k=1` 上于打开后立即调用 `browser_wait(dom_idle, 200)`，返回普通 `Wait timed out before condition (dom_idle) was met` 而不是 `denied`，随后的 15000 ms 等待和观察成功。Windows 宿主测试 301 通过、65 跳过；WSL 366 通过、0 跳过。其余页面交互、弹窗及分栏边界未在本轮全量复测。

@@ -147,6 +147,7 @@ export class BrowserBridge {
         },
         pendingAutoNavigation: (sessionId: string): boolean => this.navigationSubmitted && this.pendingAutomatic &&
           this.pendingSession === sessionId && this.host.visibleSessionId() === sessionId && this.control.rebindPage() === null,
+        abandonPendingNavigation: (sessionId: string): void => this.abandonPendingNavigation(sessionId),
         authorize: (request: BrowserRelayRequest, automatic: boolean): Promise<boolean> => this.authorize(request, automatic),
         open: (target: string): Promise<string> => this.open(target),
         observe: (viewportOnly?: boolean, scopeRef?: string): Promise<string> => this.observe(viewportOnly, scopeRef),
@@ -241,6 +242,19 @@ export class BrowserBridge {
       clearInterval(this.autoConfirmTimer);
       this.autoConfirmTimer = -1;
     }
+  }
+  // 只用于自动确认等待超时后的恢复：释放卡住的 pending 状态，但不声称页面已确认。
+  // 后续请求仍会逐次重新过会话、页面、授权和代数检查，不会自动重放失败的动作。
+  private abandonPendingNavigation(sessionId: string): void {
+    if (!this.navigationSubmitted || !this.pendingAutomatic || this.pendingSession !== sessionId ||
+      this.host.visibleSessionId() !== sessionId) { return; }
+    this.navigationSubmitted = false;
+    this.pendingSession = '';
+    this.pendingAutomatic = false;
+    this.approved = undefined;
+    this.approvedAutomatic = false;
+    this.cancelAutoConfirm();
+    try { this.control.consumeRebind(); } catch (_error) { /* already detached */ }
   }
 
   private beginNavigation(sessionId: string, automatic: boolean): void {

@@ -108,8 +108,10 @@ test('a malformed or late approval reply closes the relay', async () => {
 test('wait timeout during pending automatic navigation is a wait timeout, not a denial', async t => {
   let pending = true;
   let waitCalls = 0;
+  let abandoned = 0;
   const state = setup(async () => !pending, true, false, {
     pendingAutoNavigation: () => pending,
+    abandonPendingNavigation: () => { abandoned++; pending = false; },
     wait: async () => { waitCalls++; return 'Wait condition met (dom_idle).'; }
   });
   t.after(() => state.relay.close()); state.send(ready); await tick();
@@ -121,8 +123,9 @@ test('wait timeout during pending automatic navigation is a wait timeout, not a 
   assert.equal(state.authorization, undefined, 'timeout must not be reported as an authorization refusal');
   assert.equal(waitCalls, 0);
   assert.equal(state.closed, 0);
+  assert.equal(abandoned, 1, 'timeout releases the stuck pending binding without confirming the page');
+  assert.match(state.results()[0].value, /page navigation is still unconfirmed/);
 
-  pending = false;
   state.send({ type: 'request', id: 'r2', sessionId: 'session-a', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 400 });
   await settle(state);
   assert.equal(state.authorization.operation, 'wait');

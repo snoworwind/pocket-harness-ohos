@@ -60,6 +60,7 @@ interface ScreenshotPayload {
 interface ViewportSizeResult {
   w?: number;
   h?: number;
+  hidden?: boolean;
 }
 
 interface DownloadsPayload {
@@ -527,6 +528,7 @@ export struct BrowserView {
   @Prop stageHeight: number = 0;
   @Prop presented: boolean = false;
   @Prop floating: boolean = false;
+  @Prop hostForeground: boolean = true;
   onSurfaceReady: (ready: boolean) => void = () => {};
   private controllerReady: boolean = false;
   private webHasArea: boolean = false;
@@ -871,13 +873,73 @@ export struct BrowserView {
     return JSON.stringify(payload);
   }
 
+  // ComponentSnapshot captures the composited frame; when the app is backgrounded
+  // or the Web is hidden behind another native layer that frame may be stale.
+  // webPageSnapshot asks ArkWeb for the renderer's current drawing instead.
+  private async capturePageSnapshot(): Promise<image.PixelMap | null> {
+    return new Promise<image.PixelMap | null>((resolve) => {
+      let settled = false;
+      let timer = -1;
+      const finish = (value: image.PixelMap | null): void => {
+        if (settled) {
+          if (value !== null) { try { value.release(); } catch (_e) {} }
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      timer = setTimeout(() => { finish(null); }, 2500);
+      try {
+        this.controller.webPageSnapshot({
+          id: 'browser-page-snapshot',
+          size: { width: '100%', height: '100%' }
+        }, (error, result) => {
+          if (error || !result || result.status === false || !result.imagePixelMap) {
+            finish(null);
+            return;
+          }
+          finish(result.imagePixelMap);
+        });
+      } catch (_error) { finish(null); }
+    });
+  }
   private async captureScreenshot(): Promise<string> {
     const cacheDir = this.getCacheDir();
     if (cacheDir === '') { throw new Error('Cache directory unavailable'); }
     const dir = cacheDir + '/browser-screenshots';
     try { if (!fs.accessSync(dir)) { fs.mkdirSync(dir); } } catch (_e) { try { fs.mkdirSync(dir); } catch (_e2) {} }
-    const pixelMap: image.PixelMap = await this.getUIContext().getComponentSnapshot().get(
-      BROWSER_WEB_COMPONENT_ID, { scale: 0.5, waitUntilRenderFinished: true });
+    let viewport: ViewportSizeResult = {};
+    try {
+      const rawVp: string = await this.controller.runJavaScript(
+        '(function(){return JSON.stringify({w:Math.round(window.innerWidth||0),h:Math.round(window.innerHeight||0),hidden:document.visibilityState==="hidden"});})()'
+      );
+      let vpText: string = rawVp;
+      try {
+        const parsedOuter: Object = JSON.parse(rawVp) as Object;
+        if (typeof parsedOuter === 'string') { vpText = parsedOuter; }
+      } catch (_e) { /* raw JSON object */ }
+      viewport = JSON.parse(vpText) as ViewportSizeResult;
+    } catch (_e) { /* fall back to the component snapshot below */ }
+    let pixelMap: image.PixelMap | null = null;
+    if (!this.presented || !this.hostForeground || viewport.hidden === true) {
+      pixelMap = await this.capturePageSnapshot();
+      if (pixelMap !== null) {
+        let wrongSize = false;
+        try {
+          const info: image.ImageInfo = await pixelMap.getImageInfo();
+          const vw = typeof viewport.w === 'number' ? viewport.w : 0;
+          const vh = typeof viewport.h === 'number' ? viewport.h : 0;
+          if (info.size.width <= 1 || info.size.height <= 1 || (vw > 0 && vh > 0 &&
+            Math.abs(info.size.width / info.size.height - vw / vh) > 0.04)) { wrongSize = true; }
+        } catch (_e) { wrongSize = true; }
+        if (wrongSize) { try { await pixelMap.release(); } catch (_e) {} pixelMap = null; }
+      }
+    }
+    if (pixelMap === null) {
+      pixelMap = await this.getUIContext().getComponentSnapshot().get(
+        BROWSER_WEB_COMPONENT_ID, { scale: 0.5, waitUntilRenderFinished: true });
+    }
     const packer: image.ImagePacker = image.createImagePacker();
     try {
       const packOpts: image.PackingOption = { format: 'image/jpeg', quality: 65 };
@@ -911,22 +973,14 @@ export struct BrowserView {
         imageWidth,
         imageHeight
       };
-      try {
-        const rawVp: string = await this.controller.runJavaScript(
-          '(function(){return JSON.stringify({w:Math.round(window.innerWidth||0),h:Math.round(window.innerHeight||0)});})()'
-        );
-        const parsedOuter: Object = JSON.parse(rawVp) as Object;
-        const vpStr: string = typeof parsedOuter === 'string' ? parsedOuter : rawVp;
-        const vp: ViewportSizeResult = JSON.parse(vpStr) as ViewportSizeResult;
-        if (typeof vp.w === 'number' && vp.w > 0 && typeof vp.h === 'number' && vp.h > 0) {
-          payload.viewportWidth = vp.w;
-          payload.viewportHeight = vp.h;
-        }
-      } catch (_e) {}
+      if (typeof viewport.w === 'number' && viewport.w > 0 && typeof viewport.h === 'number' && viewport.h > 0) {
+        payload.viewportWidth = viewport.w;
+        payload.viewportHeight = viewport.h;
+      }
       return JSON.stringify(payload);
     } finally {
       try { await packer.release(); } catch (_e) {}
-      try { await pixelMap.release(); } catch (_e) {}
+      try { if (pixelMap !== null) { await pixelMap.release(); } } catch (_e) {}
     }
   }
 

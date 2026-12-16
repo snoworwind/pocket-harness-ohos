@@ -30,6 +30,16 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 | 点后台状态条的「查看」 | 用户主动打开并选中共享浏览器标签，仍是原页面 |
 | 点后台状态条的「停止」 | 停止中继、清空该浏览器数据、关闭对应标签，状态条消失 |
 
+## 0.2 自动确认、iframe 坐标与后台截图
+
+| 检查 | 期望 |
+| --- | --- |
+| 打开持续加载/慢页面后调用 `browser_wait` 至超时 | 返回带 `page navigation is still unconfirmed` 的普通超时，不再只是 `denied`；超时释放挂起状态，随后 `observe` 或 `browser_open` 可重新执行并通过正常检查 |
+| `browser_open` 到附件下载地址后 `wait` 超时 | 不再永久卡在未确认；随后 `browser_downloads` / `observe` 可用（若当前仍是空白页，则先用 `browser_open` 打开可观察页面） |
+| `viewportOnly: true` 观察同源 iframe 内的按钮 | `box` 已包含外层 iframe 的 x/y 偏移；用 box 中心换算 `browser_click_at` 能命中目标 |
+| 收起侧栏或切到后台后滚动页面并截图 | 返回的图片应是滚动后的当前帧，不应连续是上一页旧帧；图片尺寸与 CSS viewport 按比例换算后点击能命中 |
+| 隐藏/后台截图返回异常尺寸或超时 | 自动回退到 ComponentSnapshot，不应让整个截图请求挂起或令中继断开 |
+
 
 ## 1. 冒烟流程（10 分钟）
 

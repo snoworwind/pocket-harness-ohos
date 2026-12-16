@@ -222,7 +222,7 @@ struct Index {
   private browserAgentEpoch: number = 0;
   private browserLaunchId: string = '';
   private browserLaunchSession: string = '';
-  private browserHostForeground: boolean = true;
+  @State private browserHostForeground: boolean = true;
   @State private browserAgentMessage: string = '';
   @State private browserAgentConnected: boolean = false;
   // 已由 Agent 或用户实际使用过共享浏览器；关掉标签/切走/掉线都不清除，
@@ -1962,6 +1962,7 @@ struct Index {
           stageTop: (this.browserActuallyVisible() ? this.browserClipTop() : 0) + this.insetTop,
           presented: this.browserActuallyVisible(),
           floating: this.browserFloating,
+          hostForeground: this.browserHostForeground,
           onSurfaceReady: (ready: boolean) => { this.browserSurfaceReady = ready; },
           stageWidth: this.browserOpenWidth(),
           stageHeight: this.browserOpenHeight(),

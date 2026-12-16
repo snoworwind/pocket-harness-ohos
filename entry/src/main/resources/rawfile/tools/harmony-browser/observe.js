@@ -196,12 +196,15 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
       return '';
     };
     const vpOnly = viewportOnly === true && typeof view.innerHeight === 'number' && view.innerHeight > 0 && typeof view.innerWidth === 'number' && view.innerWidth > 0;
-    const inViewport = (el) => {
+    const inViewport = (el, offsetX, offsetY) => {
       if (!vpOnly) return true;
       try {
         const r = el.getBoundingClientRect && el.getBoundingClientRect();
         if (!r) return true;
-        const bottom = typeof r.bottom === 'number' ? r.bottom : r.top + r.height; const right = typeof r.right === 'number' ? r.right : r.left + r.width; return bottom > 0 && r.top < view.innerHeight && right > 0 && r.left < view.innerWidth;
+        const left = r.left + offsetX, top = r.top + offsetY;
+        const right = typeof r.right === 'number' ? r.right + offsetX : left + r.width;
+        const bottom = typeof r.bottom === 'number' ? r.bottom + offsetY : top + r.height;
+        return bottom > 0 && top < view.innerHeight && right > 0 && left < view.innerWidth;
       } catch { return true; }
     };
     // Resolve deep focused element across open Shadow DOM (Playwright MCP [active] convention).
@@ -235,14 +238,14 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
         }
       } catch { /* ignore */ }
     }
-    const stack = [{ node: root, depth: 0, textVisible: false, win: view, vpIn: true, inClickable: false, inDraggable: false }];
+    const stack = [{ node: root, depth: 0, textVisible: false, win: view, vpIn: true, inClickable: false, inDraggable: false, offsetX: 0, offsetY: 0 }];
     if (activeModal && activeModal !== root) {
       result.modalOpen = true;
-      stack.push({ node: activeModal, depth: 0, textVisible: true, win: view, vpIn: true, inClickable: false, inDraggable: false, isModalRoot: true });
+      stack.push({ node: activeModal, depth: 0, textVisible: true, win: view, vpIn: true, inClickable: false, inDraggable: false, isModalRoot: true, offsetX: 0, offsetY: 0 });
     }
     let visited = 0;
     while (stack.length && visited++ < MAX_NODES && result.items.length < MAX_ITEMS) {
-      const { node, depth, textVisible, win, vpIn, inClickable, inDraggable, isModalRoot } = stack.pop();
+      const { node, depth, textVisible, win, vpIn, inClickable, inDraggable, isModalRoot, offsetX, offsetY } = stack.pop();
       if (!node || depth > MAX_DEPTH) continue;
       if (activeModal && node === activeModal && !isModalRoot) continue;
       try {
@@ -287,6 +290,7 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
             (typeof node.hasAttribute === 'function' && (node.hasAttribute('data-droppable') || node.hasAttribute('ondrop'))));
         const isInteractive = INTERACTIVE.has(tag) || INTERACTIVE_ROLES.has(normRole) ||
           isEditable || isScrollable || hasTabIndex || isGridCell || isPointerLeaf || isDraggable || isDropZone;
+        const elInVp = style.display === 'contents' ? vpIn : inViewport(node, offsetX, offsetY);
 
         // Same-origin iframe traversal; cross-origin iframes with src emit an opaque marker.
         if (tag === 'IFRAME' && hasBox) {
@@ -305,7 +309,13 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
             crossOrigin = true;
           }
           if (frameBody) {
-            stack.push({ node: frameBody, depth: depth + 1, textVisible: true, win: frameWin, vpIn: true, inClickable: false, inDraggable: false });
+            let frameOffsetX = offsetX, frameOffsetY = offsetY;
+            try {
+              const frameRect = node.getBoundingClientRect();
+              frameOffsetX += frameRect.left;
+              frameOffsetY += frameRect.top;
+            } catch { /* unable to map frame coordinates */ }
+            stack.push({ node: frameBody, depth: depth + 1, textVisible: true, win: frameWin, vpIn: elInVp, inClickable: false, inDraggable: false, offsetX: frameOffsetX, offsetY: frameOffsetY });
           } else if (crossOrigin) {
             const frameItem = { type: 'element', tag: 'iframe', crossOrigin: true };
             const flabel = clean(node.getAttribute('aria-label') || node.getAttribute('title'));
@@ -315,7 +325,6 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
           continue;
         }
 
-        const elInVp = style.display === 'contents' ? vpIn : inViewport(node);
         if (isInteractive && hasBox && elInVp) {
           const item = { type: 'element', tag: tag.toLowerCase() };
           if (normRole && INTERACTIVE_ROLES.has(normRole)) item.role = normRole;
@@ -385,7 +394,7 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
             try {
               const r = node.getBoundingClientRect && node.getBoundingClientRect();
               if (r && r.width > 0 && r.height > 0) {
-                item.box = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+                item.box = [Math.round(r.left + offsetX), Math.round(r.top + offsetY), Math.round(r.width), Math.round(r.height)];
               }
             } catch { /* ignore */ }
           }
@@ -412,19 +421,19 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
           for (let i = 0; i < length; i++) {
             const ch = children[i];
             if (ch && ch.nodeType === 1 && typeof ch.tagName === 'string' && ch.tagName.toUpperCase() === 'SUMMARY') {
-              stack.push({ node: ch, depth: depth + 1, textVisible: childTextVisible, win, vpIn: elInVp, inClickable: childInClickable, inDraggable: childInDraggable });
+              stack.push({ node: ch, depth: depth + 1, textVisible: childTextVisible, win, vpIn: elInVp, inClickable: childInClickable, inDraggable: childInDraggable, offsetX, offsetY });
               break;
             }
           }
         } else {
-          for (let i = length - 1; i >= 0; i--) stack.push({ node: children[i], depth: depth + 1, textVisible: childTextVisible, win, vpIn: elInVp, inClickable: childInClickable, inDraggable: childInDraggable });
+          for (let i = length - 1; i >= 0; i--) stack.push({ node: children[i], depth: depth + 1, textVisible: childTextVisible, win, vpIn: elInVp, inClickable: childInClickable, inDraggable: childInDraggable, offsetX, offsetY });
         }
         // Traverse open Shadow DOM if present.
         try {
           const shadow = node.shadowRoot;
           if (shadow && shadow.childNodes) {
             const slen = Math.min(Number(shadow.childNodes.length) || 0, MAX_NODES);
-            for (let i = slen - 1; i >= 0; i--) stack.push({ node: shadow.childNodes[i], depth: depth + 1, textVisible: childTextVisible, win, vpIn: elInVp, inClickable: childInClickable, inDraggable: childInDraggable });
+            for (let i = slen - 1; i >= 0; i--) stack.push({ node: shadow.childNodes[i], depth: depth + 1, textVisible: childTextVisible, win, vpIn: elInVp, inClickable: childInClickable, inDraggable: childInDraggable, offsetX, offsetY });
           }
         } catch { /* closed or inaccessible shadow root */ }
       } catch { /* inaccessible or poisoned node: omit its entire subtree */ }

@@ -383,6 +383,20 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
     assert.strictEqual(s.policyChecks, 4, 'policy must still be checked twice per request');
     s.bridge.stop();
 
+    // wait 超时释放卡住的自动确认，不把页面标成已确认；后续请求重新过策略检查。
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'to1', 'open', 'session1', 'https://slow-timeout.test/');
+    s.send({ type: 'request', id: 'to2', sessionId: 'session1', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 200 });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const timeoutResult = s.results.find(result => result.id === 'to2');
+    assert.ok(timeoutResult && timeoutResult.ok, 'a pending-navigation wait reports a normal timeout result');
+    assert.match(timeoutResult.value, /still unconfirmed/);
+    assert.strictEqual(s.waitBudget, undefined, 'DOM wait is not run against an unconfirmed page');
+    await request(s, 'to3');
+    assert.strictEqual(s.results.at(-1).ok, true, 'a fresh observe can re-check the page after timeout');
+    assert.strictEqual(s.confirmed, undefined, 'timeout is not treated as page confirmation');
+    s.bridge.stop();
+
     // Manual presets keep the status-quo behaviour: the human button confirms,
     // and a pending navigation is never confirmed by a request.
     BrowserBridge.AUTO_CONFIRM_TIMEOUT_MS = 20;
