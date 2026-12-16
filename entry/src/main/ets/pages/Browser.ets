@@ -1413,7 +1413,6 @@ export struct BrowserView {
     .width(this.stageWidth)
     .height(this.stageHeight)
     .position({ x: this.stageLeft, y: this.stageTop })
-    .zIndex(this.presented ? 0 : -1)
     .hitTestBehavior(this.presented ? HitTestMode.Default : HitTestMode.None)
     .focusable(this.presented)
     .accessibilityLevel(this.presented ? 'auto' : 'no-hide-descendants')

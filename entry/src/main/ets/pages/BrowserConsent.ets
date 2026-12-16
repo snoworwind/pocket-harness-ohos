@@ -45,6 +45,8 @@ export class BrowserConsentControl {
     resolve(result);
   }
 
+  isPending(): boolean { return this.pending !== undefined; }
+
   cancel(): void { this.decide(this.serial, false); }
 
   // Permanent disposal: a destroyed view/control is never reused.

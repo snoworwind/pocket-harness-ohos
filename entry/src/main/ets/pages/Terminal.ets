@@ -196,7 +196,12 @@ export struct TerminalView {
   }
 
   onVisibilityChange(): void {
-    if (this.visible) this.dirty = true;
+    if (this.visible) {
+      this.dirty = true;
+      return;
+    }
+    if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
+    // 不清空窗口焦点：此时编辑器或弹窗可能已经接管输入。
   }
 
   // 页面切换到其它会话时，把 shell 跟到新的工作目录（同一个终端会话不重建）。
@@ -403,7 +408,7 @@ export struct TerminalView {
     if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); }
     this.focusTimer = setTimeout(() => {
       this.focusTimer = -1;
-      if (!this.active) { return; }
+      if (!this.active || !this.visible) { return; }
       try { focus.requestFocus('term-input'); } catch (error) { /* 已离开页面 */ }
     }, 50);
   }
@@ -518,6 +523,9 @@ export struct TerminalView {
     .height(this.stageHeight)
     .position({ x: this.stageLeft, y: this.stageTop })
     .visibility(this.visible ? Visibility.Visible : Visibility.Hidden)
+    .hitTestBehavior(this.visible ? HitTestMode.Default : HitTestMode.None)
+    .focusable(this.visible)
+    .accessibilityLevel(this.visible ? 'auto' : 'no-hide-descendants')
     .padding({ bottom: this.keyboardHeight })
     .backgroundColor(DEFAULT_BG)
   }

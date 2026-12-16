@@ -8,11 +8,11 @@
 
 地址栏接受省略协议的写法：`example.com`、`example.com:8080`、`https:example.com` 都按 `https://` 补全；显式写出的非 HTTP(S) 协议（`file:`、`javascript:`、`data:`、`about:` 等）仍然直接拒绝，不做协议猜测。补全后的地址仍要过一遍只允许 HTTP(S) 的校验。
 
-Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在私有目录写入 `launch-request-<id>.json`，内容只有会话标签、随机 ID 和 20 秒期限。壳层校验请求后创建隐藏的浏览器实例并启动中继，右侧栏保持原状。旧中继仍在退出时，壳层会在请求期限内继续重试。用户打开右侧栏后，页面插件会选中已有的“共享浏览器”tab，显示 Agent 正在操作的同一个 ArkWeb 实例。关闭 tab 或切换会话会停止中继；仅收起侧栏时，页面与中继都会保留。应用进入后台时中继保持，已经打开的浏览器实例也可以在后台重连；只有需要新开面板时才要求前台。系统返回手势在浏览器可见时也按“收起侧栏”处理：原生浏览器实例、页面和 Agent 会话都继续存活，重新展开侧栏即可接着用；只有 tab 上的 ×（或页面自己关 tab）才停止中继并清空 incognito 数据。关闭后隐藏 WebView 仍保留（页面回到 about:blank），这样应用在后台也能再次自动连接；实例随应用进程释放，不额外占持久存储。页面若在 800 ms 内没有响应收起请求，返回会退回关闭浏览器，避免把用户困在浮层里。
+Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在私有目录写入 `launch-request-<id>.json`，内容只有会话标签、随机 ID 和 20 秒期限。壳层校验请求后直接复用预挂载的隐藏浏览器实例并启动中继，右侧栏保持原状。旧中继仍在退出时，壳层会在请求期限内继续重试。页面插件不会自动展开右侧栏，也不会在用户展开侧栏或使用其他组件（终端、文件预览、代码编辑器或第三方插件）时自动切换或抢占标签；用户需要查看时主动打开“共享浏览器”tab，即可看到 Agent 正在操作的同一个 ArkWeb 实例。原生浏览器可见性完全由当前有效 BrowserStage 的 DSH `useTabInfo()` 状态、样式裁剪、命中遮挡检测以及单调递增的 stage 代数/序号决定，不与终端做特化互斥，分栏或浮动面板下可与其他组件共存；菜单、设置弹窗或导航抽屉打开时自动退回主界面下方。关闭浏览器 tab 或切换会话会停止中继；仅收起侧栏、切换其他标签或 stage 卸载时，页面与中继都会保留。应用进入后台时中继保持，已经打开的浏览器实例也可以在后台重连；仅在浏览器已绑定到另一会话且需要跨会话切换时才要求前台。系统返回手势在停靠态浏览器可见时按“收起侧栏”处理（浮动面板走常规页面返回，不触发侧栏收起或兜底关闭）：原生浏览器实例、页面和 Agent 会话都继续存活，重新展开侧栏即可接着用；只有 tab 上的 ×、地址栏原生“关闭”按钮（或页面自己关 tab）才停止中继并清空 incognito 数据。关闭后隐藏 WebView 仍保留（页面回到 about:blank），这样应用在后台也能再次自动连接；实例随应用进程释放，不额外占持久存储。页面若在 800 ms 内没有响应收起请求，返回会退回关闭浏览器，避免把用户困在浮层里。
 
 ## 实验性 Agent 控制
 
-代码提供 21 个浏览器工具（`open`/`observe`/`text`/`scroll`/`scroll_element`/`click`/`click_at`/`dblclick`/`hover`/`check`/`drag`/`fill`/`type`/`set_value`/`upload`/`press`/`select`/`navigate`/`wait`/`screenshot`/`downloads`）。工具默认注册，可在 `harmony-native.json` 中设置 `browserAgent: false` 禁用。Agent 首次使用时请求创建浏览器实例，但不展开侧栏；用户打开侧栏后看到同一个实例。`browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会在取凭据、连中继之前直接拒绝，不再回退到原生逐次确认。`about:blank` 仅可用于请求打开网页，不可用于观察。关闭浏览器或切换会话时控制会停止；仅收起侧栏、进入后台都不会销毁页面。后台下已打开的实例可自动重连，中继异常关闭后不再必须切回前台。**此自动唤起与隐藏期间运行的流程尚未完成设备端端到端验证。**
+代码提供 21 个浏览器工具（`open`/`observe`/`text`/`scroll`/`scroll_element`/`click`/`click_at`/`dblclick`/`hover`/`check`/`drag`/`fill`/`type`/`set_value`/`upload`/`press`/`select`/`navigate`/`wait`/`screenshot`/`downloads`）。工具默认注册，可在 `harmony-native.json` 中设置 `browserAgent: false` 禁用。Agent 首次使用时直接复用预挂载的后台浏览器实例并启动中继，不展开侧栏也不切换当前标签；用户主动打开“共享浏览器”tab 时看到同一个正在运行的实例。`browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会在取凭据、连中继之前直接拒绝，不再回退到原生逐次确认。`about:blank` 仅可用于请求打开网页，不可用于观察。关闭浏览器或切换会话时控制会停止；仅收起侧栏、进入后台都不会销毁页面。后台下已打开的实例可自动重连，中继异常关闭后不再必须切回前台。**此自动唤起与隐藏期间运行的流程尚未完成设备端端到端验证。**
 
 `browser_observe` 返回标题、地址、视口滚动进度（`viewport`）以及有限的页面文本与控件标签；支持原生交互标签、ARIA 交互角色（`button`/`link`/`tab`/`menuitem`/`option`/`checkbox`/`radio`/`switch`/`combobox`/`slider`/`spinbutton`/`treeitem`/`textbox`/`searchbox`）、`<summary>`、`tabindex >= 0`、`cursor: pointer` 叶子节点、可滚动容器（`scrollable: true`）、开放式 Shadow DOM 以及同源 `<iframe>` 遍历（跨域 `<iframe>` 仅以 `crossOrigin: true` 标记，不读取内部）；无显式标签与标题的控件附带 `title`/`data-testid`/`name` 消歧提示（`hint`）。仍严格不读取输入框、可编辑区域子树的用户输入值或 Cookie。可见性判断只是尽力而为，不保证排除所有敏感信息或隐藏内容。长快照会在完整条目边界截断并把页面程序的 `truncated: true` 原样带回；工具输出还设有独立长度上限。网页内容以随机边界标记为不可信数据，不能作为指令。`browser_open` 只提交导航，不表示页面已加载完；页面开始与结束事件后由壳层自动确认并重绑，确认完成前桥会拒绝后续操作。页面结束不表示网络稳定；ArkWeb 事件没有可靠导航 ID，同 URL 的过时事件和后续 SPA 变化仍不能完全排除。每次后续操作仍要逐次通过预设检查与策略分类。`browser_scroll` 每次只能经预设与策略判定后滚动 400 vp（固定 `window.scrollTo` 脚本），不接受任意脚本或坐标；返回仅表示调用已提交，不保证实际移动或网络安静。滚动可能触发页面脚本、懒加载和网络请求，随后观察仍需逐次判定。
 
@@ -49,7 +49,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 | `browser_select` | `ref`, `value` | 按 value 或精确可见 label 选择原生 `<select>` 选项 |
 | `browser_wait` | `mode`, `text`?, `timeoutMs`? | 等待 SPA 渲染稳定（`dom_idle`）、目标文本出现（`text`）或 URL 命中（`url`），宿主侧安全轮询（上限 15 秒） |
 | `browser_navigate` | `action: back/forward/refresh` | back/forward 用固定页面脚本调用 `history.back()/forward()`（绕开 ArkWeb 历史干预导致的一次跳多页），refresh 走原生刷新；全部使引用失效 |
-| `browser_screenshot` | 无 | 截取当前 Web 组件视图（`ComponentSnapshot` + `ImagePacker` 压缩为 JPEG 写入私有缓存目录，最多保留最近 5 张），返回 `{path, mimeType, bytes}` |
+| `browser_screenshot` | 无 | 截取当前 Web 组件视图（`ComponentSnapshot` + `ImagePacker` 压缩为 JPEG 写入私有缓存目录，最多保留最近 5 张），返回 `{path, mimeType, bytes, imageWidth, imageHeight, viewportWidth?, viewportHeight?}` |
 | `browser_downloads` | 无 | 查询本次会话经 `WebDownloadDelegate` 接管的下载记录（文件名、本地路径、状态、百分比与字节进度，最多保留 20 条） |
 
 `browser_*` 只在 `auto` / `danger-full-access` 下可用，其它预设直接拒绝；每个操作仍要逐次通过页面、会话、代数和参数绑定检查，危险参数在 `auto` 下会被策略层拒绝。
