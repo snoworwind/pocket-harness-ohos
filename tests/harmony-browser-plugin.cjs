@@ -21,6 +21,8 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
   let sidebarOpen = false;
   let openedTabs = 0;
   let closedCount = 0;
+  const closedTabs = [];
+  const sidebarTabs = [];
 
   let currentElement = null;
   let currentEffects = [];
@@ -161,8 +163,22 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
         effect(fn) { fn(); },
         sidebarRightTabs: { register(value) { registrations.push(value); } },
         sidebarRight: {
-          registerCloseHandler(kind, fn) { closers[kind] = fn; },
-          openTabIn() { openedTabs++; },
+          registerCloseHandler(kind, fn) {
+            closers[kind] = fn;
+            return () => { if (closers[kind] === fn) delete closers[kind]; };
+          },
+          openTabIn(sessionId, kind) {
+            openedTabs++;
+            if (!sidebarTabs.some(tab => tab.sessionId === sessionId && tab.kind === kind)) {
+              sidebarTabs.push({ id: 'tab-' + String(sidebarTabs.length + 1), sessionId: sessionId, kind: kind });
+            }
+          },
+          tabsIn(sessionId) { return sidebarTabs.filter(tab => tab.sessionId === sessionId); },
+          closeIn(sessionId, tabId) {
+            const index = sidebarTabs.findIndex(tab => tab.sessionId === sessionId && tab.id === tabId);
+            if (index >= 0) sidebarTabs.splice(index, 1);
+            closedTabs.push(tabId);
+          },
           openTab() { openedTabs++; },
           toggleExpanded() { sidebarOpen = !sidebarOpen; },
           isExpanded() { return sidebarOpen; },
@@ -294,6 +310,8 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
     setSidebarOpen(open) { sidebarOpen = open; },
     openedTabs: () => openedTabs,
     closedCount: () => closedCount,
+    sidebarTabs,
+    closedTabs,
   };
 }
 
@@ -318,7 +336,7 @@ test('agent launch validates session without opening, switching, or deferring an
   assert.deepEqual([...app.timers.values()].map(t => t.ms), [1200]);
 });
 
-test('BrowserStage reports monotonic stageId/generation/seq, unmount hides without browserClose, and explicit close sends browserClose', () => {
+test('BrowserStage reports monotonic stageId/generation/seq and unmount hides without closing the browser', () => {
   const app = createHarness();
   const stage = app.mountBrowserStage();
   assert.deepEqual(app.decoded(), [
@@ -356,15 +374,14 @@ test('BrowserStage reports monotonic stageId/generation/seq, unmount hides witho
     op: 'browserVisible', stageId: 'bs-1', generation: 1, seq: 6, visible: false, unmounted: true,
   });
 
-  // Explicit close handler sends browserClose with current generation.
-  app.closers['browser-harmony']();
-  assert.deepEqual(app.decoded().at(-1), { op: 'browserClose', generation: 1 });
+  // 标签关闭不再发送任何停止浏览器的桥消息。
+  assert.equal(app.closers['browser-harmony'], undefined);
+  assert.equal(app.decoded().filter(message => message.op === 'browserClose').length, 0);
 
   // Nonce / child-frame guard still blocks all messages.
   for (const options of [{ nonce: '' }, { child: true }]) {
     const blocked = createHarness(options);
     const s = blocked.mountBrowserStage();
-    blocked.closers['browser-harmony']();
     s.unmount();
     assert.deepEqual(blocked.messages, []);
   }
@@ -622,22 +639,25 @@ test('isStageVisible handles fixed floating panels, transform containing block, 
   assert.equal(axisApp.decoded().at(-1).visible, false, 'overflowY:hidden clips vertical range');
   axisStage.unmount();
 
-  // Per-tab close handler sends the closed tab's bound generation rather than a newer tab's generation.
-  const closeApp = createHarness();
-  const s1 = closeApp.mountBrowserStage({
-    tabInfo: { sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1', isFloating: false }, tab: { id: 'tab-old', visible: true, actions: { close() {} } } },
-  });
-  const s2 = closeApp.mountBrowserStage({
-    tabInfo: { sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p2', isFloating: false }, tab: { id: 'tab-new', visible: true, actions: { close() {} } } },
-  });
-  closeApp.closers['browser-harmony']({ id: 'tab-old' });
-  assert.deepEqual(closeApp.decoded().at(-1), { op: 'browserClose', generation: 1 });
-  const count = closeApp.decoded().length;
-  closeApp.closers['browser-harmony']({ id: 'tab-old' });
-  closeApp.closers['browser-harmony']({ id: 'unknown' });
-  assert.equal(closeApp.decoded().length, count, 'duplicate and unknown closes must not target the newer tab');
-  s1.unmount();
-  s2.unmount();
+});
+
+test('explicit user helpers open and close only browser tabs in the active session', () => {
+  const app = createHarness();
+  assert.equal(app.window.__dshShowAgentBrowser('other-session'), false);
+  assert.equal(app.window.__dshShowAgentBrowser(''), false);
+  assert.equal(app.openedTabs(), 0);
+  assert.equal(app.window.__dshShowAgentBrowser('session-a'), true);
+  assert.equal(app.openedTabs(), 1);
+  assert.deepEqual(app.sidebarTabs.map(tab => tab.kind), ['browser-harmony']);
+  const browserTabId = app.sidebarTabs[0].id;
+
+  app.sidebarTabs.push({ id: 'terminal-a', sessionId: 'session-a', kind: 'terminal-harmony' });
+  app.sidebarTabs.push({ id: 'browser-b', sessionId: 'session-b', kind: 'browser-harmony' });
+  assert.equal(app.window.__dshCloseAgentBrowserTabs('session-a'), true);
+  assert.deepEqual(app.closedTabs, [browserTabId]);
+  assert.deepEqual(app.sidebarTabs.map(tab => tab.id), ['terminal-a', 'browser-b']);
+  assert.equal(app.messages.length, 0, 'UI-only tab operations never stop or rebind the browser');
+  assert.equal(app.window.__dshCloseAgentBrowserTabs('session-b'), false, 'the active session guard blocks stale calls');
 });
 
 test('BrowserStage skips forced layout when hidden and ignores normal typing / editable Space+Tab keydown events', () => {

@@ -43,8 +43,6 @@ window.__ModuleLoader__.load({
      */
     const MAX_STAGE_GENERATION = 1000000;
     const STAGE_GEN_SYMBOL = typeof Symbol === 'function' ? Symbol.for('dsh.browserStageGen') : '__dshBrowserStageGenInternal';
-    const browserTabGenerations = new Map();
-
     function currentBrowserStageGeneration() {
       const value = window[STAGE_GEN_SYMBOL];
       return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_STAGE_GENERATION
@@ -422,10 +420,6 @@ window.__ModuleLoader__.load({
         const identity = nextBrowserStage();
         const stageId = identity.stageId;
         const generation = identity.generation;
-        const mountedTabId = tabInfoRef.current && tabInfoRef.current.tab && tabInfoRef.current.tab.id;
-        if (typeof mountedTabId === 'string' && mountedTabId !== '') {
-          browserTabGenerations.set(mountedTabId, generation);
-        }
         let seq = 0;
         let active = true;
         let last = '';
@@ -604,6 +598,28 @@ window.__ModuleLoader__.load({
         window.__dshOpenAgentBrowser = function (sessionId) {
           return typeof sessionId === 'string' && sessionId !== '' && sessionId === activeSessionId();
         };
+        // 以下入口只由壳层的用户点击“查看”/关闭标签调用；Agent 启动路径不调用。
+        window.__dshShowAgentBrowser = function (sessionId) {
+          if (typeof sessionId !== 'string' || sessionId === '' || sessionId !== activeSessionId()) return false;
+          try {
+            ctx.sidebarRight.openTabIn(sessionId, 'browser-harmony');
+            return true;
+          } catch (error) { return false; }
+        };
+        window.__dshCloseAgentBrowserTabs = function (sessionId) {
+          if (typeof sessionId !== 'string' || sessionId === '' || sessionId !== activeSessionId()) return false;
+          try {
+            if (typeof ctx.sidebarRight.tabsIn !== 'function' || typeof ctx.sidebarRight.closeIn !== 'function') return false;
+            const tabs = ctx.sidebarRight.tabsIn(sessionId);
+            if (!Array.isArray(tabs)) return false;
+            for (const tab of tabs) {
+              if (tab && tab.kind === 'browser-harmony' && typeof tab.id === 'string' && tab.id !== '') {
+                ctx.sidebarRight.closeIn(sessionId, tab.id);
+              }
+            }
+            return true;
+          } catch (error) { return false; }
+        };
         try {
         ctx.effect(function () {
           return ctx.sidebarRightTabs.register({
@@ -652,16 +668,6 @@ window.__ModuleLoader__.load({
               description: function () { return '各会话共用同一个原生浏览器和页面'; } }],
           });
         }, 'harmony-browser.type');
-        ctx.effect(function () {
-          return ctx.sidebarRight.registerCloseHandler('browser-harmony', function (closedTab) {
-            const tabId = closedTab && typeof closedTab.id === 'string' ? closedTab.id : '';
-            // 未知或重复关闭的 tab 不能借用当前 stage 的代数。
-            if (tabId !== '' && !browserTabGenerations.has(tabId)) return;
-            const boundGen = tabId !== '' ? browserTabGenerations.get(tabId) : currentBrowserStageGeneration();
-            if (tabId !== '') browserTabGenerations.delete(tabId);
-            send('browserClose', { generation: boundGen });
-          });
-        }, 'harmony-browser.close');
         ctx.effect(function () {
           return ctx.slots.inject('sidebar.right.pane.tab', function () {
             return ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'harmony-native-browser' }, BrowserStage);

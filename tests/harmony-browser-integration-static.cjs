@@ -24,9 +24,9 @@ test('the hidden web stays mounted so a background launch can rebind', () => {
   assert.match(close, /this\.browserControl\.reset\(\)/);
   assert.doesNotMatch(close, /this\.showBrowser = false/);
   assert.doesNotMatch(close, /this\.browserSessionId = ''/);
-  const op = index.match(/op === 'browserClose'\) \{[\s\S]*?\n      \} else if/)[0];
-  assert.match(op, /this\.browserControl\.reset\(\)/);
-  assert.doesNotMatch(op, /this\.showBrowser = false/);
+  assert.match(close, /this\.browserInUse = false/);
+  assert.match(close, /this\.closeBrowserTab\(\)/);
+  assert.doesNotMatch(index, /op === 'browserClose'/);
   assert.match(browser, /reset\(\): void \{/);
 });
 
@@ -53,7 +53,13 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   // It must never expand the sidebar, open/select a tab, or defer a pending reveal.
   const helper = client.match(/window\.__dshOpenAgentBrowser = function \(sessionId\) \{[\s\S]*?\n        \};/)[0];
   assert.doesNotMatch(helper, /openTabIn|openTab\(|open\(\)|aria-label="打开侧边栏"|__dshPendingAgentBrowser/);
-  assert.doesNotMatch(client, /__dshPendingAgentBrowser|revealPendingBrowser|openTabIn/);
+  assert.doesNotMatch(client, /__dshPendingAgentBrowser|revealPendingBrowser/);
+  const show = client.match(/window\.__dshShowAgentBrowser = function \(sessionId\) \{[\s\S]*?\n        \};/)[0];
+  assert.match(show, /ctx\.sidebarRight\.openTabIn\(sessionId, 'browser-harmony'\)/);
+  const closeTabs = client.match(/window\.__dshCloseAgentBrowserTabs = function \(sessionId\) \{[\s\S]*?\n        \};/)[0];
+  assert.match(closeTabs, /tab\.kind === 'browser-harmony'/);
+  assert.match(closeTabs, /ctx\.sidebarRight\.closeIn\(sessionId, tab\.id\)/);
+  assert.doesNotMatch(closeTabs, /browserClose|browserControl|stopBrowserAgent/);
 });
 
 test('newer foreign launch cannot starve a current session reconnect', async () => {
@@ -109,11 +115,11 @@ test('the system back gesture collapses a docked sidebar without destroying a fl
   const back = index.match(/onBackPress\(\): boolean \{[\s\S]*?\n  \}/)[0];
   assert.match(back, /if \(this\.browserActuallyVisible\(\) && !this\.browserFloating\) \{[\s\S]{0,400}?this\.collapseRightSidebar\(\);/);
   // 收起在前、关闭只作为超时兜底，顺序不能反过来。
-  assert.ok(back.indexOf('this.collapseRightSidebar();') < back.indexOf('this.closeBrowser();'));
-  // 页面没响应时仍要能退出浮层，否则返回会变成死键；浮动面板不走收起/兜底销毁。
+  assert.ok(back.indexOf('this.collapseRightSidebar();') < back.indexOf('this.closeBrowserTab();'));
+  // 页面没响应时仍要能退出浮层，否则返回会变成死键；兜底只关标签，不停止浏览器。
   assert.match(back, /if \(this\.browserConsent\.isPending\(\)\) \{[\s\S]{0,80}this\.browserConsent\.cancel\(\);[\s\S]{0,40}return true;/);
   assert.match(back, /const triggerStageId = this\.browserStageId;\s*const triggerGen = this\.browserStageGeneration;\s*const triggerSession = this\.browserSessionId;/);
-  assert.match(back, /setTimeout\(\(\) => \{[\s\S]{0,400}this\.browserActuallyVisible\(\) && !this\.browserFloating && !this\.webOverlayOpen[\s\S]{0,250}this\.closeBrowser\(\);[\s\S]{0,40}\}, 800\)/);
+  assert.match(back, /setTimeout\(\(\) => \{[\s\S]{0,400}this\.browserActuallyVisible\(\) && !this\.browserFloating && !this\.webOverlayOpen[\s\S]{0,250}this\.closeBrowserTab\(\);[\s\S]{0,40}\}, 800\)/);
 });
 
 test('the browser Web keeps its full-open size across sidebar visibility and transitions', () => {
@@ -128,7 +134,7 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   assert.match(browser, /\.width\(this\.stageWidth\)\r?\n    \.height\(this\.stageHeight\)/);
   assert.match(index, /presented: this\.browserActuallyVisible\(\)/);
   assert.match(index, /floating: this\.browserFloating,/);
-  assert.doesNotMatch(index, /(?:BrowserConsentView\(\{ control: this\.browserConsent \}\)|onClose: \(\) => \{ this\.closeBrowser\(\); \}\s*\}\))\s*\.zIndex/);
+  assert.doesNotMatch(index, /(?:BrowserConsentView\(\{ control: this\.browserConsent \}\)|onClose: \(\) => \{ this\.closeBrowserTab\(\); \}\s*\}\))\s*\.zIndex/);
   const consent = fs.readFileSync('entry/src/main/ets/pages/BrowserConsent.ets', 'utf8');
   assert.match(consent, /this\.actions\(this\.token\)[\s\S]*?\.zIndex\(10\)/);
   assert.match(index, /\.zIndex\(8\)/);
@@ -179,15 +185,36 @@ test('cold launch waits for both controller attachment and a positive web area, 
   assert.match(index, /width <= 1 \|\| height <= 1\) \{ return; \}\s*this\.stageWidth = width;/);
 });
 
-test('browser status messages overlay the Web instead of resizing its viewport', () => {
+test('browser status messages use a fixed in-flow row without covering the Web', () => {
   const stackAt = browser.indexOf('Stack({ alignContent: Alignment.TopStart })');
   assert.ok(stackAt > 0);
   const beforeStack = browser.slice(0, stackAt);
-  assert.doesNotMatch(beforeStack, /if \(this\.agentMessage !== ''\) \{/);
-  assert.doesNotMatch(beforeStack, /if \(this\.notice !== ''\) \{/);
   const webStack = browser.slice(stackAt);
-  assert.match(webStack, /if \(this\.agentMessage !== '' \|\| this\.error !== '' \|\| this\.notice !== ''\) \{/);
-  assert.match(webStack, /hitTestBehavior\(HitTestMode\.None\)/);
+  const statusStart = beforeStack.lastIndexOf('Row() {');
+  const statusRow = beforeStack.slice(statusStart);
+  assert.ok(statusStart > beforeStack.indexOf('.height(30).padding({ left: 12, right: 8 })'));
+  for (const field of ['agentMessage', 'error', 'notice']) {
+    assert.match(statusRow, new RegExp('if \\(this\\.' + field + " !== ''\\)"));
+  }
+  assert.match(statusRow, /\.width\('100%'\)\.height\(30\)\.padding\(\{ left: 12, right: 12 \}\)/);
+  assert.doesNotMatch(statusRow, /\.position\(|\.height\(this\.(agentMessage|error|notice)/);
+  assert.doesNotMatch(webStack, /Text\(this\.(agentMessage|error|notice)\)/, 'messages must not be drawn over the Web');
+});
+
+test('background browser status bar reserves layout, and only its Stop button closes the browser', () => {
+  assert.match(index, /@State private browserInUse: boolean = false;/);
+  assert.match(index, /private browserStatusBarVisible\(\): boolean \{[\s\S]*?this\.browserInUse && !this\.browserVisible/);
+  assert.match(index, /private browserStatusBarHeight\(\): number \{[\s\S]*?browserStatusBarVisible\(\) \? 36 : 0/);
+  assert.match(index, /if \(this\.browserStatusBarVisible\(\)\) \{[\s\S]*?Text\('Agent 浏览器后台运行中'\)[\s\S]*?Button\('查看'\)[\s\S]*?this\.showBrowserTab\(\);[\s\S]*?Button\('停止'\)[\s\S]*?this\.closeBrowser\(\);/);
+  assert.match(index, /\.padding\(\{ top: this\.insetTop \+ this\.browserStatusBarHeight\(\), bottom: this\.insetBottom \}\)/);
+  assert.match(index, /stageTop: this\.termTop \+ this\.insetTop \+ this\.browserStatusBarHeight\(\),/);
+  assert.match(index, /onClose: \(\) => \{ this\.closeBrowserTab\(\); \}/);
+  const closeTab = index.match(/private closeBrowserTab\(\): void \{[\s\S]*?\n  \}/)[0];
+  assert.match(closeTab, /__dshCloseAgentBrowserTabs/);
+  assert.doesNotMatch(closeTab, /browserControl\.reset|stopBrowserAgent/);
+  assert.match(index, /private showBrowserTab\(\): void \{[\s\S]*?__dshShowAgentBrowser/);
+  assert.equal((index.match(/this\.closeBrowser\(\)/g) || []).length, 1, 'status bar Stop is the only browser stop control');
+  assert.match(index, /this\.browserInUse = false;/);
 });
 
 test('Index.ets bridge enforces stage generation ordering, multi-component coexistence, overlay hiding, and background relay survival', () => {
@@ -214,7 +241,7 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
     measuredWindowWidth: 0, measuredWindowHeight: 0,
     browserVisible: false, browserFloating: false, browserStageId: '', browserStageGeneration: 0, browserStageSeq: 0,
     browserSessionId: 'sess-1', browserBridge: { active: true },
-    browserAgentConnected: true, browserAgentMessage: '',
+    browserAgentConnected: true, browserAgentMessage: '', browserInUse: false, url: 'http://127.0.0.1:8080/',
     webMenu: false, webDialog: false, webRight: false, webNav: false, webOverlayOpen: false,
     backFallbackTimer: -1,
     browserControl: {
@@ -230,6 +257,7 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   // 1. Background browser with no stage mounted: available to Agent, not presented to user.
   assert.equal(host.browserAvailable(), true);
   assert.equal(host.browserActuallyVisible(), false);
+  assert.equal(host.browserStatusBarVisible(), false, 'unused pre-mounted browser stays invisible');
 
   // 2. Terminal mounts & operates while Browser stays in background -> relay untouched.
   send({ op: 'open', owner: 'harmony-native-terminal' });
@@ -237,6 +265,7 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   assert.equal(host.termVisible, true);
   assert.equal(host.browserActuallyVisible(), false);
   assert.equal(host.browserAvailable(), true);
+  assert.equal(host.browserStatusBarVisible(), false, 'terminal-only use does not show an unused browser bar');
   assert.equal(stopCount, 0);
 
   // 3. Browser stage A mounts in split pane alongside Terminal -> BOTH coexist without mutual exclusion!
@@ -245,6 +274,8 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   assert.equal(host.termVisible, true);
   assert.equal(host.browserActuallyVisible(), true);
   assert.equal(host.browserStageLeft(), 200);
+  assert.equal(host.browserInUse, true);
+  assert.equal(host.browserStatusBarVisible(), false);
 
   // 4. Closing Terminal tab does NOT affect Browser or its Agent relay.
   send({ op: 'close', owner: 'harmony-native-terminal' });
@@ -296,6 +327,9 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   assert.equal(lastControlVisible, true);
   assert.equal(stopCount, 0);
   assert.equal(resetCount, 0);
+  assert.equal(host.browserInUse, true);
+  assert.equal(host.browserStatusBarVisible(), true);
+  assert.equal(host.browserStatusBarHeight(), 36);
 
   send({ op: 'browserOpen', stageId: 'bs-3', generation: 3, seq: 1 });
   send({ op: 'browserBounds', stageId: 'bs-3', generation: 3, seq: 2, left: 600, top: 40, width: 400, height: 760, visible: true, sessionId: 'sess-1' });
@@ -309,7 +343,7 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   assert.equal(stopCount, 1);
   assert.equal(resetCount, 0);
 
-  // 10. Malformed/DoS inputs (MAX_SAFE_INTEGER generation, huge jump, missing/0 browserClose gen, non-number coords, >8192 bytes) are rejected.
+  // 10. Malformed/DoS inputs and legacy browserClose messages are ignored; a page message cannot stop the browser.
   send({ op: 'browserOpen', stageId: 'bs-dos', generation: Number.MAX_SAFE_INTEGER, seq: 1 });
   send({ op: 'browserOpen', stageId: 'bs-jump', generation: 200, seq: 1 });
   send({ op: 'browserClose' });
@@ -328,17 +362,35 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   send({ op: 'browserBounds', stageId: 'bs-3', generation: 3, seq: 5, left: 600, top: 40, width: 400, height: 760, visible: true, isFloating: true, sessionId: 'sess-2' });
   assert.equal(host.browserFloating, true);
 
-  // 11. Explicit browserClose for current generation stops agent, resets incognito data, hides stage, resets measured window size, keeps hidden Web mounted.
-  send({ op: 'browserClose', generation: 3 });
-  send({ op: 'browserClose', generation: 3 });
+  // 11. Closing the browser tab only hides the stage. The user status bar owns viewing and stopping.
+  send({ op: 'browserVisible', stageId: 'bs-3', generation: 3, seq: 6, visible: false, unmounted: true });
+  assert.equal(host.browserStageId, '');
+  assert.equal(host.browserInUse, true, 'closing a tab must not discard browser state');
+  assert.equal(host.browserStatusBarVisible(), true);
+  assert.equal(host.browserStatusBarHeight(), 36);
+  const scripts = [];
+  host.controller = { runJavaScript(script) { scripts.push(script); return Promise.resolve('true'); } };
+  host.showBrowserTab();
+  assert.match(scripts.at(-1), /__dshShowAgentBrowser/);
+  assert.match(scripts.at(-1), /"sess-2"/);
+  assert.equal(stopCount, 1);
+  assert.equal(resetCount, 0);
+  host.closeBrowserTab();
+  assert.match(scripts.at(-1), /__dshCloseAgentBrowserTabs/);
+  assert.match(scripts.at(-1), /"sess-2"/);
+  assert.equal(stopCount, 1);
+  assert.equal(resetCount, 0);
+  host.closeBrowser();
   assert.equal(stopCount, 2);
   assert.equal(resetCount, 1);
+  assert.equal(host.browserInUse, false);
   assert.equal(host.browserActuallyVisible(), false);
   assert.equal(host.browserFloating, false);
   assert.equal(host.browserStageId, '');
   assert.equal(host.measuredWindowWidth, 0);
   assert.equal(host.measuredWindowHeight, 0);
   assert.equal(host.showBrowser, true);
+  assert.equal(host.browserStatusBarVisible(), false);
 
   // 12. Page reload resets stage generation & overlay flags; late browserBounds without browserOpen is ignored.
   host.webDialog = true;
@@ -440,14 +492,16 @@ test('onBackPress prioritizes consent cancel, collapses docked browser, and pres
   const layoutSrc = index.slice(index.indexOf('  private browserClipLeft()'), index.indexOf('  private closeBrowser()'));
   const js = ts.transpileModule(`class BackHost {${layoutSrc}\n${backSrc}}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const scheduled = [];
+  let now = 10000;
   const host = require('node:vm').runInNewContext(js + '\nnew BackHost()', {
     setTimeout(fn, ms) { scheduled.push({ fn, ms }); return scheduled.length; },
     clearTimeout() {},
-    Date: { now: () => 10000 },
+    Date: { now: () => now },
   });
   let consentCancelled = 0;
   let collapsed = 0;
   let closed = 0;
+  let closedTab = 0;
   let consentPending = true;
   Object.assign(host, {
     webReady: true, showBrowser: true, browserStageId: 'bs-1', browserStageGeneration: 1,
@@ -463,6 +517,7 @@ test('onBackPress prioritizes consent cancel, collapses docked browser, and pres
     browserConsent: { isPending: () => consentPending, cancel() { consentCancelled++; consentPending = false; } },
     collapseRightSidebar() { collapsed++; },
     closeBrowser() { closed++; },
+    closeBrowserTab() { closedTab++; },
   });
 
   // 1. Pending consent dialog takes top priority on back press.
@@ -475,6 +530,10 @@ test('onBackPress prioritizes consent cancel, collapses docked browser, and pres
   assert.equal(collapsed, 1);
   assert.equal(closed, 0);
   assert.equal(scheduled.length, 1);
+  now = 10800;
+  scheduled[0].fn();
+  assert.equal(closedTab, 1, 'fallback closes only the tab');
+  assert.equal(closed, 0, 'fallback never stops or clears the browser');
 
   // 3. Floating browser bypasses docked-sidebar collapse and 800ms close fallback.
   host.browserFloating = true;
