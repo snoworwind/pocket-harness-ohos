@@ -37,6 +37,48 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * 右侧栏的收起/展开是祖先节点的 CSS transform/网格过渡。ResizeObserver
+     * 看不到纯位移，300ms 轮询会把动画拆成几次跳变；过渡期间用 rAF 逐帧
+     * report（report 内部仍按矩形签名去重），壳层才能平滑移动原生浮层。
+     */
+    function followAncestorTransitions(element, report) {
+      let raf = 0;
+      let deadline = 0;
+      const frame = function () {
+        report();
+        if (Date.now() < deadline) {
+          raf = window.requestAnimationFrame(frame);
+        } else {
+          raf = 0;
+        }
+      };
+      const related = function (event) {
+        const target = event && event.target;
+        if (!target || typeof target !== 'object') return false;
+        return target === element || (typeof target.contains === 'function' && target.contains(element));
+      };
+      const kick = function (event) {
+        if (!related(event)) return;
+        deadline = Date.now() + 1000;
+        if (raf === 0) raf = window.requestAnimationFrame(frame);
+      };
+      const settle = function (event) {
+        if (related(event)) report();
+      };
+      document.addEventListener('transitionrun', kick);
+      document.addEventListener('transitionstart', kick);
+      document.addEventListener('transitionend', settle);
+      document.addEventListener('transitioncancel', settle);
+      return function () {
+        document.removeEventListener('transitionrun', kick);
+        document.removeEventListener('transitionstart', kick);
+        document.removeEventListener('transitionend', settle);
+        document.removeEventListener('transitioncancel', settle);
+        if (raf !== 0) { window.cancelAnimationFrame(raf); raf = 0; }
+      };
+    }
+
     /** 当前打开的会话 id（DSH 会话视图会把它写在 data-conversation-session 上）。 */
     function activeSessionId() {
       try {
@@ -139,8 +181,7 @@ window.__ModuleLoader__.load({
             && rect.left < window.innerWidth && rect.top < window.innerHeight;
           const visible = document.visibilityState !== 'hidden' && inViewport
             && rect.width > 1 && rect.height > 1;
-          const signature = [Math.round(rect.left), Math.round(rect.top),
-            Math.round(rect.width), Math.round(rect.height), visible ? 1 : 0].join(',');
+          const signature = [rect.left, rect.top, rect.width, rect.height, visible ? 1 : 0].join(',');
           // 收起/展开侧栏是「位置变了、尺寸没变」，ResizeObserver 不会触发；
           // 只在签名变化时发，避免每 300ms 刷一条控制台消息。
           if (signature === last) return;
@@ -168,11 +209,13 @@ window.__ModuleLoader__.load({
         syncSessionCwd(activeSessionId());
         send('focus', { owner: ownerRef.current });
         const timer = window.setInterval(report, 300);
+        const stopTransitionFollow = followAncestorTransitions(element, report);
         const raf = window.requestAnimationFrame(report);
 
         return function () {
           window.clearInterval(timer);
           window.cancelAnimationFrame(raf);
+          stopTransitionFollow();
           if (observer !== null) observer.disconnect();
           window.removeEventListener('resize', report);
           document.removeEventListener('visibilitychange', report);
@@ -232,10 +275,12 @@ window.__ModuleLoader__.load({
         send('browserOpen', {});
         report();
         const timer = window.setInterval(report, 300);
+        const stopTransitionFollow = followAncestorTransitions(element, report);
         const raf = window.requestAnimationFrame(report);
         return function () {
           window.clearInterval(timer);
           window.cancelAnimationFrame(raf);
+          stopTransitionFollow();
           if (observer) observer.disconnect();
           window.removeEventListener('resize', report);
           document.removeEventListener('visibilitychange', report);
