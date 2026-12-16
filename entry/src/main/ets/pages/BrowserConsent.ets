@@ -124,6 +124,7 @@ export struct BrowserConsentView {
         }.width('100%').layoutWeight(1)
         this.actions(this.token)
       }.width('100%').height('100%').padding(16).backgroundColor('#FFFFFF')
+        .zIndex(10)
     }
   }
 }

@@ -101,8 +101,10 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   assert.match(index, /private browserOpenWidth\(\): number \{[\s\S]*?this\.browserWidth > 1[\s\S]*?Math\.min\(this\.stageWidth, this\.browserWidth\)/);
   assert.match(browser, /\.width\(this\.stageWidth\)\r?\n    \.height\(this\.stageHeight\)/);
   assert.match(index, /presented: this\.browserActuallyVisible\(\)/);
-  assert.match(index, /\.zIndex\(this\.browserActuallyVisible\(\) \? \(this\.browserFloating \? 2 : 0\) : -1\)/);
-  assert.match(index, /BrowserConsentView\(\{ control: this\.browserConsent \}\)\.zIndex\(10\)/);
+  assert.match(index, /floating: this\.browserFloating,/);
+  assert.doesNotMatch(index, /(?:BrowserConsentView\(\{ control: this\.browserConsent \}\)|onClose: \(\) => \{ this\.closeBrowser\(\); \}\s*\}\))\s*\.zIndex/);
+  const consent = fs.readFileSync('entry/src/main/ets/pages/BrowserConsent.ets', 'utf8');
+  assert.match(consent, /this\.actions\(this\.token\)[\s\S]*?\.zIndex\(10\)/);
   assert.match(index, /\.zIndex\(8\)/);
   assert.match(index, /\.zIndex\(5\)/);
   assert.match(index, /visible: this\.webReady && this\.termVisible && !this\.webOverlayOpen,/);
@@ -110,7 +112,7 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   const terminal = fs.readFileSync('entry/src/main/ets/pages/Terminal.ets', 'utf8');
   assert.match(terminal, /\.focusable\(this\.visible\)/);
   assert.match(terminal, /\.hitTestBehavior\(this\.visible \? HitTestMode\.Default : HitTestMode\.None\)/);
-  assert.doesNotMatch(browser, /\.zIndex\(/);
+  assert.match(browser, /\.position\(\{ x: this\.stageLeft, y: this\.stageTop \}\)\s*(?:\/\/[^\n]*\n\s*)*\.zIndex\(this\.presented \? \(this\.floating \? 2 : 1\) : -1\)/);
   assert.match(browser, /\.hitTestBehavior\(this\.presented \? HitTestMode\.Default : HitTestMode\.None\)/);
   assert.match(browser, /\.focusable\(this\.presented\)/);
   assert.match(browser, /\.accessibilityLevel\(this\.presented \? 'auto' : 'no-hide-descendants'\)/);

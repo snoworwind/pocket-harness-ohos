@@ -526,6 +526,7 @@ export struct BrowserView {
   @Prop stageWidth: number = 0;
   @Prop stageHeight: number = 0;
   @Prop presented: boolean = false;
+  @Prop floating: boolean = false;
   onSurfaceReady: (ready: boolean) => void = () => {};
   private controllerReady: boolean = false;
   private webHasArea: boolean = false;
@@ -1413,6 +1414,9 @@ export struct BrowserView {
     .width(this.stageWidth)
     .height(this.stageHeight)
     .position({ x: this.stageLeft, y: this.stageTop })
+    // 层级和定位必须在同一节点上。给自定义组件加 zIndex 会生成居中的
+    // __Common__ 包装层，截住 DSH 标签栏点击并使内部绝对坐标再次偏移。
+    .zIndex(this.presented ? (this.floating ? 2 : 1) : -1)
     .hitTestBehavior(this.presented ? HitTestMode.Default : HitTestMode.None)
     .focusable(this.presented)
     .accessibilityLevel(this.presented ? 'auto' : 'no-hide-descendants')

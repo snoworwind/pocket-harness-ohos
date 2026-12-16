@@ -1916,6 +1916,7 @@ struct Index {
           // 下推了 insetTop，浏览器浮层要跟着加同样的偏移。
           stageTop: (this.browserActuallyVisible() ? this.browserClipTop() : 0) + this.insetTop,
           presented: this.browserActuallyVisible(),
+          floating: this.browserFloating,
           onSurfaceReady: (ready: boolean) => { this.browserSurfaceReady = ready; },
           stageWidth: this.browserOpenWidth(),
           stageHeight: this.browserOpenHeight(),
@@ -1939,9 +1940,8 @@ struct Index {
           },
           onClose: () => { this.closeBrowser(); }
         })
-          .zIndex(this.browserActuallyVisible() ? (this.browserFloating ? 2 : 0) : -1)
       }
-      BrowserConsentView({ control: this.browserConsent }).zIndex(10)
+      BrowserConsentView({ control: this.browserConsent })
       // 右侧栏 tab 的终端画面：只铺在页面报上来的矩形上，侧栏和 dock 仍是页面的。
       if (this.showTerminal && this.termWidth > 0 && this.termHeight > 0) {
         TerminalView({
