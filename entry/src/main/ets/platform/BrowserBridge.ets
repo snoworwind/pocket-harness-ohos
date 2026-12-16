@@ -256,6 +256,13 @@ export class BrowserBridge {
     this.cancelAutoConfirm();
     try { this.control.consumeRebind(); } catch (_error) { /* already detached */ }
   }
+  // 顶层导航实际变成附件下载时，ArkWeb 往往不会再为那次请求触发 onPageEnd。
+  // 这个通知只释放对应的自动确认等待，不会把页面标成已确认，也不绕过后续检查。
+  onDownloadStarted(): void {
+    if (this.navigationSubmitted && this.pendingAutomatic) {
+      this.abandonPendingNavigation(this.pendingSession);
+    }
+  }
 
   private beginNavigation(sessionId: string, automatic: boolean): void {
     this.navigationSubmitted = true;
@@ -310,7 +317,7 @@ export class BrowserBridge {
     if (generation === null) { return false; }
     const page: BrowserObservation | null = this.control.observe(generation);
     if (page === null || !this.matches(generation, request.sessionId) ||
-      (page.url === 'about:blank' && request.operation !== 'open')) { return false; }
+      (page.url === 'about:blank' && request.operation !== 'open' && request.operation !== 'downloads')) { return false; }
     const target = request.url || '';
     const direction = request.direction || '';
     const ref = request.ref || '';

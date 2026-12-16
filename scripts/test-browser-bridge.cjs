@@ -38,7 +38,8 @@ function setup(authorize = async () => true) {
     press: async (generation, key) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.presses ||= []).push(key); return 'pressed'; },
     select: async (generation, ref, text) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.selects ||= []).push({ ref, text }); return 'selected'; },
     text: async (generation, offset, limit) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.texts ||= []).push({ offset, limit }); return state.textResult || JSON.stringify({ text: 'body', total: 4, offset, truncated: false }); },
-    navigate: (generation, action) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.navigations ||= []).push(action); }
+    navigate: (generation, action) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.navigations ||= []).push(action); },
+    downloads: async generation => { if (!state.visible || generation !== state.generation) throw Error('binding'); state.downloadsCalls = (state.downloadsCalls || 0) + 1; return JSON.stringify({ downloads: [] }); }
   };
   const runtime = { startBrowserRelay(output, exit) { state.output = output; state.exit = exit; return {
     close() { state.closed = true; },
@@ -224,6 +225,10 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   assert.strictEqual(s.snapshotCalls, 0); assert.strictEqual(s.results[0].ok, false);
   await request(s, 'b', 'open', 'session1', 'https://target.test/');
   assert.strictEqual(s.opens.length, 1); s.bridge.stop();
+  s = setup(); s.url = 'about:blank'; await start(s); await request(s, 'dlblank', 'downloads');
+  assert.strictEqual(s.results.at(-1).ok, true, 'read-only download history remains available on about:blank');
+  assert.strictEqual(s.downloadsCalls, 1);
+  s.bridge.stop();
   s = setup(); s.snapshot = async () => JSON.stringify({ items: Array.from({ length: 75 }, () => ({ type: 'text', text: 'x'.repeat(280) })) });
   await start(s); await request(s, 'a');
   const bounded = JSON.parse(s.results[0].value);
@@ -395,6 +400,17 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
     await request(s, 'to3');
     assert.strictEqual(s.results.at(-1).ok, true, 'a fresh observe can re-check the page after timeout');
     assert.strictEqual(s.confirmed, undefined, 'timeout is not treated as page confirmation');
+    s.bridge.stop();
+
+    // 顶层导航变成附件下载时没有新页面的 onPageEnd；下载开始就释放挂起状态。
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'dl1', 'open', 'session1', 'https://download.test/attachment');
+    assert.strictEqual(s.results.at(-1).ok, true);
+    s.bridge.onDownloadStarted();
+    await request(s, 'dl2', 'downloads');
+    assert.strictEqual(s.results.at(-1).ok, true, 'downloads available after an attachment navigation starts');
+    assert.strictEqual(s.downloadsCalls, 1);
+    assert.strictEqual(s.confirmed, undefined, 'download release does not claim the old page was confirmed');
     s.bridge.stop();
 
     // Manual presets keep the status-quo behaviour: the human button confirms,

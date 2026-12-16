@@ -1970,6 +1970,7 @@ struct Index {
           sessionId: this.browserSessionId,
           agentConnected: this.browserAgentConnected,
           agentMessage: this.browserAgentMessage,
+          onDownloadStarted: () => { this.browserBridge?.onDownloadStarted(); },
           allowIntranet: this.browserAllowIntranet,
           allowAllPrivate: this.browserAllowAllPrivate,
           blockedLocalPort: this.localPortNumber(),

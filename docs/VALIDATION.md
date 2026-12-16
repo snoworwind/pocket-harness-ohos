@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 附件导航释放自动确认与空白页下载记录（宿主验证，真机未验收）
+
+针对新版手机报告：WebDownloadDelegate 的 onBeforeDownload 开始下载时通知 BrowserBridge 释放该次附件导航的自动确认等待；只读 `browser_downloads` 在 `about:blank` 上仍允许查询，其他页面操作限制不变。不会把旧页面标为已确认，后续每次操作仍重新经过会话、页面和策略检查。`scripts/test-browser-bridge.cjs` 覆盖下载开始后 `downloads` 成功、空白页下载历史可读以及超时释放；Windows 宿主测试 303 通过、65 跳过，WSL 368 通过，干净构建通过。手机本轮未连接，真机下载路径未验收。
+
 ## 2026-12-16 · 旧测试报告的自动确认恢复、iframe 坐标与后台截图（宿主验证，真机未验收）
 
 依据上一轮手机 Agent 的完整工具报告修复三处：`browser_wait` 等待导航自动确认超时后会释放 pending 绑定、返回明确超时并允许下一次请求重新通过正常策略检查；同源多级 iframe 内元素的 `viewportOnly.box` 累加顶层视口偏移，离屏 iframe 的内容不再混入；浏览器不可见或应用后台时截图优先请求 ArkWeb `webPageSnapshot`（2.5 秒超时），失败或宽高比不符时回退 ComponentSnapshot。`observe.js` 与随包 `observe.js`、生成的 `BrowserObserveScript.ets` 已同步。Windows 宿主测试 303 通过、65 跳过，WSL 368 全部通过，`scripts/test-browser-bridge.cjs` 通过，ArkTS 干净构建通过。本轮设备未连接，以上真机行为未验收；下载附件后的恢复、真实 iframe box 点击及后台截图新鲜度需在真机复测。

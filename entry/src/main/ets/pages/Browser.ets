@@ -540,6 +540,8 @@ export struct BrowserView {
   isHostVisible: () => boolean = () => false;
   // 只关闭侧栏浏览器标签，不停止后台浏览器；真正停止由主界面状态条调用。
   onClose: () => void = () => {};
+  // 通知宿主：自动导航没有触发新的页面结束事件，而是转成了下载。
+  onDownloadStarted: () => void = () => {};
   onStartAgent: () => void = () => {};
   onStopAgent: () => void = () => {};
   onConfirmPage: () => void = () => {};
@@ -815,6 +817,7 @@ export struct BrowserView {
           const guid = webDownloadItem.getGuid() || targetPath;
           this.findOrCreateDownloadEntry(guid, safeName, targetPath);
           webDownloadItem.start(targetPath);
+          try { this.onDownloadStarted(); } catch (_error) {}
           this.notice = '开始下载：' + safeName;
           this.control.recordDiagnostic('download:started ' + safeName);
         } catch (_error) {
