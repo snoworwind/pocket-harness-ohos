@@ -68,7 +68,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 `browser_text` 与 `browser_observe` 走同一套可见性判断：`display:none`、`visibility:hidden`、`opacity:0`、`aria-hidden`、`script`/`style`、可编辑子树都不会进入结果。长文章用 `offset` 翻页，返回的 `total` 是完整字符数，`truncated` 表示还有后续。
 
-原生 JS 阻塞弹窗（`alert`/`confirm`/`prompt`）与网页硬件权限请求（`onPermissionRequest`，如相机/麦克风/定位）均已在 ArkWeb 层自动取消/拒绝以避免阻塞自动化流程；`.multiWindowAccess(false)` 保持单实例隔离并将 `<a target="_blank">` 原位导航经 `onLoadIntercept` 校验；`browser_open` 重绑已兼容 HTTP→HTTPS 与跨域名合法重定向；文件上传（页面内 `File` + `DataTransfer` 注入）、下载接管（`WebDownloadDelegate`）与视图截图（`ComponentSnapshot` + `ImagePacker`）均已接入。网页视口固定在侧栏完全打开时的尺寸，侧栏开合只平移浏览器浮层；侧栏收起时 Web 保持可见并移到窗口外，避免隐藏的 ArkWeb 停止重绘导致截图陈旧。真机验证见 [BROWSER-VERIFY.md](BROWSER-VERIFY.md)。
+原生 JS 阻塞弹窗（`alert`/`confirm`/`prompt`）与网页硬件权限请求（`onPermissionRequest`，如相机/麦克风/定位）均已在 ArkWeb 层自动取消/拒绝以避免阻塞自动化流程；`.multiWindowAccess(false)` 保持单实例隔离并将 `<a target="_blank">` 原位导航经 `onLoadIntercept` 校验；`browser_open` 重绑已兼容 HTTP→HTTPS 与跨域名合法重定向；文件上传（页面内 `File` + `DataTransfer` 注入）、下载接管（`WebDownloadDelegate`）与视图截图（`ComponentSnapshot` + `ImagePacker`）均已接入。浏览器在应用启动时预挂载。即使从未展开侧栏，也会等控制器挂载且 Web 有实际布局后再启动中继。收起时 Web 位于窗口内的不透明主界面下方，不接收用户触摸和焦点。首次测量前或隐藏期间窗口尺寸变化后，按可用窗口估算面板大小；拿到有效面板矩形后，使用完整宽高而非动画裁剪宽高。首次展开或旋转、分屏后如尺寸变化，坐标点击前应重新截图。此方案的冷启动首帧和持续重绘仍需真机验证。真机验证见 [BROWSER-VERIFY.md](BROWSER-VERIFY.md)。
 
 
 

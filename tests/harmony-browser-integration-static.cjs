@@ -98,11 +98,44 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   assert.match(index, /if \(hasRect\) \{[\s\S]{0,300}this\.browserWidth = width;[\s\S]{0,100}this\.browserHeight = height;/);
   assert.match(index, /private browserOpenWidth\(\): number \{[\s\S]*?this\.browserWidth > 1[\s\S]*?Math\.min\(this\.stageWidth, this\.browserWidth\)/);
   assert.match(browser, /\.width\(this\.stageWidth\)\r?\n    \.height\(this\.stageHeight\)/);
-  // 侧栏收起时保持 Web 可见并移到窗口外（隐藏的 ArkWeb 不再重绘，截图会陈旧）。
-  assert.match(index, /private browserStageLeft\(\): number \{[\s\S]*?return this\.stageWidth > 0 \? this\.stageWidth \+ this\.browserOpenWidth\(\) \+ 1 : 4096;/);
+  assert.match(index, /presented: this\.browserActuallyVisible\(\)/);
+  assert.match(browser, /\.zIndex\(this\.presented \? 0 : -1\)/);
+  assert.match(browser, /\.hitTestBehavior\(this\.presented \? HitTestMode\.Default : HitTestMode\.None\)/);
+  assert.match(browser, /\.focusable\(this\.presented\)/);
+  assert.match(browser, /\.accessibilityLevel\(this\.presented \? 'auto' : 'no-hide-descendants'\)/);
   assert.match(index, /stageLeft: this\.browserStageLeft\(\),/);
   assert.doesNotMatch(browser, /@Prop visible: boolean/);
   assert.doesNotMatch(browser, /\.visibility\(this\.visible \? Visibility\.Visible : Visibility\.Hidden\)/);
+});
+
+test('a never-opened sidebar has an in-window viewport; rotation drops stale measurements', () => {
+  const ts = require('typescript');
+  const methods = index.slice(index.indexOf('  private browserClipLeft()'), index.indexOf('  private closeBrowser()'));
+  const js = ts.transpileModule(`class Layout {${methods}}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const layout = require('node:vm').runInNewContext(js + '\nnew Layout()');
+  Object.assign(layout, { stageWidth: 390, stageHeight: 844, insetTop: 30, insetBottom: 16,
+    browserWidth: 0, browserHeight: 0, browserVisible: false, browserLeft: 0, browserTop: 0,
+    measuredWindowWidth: 0, measuredWindowHeight: 0, webReady: true, showBrowser: true, browserSessionId: 's' });
+  const geometry = () => [layout.browserStageLeft(), layout.browserOpenWidth(), layout.browserOpenHeight()];
+  assert.equal(layout.browserAvailable(), true);
+  assert.equal(layout.browserActuallyVisible(), false);
+  assert.deepEqual(geometry(), [0, 390, 760]);
+  Object.assign(layout, { browserVisible: true, browserWidth: 388, browserHeight: 758, browserLeft: 185,
+    browserTop: 38, measuredWindowWidth: 390, measuredWindowHeight: 798 });
+  assert.deepEqual(geometry(), [185, 388, 758]);
+  Object.assign(layout, { browserVisible: false, browserLeft: 390 });
+  assert.deepEqual(geometry(), [2, 388, 758]);
+  Object.assign(layout, { stageWidth: 1000, stageHeight: 520 });
+  assert.deepEqual(geometry(), [550, 450, 436]);
+  Object.assign(layout, { stageWidth: 320, stageHeight: 610 });
+  assert.deepEqual(geometry(), [0, 320, 526]);
+});
+
+test('cold launch waits for both controller attachment and a positive web area, not for a tab', () => {
+  assert.match(index, /this\.browserLaunchSession === session && this\.browserSurfaceReady && this\.stageWidth > 1/);
+  assert.match(browser, /this\.controllerReady = true;\s*this\.onSurfaceReady\(this\.webHasArea\)/);
+  assert.match(browser, /this\.onSurfaceReady\(this\.controllerReady && hasArea\)/);
+  assert.match(index, /width <= 1 \|\| height <= 1\) \{ return; \}\s*this\.stageWidth = width;/);
 });
 
 test('browser status messages overlay the Web instead of resizing its viewport', () => {

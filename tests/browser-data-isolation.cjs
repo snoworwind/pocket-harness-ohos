@@ -18,7 +18,7 @@ const agents = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile
 
 assert.match(browser, /@Watch\('sessionChanged'\) @Prop sessionId: string = ''/);
 assert.match(browser, /Web\(\{ src: 'about:blank', controller: this\.controller, incognitoMode: true \}\)/);
-assert.match(browser, /\.onControllerAttached\(\(\) => \{ clearAgentBrowserData\(\); \}\)/);
+assert.match(browser, /\.onControllerAttached\(\(\) => \{\s*clearAgentBrowserData\(\);\s*this\.controllerReady = true;/);
 assert.match(browser, /private sessionChanged\(\): void \{/);
 // 切会话不清理：会话切换只是「换个对话看看」，数据与页面都应保留。
 const sessionChangedBody = browser.match(/private sessionChanged\(\): void \{[\s\S]*?\n  \}/)[0];

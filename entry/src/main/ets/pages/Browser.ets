@@ -525,6 +525,10 @@ export struct BrowserView {
   @Prop stageTop: number = 0;
   @Prop stageWidth: number = 0;
   @Prop stageHeight: number = 0;
+  @Prop presented: boolean = false;
+  onSurfaceReady: (ready: boolean) => void = () => {};
+  private controllerReady: boolean = false;
+  private webHasArea: boolean = false;
   @Prop dark: boolean = false;
   @Watch('visibilityChanged') @Prop active: boolean = false;
   // 切换会话默认保留 incognito 页面与数据；清理由关闭浏览器或点击「清数据」触发。
@@ -664,6 +668,9 @@ export struct BrowserView {
   }
 
   aboutToDisappear(): void {
+    this.controllerReady = false;
+    this.webHasArea = false;
+    this.onSurfaceReady(false);
     this.downloadDelegateAttached = false;
     this.downloadItems = [];
     this.control.detach();
@@ -1226,6 +1233,7 @@ export struct BrowserView {
       Stack({ alignContent: Alignment.TopStart }) {
         Web({ src: 'about:blank', controller: this.controller, incognitoMode: true })
         .id(BROWSER_WEB_COMPONENT_ID)
+        .focusable(this.presented)
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(false)
@@ -1236,7 +1244,17 @@ export struct BrowserView {
         .multiWindowAccess(false)
         // Web 实例就绪后再清一次：即使上次异常退出，incognito 容器也不会把
         // 残留 cookie/storage 带到新会话。
-        .onControllerAttached(() => { clearAgentBrowserData(); })
+        .onControllerAttached(() => {
+          clearAgentBrowserData();
+          this.controllerReady = true;
+          this.onSurfaceReady(this.webHasArea);
+        })
+        .onAreaChange((_old: Area, area: Area) => {
+          const hasArea = Number(area.width) > 1 && Number(area.height) > 1;
+          if (hasArea === this.webHasArea) { return; }
+          this.webHasArea = hasArea;
+          this.onSurfaceReady(this.controllerReady && hasArea);
+        })
         .width('100%')
         .height('100%')
         .onProgressChange((event) => {
@@ -1395,6 +1413,10 @@ export struct BrowserView {
     .width(this.stageWidth)
     .height(this.stageHeight)
     .position({ x: this.stageLeft, y: this.stageTop })
+    .zIndex(this.presented ? 0 : -1)
+    .hitTestBehavior(this.presented ? HitTestMode.Default : HitTestMode.None)
+    .focusable(this.presented)
+    .accessibilityLevel(this.presented ? 'auto' : 'no-hide-descendants')
     .clip(true)
     .borderRadius(12)
     .border({ width: 1, color: this.lineColor() })

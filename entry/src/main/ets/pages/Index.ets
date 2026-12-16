@@ -241,7 +241,7 @@ struct Index {
   private startBrowserAgent(): boolean {
     this.stopBrowserAgent('');
     const runtime = this.runtime;
-    if (!runtime || !this.browserAvailable() || this.browserControl.currentGeneration() === null ||
+    if (!runtime || !this.browserSurfaceReady || !this.browserAvailable() || this.browserControl.currentGeneration() === null ||
       this.browserSessionId === '') { this.browserAgentMessage = '浏览器或当前会话不可用'; return false; }
     const epoch = ++this.browserAgentEpoch;
     const visibleSessionId = (): string | null => this.browserSessionId !== '' ? this.browserSessionId : null;
@@ -322,6 +322,9 @@ struct Index {
   @State private browserTop: number = 0;
   @State private browserWidth: number = 0;
   @State private browserHeight: number = 0;
+  @State private measuredWindowWidth: number = 0;
+  @State private measuredWindowHeight: number = 0;
+  private browserSurfaceReady: boolean = false;
   @State private browserVisible: boolean = false;
   @State private stageWidth: number = 0;
   @State private stageHeight: number = 0;
@@ -556,7 +559,7 @@ struct Index {
         }
         // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话；侧栏
         // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有别的会话占用
-        // 浏览器时直接挂隐藏实例（容器 visibility: Hidden），用户之后打开
+        // 浏览器时直接使用主界面下方的预挂载实例，用户之后打开
         // 侧栏仍会选中同一个实例。helper 返回 false 时不挂载，保留可见会话校验。
         const sessionAvailable = this.browserSessionId === '' || this.browserSessionId === session;
         if (opened === 'true' && Date.now() < deadline && fs.accessSync(file) && sessionAvailable) {
@@ -577,7 +580,8 @@ struct Index {
     if (this.browserAvailable() && this.browserControl.currentGeneration() === null) {
       try { this.browserControl.setVisible(true); } catch (_error) {}
     }
-    if (this.browserLaunchSession === session && this.browserAvailable() &&
+    if (this.browserLaunchSession === session && this.browserSurfaceReady && this.stageWidth > 1 &&
+      this.stageHeight > 1 && this.browserAvailable() &&
       this.browserControl.currentGeneration() !== null && !this.browserBridge && this.startBrowserAgent()) {
       this.browserLaunchSession = '';
     }
@@ -1078,8 +1082,14 @@ struct Index {
   // 的浏览器 tab 只是被 translateX 平移，DOM 矩形的宽高不变；这里直接使用
   // 完整矩形并裁到主 Web 视口，避免按可见裁剪区逐帧缩放 ArkWeb 视口，
   // 导致网页重排、卡顿以及截图/坐标点击不一致。
+  private browserMeasurementCurrent(): boolean {
+    // 可见时优先采用正在上报的 DOM 矩形。旋转时 DOM resize 和 ArkUI
+    // onAreaChange 顺序不确定，不能因最后一次 DOM 上报较早而一直隐藏。
+    return this.browserVisible || (Math.abs(this.measuredWindowWidth - this.stageWidth) < 1 &&
+      Math.abs(this.measuredWindowHeight - (this.stageHeight - this.insetTop - this.insetBottom)) < 1);
+  }
   private browserOpenWidth(): number {
-    if (this.browserWidth > 1) {
+    if (this.browserWidth > 1 && this.browserMeasurementCurrent()) {
       return this.stageWidth > 1 ? Math.min(this.stageWidth, this.browserWidth) : this.browserWidth;
     }
     if (this.stageWidth > 1) {
@@ -1090,7 +1100,7 @@ struct Index {
   }
   private browserOpenHeight(): number {
     const viewportHeight = Math.max(0, this.stageHeight - this.insetTop - this.insetBottom);
-    if (this.browserHeight > 1) {
+    if (this.browserHeight > 1 && this.browserMeasurementCurrent()) {
       return viewportHeight > 1 ? Math.min(this.browserHeight, viewportHeight) : this.browserHeight;
     }
     // 右侧栏完全打开时的 tab 内容区高度 = 主 Web 视口高度 - DSH dockkit 的 38vp 标签条。
@@ -1106,12 +1116,11 @@ struct Index {
     // 需要人工确认的路径在 host.authorize 里单独按前景失败关闭。
     return this.webReady && this.showBrowser && this.browserSessionId !== '';
   }
-  // 侧栏收起/切走时不能给 Web 设 Visibility.Hidden：隐藏的 ArkWeb 不再重绘，
-  // ComponentSnapshot 会一直返回旧画面。保持 Web 可见，把整个浮层移到窗口右侧之外；
-  // 尺寸保持不变，页面状态和截图都持续更新。
+  // 从未打开侧栏时也要让 Web 落在窗口内。收起时置于不透明主界面下，
+  // 不依赖离屏组件的首帧绘制，也不拿平移动画最后一帧的位置作为停放位置。
   private browserStageLeft(): number {
     if (this.browserActuallyVisible()) { return this.browserClipLeft(); }
-    return this.stageWidth > 0 ? this.stageWidth + this.browserOpenWidth() + 1 : 4096;
+    return Math.max(0, this.stageWidth - this.browserOpenWidth());
   }
 
   private closeBrowser(): void {
@@ -1161,6 +1170,8 @@ struct Index {
           this.browserTop = top;
           this.browserWidth = width;
           this.browserHeight = height;
+          this.measuredWindowWidth = this.stageWidth;
+          this.measuredWindowHeight = this.stageHeight - this.insetTop - this.insetBottom;
         }
         const nextVisible = message['visible'] === true && hasRect;
         if (nextVisible !== this.browserVisible && this.backFallbackTimer >= 0) {
@@ -1542,6 +1553,9 @@ struct Index {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      // 即使主 Web 尚未创建、背景透明或页面重载，也不能露出下层的第三方页面。
+      Row().width('100%').height('100%').backgroundColor(this.barDark ? '#202124' : '#FFFFFF')
+        .hitTestBehavior(HitTestMode.None)
       if (this.url !== '') {
         // 沉浸式下系统栏是隐藏的，但挖孔/底部手势条仍会盖住页面：这里按
         // 避让区给 Web 让出上下两条（inset 为 0 时就是原来的满屏）。
@@ -1780,7 +1794,9 @@ struct Index {
           stageLeft: this.browserStageLeft(),
           // 与终端相同：页面坐标以 Web 内容区为原点，沉浸式时 Web 被顶部避让区
           // 下推了 insetTop，浏览器浮层要跟着加同样的偏移。
-          stageTop: this.browserClipTop() + this.insetTop,
+          stageTop: (this.browserActuallyVisible() ? this.browserClipTop() : 0) + this.insetTop,
+          presented: this.browserActuallyVisible(),
+          onSurfaceReady: (ready: boolean) => { this.browserSurfaceReady = ready; },
           stageWidth: this.browserOpenWidth(),
           stageHeight: this.browserOpenHeight(),
           active: this.browserAvailable(),
@@ -1826,8 +1842,10 @@ struct Index {
     .onAreaChange((_old: Area, area: Area) => {
       const width = Number(area.width);
       const height = Number(area.height);
-      this.stageWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
-      this.stageHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
+      // 切后台/分屏过渡可能短暂上报空窗口，保留最后一个有效尺寸。
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) { return; }
+      this.stageWidth = width;
+      this.stageHeight = height;
       this.browserControl.setVisible(this.browserAvailable());
     })
     // 两种模式都全屏：系统栏区域由外层背景铺满，颜色跟 Web 主题同步；
