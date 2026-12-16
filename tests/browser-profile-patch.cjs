@@ -114,3 +114,14 @@ test('a stray registration outside the markers blocks the rewrite', () => {
   const original = '- insert:\n    - id: harmony-native-browser\n      name: \'@local/dsh-harmony-browser-v4\'\n';
   assert.equal(rewriteBrowserPatch(original, row), null);
 });
+
+test('a third-party config referencing the guide id does not block the upgrade (real device regression)', () => {
+  const tail = '- id: better-sidebar\n  name: dsh-better-sidebar\n  config:\n' +
+    '    guideOrder:\n      - harmony-native-browser::new\n' +
+    '    guideHidden:\n      harmony-native-browser::new: false\n';
+  const original = block('@local/dsh-harmony-browser-v6') + tail;
+  const rewrite = rewriteBrowserPatch(original, row);
+  assert.ok(rewrite);
+  assert.equal(rewrite.textWithRow, row + tail);
+  assert.equal(rewrite.textWithoutRow, tail);
+});
