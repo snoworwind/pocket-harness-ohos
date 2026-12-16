@@ -1074,6 +1074,28 @@ struct Index {
   private browserClipHeight(): number {
     return Math.max(0, Math.min(this.stageHeight, this.browserTop + this.browserHeight) - this.browserClipTop());
   }
+  // 浏览器 Web 的尺寸固定在侧栏“完全打开”时的大小。侧栏推开/收起时页面里
+  // 的浏览器 tab 只是被 translateX 平移，DOM 矩形的宽高不变；这里直接使用
+  // 完整矩形并裁到主 Web 视口，避免按可见裁剪区逐帧缩放 ArkWeb 视口，
+  // 导致网页重排、卡顿以及截图/坐标点击不一致。
+  private browserOpenWidth(): number {
+    if (this.browserWidth > 1) {
+      return this.stageWidth > 1 ? Math.min(this.stageWidth, this.browserWidth) : this.browserWidth;
+    }
+    if (this.stageWidth > 1) {
+      // 手机窄屏上 DSH 右侧栏自动全屏；宽屏首次打开前按默认比例估算。
+      return this.stageWidth < 768 ? this.stageWidth : Math.max(300, Math.round(this.stageWidth * 0.45));
+    }
+    return 400;
+  }
+  private browserOpenHeight(): number {
+    const viewportHeight = Math.max(0, this.stageHeight - this.insetTop - this.insetBottom);
+    if (this.browserHeight > 1) {
+      return viewportHeight > 1 ? Math.min(this.browserHeight, viewportHeight) : this.browserHeight;
+    }
+    // 右侧栏完全打开时的 tab 内容区高度 = 主 Web 视口高度 - DSH dockkit 的 38vp 标签条。
+    return viewportHeight > 38 ? viewportHeight - 38 : 600;
+  }
   private browserActuallyVisible(): boolean {
     // 启动遮罩必须吃掉触摸；两个原生 tab 同时报可见时终端在上层。
     return this.webReady && this.showBrowser && this.browserVisible &&
@@ -1124,11 +1146,16 @@ struct Index {
         const height = Number(message['height']);
         if (!Number.isFinite(left) || !Number.isFinite(top) ||
           !Number.isFinite(width) || !Number.isFinite(height)) { return; }
-        this.browserLeft = left;
-        this.browserTop = top;
-        this.browserWidth = Math.max(1, width);
-        this.browserHeight = Math.max(1, height);
-        const nextVisible = message['visible'] === true && width > 1 && height > 1;
+        // display:none 的隐藏会话会短暂上报 0×0；忽略这种矩形，保留最近一次
+        // 完整尺寸。侧栏平移时宽高保持完整矩形，只更新位置和可见性。
+        const hasRect = width > 1 && height > 1;
+        if (hasRect) {
+          this.browserLeft = left;
+          this.browserTop = top;
+          this.browserWidth = width;
+          this.browserHeight = height;
+        }
+        const nextVisible = message['visible'] === true && hasRect;
         if (nextVisible !== this.browserVisible && this.backFallbackTimer >= 0) {
           clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1;
         }
@@ -1747,8 +1774,8 @@ struct Index {
           // 与终端相同：页面坐标以 Web 内容区为原点，沉浸式时 Web 被顶部避让区
           // 下推了 insetTop，浏览器浮层要跟着加同样的偏移。
           stageTop: this.browserClipTop() + this.insetTop,
-          stageWidth: this.browserActuallyVisible() ? this.browserClipWidth() : 400,
-          stageHeight: this.browserActuallyVisible() ? this.browserClipHeight() : 600,
+          stageWidth: this.browserOpenWidth(),
+          stageHeight: this.browserOpenHeight(),
           visible: this.browserActuallyVisible(),
           active: this.browserAvailable(),
           sessionId: this.browserSessionId,

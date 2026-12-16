@@ -87,3 +87,26 @@ test('the system back gesture collapses the sidebar instead of closing the brows
   // 页面没响应时仍要能退出浮层，否则返回会变成死键。
   assert.match(back, /setTimeout\(\(\) => \{[\s\S]{0,200}this\.browserActuallyVisible\(\)[\s\S]{0,80}this\.closeBrowser\(\);[\s\S]{0,40}\}, 800\)/);
 });
+
+test('the browser Web keeps its full-open size across sidebar visibility and transitions', () => {
+  // Web 尺寸必须取侧栏完整矩形，不能按 browserClip* 或显隐/hidden 的 400x600 缩放。
+  assert.match(index, /stageWidth: this\.browserOpenWidth\(\),/);
+  assert.match(index, /stageHeight: this\.browserOpenHeight\(\),/);
+  assert.doesNotMatch(index, /stageWidth: this\.browserActuallyVisible\(\) \? this\.browserClipWidth\(\) : 400/);
+  assert.doesNotMatch(index, /stageHeight: this\.browserActuallyVisible\(\) \? this\.browserClipHeight\(\) : 600/);
+  assert.match(index, /const hasRect = width > 1 && height > 1;/);
+  assert.match(index, /if \(hasRect\) \{[\s\S]{0,300}this\.browserWidth = width;[\s\S]{0,100}this\.browserHeight = height;/);
+  assert.match(index, /private browserOpenWidth\(\): number \{[\s\S]*?this\.browserWidth > 1[\s\S]*?Math\.min\(this\.stageWidth, this\.browserWidth\)/);
+  assert.match(browser, /\.width\(this\.stageWidth\)\r?\n    \.height\(this\.stageHeight\)/);
+});
+
+test('browser status messages overlay the Web instead of resizing its viewport', () => {
+  const stackAt = browser.indexOf('Stack({ alignContent: Alignment.TopStart })');
+  assert.ok(stackAt > 0);
+  const beforeStack = browser.slice(0, stackAt);
+  assert.doesNotMatch(beforeStack, /if \(this\.agentMessage !== ''\) \{/);
+  assert.doesNotMatch(beforeStack, /if \(this\.notice !== ''\) \{/);
+  const webStack = browser.slice(stackAt);
+  assert.match(webStack, /if \(this\.agentMessage !== '' \|\| this\.error !== '' \|\| this\.notice !== ''\) \{/);
+  assert.match(webStack, /hitTestBehavior\(HitTestMode\.None\)/);
+});

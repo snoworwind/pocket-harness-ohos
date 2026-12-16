@@ -1179,26 +1179,6 @@ export struct BrowserView {
       .width('100%').height(30).padding({ left: 12, right: 8 })
       .backgroundColor(this.surfaceColor())
 
-      if (this.agentMessage !== '') {
-        Text(this.agentMessage)
-          .fontColor(this.agentConnected ? this.mutedColor() : (this.dark ? '#F0B8B3' : '#8A4B45'))
-          .fontSize(10).width('100%').maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 12, right: 12, top: 4, bottom: 4 })
-          .backgroundColor(this.surfaceColor())
-      }
-      if (this.error !== '') {
-        Text(this.error).fontColor('#D9534F').fontSize(11).width('100%')
-          .padding({ left: 12, right: 12, top: 4, bottom: 4 })
-          .backgroundColor(this.surfaceColor())
-      }
-      if (this.notice !== '') {
-        Text(this.notice).fontColor(this.mutedColor()).fontSize(10).width('100%')
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 12, right: 12, top: 4, bottom: 4 })
-          .backgroundColor(this.surfaceColor())
-      }
-
       Stack({ alignContent: Alignment.TopStart }) {
         Web({ src: 'about:blank', controller: this.controller, incognitoMode: true })
         .id(BROWSER_WEB_COMPONENT_ID)
@@ -1350,6 +1330,33 @@ export struct BrowserView {
           } catch (error) {}
         })
         if (!this.hasPage()) { this.emptyState() }
+        // 状态提示必须浮在网页之上：如果作为 Column 的普通子项，提示出现/消失
+        // 会改变下面 Web 的高度，导致网页视口重排，截图的坐标也随之失效。
+        if (this.agentMessage !== '' || this.error !== '' || this.notice !== '') {
+          Column() {
+            if (this.agentMessage !== '') {
+              Text(this.agentMessage)
+                .fontColor(this.agentConnected ? this.mutedColor() : (this.dark ? '#F0B8B3' : '#8A4B45'))
+                .fontSize(10).width('100%').maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+                .backgroundColor(this.surfaceColor())
+            }
+            if (this.error !== '') {
+              Text(this.error).fontColor('#D9534F').fontSize(11).width('100%')
+                .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+                .backgroundColor(this.surfaceColor())
+            }
+            if (this.notice !== '') {
+              Text(this.notice).fontColor(this.mutedColor()).fontSize(10).width('100%')
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+                .backgroundColor(this.surfaceColor())
+            }
+          }
+          .width('100%')
+          .hitTestBehavior(HitTestMode.None)
+        }
       }
       .width('100%').layoutWeight(1)
     }
