@@ -27,6 +27,7 @@ function setup(authorize = async () => true) {
     currentGeneration: () => state.visible ? state.generation : null,
     observe: generation => state.visible && generation === state.generation ? { generation, title: state.title, url: state.url } : null,
     snapshot: async () => { state.snapshotCalls++; return state.snapshot(); },
+    waitFor: async (generation, mode, text, timeoutMs) => { state.waitBudget = timeoutMs; return 'ready'; },
     armRebind: generation => state.visible && generation === state.generation,
     rebindPage: () => state.rebindReady && state.visible ? { generation: state.generation, title: state.title, url: state.url } : null,
     consumeRebind: () => { state.rebindReady = false; },
@@ -368,6 +369,18 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
     await request(s, 'lz2');
     assert.strictEqual(s.results[s.results.length - 1].ok, true, 'a request confirms a finished page without waiting for the retry');
     assert.strictEqual(s.confirmed, 1);
+    s.bridge.stop();
+
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'waitOpen', 'open', 'session1', 'https://slow.test/');
+    s.send({ type: 'request', id: 'waitReady', sessionId: 'session1', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 2000 });
+    await tick();
+    assert.strictEqual(s.results.length, 1, 'wait must not be denied immediately during an automatic navigation');
+    s.rebindReady = true;
+    for (let i = 0; i < 50 && s.results.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.strictEqual(s.results[1]?.ok, true);
+    assert.ok(s.waitBudget >= 200 && s.waitBudget < 2000, 'navigation and DOM probe share the timeout');
+    assert.strictEqual(s.policyChecks, 4, 'policy must still be checked twice per request');
     s.bridge.stop();
 
     // Manual presets keep the status-quo behaviour: the human button confirms,

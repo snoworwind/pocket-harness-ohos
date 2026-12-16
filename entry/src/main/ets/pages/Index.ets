@@ -1106,6 +1106,13 @@ struct Index {
     // 需要人工确认的路径在 host.authorize 里单独按前景失败关闭。
     return this.webReady && this.showBrowser && this.browserSessionId !== '';
   }
+  // 侧栏收起/切走时不能给 Web 设 Visibility.Hidden：隐藏的 ArkWeb 不再重绘，
+  // ComponentSnapshot 会一直返回旧画面。保持 Web 可见，把整个浮层移到窗口右侧之外；
+  // 尺寸保持不变，页面状态和截图都持续更新。
+  private browserStageLeft(): number {
+    if (this.browserActuallyVisible()) { return this.browserClipLeft(); }
+    return this.stageWidth > 0 ? this.stageWidth + this.browserOpenWidth() + 1 : 4096;
+  }
 
   private closeBrowser(): void {
     if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1; }
@@ -1770,13 +1777,12 @@ struct Index {
           control: this.browserControl,
           dark: this.barDark,
           isHostVisible: () => this.browserAvailable(),
-          stageLeft: this.browserClipLeft(),
+          stageLeft: this.browserStageLeft(),
           // 与终端相同：页面坐标以 Web 内容区为原点，沉浸式时 Web 被顶部避让区
           // 下推了 insetTop，浏览器浮层要跟着加同样的偏移。
           stageTop: this.browserClipTop() + this.insetTop,
           stageWidth: this.browserOpenWidth(),
           stageHeight: this.browserOpenHeight(),
-          visible: this.browserActuallyVisible(),
           active: this.browserAvailable(),
           sessionId: this.browserSessionId,
           agentConnected: this.browserAgentConnected,

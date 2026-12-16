@@ -331,6 +331,7 @@ export function registerRelayTools(ctx, defineTool, connect = connectRelay, capa
 function validateUploadPaths(paths) {
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 5) throw new Error('Expected 1 to 5 local file paths');
   const out = [];
+  let total = 0;
   for (const item of paths) {
     if (typeof item !== 'string' || !item.startsWith('/') || item.length > 512 || /[\u0000-\u001f\u007f]/.test(item) || item.split('/').includes('..')) {
       throw new Error('Invalid upload file path');
@@ -338,6 +339,8 @@ function validateUploadPaths(paths) {
     let st;
     try { st = lstatSync(item); } catch { throw new Error('Upload file does not exist'); }
     if (st.isSymbolicLink() || !st.isFile()) throw new Error('Upload path must be a regular non-symlink file');
+    total += st.size;
+    if (total > 4 * 1024 * 1024) throw new Error('Upload files exceed the 4 MiB total limit');
     out.push(item);
   }
   return out;
@@ -529,7 +532,7 @@ export function registerBrowserTools(ctx, defineTool, core) {
     { name: 'browser_wait', description: 'Wait for dynamic SPA content or page stability: dom_idle (no DOM mutations for ~450ms), text (visible text appears), or url (URL contains substring).', parameters: { mode: { type: 'string', required: true, enum: [...ALLOWED_WAIT_MODES], description: 'Wait condition: dom_idle, text, or url.' }, value: { type: 'string', description: 'Target text or URL substring (required for text/url, omit for dom_idle).' }, timeoutMs: { type: 'number', description: 'Timeout in milliseconds (200..15000, default 5000).' } }, output, execute: (args, exec) => execute('wait', args, exec) },
     { name: 'browser_click_at', description: 'Click at viewport coordinates (x, y) in CSS pixels (0..viewportWidth, 0..viewportHeight). Visual fallback for Canvas, SVG, or non-semantic elements after browser_screenshot; if imageWidth differs from viewportWidth, scale by viewportWidth/imageWidth.', parameters: { x: { type: 'number', required: true, description: 'Horizontal viewport coordinate in CSS pixels (0..10000).' }, y: { type: 'number', required: true, description: 'Vertical viewport coordinate in CSS pixels (0..10000).' } }, output, execute: (args, exec) => execute('click_at', args, exec) },
     { name: 'browser_set_value', description: 'Set the value of a native date, time, datetime-local, month, week, range, or color <input> element by ref.', parameters: { ref: { type: 'string', required: true, description: 'Input element reference from browser_observe.' }, value: { type: 'string', required: true, description: 'Formatted value string (e.g. 2026-12-15, #ff0000, 75).' } }, output, execute: (args, exec) => execute('set_value', args, exec) },
-    { name: 'browser_upload', description: 'Attach 1 to 5 existing local files to a native <input type="file"> element by ref via ArkWeb file selector.', parameters: { ref: { type: 'string', required: true, description: 'File input element reference from browser_observe.' }, paths: { type: 'array', required: true, description: 'Array of 1 to 5 absolute local file paths to upload.' } }, output, execute: (args, exec) => execute('upload', args, exec) },
+    { name: 'browser_upload', description: 'Attach 1 to 5 existing local files (max 4 MiB total) to a native <input type="file"> element by ref by constructing File objects in the page.', parameters: { ref: { type: 'string', required: true, description: 'File input element reference from browser_observe.' }, paths: { type: 'array', required: true, description: 'Array of 1 to 5 absolute local file paths to upload.' } }, output, execute: (args, exec) => execute('upload', args, exec) },
     { name: 'browser_screenshot', description: 'Capture a compressed JPEG screenshot of the current browser viewport to a private sandbox file and return its path, imageWidth/imageHeight (scaled pixels), and viewportWidth/viewportHeight (CSS pixels). Map image coordinates to CSS pixels before calling browser_click_at.', parameters: {}, output, execute: (args, exec) => execute('screenshot', args, exec) },
     { name: 'browser_downloads', description: 'List recent browser downloads managed by ArkWeb WebDownloadDelegate (fileName, state, percent, path).', parameters: {}, output, execute: (args, exec) => execute('downloads', args, exec) },
   ];

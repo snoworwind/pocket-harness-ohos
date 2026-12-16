@@ -686,7 +686,7 @@ function scrollElementScriptFor(index, offset) {
     'const rects=el.getClientRects();if(!rects||rects.length===0)return "hidden";' +
     'if(typeof el.scrollHeight!=="number"||typeof el.clientHeight!=="number"||el.scrollHeight<=el.clientHeight+1)return "not_scrollable";' +
     'const next=Math.max(0,Math.min(el.scrollHeight-el.clientHeight,(el.scrollTop||0)+(' + offset + ')));' +
-    'if(typeof el.scrollTo==="function")el.scrollTo(0,next);else el.scrollTop=next;' +
+    'if(typeof el.scrollTo==="function"){try{el.scrollTo({left:0,top:next,behavior:"instant"});}catch(e){el.scrollTo(0,next);}}else el.scrollTop=next;' +
     'return "scrolled";}catch(e){return "error";}})()';
 }
 
@@ -1251,7 +1251,9 @@ function clickAtScriptFor(x, y) {
     'const mUp={bubbles:true,cancelable:true,composed:true,clientX:cx,clientY:cy,button:0,buttons:0,detail:1};' +
     'try{if(typeof PE==="function")el.dispatchEvent(new PE("pointerdown",pDown));}catch(e){}' +
     'try{el.dispatchEvent(new ME("mousedown",mDown));}catch(e){}' +
-    'try{const ft=(typeof el.focus==="function"&&typeof el.tabIndex==="number"&&el.tabIndex>=0)?el:(el.closest?el.closest("a[href],button,input,textarea,select,[tabindex],[contenteditable]"):null);if(ft&&typeof ft.focus==="function")ft.focus({preventScroll:true});}catch(e){}' +
+    'try{const ft=(typeof el.focus==="function"&&typeof el.tabIndex==="number"&&el.tabIndex>=0)?el:(el.closest?el.closest("a[href],button,input,textarea,select,[tabindex],[contenteditable]"):null);' +
+    'if(ft&&typeof ft.focus==="function")ft.focus({preventScroll:true});' +
+    'else if(document.activeElement&&document.activeElement!==document.body&&typeof document.activeElement.blur==="function")document.activeElement.blur();}catch(e){}' +
     'try{if(typeof PE==="function")el.dispatchEvent(new PE("pointerup",pUp));}catch(e){}' +
     'try{el.dispatchEvent(new ME("mouseup",mUp));}catch(e){}' +
     'try{el.dispatchEvent(new ME("click",mUp));}catch(e){if(typeof el.click==="function")el.click();}' +
@@ -1292,23 +1294,45 @@ function setValueScriptFor(index, base64) {
     'return actual===text?"set":"rewritten";}catch(e){return "error";}})()';
 }
 
-export function buildUploadTriggerScript(ref) {
-  return uploadTriggerScriptFor(validateRef(ref));
+export const FILES_PLACEHOLDER = '__PH_FILES_JSON__';
+
+export function buildUploadFilesScript(ref, files) {
+  const index = validateRef(ref);
+  if (!Array.isArray(files) || files.length < 1 || files.length > 5) throw new Error('Invalid upload files');
+  for (const file of files) {
+    if (!file || typeof file.name !== 'string' || file.name.length < 1 || file.name.length > 255 ||
+      typeof file.type !== 'string' || file.type.length > 100 ||
+      typeof file.base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64)) {
+      throw new Error('Invalid upload file');
+    }
+  }
+  return uploadFilesScriptFor(index, JSON.stringify(files));
 }
 
-export function buildUploadTriggerScriptTemplate() {
-  return uploadTriggerScriptFor(INDEX_PLACEHOLDER);
+export function buildUploadFilesScriptTemplate() {
+  return uploadFilesScriptFor(INDEX_PLACEHOLDER, FILES_PLACEHOLDER);
 }
 
-function uploadTriggerScriptFor(index) {
+// 程序化 input.click() 在 ArkWeb 上不保证触发 onShowFileSelector（没有真实手势时
+// 选择器会被抑制）。这里直接把文件内容构造成 File，经 DataTransfer 赋给 input.files
+// 并派发 input/change；表单提交和页面 onchange 都能拿到真实文件。
+function uploadFilesScriptFor(index, filesJson) {
   return `(function(){try{const refs=globalThis.${REFS_KEY};const el=refs&&refs[${index}];` +
-    'if(!el||el.isConnected!==true||typeof el.click!=="function")return "stale";' +
+    'if(!el||el.isConnected!==true)return "stale";' +
     DISABLED_SNIPPET +
     'if(_isDis(el))return "disabled";' +
     'const tag=typeof el.tagName==="string"?el.tagName.toUpperCase():"";' +
     'const t=typeof el.type==="string"?el.type.toLowerCase():"";' +
     'if(tag!=="INPUT"||t!=="file")return "not_file_input";' +
-    'el.click();return "upload_triggered";}catch(e){return "error";}})()';
+    'if(typeof DataTransfer!=="function"||typeof File!=="function"||typeof atob!=="function")return "upload_unavailable";' +
+    `const files=${filesJson};` +
+    'const dt=new DataTransfer();' +
+    'for(const f of files){const bin=atob(f.base64);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);dt.items.add(new File([bytes],f.name,{type:f.type}));}' +
+    'el.files=dt.files;' +
+    'try{el.dispatchEvent(new Event("input",{bubbles:true,composed:true}));}catch(e){}' +
+    'try{el.dispatchEvent(new Event("change",{bubbles:true}));}catch(e){}' +
+    'return el.files&&el.files.length===files.length?"files_assigned":"error";' +
+    '}catch(e){return "error";}})()';
 }
 
 export const ACTION_STATUSES = Object.freeze([
@@ -1317,5 +1341,5 @@ export const ACTION_STATUSES = Object.freeze([
   'ready', 'pending', 'timeout', 'stale', 'disabled', 'hidden', 'offscreen', 'covered', 'error',
   'filled', 'typed', 'readonly', 'not_editable', 'truncated', 'rewritten', 'too_long',
   'pressed', 'submitted', 'no_focus', 'selected', 'not_select', 'option_not_found', 'ambiguous',
-  'hovered', 'set', 'not_settable', 'upload_triggered', 'not_file_input'
+  'hovered', 'set', 'not_settable', 'files_assigned', 'upload_unavailable', 'not_file_input'
 ]);

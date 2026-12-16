@@ -98,6 +98,11 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   assert.match(index, /if \(hasRect\) \{[\s\S]{0,300}this\.browserWidth = width;[\s\S]{0,100}this\.browserHeight = height;/);
   assert.match(index, /private browserOpenWidth\(\): number \{[\s\S]*?this\.browserWidth > 1[\s\S]*?Math\.min\(this\.stageWidth, this\.browserWidth\)/);
   assert.match(browser, /\.width\(this\.stageWidth\)\r?\n    \.height\(this\.stageHeight\)/);
+  // 侧栏收起时保持 Web 可见并移到窗口外（隐藏的 ArkWeb 不再重绘，截图会陈旧）。
+  assert.match(index, /private browserStageLeft\(\): number \{[\s\S]*?return this\.stageWidth > 0 \? this\.stageWidth \+ this\.browserOpenWidth\(\) \+ 1 : 4096;/);
+  assert.match(index, /stageLeft: this\.browserStageLeft\(\),/);
+  assert.doesNotMatch(browser, /@Prop visible: boolean/);
+  assert.doesNotMatch(browser, /\.visibility\(this\.visible \? Visibility\.Visible : Visibility\.Hidden\)/);
 });
 
 test('browser status messages overlay the Web instead of resizing its viewport', () => {

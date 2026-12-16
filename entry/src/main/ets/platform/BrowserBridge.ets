@@ -145,6 +145,8 @@ export class BrowserBridge {
           await this.host.deliverReady(ready);
           if (this.stopped) { throw new Error('Bridge stopped'); }
         },
+        pendingAutoNavigation: (sessionId: string): boolean => this.navigationSubmitted && this.pendingAutomatic &&
+          this.pendingSession === sessionId && this.host.visibleSessionId() === sessionId && this.control.rebindPage() === null,
         authorize: (request: BrowserRelayRequest, automatic: boolean): Promise<boolean> => this.authorize(request, automatic),
         open: (target: string): Promise<string> => this.open(target),
         observe: (viewportOnly?: boolean, scopeRef?: string): Promise<string> => this.observe(viewportOnly, scopeRef),
@@ -394,7 +396,7 @@ export class BrowserBridge {
 
   private async scroll(direction: string): Promise<string> {
     const approval = this.take(signatureOf('scroll', '', direction));
-    this.control.scroll(approval.generation, direction);
+    await this.control.scroll(approval.generation, direction);
     return 'Scroll call submitted; actual movement and page stability are not confirmed.';
   }
 
@@ -555,7 +557,7 @@ export class BrowserBridge {
     }
     const raw = await this.control.upload(approval.generation, ref, paths);
     const status = decodeActionStatus(raw);
-    if (status === 'upload_triggered') { return 'File selector triggered with ' + String(paths.length) + ' file(s); upload progress and page reaction are not confirmed.'; }
+    if (status === 'files_assigned') { return 'Assigned ' + String(paths.length) + ' file(s) to the file input; page reaction and network upload are not confirmed.'; }
     return describeFailure('Upload', status);
   }
 
@@ -820,6 +822,7 @@ export function describeFailure(action: string, status: string): string {
     case 'not_editable': return what + ' not applied: the element is not an editable input, textarea, or contenteditable region; use browser_set_value for date/time/range/color inputs or browser_select for <select>.';
     case 'not_settable': return what + ' not applied: the element is not a date, time, range, or color input.';
     case 'not_file_input': return what + ' not applied: the element is not a file input (<input type="file">).';
+    case 'upload_unavailable': return what + ' not applied: this page cannot construct File objects for upload.';
     case 'not_checkable': return what + ' not applied: the element is not a checkbox, radio, or ARIA switch.';
     case 'not_scrollable': return what + ' not applied: the element is not a scrollable container.';
     case 'too_long': return what + ' not applied: the text is longer than the field accepts.';

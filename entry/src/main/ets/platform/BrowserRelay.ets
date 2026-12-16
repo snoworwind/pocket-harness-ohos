@@ -55,6 +55,7 @@ export interface BrowserNetworkPolicy {
 
 export interface BrowserRelayCallbacks {
   deliverReady: (ready: BrowserRelayReady) => Promise<void>;
+  pendingAutoNavigation?: (sessionId: string) => boolean;
   // Called for every request. `automatic` is true only when the calling
   // Session's live permission preset allowed skipping the native dialog; the
   // implementation must still perform its page/session binding checks.
@@ -470,6 +471,19 @@ export class BrowserRelay {
       let automatic = await this.requestPolicy(request.id);
       if (this.stopped) { return; }
       if (automatic) {
+        // Wait for the approved navigation before the final live policy check.
+        // Reserve the minimum probe budget and sign only the remaining timeout.
+        const pending = this.callbacks.pendingAutoNavigation;
+        if (request.operation === 'wait' && pending && pending(request.sessionId)) {
+          const deadline = Date.now() + (request.timeoutMs as number);
+          while (!this.stopped && pending(request.sessionId)) {
+            const delay = Math.min(100, deadline - Date.now() - 200);
+            if (delay <= 0) { break; }
+            await new Promise<void>((resolve: () => void) => { setTimeout(resolve, delay); });
+          }
+          if (this.stopped) { return; }
+          request.timeoutMs = Math.max(200, deadline - Date.now());
+        }
         automatic = await this.requestPolicy(request.id);
         if (this.stopped) { return; }
       }

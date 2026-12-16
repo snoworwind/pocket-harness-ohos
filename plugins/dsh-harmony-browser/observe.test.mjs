@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { observePage, buildObserveScript, buildObserveScriptTemplate, buildClickAtScriptTemplate, buildSetValueScriptTemplate, buildUploadTriggerScriptTemplate, buildClickScriptTemplate, buildDblClickScriptTemplate, buildCheckScriptTemplate, buildDragScriptTemplate, buildScrollElementScriptTemplate, buildWaitProbeScriptTemplate, buildHoverScript, buildHoverScriptTemplate, buildInputScriptTemplate, buildPressScriptTemplate, buildSelectScriptTemplate, textPage, buildTextScript, buildTextScriptTemplate } from './observe.js';
+import { observePage, buildObserveScript, buildObserveScriptTemplate, buildClickAtScriptTemplate, buildSetValueScriptTemplate, buildUploadFilesScriptTemplate, buildClickScriptTemplate, buildDblClickScriptTemplate, buildCheckScriptTemplate, buildDragScriptTemplate, buildScrollElementScriptTemplate, buildWaitProbeScriptTemplate, buildHoverScript, buildHoverScriptTemplate, buildInputScriptTemplate, buildPressScriptTemplate, buildSelectScriptTemplate, textPage, buildTextScript, buildTextScriptTemplate } from './observe.js';
 import vm from 'node:vm';
 
 const text = value => ({ nodeType: 3, nodeValue: value });
@@ -136,7 +136,7 @@ test('ArkTS script templates stay byte-identical to the generated ones', async (
     ['BROWSER_OBSERVE_SCRIPT_TEMPLATE', buildObserveScriptTemplate()],
     ['BROWSER_CLICK_AT_SCRIPT_TEMPLATE', buildClickAtScriptTemplate()],
     ['BROWSER_SET_VALUE_SCRIPT_TEMPLATE', buildSetValueScriptTemplate()],
-    ['BROWSER_UPLOAD_TRIGGER_SCRIPT_TEMPLATE', buildUploadTriggerScriptTemplate()],
+    ['BROWSER_UPLOAD_FILES_SCRIPT_TEMPLATE', buildUploadFilesScriptTemplate()],
     ['BROWSER_CLICK_SCRIPT_TEMPLATE', buildClickScriptTemplate()],
     ['BROWSER_INPUT_SCRIPT_TEMPLATE', buildInputScriptTemplate()],
     ['BROWSER_PRESS_SCRIPT_TEMPLATE', buildPressScriptTemplate()],

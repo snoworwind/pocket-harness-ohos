@@ -359,12 +359,14 @@ test('buildClickAtScript dispatches pointer/mouse/click at coordinates and rejec
   const { buildClickAtScript } = await load('observe.js');
   const canvas = makeEl('canvas', [], {}, {}, { rect: { left: 0, top: 0, width: 400, height: 300 } });
   const doc = makeDoc(makeEl('body', [canvas]));
+  doc.activeElement = { blur() { doc.activeElement = doc.body; } };
   doc.elementFromPoint = (x, y) => (x >= 0 && x <= 400 && y >= 0 && y <= 300 ? canvas : null);
   const ctx = { ...makeView({ innerWidth: 800, innerHeight: 600 }), document: doc };
   ctx.globalThis = ctx;
 
   assert.equal(vm.runInNewContext(buildClickAtScript(120, 80), ctx), 'clicked');
   const types = canvas.listeners.map(e => e.type);
+  assert.equal(doc.activeElement, doc.body, 'clicking a non-focusable surface blurs the previous input');
   assert.ok(types.includes('mousedown'));
   assert.ok(types.includes('mouseup'));
   assert.ok(types.includes('click'));
@@ -406,19 +408,38 @@ test('buildSetValueScript sets date/time/range/color inputs and rejects plain te
   assert.equal(vm.runInNewContext(buildSetValueScript('e4', encodeText('2026-01-01')), ctx), 'readonly');
 });
 
-test('buildUploadTriggerScript triggers click on file input and rejects non-file inputs', async () => {
-  const { buildUploadTriggerScript } = await load('observe.js');
+test('buildUploadFilesScript assigns real File objects via DataTransfer and dispatches input/change', async () => {
+  const { buildUploadFilesScript } = await load('observe.js');
   const fileInput = makeEl('input', [], { type: 'file' }, {}, { type: 'file' });
   const textInput = makeEl('input', [], { type: 'text' }, {}, { type: 'text' });
   const disabledFile = makeEl('input', [], { type: 'file' }, {}, { type: 'file', disabled: true });
   const doc = makeDoc(makeEl('body', [fileInput, textInput, disabledFile]));
-  const ctx = { ...makeView(), document: doc, __phBrowserRefs: [fileInput, textInput, disabledFile] };
+  class FakeFile {
+    constructor(parts, name, options) {
+      this.parts = parts; this.name = name; this.type = (options && options.type) || '';
+    }
+  }
+  class FakeDataTransfer {
+    constructor() {
+      this._files = [];
+      this.items = { add: (file) => { this._files.push(file); } };
+    }
+    get files() { return this._files; }
+  }
+  const ctx = { ...makeView(), document: doc, __phBrowserRefs: [fileInput, textInput, disabledFile],
+    DataTransfer: FakeDataTransfer, File: FakeFile };
   ctx.globalThis = ctx;
+  const files = [{ name: 'hello.txt', type: 'text/plain', base64: Buffer.from('hello').toString('base64') }];
 
-  assert.equal(vm.runInNewContext(buildUploadTriggerScript('e0'), ctx), 'upload_triggered');
-  assert.equal(fileInput._clicks, 1);
-  assert.equal(vm.runInNewContext(buildUploadTriggerScript('e1'), ctx), 'not_file_input');
-  assert.equal(vm.runInNewContext(buildUploadTriggerScript('e2'), ctx), 'disabled');
+  assert.equal(vm.runInNewContext(buildUploadFilesScript('e0', files), ctx), 'files_assigned');
+  assert.equal(fileInput.files.length, 1);
+  assert.equal(fileInput.files[0].name, 'hello.txt');
+  assert.equal(fileInput.files[0].type, 'text/plain');
+  assert.equal(new TextDecoder().decode(fileInput.files[0].parts[0]), 'hello');
+  assert.deepEqual(fileInput.listeners.map(e => e.type), ['input', 'change']);
+  assert.equal(fileInput._clicks, undefined);
+  assert.equal(vm.runInNewContext(buildUploadFilesScript('e1', files), ctx), 'not_file_input');
+  assert.equal(vm.runInNewContext(buildUploadFilesScript('e2', files), ctx), 'disabled');
 });
 
 // --- 6. Real loopback relay.cjs + client-relay.js E2E for all new operations ---
@@ -491,13 +512,16 @@ test('real relay forwards all Phase 1 & Phase 2 operations end-to-end with stric
 
 // --- 7. ArkWeb official API & security invariants static verification ---
 
-test('Browser.ets wires official ArkWeb upload, download, screenshot, and permission-deny APIs safely', () => {
+test('Browser.ets wires real file assignment, download, screenshot, and permission-deny APIs safely', () => {
   const src = fs.readFileSync(path.resolve(__dirname, '../entry/src/main/ets/pages/Browser.ets'), 'utf8');
+  const scripts = fs.readFileSync(path.resolve(__dirname, '../entry/src/main/ets/pages/BrowserObserveScript.ets'), 'utf8');
   assert.match(src, /new webview\.WebDownloadDelegate\(\)/);
   assert.match(src, /\.setDownloadDelegate\(this\.downloadDelegate\)/);
-  assert.match(src, /\.onShowFileSelector\(/);
-  assert.match(src, /fileUri\.getUriFromPath\(/);
-  assert.match(src, /\.handleFileList\(/);
+  assert.match(src, /BROWSER_UPLOAD_FILES_SCRIPT_TEMPLATE/);
+  assert.match(src, /encodeToStringSync/);
+  assert.match(scripts, /new DataTransfer\(\)/);
+  assert.match(scripts, /new File\(\[bytes\],f\.name/);
+  assert.match(scripts, /el\.files=dt\.files/);
   assert.match(src, /\.onPermissionRequest\(/);
   assert.match(src, /\.deny\(\)/);
   assert.match(src, /\.getComponentSnapshot\(\)\.get\(/);
@@ -792,16 +816,9 @@ test('dom_idle MutationObserver ignores no-op attribute writes and throttles rap
 
 // --- 9. Code audit regression tests (registerRelayTools, createBrowserCore, symlink defense, selectScriptFor) ---
 
-test('registerRelayTools executes all 10 new tools end-to-end, rejects symlink uploads, and frames downloads as untrusted', async () => {
+test('registerRelayTools executes advanced actions and frames downloads as untrusted', async t => {
   const { registerRelayTools } = await load('index.js');
-  const os = require('node:os');
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-browser-audit-'));
-  const realFile = path.join(tmpDir, 'report.pdf');
-  const linkFile = path.join(tmpDir, 'leak.pdf');
-  fs.writeFileSync(realFile, 'pdf-bytes');
-  fs.symlinkSync(realFile, linkFile);
-
-  try {
+  {
     const tools = new Map();
     const agent = { id: 'sess-audit', session: {} };
     const ctx = {
@@ -863,14 +880,19 @@ test('registerRelayTools executes all 10 new tools end-to-end, rejects symlink u
     assert.match(dlOut, /^UNTRUSTED browser result;/);
     assert.match(dlOut, /BEGIN_UNTRUSTED_BROWSER_/);
 
-    // browser_upload accepts regular file and rejects symlink
-    assert.match(await tools.get('browser_upload').execute({ ref: 'e6', paths: [realFile] }, exec), /^ok:upload/);
-    await assert.rejects(
-      () => tools.get('browser_upload').execute({ ref: 'e6', paths: [linkFile] }, exec),
-      /non-symlink/
-    );
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await t.test('upload checks regular files, aggregate size and symlinks', { skip: require('./posix-only.cjs').skipReason }, async sub => {
+      const tmpDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ph-browser-audit-'));
+      sub.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+      const realFile = path.join(tmpDir, 'report.pdf');
+      const linkFile = path.join(tmpDir, 'leak.pdf');
+      fs.writeFileSync(realFile, 'pdf-bytes');
+      fs.symlinkSync(realFile, linkFile);
+      const upload = paths => tools.get('browser_upload').execute({ ref: 'e6', paths }, exec);
+      assert.match(await upload([realFile]), /^ok:upload/);
+      await assert.rejects(() => upload([linkFile]), /non-symlink/);
+      fs.truncateSync(realFile, 2 * 1024 * 1024 + 1);
+      await assert.rejects(() => upload([realFile, realFile]), /4 MiB/);
+    });
   }
 });
 

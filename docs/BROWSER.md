@@ -44,7 +44,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 | `browser_fill` | `ref`, `text` | 清空后填入（原生 setter 或 `contenteditable` `execCommand` + `input`/`change` 事件） |
 | `browser_type` | `ref`, `text` | 追加输入，不清空原值（支持 `<input>`/`<textarea>` 与 `contenteditable`） |
 | `browser_set_value` | `ref`, `value` | 设置特殊原生表单控件（`date`/`time`/`datetime-local`/`month`/`week`/`range`/`color`）的规范值并派发 `input`/`change` |
-| `browser_upload` | `ref`, `paths` | 向 `<input type="file">` 提交 1–5 个已校验的本地绝对路径（经 ArkWeb `onShowFileSelector` 与 `fileUri.getUriFromPath` 注入） |
+| `browser_upload` | `ref`, `paths` | 向 `<input type="file">` 注入 1–5 个本地绝对路径对应的文件（总大小 ≤4 MiB；读取后构造页面 `File`，经 `DataTransfer` 写入 `input.files` 并派发 `input`/`change`，不依赖 `onShowFileSelector` 用户手势） |
 | `browser_press` | `key` | 白名单按键及组合键（`Shift+Tab`、`Control+a/c/v/x/z/k`、`Meta+a/c/v/k`）；Enter 在表单控件上会额外请求提交 |
 | `browser_select` | `ref`, `value` | 按 value 或精确可见 label 选择原生 `<select>` 选项 |
 | `browser_wait` | `mode`, `text`?, `timeoutMs`? | 等待 SPA 渲染稳定（`dom_idle`）、目标文本出现（`text`）或 URL 命中（`url`），宿主侧安全轮询（上限 15 秒） |
@@ -68,7 +68,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 `browser_text` 与 `browser_observe` 走同一套可见性判断：`display:none`、`visibility:hidden`、`opacity:0`、`aria-hidden`、`script`/`style`、可编辑子树都不会进入结果。长文章用 `offset` 翻页，返回的 `total` 是完整字符数，`truncated` 表示还有后续。
 
-原生 JS 阻塞弹窗（`alert`/`confirm`/`prompt`）与网页硬件权限请求（`onPermissionRequest`，如相机/麦克风/定位）均已在 ArkWeb 层自动取消/拒绝以避免阻塞自动化流程；`.multiWindowAccess(false)` 保持单实例隔离并将 `<a target="_blank">` 原位导航经 `onLoadIntercept` 校验；`browser_open` 重绑已兼容 HTTP→HTTPS 与跨域名合法重定向；文件上传（`onShowFileSelector`）、下载接管（`WebDownloadDelegate`）与视图截图（`ComponentSnapshot` + `ImagePacker`）均已接入。真机验证见 [BROWSER-VERIFY.md](BROWSER-VERIFY.md)。
+原生 JS 阻塞弹窗（`alert`/`confirm`/`prompt`）与网页硬件权限请求（`onPermissionRequest`，如相机/麦克风/定位）均已在 ArkWeb 层自动取消/拒绝以避免阻塞自动化流程；`.multiWindowAccess(false)` 保持单实例隔离并将 `<a target="_blank">` 原位导航经 `onLoadIntercept` 校验；`browser_open` 重绑已兼容 HTTP→HTTPS 与跨域名合法重定向；文件上传（页面内 `File` + `DataTransfer` 注入）、下载接管（`WebDownloadDelegate`）与视图截图（`ComponentSnapshot` + `ImagePacker`）均已接入。网页视口固定在侧栏完全打开时的尺寸，侧栏开合只平移浏览器浮层；侧栏收起时 Web 保持可见并移到窗口外，避免隐藏的 ArkWeb 停止重绘导致截图陈旧。真机验证见 [BROWSER-VERIFY.md](BROWSER-VERIFY.md)。
 
 
 
