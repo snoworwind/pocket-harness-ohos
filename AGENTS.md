@@ -10,7 +10,7 @@
 - 进程模型：`Index` → `NativeRuntime` → 启动 IEC 原生执行/终端服务 → `node engine/bin.js --profile web` → ArkWeb 加载 `http://127.0.0.1:<port>`；右侧栏终端由 libvterm 原生绘制。
 - 运行时目录：`filesDir/runtime-<manifest.version>/`，每次清单版本变化会在设备上整棵重解包并清理旧目录；`harness-home/` 保存会话/设置，升级不删。
 - 命令不是 ELF：每个命令是 `runtime-<ver>/bin/<name>` 的 `#IECSOv2` 文本启动器，指向随 HAP 安装的 `.so` 与入口符号，由 IEC 执行服务装载。
-- 应用启动时会往 `$DSH_HOME/AGENTS.md` 写入一份**内置全局说明**，并把按需手册同步到 `$DSH_HOME/.pocket-harness/manuals/*.md`（均校验并覆盖，内容相同则不重写）。`AGENTS.md` 只保留每次对话都需要的短信息和手册导航，详细用法放 `rawfile/agents/manuals/`。用户/项目规则应写在工作区的 `AGENTS.md`，不要改这些内置文件。写说明时优先正写“能做什么、怎么做”；缺失项只在不说会导致踩坑时才点名。
+- 应用启动时会往 `$DSH_HOME/AGENTS.md` 写入一份**内置全局说明**，并把 Pocket Harness 内置技能同步到 `$DSH_HOME/skills/pocket-harness-*/SKILL.md`（均校验并覆盖，内容相同则不重写）。`AGENTS.md` 只保留每次对话都需要的短信息和技能导航，详细用法放 `rawfile/agents/skills/`，由 DSH 官方 `$DSH_HOME/skills` 发现机制按需告知模型。用户/项目规则应写在工作区的 `AGENTS.md`，不要改这些内置文件。写说明时优先正写“能做什么、怎么做”；缺失项只在不说会导致踩坑时才点名。
 
 关键目录：
 

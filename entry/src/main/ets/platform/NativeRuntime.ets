@@ -1206,53 +1206,54 @@ export class NativeRuntime {
       if (!fs.accessSync(ca + '/serial')) { writeTxtFile(ca + '/serial', '1000\n'); }
     } catch (error) { /* 配置缺失只影响 req/ca；其它 openssl 子命令仍可用 */ }
   }
-  // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话。这里写入的是
-  // 应用内置的常驻导航和按需手册：每次启动校验，内容不同就覆盖，避免内置规则
-  // 变成持久记忆；用户自己的规则应写到工作区的 AGENTS.md（优先级更高）。
+  // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话，并自动发现
+  // $DSH_HOME/skills/<name>/SKILL.md。这里写入常驻短说明和 Pocket Harness 内置技能：
+  // 每次启动校验，内容不同就覆盖，避免内置规则变成持久记忆；用户自己的规则应
+  // 写到工作区的 AGENTS.md（优先级更高）。
   private installBuiltinAgents(): void {
     const home = this.context.filesDir + '/harness-home';
     this.installBuiltinText('agents/AGENTS.md', home + '/AGENTS.md');
-    this.installBuiltinManuals(home);
+    this.installBuiltinSkills(home);
   }
-  // 手册使用 Pocket Harness 专属目录，不占用用户的 $DSH_HOME/manuals。
-  // 归属标记缺失或路径不是普通目录时保守跳过，绝不覆盖已有用户文件。
-  private installBuiltinManuals(home: string): void {
-    const root = home + '/.pocket-harness';
-    const dir = root + '/manuals';
-    const marker = root + '/.builtin-manuals';
-    const markerText = 'pocket-harness-builtin-manuals v1\n';
-    const manuals = ['browser.md', 'documents.md', 'python.md'];
+  // 内置技能写入 DSH 官方 user-level skills 目录。只管理带归属标记的
+  // pocket-harness-* 子目录，遇到用户已有的同名目录/文件时跳过，不覆盖。
+  private installBuiltinSkills(home: string): void {
+    const root = home + '/skills';
+    const markerText = 'pocket-harness builtin skill v1\n';
+    const skills = ['pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs'];
     try {
       if (fs.accessSync(root)) {
         const rootStat = fs.lstatSync(root);
         if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-          console.warn('[agents] 内置手册目录不是普通目录，跳过写入');
+          console.warn('[skills] 用户 skill 目录不是普通目录，跳过内置技能写入');
           return;
         }
       } else {
         this.ensureDir(root);
       }
-      if (fs.accessSync(marker)) {
-        const markerStat = fs.lstatSync(marker);
-        if (markerStat.isSymbolicLink() || !markerStat.isFile() || fs.readTextSync(marker) !== markerText) {
-          console.warn('[agents] 内置手册目录归属未知，跳过写入');
-          return;
+    } catch (_error) { return; }
+    for (const name of skills) {
+      try {
+        const dir = root + '/' + name;
+        const marker = dir + '/.pocket-harness-builtin';
+        if (fs.accessSync(dir)) {
+          const dirStat = fs.lstatSync(dir);
+          if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) { continue; }
+          if (!fs.accessSync(marker)) { continue; }
+          const markerStat = fs.lstatSync(marker);
+          if (markerStat.isSymbolicLink() || !markerStat.isFile() || fs.readTextSync(marker) !== markerText) { continue; }
+        } else {
+          this.ensureDir(dir);
+          if (writeTxtFile(marker, markerText) !== 0) { continue; }
         }
-      } else {
-        if (fs.listFileSync(root).length > 0) {
-          console.warn('[agents] 内置手册目录归属未知，跳过写入');
-          return;
+        const target = dir + '/SKILL.md';
+        if (fs.accessSync(target)) {
+          const targetStat = fs.lstatSync(target);
+          if (targetStat.isSymbolicLink() || !targetStat.isFile()) { continue; }
         }
-        if (writeTxtFile(marker, markerText) !== 0) { return; }
-      }
-      if (fs.accessSync(dir)) {
-        const dirStat = fs.lstatSync(dir);
-        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) { return; }
-      } else { this.ensureDir(dir); }
-      for (const name of manuals) {
-        this.installBuiltinText('agents/manuals/' + name, dir + '/' + name);
-      }
-    } catch (_error) { /* 手册目录不可写不应阻止运行时启动 */ }
+        this.installBuiltinText('agents/skills/' + name + '/SKILL.md', target);
+      } catch (_error) { /* 单个技能不可写不应阻止其它技能或运行时启动 */ }
+    }
   }
   private installBuiltinText(resource: string, target: string): void {
     try {

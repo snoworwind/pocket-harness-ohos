@@ -1,4 +1,9 @@
-# Agent 浏览器使用手册
+---
+name: pocket-harness-browser
+description: Use when using the Pocket Harness Agent browser (browser_* tools) on this device, including browser vs web_fetch choice, permissions, workflow, references and screenshot coordinates, waits, iframes, downloads, recovery, and known limitations.
+---
+
+# Agent 浏览器
 
 只在需要真实渲染、登录态或 JS 交互时使用；`web_fetch` 能拿到的文本不要开浏览器。
 

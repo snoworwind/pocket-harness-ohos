@@ -2,6 +2,10 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · 手册迁移为 DSH 官方按需 skills（宿主验证，真机未验收）
+
+将 `browser.md`、`documents.md`、`python.md` 从自维护手册迁移为 `rawfile/agents/skills/pocket-harness-{browser,documents,python-docs}/SKILL.md`，带合法的 YAML frontmatter `name`/`description`。启动时 `NativeRuntime.installBuiltinSkills()` 把它们写入 DSH 官方 user-level 根目录 `$DSH_HOME/skills/`，由 `dsh-skill-filesystem` 自动发现并只向模型展示 `name`/`description`，相关任务再通过 `skill` 工具加载正文。`AGENTS.md` 只保留短说明和这三个技能名的导航，不再维护手册文件路径。各技能子目录带 `.pocket-harness-builtin` 归属标记；与用户同名目录、符号链接等冲突时跳过写入，不覆盖用户 skill。官方 bundled/preset skill 本身不在该目录，也不使用此标记；DSH 允许高优先级项目 skill 遮蔽同名技能。本机用随包 YAML 解析器验证了三个 frontmatter，Windows 宿主测试 304 通过、65 跳过；WSL 369 通过；ArkTS 干净构建通过。真机能否在 skill 目录中立即看到并加载这三个技能未验收。
+
 ## 2026-12-16 · 手册改用 Pocket Harness 专属目录并保护已有用户文件（宿主验证，真机未验收）
 
 前一版把内置手册写到通用的 `$DSH_HOME/manuals/`，可能与用户已有文件冲突。现改为 `$DSH_HOME/.pocket-harness/manuals/`，并在 `.pocket-harness/.builtin-manuals` 写入归属标记。若根目录或手册目录是符号链接/非目录、归属标记缺失或内容不符，或专属根目录已存在但非空且无归属标记，则跳过手册写入并保留用户目录；旧的 `$DSH_HOME/manuals/` 不再写入也不删除。AGENTS 导航、仓库文档与 `tests/browser-data-isolation.cjs` 已同步新路径和冲突检查。

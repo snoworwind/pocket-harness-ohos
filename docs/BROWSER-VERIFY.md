@@ -39,7 +39,7 @@ Node 侧宿主测试（Windows 上 276 项：216 通过 / 60 项 POSIX-only 跳�
 | 下载后 `browser_wait` 超时 | 返回可重试的超时并释放 pending，不再长期停留在 `page is not confirmed` |
 | 导航未确认时调用 `browser_observe` | 提示明确是“导航仍在等待确认”，并建议 `browser_wait` 或重新 `browser_open` |
 | 空白页调用 `browser_observe` / `browser_wait` | 提示明确是“无可观察页面”，并建议 `browser_open`；`browser_downloads` 仍可读取 |
-| 内嵌说明同步 | 启动后 `$DSH_HOME/AGENTS.md` 是短导航页，`$DSH_HOME/.pocket-harness/manuals/browser.md` 含引用时效、等待上限、截图旧帧、下载/空白页和导航竞态等已知限制；三份手册都会被校验覆盖，已有非归属目录不被写入 |
+| 内嵌技能同步 | 启动后 DSH 的 skill 目录出现 `pocket-harness-browser`、`pocket-harness-documents`、`pocket-harness-python-docs`，描述可被模型看到；加载浏览器技能后含引用时效、等待上限、截图旧帧、下载/空白页和导航竞态等限制。三份技能每次启动校验覆盖，已有同名非归属目录不被写入 |
 | `viewportOnly: true` 观察同源 iframe 内的按钮 | `box` 已包含外层 iframe 的 x/y 偏移；用 box 中心换算 `browser_click_at` 能命中目标 |
 | 收起侧栏或切到后台后滚动页面并截图 | 返回的图片应是滚动后的当前帧，不应连续是上一页旧帧；图片尺寸与 CSS viewport 按比例换算后点击能命中 |
 | 隐藏/后台截图返回异常尺寸或超时 | 自动回退到 ComponentSnapshot，不应让整个截图请求挂起或令中继断开 |

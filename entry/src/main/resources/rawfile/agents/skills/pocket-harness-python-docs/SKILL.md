@@ -1,4 +1,9 @@
-# Python 文档与图像处理库手册
+---
+name: pocket-harness-python-docs
+description: Use when creating or processing Word, Excel, PowerPoint, PDF, XML, or image files with Pocket Harness built-in Python libraries such as python-docx, openpyxl, XlsxWriter, python-pptx, pypdf, lxml, and Pillow.
+---
+
+# Python 文档与图像处理库
 
 - Python 3.12 运行时已内置以下包与原生扩展，可直接在脚本或终端命令中 `import` 使用，无需再执行 `pip install`：
   - **Word**：`python-docx`（`import docx`）
