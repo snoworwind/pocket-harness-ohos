@@ -115,6 +115,9 @@ function publish(port) {
     expiryTimer = setTimeout(() => stop('credentials expired'), Math.max(0, expiresAt - Date.now()));
     publicationTimer = setInterval(() => {
       try {
+        // The provider checks wall time; a suspended device can resume before the duration timer fires.
+        const remaining = expiresAt - Date.now();
+        if (remaining <= 0 || remaining > 300000) return stop('credentials expired');
         const d = fs.lstatSync(dir), f = fs.lstatSync(target);
         if (!sameFile(d, ds) || !d.isDirectory() || d.uid !== uid || (d.mode & 0o077) ||
             !sameFile(f, created) || !f.isFile() || f.uid !== uid || (f.mode & 0o177) || f.nlink !== 1 ||

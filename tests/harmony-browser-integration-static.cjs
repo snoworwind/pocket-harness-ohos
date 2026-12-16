@@ -37,10 +37,8 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   assert.match(launch, /lstatSync\(file\)/);
   assert.match(launch, /isSymbolicLink\(\)/);
   assert.match(launch, /size > 1024/);
-  // 后台也轮询 launch：中继关闭后已经打开的浏览器实例可以重连；只有
-  // 需要新开面板的路径才按前台拒绝。
+  // 前后台都只处理当前会话的启动请求。
   assert.doesNotMatch(poll, /!this\.browserHostForeground/);
-  assert.match(launch, /session !== this\.browserSessionId && this\.browserSessionId !== '' &&\s*!this\.browserHostForeground/);
   assert.match(poll, /launch-request\.json/);
   assert.match(launch, /deadline <= now\) \{\s*if \(expectedId !== ''\) \{ fs\.unlinkSync\(file\)/);
   assert.match(launch, /session !== this\.browserSessionId/);
@@ -56,6 +54,34 @@ test('a launch request is validated and never reveals the sidebar by itself', ()
   const helper = client.match(/window\.__dshOpenAgentBrowser = function \(sessionId\) \{[\s\S]*?\n        \};/)[0];
   assert.doesNotMatch(helper, /openTabIn|openTab\(|open\(\)|aria-label="打开侧边栏"|__dshPendingAgentBrowser/);
   assert.doesNotMatch(client, /__dshPendingAgentBrowser|revealPendingBrowser|openTabIn/);
+});
+
+test('newer foreign launch cannot starve a current session reconnect', async () => {
+  const ts = require('typescript');
+  const methods = index.slice(index.indexOf('  private pollBrowserLaunch('), index.indexOf('  private pressEscape('));
+  const js = ts.transpileModule(`class Host {${methods}}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const names = ['a', 'b'].map(c => `launch-request-${c.repeat(32)}.json`);
+  const fake = { accessSync: () => true, listFileSync: () => names.slice(),
+    lstatSync: p => ({ isDirectory: () => true, isFile: () => true, isSymbolicLink: () => false,
+      size: 145, mtime: p.endsWith(names[1]) ? 2 : 1 }),
+    readTextSync: p => JSON.stringify({ version: 1, id: p.split('-').pop().slice(0,32), deadline: Date.now()+18000,
+      sessionId: p.endsWith(names[1]) ? 'foreign' : 'current' }) };
+  for (const foreground of [true, false]) {
+    const host = require('node:vm').runInNewContext(js + '\nnew Host()', { fs: fake });
+    let starts = 0;
+    const scripts = [];
+    Object.assign(host, { context: { filesDir: '/test' }, browserHostForeground: foreground,
+      browserSessionId: 'current', browserSurfaceReady: true, stageWidth: 390, stageHeight: 710,
+      browserAvailable: () => true, browserControl: { currentGeneration: () => 2, setVisible() {} },
+      controller: { runJavaScript: async s => { scripts.push(s); return String(s.includes('"current"')); } },
+      startBrowserAgent: () => { starts++; return true; } });
+    host.pollBrowserLaunch();
+    await new Promise(resolve => setImmediate(resolve));
+    host.pollBrowserLaunch();
+    assert.equal(starts, 1);
+    assert.equal(scripts.length, 1);
+    assert.match(scripts[0], /"current"/);
+  }
 });
 
 test('session change, lifecycle and relay closure revoke authorization', () => {

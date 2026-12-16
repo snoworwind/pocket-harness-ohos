@@ -10,17 +10,18 @@ const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/platf
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
 const scriptsSource = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/pages/BrowserObserveScript.ets'), 'utf8');
 const allowedKeys = JSON.parse(scriptsSource.match(/export const BROWSER_ALLOWED_KEYS: string\[\] = (\[[^\]]*\]);/)[1]);
+const allowedModes = JSON.parse(scriptsSource.match(/export const BROWSER_ALLOWED_WAIT_MODES: string\[\] = (\[[^\]]*\]);/)[1]);
 const sandbox = { exports: {}, Date, JSON, Object, Array, Number, String, Error, Promise, Set, URL,
   setTimeout, clearTimeout, require: name => {
     if (name === '@kit.ArkTS') return { url: { URL } };
-    if (name === '../pages/BrowserObserveScript') return { BROWSER_ALLOWED_KEYS: allowedKeys };
+    if (name === '../pages/BrowserObserveScript') return { BROWSER_ALLOWED_KEYS: allowedKeys, BROWSER_ALLOWED_WAIT_MODES: allowedModes };
     throw Error('unexpected module ' + name);
   } };
 vm.runInNewContext(js, sandbox);
 const { BrowserRelay } = sandbox.exports;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 // `automatic` mirrors the trusted permission answer the DSH client would give.
-function setup(approve = async () => true, automatic = false, holdPolicy = false) {
+function setup(approve = async () => true, automatic = false, holdPolicy = false, extra = {}) {
   let output, closed = 0, ready; const writes = [];
   let authorization, authorizationAutomatic; const heldReplies = [];
   const relay = new BrowserRelay((onOutput) => {
@@ -41,7 +42,8 @@ function setup(approve = async () => true, automatic = false, holdPolicy = false
     authorize: async (request, isAutomatic) => { authorization = request; authorizationAutomatic = isAutomatic; return approve(request); },
     open: async target => 'opened:' + target,
     observe: async () => 'observed',
-    scroll: async direction => 'submitted:' + direction
+    scroll: async direction => 'submitted:' + direction,
+    ...extra
   });
   const send = frame => output(typeof frame === 'string' ? frame : JSON.stringify(frame) + '\n');
   return { relay, send, writes,
@@ -102,6 +104,45 @@ test('a malformed or late approval reply closes the relay', async () => {
   await settle(late);
   late.send({ type: 'policy', id: 'r1', automatic: true });
   assert.equal(late.closed, 1, 'a reply after the request finished is a protocol error');
+});
+test('wait timeout during pending automatic navigation is a wait timeout, not a denial', async t => {
+  let pending = true;
+  let waitCalls = 0;
+  const state = setup(async () => !pending, true, false, {
+    pendingAutoNavigation: () => pending,
+    wait: async () => { waitCalls++; return 'Wait condition met (dom_idle).'; }
+  });
+  t.after(() => state.relay.close()); state.send(ready); await tick();
+  state.send({ type: 'request', id: 'r1', sessionId: 'session-a', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 200 });
+  await new Promise(resolve => setTimeout(resolve, 260));
+  assert.equal(state.results().length, 1);
+  assert.equal(state.results()[0].ok, true);
+  assert.match(state.results()[0].value, /Wait timed out before condition \(dom_idle\) was met/);
+  assert.equal(state.authorization, undefined, 'timeout must not be reported as an authorization refusal');
+  assert.equal(waitCalls, 0);
+  assert.equal(state.closed, 0);
+
+  pending = false;
+  state.send({ type: 'request', id: 'r2', sessionId: 'session-a', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 400 });
+  await settle(state);
+  assert.equal(state.authorization.operation, 'wait');
+  assert.equal(waitCalls, 1);
+  assert.equal(state.results().at(-1).value, 'Wait condition met (dom_idle).');
+});
+test('wait keeps its deadline when automatic page confirmation arrives during the wait', async t => {
+  let pending = true;
+  const state = setup(async () => { assert.equal(pending, false); return true; }, true, false, {
+    pendingAutoNavigation: () => pending,
+    wait: async () => 'Wait condition met (url).'
+  });
+  t.after(() => state.relay.close()); state.send(ready); await tick();
+  state.send({ type: 'request', id: 'r1', sessionId: 'session-a', operation: 'wait', mode: 'url', text: Buffer.from('done').toString('base64'), timeoutMs: 800 });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  pending = false;
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(state.results().at(-1).value, 'Wait condition met (url).');
+  assert.equal(state.checks().length, 2);
+  assert.equal(state.automatic, true);
 });
 test('closing while an approval check is pending never executes the request', async () => {
   const state = setup(async () => true, true, true); state.send(ready); await tick();

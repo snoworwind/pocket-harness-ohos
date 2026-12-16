@@ -558,10 +558,8 @@ struct Index {
       if (expectedId !== '') { fs.unlinkSync(file); }
       return false;
     }
-    // 已绑定到别的会话时需要前台才能切换；从未打开过面板（会话为空）时
-    // 可以直接创建隐藏实例，后台也允许（自动预设在后台仍可操作）。
-    if (session !== this.browserSessionId && this.browserSessionId !== '' &&
-      !this.browserHostForeground) { return false; }
+    // 会话由 GUI 同步；异会话请求不能占用本轮轮询，否则较新的请求会饿死当前会话。
+    if (this.browserSessionId !== '' && session !== this.browserSessionId) { return false; }
     if (id !== this.browserLaunchId) {
       const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
         'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';

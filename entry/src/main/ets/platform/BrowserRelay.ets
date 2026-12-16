@@ -462,7 +462,7 @@ export class BrowserRelay {
   }
 
   private async execute(request: BrowserRelayRequest): Promise<void> {
-    let value: string;
+    let value: string = '';
     let ok: boolean = false;
     try {
       // A false answer, an error or a timeout all fall back to the native
@@ -470,6 +470,7 @@ export class BrowserRelay {
       // before binding: a preset switched mid-flight must not inherit it.
       let automatic = await this.requestPolicy(request.id);
       if (this.stopped) { return; }
+      let waitExpired: boolean = false;
       if (automatic) {
         // Wait for the approved navigation before the final live policy check.
         // Reserve the minimum probe budget and sign only the remaining timeout.
@@ -482,15 +483,27 @@ export class BrowserRelay {
             await new Promise<void>((resolve: () => void) => { setTimeout(resolve, delay); });
           }
           if (this.stopped) { return; }
-          request.timeoutMs = Math.max(200, deadline - Date.now());
+          if (pending(request.sessionId)) {
+            // 这不是授权或可见性被拒绝。等待时限已到，页面仍在自动确认中；
+            // 返回常规 wait 超时，让调用方稍后重试 wait，而不是误以为授权失效。
+            waitExpired = true;
+          } else {
+            request.timeoutMs = Math.max(200, deadline - Date.now());
+          }
         }
-        automatic = await this.requestPolicy(request.id);
-        if (this.stopped) { return; }
+        if (!waitExpired) {
+          automatic = await this.requestPolicy(request.id);
+          if (this.stopped) { return; }
+        }
       }
-      const approved = await this.callbacks.authorize(request, automatic);
-      if (this.stopped) { return; }
-      if (!approved) { value = 'Denied'; }
-      else {
+      if (waitExpired) {
+        value = 'Wait timed out before condition (' + (request.mode as string) + ') was met.';
+        ok = true;
+      } else if (!(await this.callbacks.authorize(request, automatic))) {
+        if (this.stopped) { return; }
+        value = 'Denied';
+      } else {
+        if (this.stopped) { return; }
         value = request.operation === 'open' ? await this.callbacks.open(request.url as string) :
           request.operation === 'scroll' ? await this.callbacks.scroll(request.direction as string) :
           request.operation === 'scroll_element' ? await (this.callbacks.scrollElement ? this.callbacks.scrollElement(request.ref as string, request.direction as string) : Promise.reject(new Error('Unsupported'))) :
