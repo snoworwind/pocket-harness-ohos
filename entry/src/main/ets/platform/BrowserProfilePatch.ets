@@ -18,7 +18,8 @@ export const BROWSER_PATCH_NAMES: string[] = [
   '@local/dsh-harmony-browser-v3',
   '@local/dsh-harmony-browser-v4',
   '@local/dsh-harmony-browser-v5',
-  '@local/dsh-harmony-browser-v6'
+  '@local/dsh-harmony-browser-v6',
+  '@local/dsh-harmony-browser-v7'
 ];
 
 export interface BrowserPatchRewrite {
@@ -60,13 +61,27 @@ function appendRow(text: string, row: string): string {
   return body + row;
 }
 
+// 块外只有真正的 id/name 登记行才算重复登记；第三方配置里出现
+// `harmony-native-browser::new` 这类引导项引用不能阻断升级（真机 better-sidebar 配置）。
+function hasStrayBrowserRegistration(text: string): boolean {
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (/^(?:-\s*)?id:\s*['"]?harmony-native-browser['"]?\s*(?:#.*)?$/.test(line) ||
+      /^(?:-\s*)?name:\s*['"]?@local\/dsh-harmony-browser(?:-v[0-9]+)?['"]?\s*(?:#.*)?$/.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // 返回 null 表示无法安全改写（多个块、块内容不像我们写的、块外还有相关登记）。
 export function rewriteBrowserPatch(original: string, row: string): BrowserPatchRewrite | null {
   const text = typeof original === 'string' ? original : '';
   const begin = text.indexOf(BROWSER_PATCH_BEGIN);
   if (begin < 0) {
     // 没有标记块时，只有完全没有相关登记才允许追加。
-    if (text.indexOf('harmony-native-browser') >= 0 || text.indexOf('pocket-harness-browser') >= 0) { return null; }
+    if (hasStrayBrowserRegistration(text) || text.indexOf('pocket-harness-browser') >= 0) { return null; }
     return { textWithoutRow: text, textWithRow: appendRow(text, row) };
   }
   // 多个块：不知道哪个是当前登记，保持原样交给用户处理。
@@ -74,10 +89,10 @@ export function rewriteBrowserPatch(original: string, row: string): BrowserPatch
   const endAt = text.indexOf(BROWSER_PATCH_END, begin);
   if (endAt < 0) { return null; }
   const head = text.slice(0, begin);
-  if (head.indexOf('harmony-native-browser') >= 0 || head.indexOf('pocket-harness-browser') >= 0) { return null; }
+  if (hasStrayBrowserRegistration(head) || head.indexOf('pocket-harness-browser') >= 0) { return null; }
   if (!isOwnedBlockBody(text.slice(begin + BROWSER_PATCH_BEGIN.length, endAt))) { return null; }
   let tail = text.slice(endAt + BROWSER_PATCH_END.length);
-  if (tail.indexOf('harmony-native-browser') >= 0 || tail.indexOf('pocket-harness-browser') >= 0) { return null; }
+  if (hasStrayBrowserRegistration(tail) || tail.indexOf('pocket-harness-browser') >= 0) { return null; }
   // 块后紧跟的空行一起吃掉，否则每次升级都会多留一行。
   if (tail.indexOf('\r\n') === 0) { tail = tail.slice(2); } else if (tail.indexOf('\n') === 0) { tail = tail.slice(1); }
   // 原位替换而不是追加到文件末尾：patch 里 insert/remove 的顺序有意义。

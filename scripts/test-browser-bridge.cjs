@@ -27,6 +27,7 @@ function setup(authorize = async () => true) {
     currentGeneration: () => state.visible ? state.generation : null,
     observe: generation => state.visible && generation === state.generation ? { generation, title: state.title, url: state.url } : null,
     snapshot: async () => { state.snapshotCalls++; return state.snapshot(); },
+    waitFor: async (generation, mode, text, timeoutMs) => { state.waitBudget = timeoutMs; return 'ready'; },
     armRebind: generation => state.visible && generation === state.generation,
     rebindPage: () => state.rebindReady && state.visible ? { generation: state.generation, title: state.title, url: state.url } : null,
     consumeRebind: () => { state.rebindReady = false; },
@@ -37,7 +38,8 @@ function setup(authorize = async () => true) {
     press: async (generation, key) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.presses ||= []).push(key); return 'pressed'; },
     select: async (generation, ref, text) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.selects ||= []).push({ ref, text }); return 'selected'; },
     text: async (generation, offset, limit) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.texts ||= []).push({ offset, limit }); return state.textResult || JSON.stringify({ text: 'body', total: 4, offset, truncated: false }); },
-    navigate: (generation, action) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.navigations ||= []).push(action); }
+    navigate: (generation, action) => { if (!state.visible || generation !== state.generation) throw Error('binding'); (state.navigations ||= []).push(action); },
+    downloads: async generation => { if (!state.visible || generation !== state.generation) throw Error('binding'); state.downloadsCalls = (state.downloadsCalls || 0) + 1; return JSON.stringify({ downloads: [] }); }
   };
   const runtime = { startBrowserRelay(output, exit) { state.output = output; state.exit = exit; return {
     close() { state.closed = true; },
@@ -88,7 +90,7 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   control.pageEnd('https://old.test/'); assert.strictEqual(control.rebindPage(), null);
   control.pageEnd(currentUrl); assert(control.rebindPage());
   control.pageBegin('https://new.test/');
-  control.pageEnd(currentUrl); assert.strictEqual(control.rebindPage(), null, 'older different-URL end is ignored');
+  control.pageEnd(currentUrl); assert(control.rebindPage(), 'redirected end rebinds to the newly observed URL');
   control.navigationChanged(); assert.strictEqual(control.rebindPage(), null);
   control.pageBegin(currentUrl); control.pageEnd(currentUrl); assert(control.rebindPage());
   control.setVisible(false); control.setVisible(true); assert.strictEqual(control.rebindPage(), null);
@@ -118,7 +120,15 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   const doc = { title: 'Title', location: { href: 'https://page.test/' }, body };
   const view = { getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
   const observed = JSON.parse(vm.runInNewContext(JSON.parse(generated[1]), { document: doc, window: view }));
-  assert.deepStrictEqual(observed.items, [{ type: 'text', text: 'visible' }]);
+  assert.deepStrictEqual(observed.items, [
+    { type: 'text', text: 'visible' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e0' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e1' },
+    { type: 'element', tag: 'div', role: 'searchbox', ref: 'e2' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e3' },
+    { type: 'element', tag: 'div', role: 'textbox', ref: 'e4' }
+  ]);
+  assert.doesNotMatch(JSON.stringify(observed), /secret/);
   let s = setup();
   assert.strictEqual(s.output, undefined, 'must not start implicitly');
   await start(s);
@@ -213,14 +223,25 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   await tick(); await tick(); assert.strictEqual(s.results[0].ok, false); assert.strictEqual(s.scrolls, undefined); s.bridge.stop();
   s = setup(); s.url = 'about:blank'; await start(s); await request(s, 'a');
   assert.strictEqual(s.snapshotCalls, 0); assert.strictEqual(s.results[0].ok, false);
+  assert.strictEqual(s.results[0].error, 'PageUnavailable');
   await request(s, 'b', 'open', 'session1', 'https://target.test/');
   assert.strictEqual(s.opens.length, 1); s.bridge.stop();
+  s = setup(); s.url = 'about:blank'; await start(s); await request(s, 'dlblank', 'downloads');
+  assert.strictEqual(s.results.at(-1).ok, true, 'read-only download history remains available on about:blank');
+  assert.strictEqual(s.downloadsCalls, 1);
+  s.bridge.stop();
+  s = setup(); s.automatic = true; await start(s);
+  await request(s, 'np1', 'open', 'session1', 'https://pending.test/');
+  await request(s, 'np2');
+  assert.strictEqual(s.results.at(-1).ok, false);
+  assert.strictEqual(s.results.at(-1).error, 'NavigationPending');
+  s.bridge.stop();
   s = setup(); s.snapshot = async () => JSON.stringify({ items: Array.from({ length: 75 }, () => ({ type: 'text', text: 'x'.repeat(280) })) });
   await start(s); await request(s, 'a');
   const bounded = JSON.parse(s.results[0].value);
   assert.strictEqual(bounded.truncated, true); assert(bounded.items.length < 75);
   assert(s.results[0].value.length <= 16000); s.bridge.stop();
-  for (const malformed of ['x'.repeat(150001), JSON.stringify({ items: [{ type: 'text', text: 'x'.repeat(301) }] }), JSON.stringify({ items: [{ type: 'element', tag: 'script' }] })]) {
+  for (const malformed of ['x'.repeat(150001), JSON.stringify({ items: [{ type: 'text', text: 'x'.repeat(301) }] }), JSON.stringify({ items: [{ type: 'element', tag: 'bad tag' }] })]) {
     s = setup(); s.snapshot = async () => malformed; await start(s); await request(s, 'a');
     assert(s.closed); assert.strictEqual(s.results.length, 0); assert.strictEqual(s.snapshotCalls, 1); s.bridge.stop();
   }
@@ -264,7 +285,7 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
   await sendAction(s, { type: 'request', id: 'n1', sessionId: 'session1', operation: 'fill', ref: 'e1', text: b64('x') });
   assert.strictEqual(s.closed, false, 'a normal page refusal must not tear down the relay');
   assert.strictEqual(s.results[0].ok, true);
-  assert.match(s.results[0].value, /not applied.*not a text input/);
+  assert.match(s.results[0].value, /not applied.*not an editable input/);
   s.bridge.stop();
 
   s = setup(); s.inputStatus = 'readonly'; await start(s);
@@ -360,6 +381,43 @@ async function request(s, id, operation = 'observe', sessionId = 'session1', url
     await request(s, 'lz2');
     assert.strictEqual(s.results[s.results.length - 1].ok, true, 'a request confirms a finished page without waiting for the retry');
     assert.strictEqual(s.confirmed, 1);
+    s.bridge.stop();
+
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'waitOpen', 'open', 'session1', 'https://slow.test/');
+    s.send({ type: 'request', id: 'waitReady', sessionId: 'session1', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 2000 });
+    await tick();
+    assert.strictEqual(s.results.length, 1, 'wait must not be denied immediately during an automatic navigation');
+    s.rebindReady = true;
+    for (let i = 0; i < 50 && s.results.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.strictEqual(s.results[1]?.ok, true);
+    assert.ok(s.waitBudget >= 200 && s.waitBudget < 2000, 'navigation and DOM probe share the timeout');
+    assert.strictEqual(s.policyChecks, 4, 'policy must still be checked twice per request');
+    s.bridge.stop();
+
+    // wait 超时释放卡住的自动确认，不把页面标成已确认；后续请求重新过策略检查。
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'to1', 'open', 'session1', 'https://slow-timeout.test/');
+    s.send({ type: 'request', id: 'to2', sessionId: 'session1', operation: 'wait', mode: 'dom_idle', text: '', timeoutMs: 200 });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const timeoutResult = s.results.find(result => result.id === 'to2');
+    assert.ok(timeoutResult && timeoutResult.ok, 'a pending-navigation wait reports a normal timeout result');
+    assert.match(timeoutResult.value, /still unconfirmed/);
+    assert.strictEqual(s.waitBudget, undefined, 'DOM wait is not run against an unconfirmed page');
+    await request(s, 'to3');
+    assert.strictEqual(s.results.at(-1).ok, true, 'a fresh observe can re-check the page after timeout');
+    assert.strictEqual(s.confirmed, undefined, 'timeout is not treated as page confirmation');
+    s.bridge.stop();
+
+    // 顶层导航变成附件下载时没有新页面的 onPageEnd；下载开始就释放挂起状态。
+    s = setup(); s.automatic = true; await start(s);
+    await request(s, 'dl1', 'open', 'session1', 'https://download.test/attachment');
+    assert.strictEqual(s.results.at(-1).ok, true);
+    s.bridge.onDownloadStarted();
+    await request(s, 'dl2', 'downloads');
+    assert.strictEqual(s.results.at(-1).ok, true, 'downloads available after an attachment navigation starts');
+    assert.strictEqual(s.downloadsCalls, 1);
+    assert.strictEqual(s.confirmed, undefined, 'download release does not claim the old page was confirmed');
     s.bridge.stop();
 
     // Manual presets keep the status-quo behaviour: the human button confirms,

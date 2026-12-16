@@ -1,6 +1,6 @@
 import { NativeProcess } from './NativeRuntime';
 import { url } from '@kit.ArkTS';
-import { BROWSER_ALLOWED_KEYS } from '../pages/BrowserObserveScript';
+import { BROWSER_ALLOWED_KEYS, BROWSER_ALLOWED_WAIT_MODES } from '../pages/BrowserObserveScript';
 
 /*
  * Private relay adapter only: it neither starts a browser nor enables tools.
@@ -30,11 +30,21 @@ export interface BrowserRelayRequest {
   url?: string;
   direction?: string;
   ref?: string;
+  fromRef?: string;
+  toRef?: string;
+  checked?: boolean;
   text?: string;
   key?: string;
   action?: string;
+  mode?: string;
+  timeoutMs?: number;
   offset?: number;
   limit?: number;
+  x?: number;
+  y?: number;
+  paths?: string[];
+  viewportOnly?: boolean;
+  scopeRef?: string;
 }
 
 export interface BrowserNetworkPolicy {
@@ -45,20 +55,37 @@ export interface BrowserNetworkPolicy {
 
 export interface BrowserRelayCallbacks {
   deliverReady: (ready: BrowserRelayReady) => Promise<void>;
+  pendingAutoNavigation?: (sessionId: string) => boolean;
+  // 自动确认等待已耗尽：释放卡住的 pending 绑定，但不把页面当作已确认。
+  // 下一次操作仍必须重新通过正常的页面、会话和策略检查。
+  abandonPendingNavigation?: (sessionId: string) => void;
   // Called for every request. `automatic` is true only when the calling
   // Session's live permission preset allowed skipping the native dialog; the
   // implementation must still perform its page/session binding checks.
   authorize: (request: BrowserRelayRequest, automatic: boolean) => Promise<boolean>;
+  // Optional reason for the just-failed authorize() call. Only the known
+  // constants are forwarded; anything else is the fixed generic refusal.
+  denialReason?: () => string;
   open: (url: string) => Promise<string>;
-  observe: () => Promise<string>;
+  observe: (viewportOnly?: boolean, scopeRef?: string) => Promise<string>;
   scroll: (direction: string) => Promise<string>;
+  scrollElement?: (ref: string, direction: string) => Promise<string>;
   click: (ref: string) => Promise<string>;
+  clickAt?: (x: number, y: number) => Promise<string>;
+  dblclick?: (ref: string) => Promise<string>;
+  check?: (ref: string, checked: boolean) => Promise<string>;
+  drag?: (fromRef: string, toRef: string) => Promise<string>;
   input: (ref: string, text: string, mode: string) => Promise<string>;
+  setValue?: (ref: string, text: string) => Promise<string>;
+  upload?: (ref: string, paths: string[]) => Promise<string>;
   press: (key: string) => Promise<string>;
   select: (ref: string, text: string) => Promise<string>;
   hover: (ref: string) => Promise<string>;
   text: (offset: number, limit: number) => Promise<string>;
   navigate: (action: string) => Promise<string>;
+  wait?: (mode: string, text: string, timeoutMs: number) => Promise<string>;
+  screenshot?: () => Promise<string>;
+  downloads?: () => Promise<string>;
   networkPolicy?: () => BrowserNetworkPolicy;
   onClosed?: () => void;
 }
@@ -78,11 +105,21 @@ interface RelayFrame {
   url?: string;
   direction?: string;
   ref?: string;
+  fromRef?: string;
+  toRef?: string;
+  checked?: boolean;
   text?: string;
   key?: string;
   action?: string;
+  mode?: string;
+  timeoutMs?: number;
   offset?: number;
   limit?: number;
+  x?: number;
+  y?: number;
+  paths?: string[];
+  viewportOnly?: boolean;
+  scopeRef?: string;
   // Present on the relay's reply to a policy-check frame.
   automatic?: boolean;
 }
@@ -127,6 +164,30 @@ function uniqueTopLevelKeys(line: string): boolean {
 function exactKeys(frame: RelayFrame, expected: string[]): boolean {
   const keys = Object.keys(frame);
   return keys.length === expected.length && expected.every((key: string) => keys.indexOf(key) >= 0);
+}
+
+function validRelayRef(ref: string | undefined): boolean {
+  return typeof ref === 'string' && /^e\d{1,3}$/.test(ref) && Number(ref.slice(1)) < 80;
+}
+
+function validRelayBase64(text: string | undefined): boolean {
+  return typeof text === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(text) && text.length <= 2048;
+}
+
+function validRelayCoord(n: number | undefined): boolean {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10000;
+}
+
+function validRelayPaths(paths: string[] | undefined): boolean {
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 5) { return false; }
+  for (let i = 0; i < paths.length; i++) {
+    const p = paths[i];
+    if (typeof p !== 'string' || !p.startsWith('/') || p.length > 512 ||
+      /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Count UTF-8 bytes, rejecting unpaired surrogate code units.
@@ -279,19 +340,39 @@ export class BrowserRelay {
       this.close(); return;
     }
     if (frame.operation === 'observe') {
+      const allowedObserveKeys = ['type', 'id', 'sessionId', 'operation', 'viewportOnly', 'scopeRef'];
+      const keys = Object.keys(frame);
+      const keysOk = keys.every((k: string) => allowedObserveKeys.indexOf(k) >= 0);
+      if (!keysOk ||
+        (frame.viewportOnly !== undefined && typeof frame.viewportOnly !== 'boolean') ||
+        (frame.scopeRef !== undefined && !validRelayRef(frame.scopeRef))) {
+        this.close(); return;
+      }
+    } else if (frame.operation === 'screenshot' || frame.operation === 'downloads') {
       if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation'])) { this.close(); return; }
+    } else if (frame.operation === 'click_at') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'x', 'y']) ||
+        !validRelayCoord(frame.x) || !validRelayCoord(frame.y)) { this.close(); return; }
+    } else if (frame.operation === 'upload') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'ref', 'paths']) ||
+        !validRelayRef(frame.ref) || !validRelayPaths(frame.paths)) { this.close(); return; }
     } else if (frame.operation === 'scroll') {
       if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'direction']) ||
         (frame.direction !== 'up' && frame.direction !== 'down')) { this.close(); return; }
-    } else if (frame.operation === 'click' || frame.operation === 'hover') {
-      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'ref']) ||
-        typeof frame.ref !== 'string' || !/^e\d{1,3}$/.test(frame.ref) ||
-        Number(frame.ref.slice(1)) >= 80) { this.close(); return; }
-    } else if (frame.operation === 'fill' || frame.operation === 'type' || frame.operation === 'select') {
+    } else if (frame.operation === 'scroll_element') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'ref', 'direction']) ||
+        !validRelayRef(frame.ref) || (frame.direction !== 'up' && frame.direction !== 'down')) { this.close(); return; }
+    } else if (frame.operation === 'click' || frame.operation === 'dblclick' || frame.operation === 'hover') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'ref']) || !validRelayRef(frame.ref)) { this.close(); return; }
+    } else if (frame.operation === 'check') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'ref', 'checked']) ||
+        !validRelayRef(frame.ref) || typeof frame.checked !== 'boolean') { this.close(); return; }
+    } else if (frame.operation === 'drag') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'fromRef', 'toRef']) ||
+        !validRelayRef(frame.fromRef) || !validRelayRef(frame.toRef)) { this.close(); return; }
+    } else if (frame.operation === 'fill' || frame.operation === 'type' || frame.operation === 'select' || frame.operation === 'set_value') {
       if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'ref', 'text']) ||
-        typeof frame.ref !== 'string' || !/^e\d{1,3}$/.test(frame.ref) || Number(frame.ref.slice(1)) >= 80 ||
-        typeof frame.text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(frame.text) ||
-        frame.text.length > 2048) { this.close(); return; }
+        !validRelayRef(frame.ref) || !validRelayBase64(frame.text)) { this.close(); return; }
     } else if (frame.operation === 'press') {
       if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'key']) ||
         typeof frame.key !== 'string' || BROWSER_ALLOWED_KEYS.indexOf(frame.key) < 0) { this.close(); return; }
@@ -301,6 +382,13 @@ export class BrowserRelay {
         frame.offset < 0 || frame.offset > 200000 ||
         typeof frame.limit !== 'number' || !Number.isSafeInteger(frame.limit) ||
         frame.limit < 1 || frame.limit > 8000) { this.close(); return; }
+    } else if (frame.operation === 'wait') {
+      if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'mode', 'text', 'timeoutMs']) ||
+        typeof frame.mode !== 'string' || BROWSER_ALLOWED_WAIT_MODES.indexOf(frame.mode) < 0 ||
+        typeof frame.timeoutMs !== 'number' || !Number.isSafeInteger(frame.timeoutMs) ||
+        frame.timeoutMs < 200 || frame.timeoutMs > 15000 || !validRelayBase64(frame.text) ||
+        (frame.mode === 'dom_idle' && frame.text !== '') ||
+        (frame.mode !== 'dom_idle' && frame.text === '')) { this.close(); return; }
     } else if (frame.operation === 'navigate') {
       if (!exactKeys(frame, ['type', 'id', 'sessionId', 'operation', 'action']) ||
         (frame.action !== 'back' && frame.action !== 'forward' && frame.action !== 'refresh')) { this.close(); return; }
@@ -338,7 +426,11 @@ export class BrowserRelay {
     this.arm(29000);
     const request: BrowserRelayRequest = { id: frame.id, sessionId: frame.sessionId,
       operation: frame.operation, url: frame.url, direction: frame.direction, ref: frame.ref,
-      text: frame.text, key: frame.key, action: frame.action, offset: frame.offset, limit: frame.limit };
+      fromRef: frame.fromRef, toRef: frame.toRef, checked: frame.checked,
+      text: frame.text, key: frame.key, action: frame.action, mode: frame.mode,
+      timeoutMs: frame.timeoutMs, offset: frame.offset, limit: frame.limit,
+      x: frame.x, y: frame.y, paths: frame.paths,
+      viewportOnly: frame.viewportOnly, scopeRef: frame.scopeRef };
     this.execute(request).catch(() => this.close());
   }
 
@@ -376,7 +468,7 @@ export class BrowserRelay {
   }
 
   private async execute(request: BrowserRelayRequest): Promise<void> {
-    let value: string;
+    let value: string = '';
     let ok: boolean = false;
     try {
       // A false answer, an error or a timeout all fall back to the native
@@ -384,25 +476,63 @@ export class BrowserRelay {
       // before binding: a preset switched mid-flight must not inherit it.
       let automatic = await this.requestPolicy(request.id);
       if (this.stopped) { return; }
+      let waitExpired: boolean = false;
       if (automatic) {
-        automatic = await this.requestPolicy(request.id);
-        if (this.stopped) { return; }
+        // Wait for the approved navigation before the final live policy check.
+        // Reserve the minimum probe budget and sign only the remaining timeout.
+        const pending = this.callbacks.pendingAutoNavigation;
+        if (request.operation === 'wait' && pending && pending(request.sessionId)) {
+          const deadline = Date.now() + (request.timeoutMs as number);
+          while (!this.stopped && pending(request.sessionId)) {
+            const delay = Math.min(100, deadline - Date.now() - 200);
+            if (delay <= 0) { break; }
+            await new Promise<void>((resolve: () => void) => { setTimeout(resolve, delay); });
+          }
+          if (this.stopped) { return; }
+          if (pending(request.sessionId)) {
+            // 这不是授权或可见性被拒绝。等待时限已到，页面仍在自动确认中；
+            // 返回可识别的 wait 超时并释放 pending，避免后续操作永久被拒绝。
+            waitExpired = true;
+          } else {
+            request.timeoutMs = Math.max(200, deadline - Date.now());
+          }
+        }
+        if (!waitExpired) {
+          automatic = await this.requestPolicy(request.id);
+          if (this.stopped) { return; }
+        }
       }
-      const approved = await this.callbacks.authorize(request, automatic);
-      if (this.stopped) { return; }
-      if (!approved) { value = 'Denied'; }
-      else {
+      if (waitExpired) {
+        value = 'Wait timed out before condition (' + (request.mode as string) + ') was met; page navigation is still unconfirmed. Retry browser_wait, or call browser_open again to reload the page.';
+        ok = true;
+        try { this.callbacks.abandonPendingNavigation?.(request.sessionId); } catch (_error) { /* cleanup must not hide the timeout */ }
+      } else if (!(await this.callbacks.authorize(request, automatic))) {
+        if (this.stopped) { return; }
+        const reason = this.callbacks.denialReason?.() || '';
+        value = reason === 'NavigationPending' || reason === 'PageUnavailable' ? reason : 'Denied';
+      } else {
+        if (this.stopped) { return; }
         value = request.operation === 'open' ? await this.callbacks.open(request.url as string) :
           request.operation === 'scroll' ? await this.callbacks.scroll(request.direction as string) :
+          request.operation === 'scroll_element' ? await (this.callbacks.scrollElement ? this.callbacks.scrollElement(request.ref as string, request.direction as string) : Promise.reject(new Error('Unsupported'))) :
           request.operation === 'click' ? await this.callbacks.click(request.ref as string) :
+          request.operation === 'click_at' ? await (this.callbacks.clickAt ? this.callbacks.clickAt(request.x as number, request.y as number) : Promise.reject(new Error('Unsupported'))) :
+          request.operation === 'dblclick' ? await (this.callbacks.dblclick ? this.callbacks.dblclick(request.ref as string) : Promise.reject(new Error('Unsupported'))) :
+          request.operation === 'check' ? await (this.callbacks.check ? this.callbacks.check(request.ref as string, request.checked as boolean) : Promise.reject(new Error('Unsupported'))) :
+          request.operation === 'drag' ? await (this.callbacks.drag ? this.callbacks.drag(request.fromRef as string, request.toRef as string) : Promise.reject(new Error('Unsupported'))) :
           (request.operation === 'fill' || request.operation === 'type') ?
             await this.callbacks.input(request.ref as string, request.text as string, request.operation) :
+          request.operation === 'set_value' ? await (this.callbacks.setValue ? this.callbacks.setValue(request.ref as string, request.text as string) : Promise.reject(new Error('Unsupported'))) :
+          request.operation === 'upload' ? await (this.callbacks.upload ? this.callbacks.upload(request.ref as string, request.paths as string[]) : Promise.reject(new Error('Unsupported'))) :
           request.operation === 'press' ? await this.callbacks.press(request.key as string) :
           request.operation === 'select' ? await this.callbacks.select(request.ref as string, request.text as string) :
           request.operation === 'hover' ? await this.callbacks.hover(request.ref as string) :
           request.operation === 'text' ? await this.callbacks.text(request.offset as number, request.limit as number) :
+          request.operation === 'wait' ? await (this.callbacks.wait ? this.callbacks.wait(request.mode as string, request.text as string, request.timeoutMs as number) : Promise.reject(new Error('Unsupported'))) :
           request.operation === 'navigate' ? await this.callbacks.navigate(request.action as string) :
-          await this.callbacks.observe();
+          request.operation === 'screenshot' ? await (this.callbacks.screenshot ? this.callbacks.screenshot() : Promise.reject(new Error('Unsupported'))) :
+          request.operation === 'downloads' ? await (this.callbacks.downloads ? this.callbacks.downloads() : Promise.reject(new Error('Unsupported'))) :
+          await this.callbacks.observe(request.viewportOnly, request.scopeRef);
         ok = true;
       }
     } catch (_error) {

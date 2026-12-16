@@ -37,6 +37,188 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * 为每次 BrowserStage 挂载分配单调递增的实例标识与代数。
+     * 存在 window 上以跨插件重载保持单调，用于壳层丢弃旧 stage 的迟到消息与 cleanup。
+     */
+    const MAX_STAGE_GENERATION = 1000000;
+    const STAGE_GEN_SYMBOL = typeof Symbol === 'function' ? Symbol.for('dsh.browserStageGen') : '__dshBrowserStageGenInternal';
+    function currentBrowserStageGeneration() {
+      const value = window[STAGE_GEN_SYMBOL];
+      return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_STAGE_GENERATION
+        ? value : 0;
+    }
+
+    function nextBrowserStage() {
+      const prev = currentBrowserStageGeneration();
+      const generation = prev < MAX_STAGE_GENERATION ? prev + 1 : MAX_STAGE_GENERATION;
+      window[STAGE_GEN_SYMBOL] = generation;
+      return { stageId: 'bs-' + String(generation), generation: generation };
+    }
+
+    function isTabInfoHidden(tabInfo) {
+      if (!tabInfo) return false;
+      if (tabInfo.tab && typeof tabInfo.tab.visible === 'boolean' && !tabInfo.tab.visible) {
+        return true;
+      }
+      if (tabInfo.sidebar && tabInfo.sidebar.expanded === false &&
+        !(tabInfo.panel && tabInfo.panel.isFloating === true)) {
+        return true;
+      }
+      return false;
+    }
+
+    function createsFixedContainingBlock(style) {
+      if (!style) return false;
+      if (style.transform && style.transform !== 'none') return true;
+      if (style.filter && style.filter !== 'none') return true;
+      if (style.backdropFilter && style.backdropFilter !== 'none') return true;
+      if (style.perspective && style.perspective !== 'none') return true;
+      if (style.contain && /\b(paint|layout|strict|content)\b/.test(style.contain)) return true;
+      return false;
+    }
+
+    /**
+     * 判断原生浮层 stage（浏览器 / 终端）是否真正对用户可见且未被遮挡。
+     * 优先使用 DSH 官方 useTabInfo() 提供的 tab.visible / sidebar.expanded / panel.isFloating，
+     * 再结合视口裁剪、祖先样式与分轴溢出裁剪（遇到 position:fixed 暂停祖先裁剪，遇到
+     * transform/filter/contain 等包含块后恢复裁剪，始终跳过 html/body），
+     * 以及夹紧坐标的 elementFromPoint 命中测试排除弹窗/菜单/浮层遮挡。
+     */
+    function isStageVisible(element, rect, tabInfo, options) {
+      if (!element || element.isConnected === false) return false;
+      if (document.visibilityState === 'hidden') return false;
+      if (isTabInfoHidden(tabInfo)) return false;
+      if (!rect || rect.width <= 1 || rect.height <= 1) return false;
+      let visLeft = Math.max(0, rect.left);
+      let visTop = Math.max(0, rect.top);
+      let visRight = Math.min(window.innerWidth, rect.right);
+      let visBottom = Math.min(window.innerHeight, rect.bottom);
+      if (visRight - visLeft <= 1 || visBottom - visTop <= 1) return false;
+      if (typeof element.closest === 'function' && element.closest('[hidden], [inert]')) return false;
+      const getStyle = typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle
+        : (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+      let node = element;
+      let clipStopped = false;
+      while (node && (node.nodeType === undefined || node.nodeType === 1)) {
+        if (getStyle) {
+          const style = getStyle(node);
+          if (style) {
+            if (style.display === 'none') return false;
+            // visibility 为继承属性，子元素可用 visibility:visible 覆盖，因此只检查目标元素本身。
+            if (node === element && (style.visibility === 'hidden' || style.visibility === 'collapse')) {
+              return false;
+            }
+            if (style.opacity !== undefined && style.opacity !== '' && Number(style.opacity) === 0) {
+              return false;
+            }
+            if (clipStopped && node !== element && createsFixedContainingBlock(style)) {
+              clipStopped = false;
+            }
+            const isRoot = (document.documentElement !== undefined && node === document.documentElement)
+              || (document.body !== undefined && node === document.body);
+            if (!clipStopped && node !== element && !isRoot && typeof node.getBoundingClientRect === 'function') {
+              const ovX = style.overflowX || style.overflow || '';
+              const ovY = style.overflowY || style.overflow || '';
+              const clipX = /\b(hidden|clip|scroll|auto)\b/.test(ovX);
+              const clipY = /\b(hidden|clip|scroll|auto)\b/.test(ovY);
+              if (clipX || clipY) {
+                const pRect = node.getBoundingClientRect();
+                if (clipX) {
+                  visLeft = Math.max(visLeft, pRect.left);
+                  visRight = Math.min(visRight, pRect.right);
+                }
+                if (clipY) {
+                  visTop = Math.max(visTop, pRect.top);
+                  visBottom = Math.min(visBottom, pRect.bottom);
+                }
+                if (visRight - visLeft <= 1 || visBottom - visTop <= 1) return false;
+              }
+            }
+            if (style.position === 'fixed') {
+              clipStopped = true;
+            }
+          }
+        }
+        node = node.parentElement || null;
+      }
+      if (typeof document.elementFromPoint === 'function') {
+        const maxX = Math.max(0, window.innerWidth - 1);
+        const maxY = Math.max(0, window.innerHeight - 1);
+        const clampX = function (v) { return Math.max(0, Math.min(maxX, v)); };
+        const clampY = function (v) { return Math.max(0, Math.min(maxY, v)); };
+        const w = visRight - visLeft;
+        const h = visBottom - visTop;
+        const cx = clampX(visLeft + w / 2);
+        const cy = clampY(visTop + h / 2);
+        const ix = Math.min(28, w / 4);
+        const iy = Math.min(28, h / 4);
+        const points = options && options.centerOnly
+          ? [[cx, cy]]
+          : [
+              [cx, cy],
+              [clampX(visLeft + ix), clampY(visTop + iy)],
+              [clampX(visRight - ix), clampY(visTop + iy)],
+              [clampX(visLeft + ix), clampY(visBottom - iy)],
+              [clampX(visRight - ix), clampY(visBottom - iy)],
+            ];
+        for (let i = 0; i < points.length; i++) {
+          const hit = document.elementFromPoint(points[i][0], points[i][1]);
+          if (!hit || (hit !== element && !(typeof element.contains === 'function' && element.contains(hit)))) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    /**
+     * 右侧栏的收起/展开是祖先节点的 CSS transform/网格过渡。ResizeObserver
+     * 看不到纯位移，300ms 轮询会把动画拆成几次跳变；过渡期间用 rAF 逐帧
+     * report（report 内部仍按矩形签名去重），壳层才能平滑移动原生浮层。
+     */
+    function followAncestorTransitions(element, report) {
+      let raf = 0;
+      let deadline = 0;
+      const frame = function () {
+        report();
+        if (Date.now() < deadline) {
+          raf = window.requestAnimationFrame(frame);
+        } else {
+          raf = 0;
+        }
+      };
+      const related = function (event) {
+        const target = event && event.target;
+        if (!target || typeof target !== 'object') return false;
+        return target === element || (typeof target.contains === 'function' && target.contains(element));
+      };
+      const ignoredProps = /^(color|background-color|border-color|outline-color|box-shadow|fill|stroke|text-decoration-color)$/;
+      const kick = function (event) {
+        if (!related(event)) return;
+        if (event && typeof event.propertyName === 'string' && ignoredProps.test(event.propertyName)) return;
+        deadline = Date.now() + 1000;
+        if (raf === 0) raf = window.requestAnimationFrame(frame);
+      };
+      const settle = function (event) {
+        if (!related(event)) return;
+        deadline = Math.min(deadline, Date.now() + 50);
+        report();
+      };
+      document.addEventListener('transitionrun', kick);
+      document.addEventListener('transitionstart', kick);
+      document.addEventListener('transitionend', settle);
+      document.addEventListener('transitioncancel', settle);
+      return function () {
+        document.removeEventListener('transitionrun', kick);
+        document.removeEventListener('transitionstart', kick);
+        document.removeEventListener('transitionend', settle);
+        document.removeEventListener('transitioncancel', settle);
+        if (raf !== 0) { window.cancelAnimationFrame(raf); raf = 0; }
+      };
+    }
+
     /** 当前打开的会话 id（DSH 会话视图会把它写在 data-conversation-session 上）。 */
     function activeSessionId() {
       try {
@@ -122,25 +304,36 @@ window.__ModuleLoader__.load({
 
     /** tab 的内容区：一块透明的 stage，矩形变化就回报给壳层。 */
     function Stage(props) {
+      const info = props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : null;
       const ownerRef = React.useRef(OWNER);
       ownerRef.current = OWNER;
+      const tabInfoRef = React.useRef(info);
+      tabInfoRef.current = info;
+      const reportRef = React.useRef(null);
       const stage = React.useRef(null);
 
       React.useEffect(() => {
         const element = stage.current;
         if (element === null) return undefined;
+        let active = true;
         let last = '';
+        let focusedOnce = false;
 
         const report = function () {
+          if (!active) return;
+          const tabInfo = tabInfoRef.current;
+          // 收起侧栏或切到其它 tab 时，keepMounted 的终端 body 仍挂载；只发 visible:false
+          // 隐藏壳层视图，不发 0x0 矩形避免压扁 Canvas 或提前拉起隐藏 PTY。
+          if (document.visibilityState === 'hidden' || isTabInfoHidden(tabInfo)) {
+            const signature = 'hidden';
+            if (signature === last) return;
+            last = signature;
+            send('visible', { owner: ownerRef.current, visible: false });
+            return;
+          }
           const rect = element.getBoundingClientRect();
-          // 收起侧栏时 tab 的 body 还挂着，但矩形已经移出视口（或被 display:none
-          // 压成 0）。这种情况只隐藏壳层视图，会话不动——重新展开时再铺回来。
-          const inViewport = rect.bottom > 0 && rect.right > 0
-            && rect.left < window.innerWidth && rect.top < window.innerHeight;
-          const visible = document.visibilityState !== 'hidden' && inViewport
-            && rect.width > 1 && rect.height > 1;
-          const signature = [Math.round(rect.left), Math.round(rect.top),
-            Math.round(rect.width), Math.round(rect.height), visible ? 1 : 0].join(',');
+          const visible = isStageVisible(element, rect, tabInfo, { centerOnly: true });
+          const signature = [rect.left, rect.top, rect.width, rect.height, visible ? 1 : 0].join(',');
           // 收起/展开侧栏是「位置变了、尺寸没变」，ResizeObserver 不会触发；
           // 只在签名变化时发，避免每 300ms 刷一条控制台消息。
           if (signature === last) return;
@@ -153,7 +346,12 @@ window.__ModuleLoader__.load({
             height: rect.height,
             visible: visible,
           });
+          if (visible && !focusedOnce) {
+            focusedOnce = true;
+            send('focus', { owner: ownerRef.current });
+          }
         };
+        reportRef.current = report;
         const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report);
         if (observer !== null) observer.observe(element);
         window.addEventListener('resize', report);
@@ -166,13 +364,16 @@ window.__ModuleLoader__.load({
         send('open', { owner: ownerRef.current, cols: 80, rows: 24 });
         report();
         syncSessionCwd(activeSessionId());
-        send('focus', { owner: ownerRef.current });
         const timer = window.setInterval(report, 300);
+        const stopTransitionFollow = followAncestorTransitions(element, report);
         const raf = window.requestAnimationFrame(report);
 
         return function () {
+          active = false;
+          if (reportRef.current === report) reportRef.current = null;
           window.clearInterval(timer);
           window.cancelAnimationFrame(raf);
+          stopTransitionFollow();
           if (observer !== null) observer.disconnect();
           window.removeEventListener('resize', report);
           document.removeEventListener('visibilitychange', report);
@@ -180,15 +381,20 @@ window.__ModuleLoader__.load({
             window.visualViewport.removeEventListener('resize', report);
             window.visualViewport.removeEventListener('scroll', report);
           }
+          // 跨面板重挂（停靠↔浮动）会触发 React unmount；只隐藏视图，不误杀 PTY，
+          // 停止会话统一走 registerCloseHandler(TAB_KIND)。
+          send('visible', { owner: ownerRef.current, visible: false });
         };
       }, []);
 
-      // tab 关闭/页面卸载：只关壳层的视图并停会话，页面本身不做清理。
+      const tabVisible = info && info.tab ? info.tab.visible : undefined;
+      const sidebarExpanded = info && info.sidebar ? info.sidebar.expanded : undefined;
+      const isFloating = info && info.panel ? info.panel.isFloating : undefined;
+      const panelId = info && info.panel ? info.panel.id : undefined;
+      const tabId = info && info.tab ? info.tab.id : undefined;
       React.useEffect(function () {
-        return function () {
-          send('close', { owner: ownerRef.current });
-        };
-      }, []);
+        if (typeof reportRef.current === 'function') reportRef.current();
+      }, [tabVisible, sidebarExpanded, isFloating, panelId, tabId]);
 
       return h('div', {
         ref: stage,
@@ -197,56 +403,142 @@ window.__ModuleLoader__.load({
       });
     }
 
-    // 浏览器视图由壳层持有；切换 tab 仅隐藏，不应销毁或重新导航。
+    // 浏览器视图由壳层持有；切换 tab、收起侧栏或 stage 卸载仅退到后台，不应销毁或停止 Agent。
     function BrowserStage(props) {
       // Slot 提供的 action 绑定具体 session 和 tab，不能用当前会话的全局导航代替。
-      const info = props.useTabInfo();
-      const actions = React.useRef(info.tab.actions);
-      actions.current = info.tab.actions;
+      const info = props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : null;
+      const actions = React.useRef(info && info.tab ? info.tab.actions : null);
+      actions.current = info && info.tab ? info.tab.actions : null;
+      const tabInfoRef = React.useRef(info);
+      tabInfoRef.current = info;
+      const reportRef = React.useRef(null);
       const stage = React.useRef(null);
+
       React.useEffect(function () {
         const element = stage.current;
         if (!element) return undefined;
+        const identity = nextBrowserStage();
+        const stageId = identity.stageId;
+        const generation = identity.generation;
+        let seq = 0;
+        let active = true;
         let last = '';
+        let scheduledRaf = 0;
+
         function report() {
-          const rect = element.getBoundingClientRect();
-          const visible = document.visibilityState !== 'hidden' && rect.width > 1 && rect.height > 1
-            && rect.bottom > 0 && rect.right > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+          if (!active) return;
+          const tabInfo = tabInfoRef.current;
+          const floating = Boolean(tabInfo && tabInfo.panel && tabInfo.panel.isFloating);
           // 主 GUI 的会话标签是不可信数据，不是认证凭据；变化也必须上报。
           const sessionId = activeSessionId();
-          const signature = JSON.stringify([rect.left, rect.top, rect.width, rect.height, visible, sessionId]);
+          if (document.visibilityState === 'hidden' || isTabInfoHidden(tabInfo)) {
+            const signature = JSON.stringify([0, 0, 0, 0, false, floating, sessionId]);
+            if (signature === last) return;
+            last = signature;
+            send('browserBounds', {
+              stageId: stageId,
+              generation: generation,
+              seq: ++seq,
+              left: 0,
+              top: 0,
+              width: 0,
+              height: 0,
+              visible: false,
+              isFloating: floating,
+              sessionId: sessionId,
+            });
+            return;
+          }
+          const rect = element.getBoundingClientRect();
+          const visible = isStageVisible(element, rect, tabInfo);
+          const signature = JSON.stringify([rect.left, rect.top, rect.width, rect.height, visible, floating, sessionId]);
           if (signature === last) return;
           last = signature;
-          send('browserBounds', { left: rect.left, top: rect.top, width: rect.width, height: rect.height, visible: visible, sessionId: sessionId });
+          send('browserBounds', {
+            stageId: stageId,
+            generation: generation,
+            seq: ++seq,
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+            visible: visible,
+            isFloating: floating,
+            sessionId: sessionId,
+          });
         }
+        function scheduleReport() {
+          if (!active || scheduledRaf !== 0) return;
+          scheduledRaf = window.requestAnimationFrame(function () {
+            scheduledRaf = 0;
+            report();
+          });
+        }
+        function onKeyDown(event) {
+          if (!event) return;
+          const key = event.key;
+          const target = event.target;
+          const tag = target && typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+          const editing = tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(target && target.isContentEditable);
+          if (key === 'Escape' || key === 'Enter' || event.ctrlKey || event.metaKey || event.altKey ||
+            (!editing && (key === 'Tab' || key === ' '))) {
+            scheduleReport();
+          }
+        }
+        reportRef.current = report;
+
         const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report);
         if (observer) observer.observe(element);
         window.addEventListener('resize', report);
         document.addEventListener('visibilitychange', report);
+        document.addEventListener('pointerdown', scheduleReport, true);
+        document.addEventListener('click', scheduleReport, true);
+        document.addEventListener('keydown', onKeyDown, true);
         if (window.visualViewport) {
           window.visualViewport.addEventListener('resize', report);
           window.visualViewport.addEventListener('scroll', report);
         }
-        const nativeClosed = function () { actions.current.close(); };
+        const nativeClosed = function () {
+          if (actions.current && typeof actions.current.close === 'function') actions.current.close();
+        };
         window.__dshBrowserClosed = nativeClosed;
-        send('browserOpen', {});
+        send('browserOpen', { stageId: stageId, generation: generation, seq: ++seq });
         report();
         const timer = window.setInterval(report, 300);
+        const stopTransitionFollow = followAncestorTransitions(element, report);
         const raf = window.requestAnimationFrame(report);
         return function () {
+          active = false;
+          if (reportRef.current === report) reportRef.current = null;
           window.clearInterval(timer);
           window.cancelAnimationFrame(raf);
+          if (scheduledRaf !== 0) { window.cancelAnimationFrame(scheduledRaf); scheduledRaf = 0; }
+          stopTransitionFollow();
           if (observer) observer.disconnect();
           window.removeEventListener('resize', report);
           document.removeEventListener('visibilitychange', report);
+          document.removeEventListener('pointerdown', scheduleReport, true);
+          document.removeEventListener('click', scheduleReport, true);
+          document.removeEventListener('keydown', onKeyDown, true);
           if (window.visualViewport) {
             window.visualViewport.removeEventListener('resize', report);
             window.visualViewport.removeEventListener('scroll', report);
           }
           if (window.__dshBrowserClosed === nativeClosed) delete window.__dshBrowserClosed;
-          send('browserVisible', { visible: false });
+          send('browserVisible', { stageId: stageId, generation: generation, seq: ++seq, visible: false, unmounted: true });
         };
       }, []);
+
+      // useTabInfo 变化（切换标签、收起侧栏、浮动/停靠变化）时立即重算可见性。
+      const tabVisible = info && info.tab ? info.tab.visible : undefined;
+      const sidebarExpanded = info && info.sidebar ? info.sidebar.expanded : undefined;
+      const isFloating = info && info.panel ? info.panel.isFloating : undefined;
+      const panelId = info && info.panel ? info.panel.id : undefined;
+      const tabId = info && info.tab ? info.tab.id : undefined;
+      React.useEffect(function () {
+        if (typeof reportRef.current === 'function') reportRef.current();
+      }, [tabVisible, sidebarExpanded, isFloating, panelId, tabId]);
+
       return h('div', { ref: stage, 'data-harmony-browser-stage': '',
         style: { position: 'absolute', inset: 0, overflow: 'hidden' } });
     }
@@ -301,24 +593,33 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'sidebarRight', 'sidebarRightTabs'],
       apply(ctx) {
         window.__dshHarmonyTerminalApply = true;
-        // A request only selects the tab for the already visible session. It
-        // cannot navigate or authorize a browser operation.
+        // Validate that a launch request belongs to the currently visible session.
+        // Never expand the sidebar, open/select a tab, or disturb the user's active component.
         window.__dshOpenAgentBrowser = function (sessionId) {
-          if (typeof sessionId !== 'string' || sessionId !== activeSessionId()) return false;
-          // Remember the request without expanding the sidebar. When the user
-          // opens it, select the existing native browser instance.
-          window.__dshPendingAgentBrowser = sessionId;
-          return true;
+          return typeof sessionId === 'string' && sessionId !== '' && sessionId === activeSessionId();
         };
-        const revealPendingBrowser = window.setInterval(function () {
-          const sessionId = window.__dshPendingAgentBrowser;
-          if (!sessionId || sessionId !== activeSessionId()) return;
-          const toggle = document.querySelector('[aria-label="收起右侧边栏"]') || document.querySelector('[aria-label="Collapse right sidebar"]');
-          if (!toggle || typeof toggle.getBoundingClientRect !== 'function' || getComputedStyle(toggle).visibility === 'hidden' || !toggle.getBoundingClientRect().width) return;
-          delete window.__dshPendingAgentBrowser;
-          ctx.sidebarRight.openTabIn(sessionId, 'browser-harmony');
-        }, 300);
-        ctx.effect(function () { return function () { window.clearInterval(revealPendingBrowser); }; }, 'harmony-browser.pending');
+        // 以下入口只由壳层的用户点击“查看”/关闭标签调用；Agent 启动路径不调用。
+        window.__dshShowAgentBrowser = function (sessionId) {
+          if (typeof sessionId !== 'string' || sessionId === '' || sessionId !== activeSessionId()) return false;
+          try {
+            ctx.sidebarRight.openTabIn(sessionId, 'browser-harmony');
+            return true;
+          } catch (error) { return false; }
+        };
+        window.__dshCloseAgentBrowserTabs = function (sessionId) {
+          if (typeof sessionId !== 'string' || sessionId === '' || sessionId !== activeSessionId()) return false;
+          try {
+            if (typeof ctx.sidebarRight.tabsIn !== 'function' || typeof ctx.sidebarRight.closeIn !== 'function') return false;
+            const tabs = ctx.sidebarRight.tabsIn(sessionId);
+            if (!Array.isArray(tabs)) return false;
+            for (const tab of tabs) {
+              if (tab && tab.kind === 'browser-harmony' && typeof tab.id === 'string' && tab.id !== '') {
+                ctx.sidebarRight.closeIn(sessionId, tab.id);
+              }
+            }
+            return true;
+          } catch (error) { return false; }
+        };
         try {
         ctx.effect(function () {
           return ctx.sidebarRightTabs.register({
@@ -367,11 +668,6 @@ window.__ModuleLoader__.load({
               description: function () { return '各会话共用同一个原生浏览器和页面'; } }],
           });
         }, 'harmony-browser.type');
-        ctx.effect(function () {
-          return ctx.sidebarRight.registerCloseHandler('browser-harmony', function () {
-            send('browserClose', {});
-          });
-        }, 'harmony-browser.close');
         ctx.effect(function () {
           return ctx.slots.inject('sidebar.right.pane.tab', function () {
             return ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'harmony-native-browser' }, BrowserStage);

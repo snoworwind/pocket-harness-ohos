@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { createCredentialProvider } from './credential-provider.js';
@@ -37,4 +38,27 @@ test('published private credentials connect an approved simulated operation',
   child.stdin.write(JSON.stringify({ type: 'result', id: request.id, ok: true, value: 'simulated title' }) + '\n');
   assert.equal((await pending).value, 'simulated title');
   client.close(); child.stdin.end();
+});
+
+test('published relay retires after a device sleep advances only the wall clock',
+  { skip: process.platform === 'win32', timeout: 15000 }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-resume-'));
+  const home = path.join(root, 'harness-home');
+  fs.mkdirSync(home, { mode: 0o700 });
+  const clock = path.join(root, 'clock.cjs');
+  fs.writeFileSync(clock, [
+    "const fs = require('node:fs');",
+    'const now = Date.now;',
+    "Date.now = () => now() + (fs.existsSync('resume') ? 301000 : 0);",
+  ].join('\n'));
+  const child = spawn(process.execPath, ['--require', clock, fileURLToPath(new URL('./relay.cjs', import.meta.url)), '--publish-ready'],
+    { cwd: root, env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'ignore'] });
+  t.after(() => { child.kill(); fs.rmSync(root, { recursive: true, force: true }); });
+  const exited = once(child, 'exit');
+  await once(child.stdout, 'data');
+  const ready = path.join(root, 'browser-managed', 'ready.json');
+  assert.ok(fs.existsSync(ready));
+  fs.writeFileSync(path.join(root, 'resume'), '');
+  await exited;
+  assert.equal(fs.existsSync(ready), false);
 });

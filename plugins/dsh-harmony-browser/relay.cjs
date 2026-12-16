@@ -115,6 +115,9 @@ function publish(port) {
     expiryTimer = setTimeout(() => stop('credentials expired'), Math.max(0, expiresAt - Date.now()));
     publicationTimer = setInterval(() => {
       try {
+        // The provider checks wall time; a suspended device can resume before the duration timer fires.
+        const remaining = expiresAt - Date.now();
+        if (remaining <= 0 || remaining > 300000) return stop('credentials expired');
         const d = fs.lstatSync(dir), f = fs.lstatSync(target);
         if (!sameFile(d, ds) || !d.isDirectory() || d.uid !== uid || (d.mode & 0o077) ||
             !sameFile(f, created) || !f.isFile() || f.uid !== uid || (f.mode & 0o177) || f.nlink !== 1 ||
@@ -326,20 +329,38 @@ const server = net.createServer(socket => {
       stop('client cancelled; execution unknown'); return false;
     }
     let valid = validId(obj?.id) && obj.type === 'request' && typeof obj.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(obj.sessionId);
-    if (valid && obj.operation === 'observe') valid = exact(obj, ['type','id','sessionId','operation']);
+    const validRef = r => typeof r === 'string' && /^e\d{1,3}$/.test(r) && Number(r.slice(1)) < 80;
+    const validB64 = t => typeof t === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(t) && t.length <= 2048;
+    const validCoord = n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10000;
+    const validPaths = a => Array.isArray(a) && a.length >= 1 && a.length <= 5 && a.every(p => typeof p === 'string' && p.startsWith('/') && p.length <= 512 && !/[\u0000-\u001f\u007f]/.test(p) && !p.split('/').includes('..'));
+    if (valid && obj.operation === 'observe') {
+      const okKeys = Object.keys(obj).every(k => ['type','id','sessionId','operation','viewportOnly','scopeRef'].includes(k));
+      valid = okKeys &&
+        (obj.viewportOnly === undefined || typeof obj.viewportOnly === 'boolean') &&
+        (obj.scopeRef === undefined || validRef(obj.scopeRef));
+    }
+    else if (valid && (obj.operation === 'screenshot' || obj.operation === 'downloads')) valid = exact(obj, ['type','id','sessionId','operation']);
+    else if (valid && obj.operation === 'click_at') valid = exact(obj, ['type','id','sessionId','operation','x','y']) && validCoord(obj.x) && validCoord(obj.y);
+    else if (valid && obj.operation === 'upload') valid = exact(obj, ['type','id','sessionId','operation','ref','paths']) && validRef(obj.ref) && validPaths(obj.paths);
     else if (valid && obj.operation === 'scroll') valid = exact(obj, ['type','id','sessionId','operation','direction']) && (obj.direction === 'up' || obj.direction === 'down');
-    else if (valid && (obj.operation === 'click' || obj.operation === 'hover')) valid = exact(obj, ['type','id','sessionId','operation','ref']) && typeof obj.ref === 'string' && /^e\d{1,3}$/.test(obj.ref) && Number(obj.ref.slice(1)) < 80;
-    else if (valid && (obj.operation === 'fill' || obj.operation === 'type' || obj.operation === 'select')) {
-      valid = exact(obj, ['type','id','sessionId','operation','ref','text']) && typeof obj.ref === 'string' &&
-        /^e\d{1,3}$/.test(obj.ref) && Number(obj.ref.slice(1)) < 80 && typeof obj.text === 'string' &&
-        /^[A-Za-z0-9+/]*={0,2}$/.test(obj.text) && obj.text.length <= 2048;
+    else if (valid && obj.operation === 'scroll_element') valid = exact(obj, ['type','id','sessionId','operation','ref','direction']) && validRef(obj.ref) && (obj.direction === 'up' || obj.direction === 'down');
+    else if (valid && (obj.operation === 'click' || obj.operation === 'dblclick' || obj.operation === 'hover')) valid = exact(obj, ['type','id','sessionId','operation','ref']) && validRef(obj.ref);
+    else if (valid && obj.operation === 'check') valid = exact(obj, ['type','id','sessionId','operation','ref','checked']) && validRef(obj.ref) && typeof obj.checked === 'boolean';
+    else if (valid && obj.operation === 'drag') valid = exact(obj, ['type','id','sessionId','operation','fromRef','toRef']) && validRef(obj.fromRef) && validRef(obj.toRef);
+    else if (valid && (obj.operation === 'fill' || obj.operation === 'type' || obj.operation === 'select' || obj.operation === 'set_value')) {
+      valid = exact(obj, ['type','id','sessionId','operation','ref','text']) && validRef(obj.ref) && validB64(obj.text);
     } else if (valid && obj.operation === 'press') {
       valid = exact(obj, ['type','id','sessionId','operation','key']) && typeof obj.key === 'string' &&
-        ['Enter','Tab','Escape','Backspace','Delete','Home','End','PageUp','PageDown','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(obj.key);
+        ['Enter','Tab','Shift+Tab','Escape','Backspace','Delete','Home','End','PageUp','PageDown','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Control+a','Control+c','Control+v','Control+x','Control+z','Control+k','Meta+a','Meta+c','Meta+v','Meta+k'].includes(obj.key);
     } else if (valid && obj.operation === 'text') {
       valid = exact(obj, ['type','id','sessionId','operation','offset','limit']) &&
         typeof obj.offset === 'number' && Number.isSafeInteger(obj.offset) && obj.offset >= 0 && obj.offset <= 200000 &&
         typeof obj.limit === 'number' && Number.isSafeInteger(obj.limit) && obj.limit >= 1 && obj.limit <= 8000;
+    } else if (valid && obj.operation === 'wait') {
+      valid = exact(obj, ['type','id','sessionId','operation','mode','text','timeoutMs']) &&
+        ['dom_idle','text','url'].includes(obj.mode) &&
+        typeof obj.timeoutMs === 'number' && Number.isSafeInteger(obj.timeoutMs) && obj.timeoutMs >= 200 && obj.timeoutMs <= 15000 &&
+        validB64(obj.text) && ((obj.mode === 'dom_idle' && obj.text === '') || (obj.mode !== 'dom_idle' && obj.text !== ''));
     } else if (valid && obj.operation === 'navigate') {
       valid = exact(obj, ['type','id','sessionId','operation','action']) && ['back','forward','refresh'].includes(obj.action);
     }

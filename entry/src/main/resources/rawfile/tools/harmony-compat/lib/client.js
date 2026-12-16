@@ -20,15 +20,40 @@ window.__ModuleLoader__.load({
 				window.__dshOverlayWatch = true;
 				let last = '';
 				let sampleTimer = 0;
+				const isVisibleOverlay = function (el) {
+					if (!el || el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+					if (typeof el.closest === 'function' && el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+					let node = el;
+					while (node && node.nodeType === 1) {
+						const cs = window.getComputedStyle(node);
+						if (cs.display === 'none' || Number(cs.opacity) === 0) return false;
+						if (node === el && (cs.visibility === 'hidden' || cs.visibility === 'collapse')) return false;
+						node = node.parentElement;
+					}
+					const r = el.getBoundingClientRect();
+					return r.width > 1 && r.height > 1;
+				};
+				const anyVisible = function (selector, pred) {
+					const list = document.querySelectorAll(selector);
+					for (let i = 0; i < list.length; i++) {
+						if (isVisibleOverlay(list[i]) && (!pred || pred(list[i]))) return true;
+					}
+					return false;
+				};
 				const sample = function () {
 					try {
-						const drawer = document.querySelector('[role=dialog][aria-label="导航"], [role=dialog][aria-label="Navigation"]');
-						const nav = drawer !== null && drawer.getAttribute('aria-modal') === 'true';
-						const dialog = document.querySelector('[role=dialog]:not([aria-label="导航"]):not([aria-label="Navigation"])') !== null;
-						const menu = document.querySelector('[role=menu]') !== null;
-						const collapse = document.querySelector('[aria-label="收起右侧边栏"], [aria-label="Collapse right sidebar"]');
-						const right = collapse !== null && window.getComputedStyle(collapse).visibility !== 'hidden'
-							&& collapse.getBoundingClientRect().width > 0;
+						const nav = anyVisible(
+							'[role=dialog][aria-label="导航"], [role=dialog][aria-label="Navigation"]',
+							function (el) { return el.getAttribute('aria-modal') === 'true'; }
+						);
+						const dialog = anyVisible(
+							'[role=dialog]:not([aria-label="导航"]):not([aria-label="Navigation"]), [role=alertdialog]',
+							function (el) {
+								return el.getAttribute('role') === 'alertdialog' || el.getAttribute('aria-modal') === 'true';
+							}
+						);
+						const menu = anyVisible('[role=menu]');
+						const right = anyVisible('[aria-label="收起右侧边栏"], [aria-label="Collapse right sidebar"]');
 						const state = JSON.stringify({ nav: nav, dialog: dialog, menu: menu, right: right });
 						if (state !== last) {
 							last = state;

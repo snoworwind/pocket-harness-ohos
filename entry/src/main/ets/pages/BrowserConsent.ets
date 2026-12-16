@@ -45,6 +45,8 @@ export class BrowserConsentControl {
     resolve(result);
   }
 
+  isPending(): boolean { return this.pending !== undefined; }
+
   cancel(): void { this.decide(this.serial, false); }
 
   // Permanent disposal: a destroyed view/control is never reused.
@@ -122,6 +124,7 @@ export struct BrowserConsentView {
         }.width('100%').layoutWeight(1)
         this.actions(this.token)
       }.width('100%').height('100%').padding(16).backgroundColor('#FFFFFF')
+        .zIndex(10)
     }
   }
 }

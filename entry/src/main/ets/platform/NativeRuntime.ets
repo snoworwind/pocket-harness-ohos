@@ -1037,10 +1037,10 @@ export class NativeRuntime {
   private installBrowserPlugin(): void {
     const profile = this.context.filesDir + '/harness-home/profiles/web';
     const patch = profile + '/cordis.patch.yml';
-    const name = '@local/dsh-harmony-browser-v6';
+    const name = '@local/dsh-harmony-browser-v7';
     const dest = profile + '/node_modules/' + name;
-    const marker = '.pocket-harness-browser-v6';
-    const markerContent = 'pocket-harness-browser-v6\n';
+    const marker = '.pocket-harness-browser-v7';
+    const markerContent = 'pocket-harness-browser-v7\n';
     const files: string[] = ['package.json', 'index.js', 'client-relay.js', 'relay.cjs', 'credential-provider.js',
       'observe.js', 'policy.js', 'audit.js', 'launch.js'];
     const row = browserPatchRow(name);
@@ -1143,7 +1143,8 @@ export class NativeRuntime {
       'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/rsync.txt', 'LICENSES/setuptools.txt',
       'LICENSES/shfmt.txt', 'LICENSES/sqlite.txt', 'LICENSES/toybox.txt',
       'LICENSES/tree.txt', 'LICENSES/vim.txt', 'LICENSES/wheel.txt',
-      'LICENSES/xz.txt', 'LICENSES/yq.txt', 'LICENSES/zlib.txt', 'LICENSES/zstd.txt'
+      'LICENSES/xz.txt', 'LICENSES/yq.txt', 'LICENSES/zlib.txt', 'LICENSES/zstd.txt',
+      'LICENSES/agent-browser-Apache-2.0.txt', 'LICENSES/browser-use-MIT.txt', 'LICENSES/playwright-Apache-2.0.txt'
     ];
     try {
       this.ensureDir(dest);
@@ -1205,20 +1206,64 @@ export class NativeRuntime {
       if (!fs.accessSync(ca + '/serial')) { writeTxtFile(ca + '/serial', '1000\n'); }
     } catch (error) { /* 配置缺失只影响 req/ca；其它 openssl 子命令仍可用 */ }
   }
-  // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话。这里写入的是
-  // 应用内置说明：内容不同才覆盖，避免每次启动都写一遍 flash；一旦用户/Agent
-  // 改动过，内容不匹配仍会被重写，所以改动不会变成持久规则。
-  // 用户自己的规则应写到工作区的 AGENTS.md（优先级更高）。
+  // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话，并自动发现
+  // $DSH_HOME/skills/<name>/SKILL.md。这里写入常驻短说明和 Pocket Harness 内置技能：
+  // 每次启动校验，内容不同就覆盖，避免内置规则变成持久记忆；用户自己的规则应
+  // 写到工作区的 AGENTS.md（优先级更高）。
   private installBuiltinAgents(): void {
-    const target = this.context.filesDir + '/harness-home/AGENTS.md';
+    const home = this.context.filesDir + '/harness-home';
+    this.installBuiltinText('agents/AGENTS.md', home + '/AGENTS.md');
+    this.installBuiltinSkills(home);
+  }
+  // 内置技能写入 DSH 官方 user-level skills 目录。只管理带归属标记的
+  // pocket-harness-* 子目录，遇到用户已有的同名目录/文件时跳过，不覆盖。
+  private installBuiltinSkills(home: string): void {
+    const root = home + '/skills';
+    const markerText = 'pocket-harness builtin skill v1\n';
+    const skills = ['pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs'];
     try {
-      const content = this.context.resourceManager.getRawFileContentSync('agents/AGENTS.md');
+      if (fs.accessSync(root)) {
+        const rootStat = fs.lstatSync(root);
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+          console.warn('[skills] 用户 skill 目录不是普通目录，跳过内置技能写入');
+          return;
+        }
+      } else {
+        this.ensureDir(root);
+      }
+    } catch (_error) { return; }
+    for (const name of skills) {
+      try {
+        const dir = root + '/' + name;
+        const marker = dir + '/.pocket-harness-builtin';
+        if (fs.accessSync(dir)) {
+          const dirStat = fs.lstatSync(dir);
+          if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) { continue; }
+          if (!fs.accessSync(marker)) { continue; }
+          const markerStat = fs.lstatSync(marker);
+          if (markerStat.isSymbolicLink() || !markerStat.isFile() || fs.readTextSync(marker) !== markerText) { continue; }
+        } else {
+          this.ensureDir(dir);
+          if (writeTxtFile(marker, markerText) !== 0) { continue; }
+        }
+        const target = dir + '/SKILL.md';
+        if (fs.accessSync(target)) {
+          const targetStat = fs.lstatSync(target);
+          if (targetStat.isSymbolicLink() || !targetStat.isFile()) { continue; }
+        }
+        this.installBuiltinText('agents/skills/' + name + '/SKILL.md', target);
+      } catch (_error) { /* 单个技能不可写不应阻止其它技能或运行时启动 */ }
+    }
+  }
+  private installBuiltinText(resource: string, target: string): void {
+    try {
+      const content = this.context.resourceManager.getRawFileContentSync(resource);
       const text = util.TextDecoder.create('utf-8').decodeToString(content);
       if (fs.accessSync(target) && fs.readTextSync(target) === text) { return; }
     } catch (error) { /* 读不到就交给原生安装路径重写 */ }
-    const code = installRawfileFile('agents/AGENTS.md', target);
+    const code = installRawfileFile(resource, target);
     if (code !== 0) {
-      console.warn('[agents] 内置 AGENTS.md 写入失败：' + code.toString());
+      console.warn('[agents] 内置说明写入失败：' + resource + ' (' + code.toString() + ')');
     }
   }
   private installFetchPolyfill(): void {

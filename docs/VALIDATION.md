@@ -2,6 +2,55 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-16 · Agent 浏览器全部 21 个工具真机完整回归（用户报告，已验证）
+
+用户提供的真机报告：在 `danger-full-access` 预设、`browserAllowIntranet` 与 `browserAllowAllPrivate` 均关闭、未修改任何 DSH 设置的条件下，使用 Selenium 官方测试页、example.com 和一张测试后已删除的临时测试页完成全部 21 个 `browser_*` 工具测试，**未发现阻断性故障**；结束时浏览器停在 `https://example.com/`。
+
+- 导航与等待：HTTP/HTTPS `browser_open`、`browser_navigate` 后退/前进/刷新、`browser_wait` 的 `dom_idle`/文本/URL 及 1 秒超时全部通过。
+- 观察与提取：全量 `browser_observe`、`viewportOnly`、`scopeRef`、节点过多时 `truncated: true`、开放 Shadow DOM、同源 iframe 合并、跨域 iframe 的 `crossOrigin: true` 标记、`browser_text` 的 offset/limit 分页通过；可滚动区域标记为 `scrollable`。
+- 截图、坐标与鼠标：截图 1317×2127 像素对应 980×1582 CSS 视口；换算后的 `browser_click_at(46,467)` 命中按钮中心；`browser_click`、`browser_dblclick`、`browser_hover` 均触发页面变化。
+- 表单与键盘：`browser_fill` 支持 input/textarea/contenteditable，`browser_type` 可追加中文和 emoji，`browser_select` 选择成功且不存在的选项报错，`browser_set_value` 对 date/range/color 生效、对普通文本框被拒绝，`browser_check` 支持原生复选/单选/ARIA switch 和 Shadow DOM 内复选框；Backspace、Enter、Tab/Shift+Tab、Control+a 后全选并清除均成功。
+- 滚动、拖拽、上传、下载：整页及可滚动 div/textarea 滚到 400；拖拽后页面显示 dropped；单文件与 2 文件上传成功、无效路径报错；下载记录显示 `file_1.txt` 状态 finished、14/14 字节。
+- 错误处理：离屏点击、等待超时、禁用/只读控件填写、对非复选控件调用 check、不存在的 select 选项、不存在的上传文件、不支持 set_value 的元素、非 HTTP(S)（file/ftp/data/javascript/about:blank）、带凭据 URL、回环和内网地址均按预期被拒绝。
+
+保留的已知限制：离屏 `browser_click` 有时自动滚动后成功、有时返回 `outside the viewport`，`browser_check` 也可能因离屏失败（滚动并重新 observe 后成功）；`contenteditable` 内容不会被 `browser_text` 提取，但 `browser_fill` 自检成功且截图确认写入；`about:blank` 不能经 `browser_open` 打开，因此该入口未复测；跨域 iframe 仅有 `crossOrigin` 标记；`truncated: true` 表示结果被截断，精简页面后可完整观察；当前没有 JS 对话框处理接口，本轮未触发（避免页面卡住）。测试中出现一次自动审查传输错误，重试后恢复；未切换预设验证其它预设的权限拒绝。清理：临时公开测试页已删除并确认返回 404，`$TMPDIR` 临时文件已清理；下载测试产生的 14 字节 `file_1.txt` 仍保留在浏览器下载缓存。
+
+## 2026-12-16 · 版本号提升到 0.2.2.0（20）（宿主构建通过，真机待验收）
+
+`AppScope/app.json5` 的 `versionName` 从 `0.2.1.2` 提升到 `0.2.2.0`，`versionCode` 从 19 提升到 20；`README.md` 与 `README.en.md` 的当前版本同步更新。Windows 宿主测试 304 通过、65 跳过；WSL 369 通过；干净构建及签名通过，HAP 内 `module.json` 已核对为 `0.2.2.0` / `20`。新版本号 HAP 尚未安装到手机。
+
+## 2026-12-16 · 手册迁移为 DSH 官方按需 skills（宿主验证，真机未验收）
+
+将 `browser.md`、`documents.md`、`python.md` 从自维护手册迁移为 `rawfile/agents/skills/pocket-harness-{browser,documents,python-docs}/SKILL.md`，带合法的 YAML frontmatter `name`/`description`。启动时 `NativeRuntime.installBuiltinSkills()` 把它们写入 DSH 官方 user-level 根目录 `$DSH_HOME/skills/`，由 `dsh-skill-filesystem` 自动发现并只向模型展示 `name`/`description`，相关任务再通过 `skill` 工具加载正文。`AGENTS.md` 只保留短说明和这三个技能名的导航，不再维护手册文件路径。各技能子目录带 `.pocket-harness-builtin` 归属标记；与用户同名目录、符号链接等冲突时跳过写入，不覆盖用户 skill。官方 bundled/preset skill 本身不在该目录，也不使用此标记；DSH 允许高优先级项目 skill 遮蔽同名技能。本机用随包 YAML 解析器验证了三个 frontmatter，Windows 宿主测试 304 通过、65 跳过；WSL 369 通过；ArkTS 干净构建通过。真机能否在 skill 目录中立即看到并加载这三个技能未验收。
+
+## 2026-12-16 · 手册改用 Pocket Harness 专属目录并保护已有用户文件（宿主验证，真机未验收）
+
+前一版把内置手册写到通用的 `$DSH_HOME/manuals/`，可能与用户已有文件冲突。现改为 `$DSH_HOME/.pocket-harness/manuals/`，并在 `.pocket-harness/.builtin-manuals` 写入归属标记。若根目录或手册目录是符号链接/非目录、归属标记缺失或内容不符，或专属根目录已存在但非空且无归属标记，则跳过手册写入并保留用户目录；旧的 `$DSH_HOME/manuals/` 不再写入也不删除。AGENTS 导航、仓库文档与 `tests/browser-data-isolation.cjs` 已同步新路径和冲突检查。
+
+## 2026-12-16 · 内嵌说明拆分导航页与按需使用手册（宿主验证，真机未验收）
+
+将随启动写入的 `$DSH_HOME/AGENTS.md` 收敛为每次对话都需要知道的短说明和手册目录；浏览器、LibreOffice 文档、Python 文档与图像库拆为 `$DSH_HOME/manuals/browser.md`、`documents.md`、`python.md`。`NativeRuntime.installBuiltinAgents()` 启动时逐个校验并覆盖 AGENTS.md 与三份手册（内容相同则不写），构建产物已确认包含四个 rawfile 文件。`AGENTS.md` 从约 3 KB 缩短到约 1.7 KB，具体用法留在按需手册；`tests/browser-data-isolation.cjs` 断言导航页保持简短、三份手册被链接并被安装循环覆盖，同时验证手册内容。Windows 宿主测试 304 通过、65 跳过；WSL 369 全部通过；ArkTS 干净构建通过。真机手册实际落入沙箱行为未验收。
+
+## 2026-12-16 · 拒绝原因细分与内置 AGENTS.md 已知限制（宿主验证，真机未验收）
+
+原生桥现在为空白/不可观察页面返回 `PageUnavailable`，为仍在等待自动确认的导航返回 `NavigationPending`，其它授权/会话/页面过期仍使用通用 `Denied`。插件把前两者映射为不同且可操作的调用提示，不改授权边界，也不发送网页文本。内嵌 `entry/src/main/resources/rawfile/agents/AGENTS.md` 同步补充引用只在最近快照有效、`browser_wait` 15 秒上限、iframe 坐标、下载与空白页行为、后台截图偶发旧帧、极少数导航竞态和状态条生命周期说明；首次启动后随 rawfile 同步到 `$DSH_HOME/AGENTS.md`。Windows 宿主测试 304 通过、65 跳过；WSL 369 全部通过；桥接模拟与干净构建通过。手机本轮未连接，真机提示显示与新说明实际注入未验收。
+
+## 2026-12-16 · 附件导航释放自动确认与空白页下载记录（宿主验证，真机未验收）
+
+针对新版手机报告：WebDownloadDelegate 的 onBeforeDownload 开始下载时通知 BrowserBridge 释放该次附件导航的自动确认等待；只读 `browser_downloads` 在 `about:blank` 上仍允许查询，其他页面操作限制不变。不会把旧页面标为已确认，后续每次操作仍重新经过会话、页面和策略检查。`scripts/test-browser-bridge.cjs` 覆盖下载开始后 `downloads` 成功、空白页下载历史可读以及超时释放；Windows 宿主测试 303 通过、65 跳过，WSL 368 通过，干净构建通过。手机本轮未连接，真机下载路径未验收。
+
+## 2026-12-16 · 旧测试报告的自动确认恢复、iframe 坐标与后台截图（宿主验证，真机未验收）
+
+依据上一轮手机 Agent 的完整工具报告修复三处：`browser_wait` 等待导航自动确认超时后会释放 pending 绑定、返回明确超时并允许下一次请求重新通过正常策略检查；同源多级 iframe 内元素的 `viewportOnly.box` 累加顶层视口偏移，离屏 iframe 的内容不再混入；浏览器不可见或应用后台时截图优先请求 ArkWeb `webPageSnapshot`（2.5 秒超时），失败或宽高比不符时回退 ComponentSnapshot。`observe.js` 与随包 `observe.js`、生成的 `BrowserObserveScript.ets` 已同步。Windows 宿主测试 303 通过、65 跳过，WSL 368 全部通过，`scripts/test-browser-bridge.cjs` 通过，ArkTS 干净构建通过。本轮设备未连接，以上真机行为未验收；下载附件后的恢复、真实 iframe box 点击及后台截图新鲜度需在真机复测。
+
+## 2026-12-16 · 后台浏览器等待超时与中继过期重连（真机已验证）
+
+覆盖安装修复版并强制重启应用，右侧栏保持收起。真机 Agent 对 Selenium `web-form.html` 依次执行 `browser_open`、`browser_wait(dom_idle, 15000)`、`browser_observe`、`browser_screenshot`，全部成功，侧栏没有自动展开。空闲超过五分钟后，原生面板显示“Agent 未连接”；此时再调用 `browser_observe` 和 `browser_screenshot` 成功重连，仍是原页面。另在 `https://httpbin.org/delay/3?k=1` 上于打开后立即调用 `browser_wait(dom_idle, 200)`，返回普通 `Wait timed out before condition (dom_idle) was met` 而不是 `denied`，随后的 15000 ms 等待和观察成功。Windows 宿主测试 301 通过、65 跳过；WSL 366 通过、0 跳过。其余页面交互、弹窗及分栏边界未在本轮全量复测。
+
+## 2026-12-16 · 共享浏览器黑屏与标签关闭（真机已验证）
+
+在 `d0bd932` 上复现：浏览器已上报有效可见矩形，但屏幕只显示标签栏。原生树中的 `__Common__` 包装层覆盖了标签关闭区域。将层级属性移到浏览器定位容器及授权面板的根节点后，覆盖安装并启动，确认恢复的共享浏览器显示地址栏和就绪页；点击标签栏 × 后共享浏览器标签消失。未验收后台网页持续重绘、浮动分栏和原生地址栏关闭按钮。
+
 ## 2026-12-15 · 0.2.1.2 最终真机完整回归（main `caae675`，已验证）
 
 - **环境**：设备端 Agent 在最新 `main`（`caae675`）重新执行完整回归；测试时真机为 HarmonyOS 7.0.0.130（API 26.0.1）。仓库运行时清单与安装运行时均为 `0.3.0-rc.2-a5dd4c667cda`，Node.js `v26.15.0`。此前报告的 `137c3da` 是设备工作区本地仓库未更新，不代表最终源码。

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { observePage, buildObserveScript, buildClickScriptTemplate, buildHoverScript, buildHoverScriptTemplate, buildInputScriptTemplate, buildPressScriptTemplate, buildSelectScriptTemplate, textPage, buildTextScript, buildTextScriptTemplate } from './observe.js';
+import { observePage, buildObserveScript, buildObserveScriptTemplate, buildClickAtScriptTemplate, buildSetValueScriptTemplate, buildUploadFilesScriptTemplate, buildClickScriptTemplate, buildDblClickScriptTemplate, buildCheckScriptTemplate, buildDragScriptTemplate, buildScrollElementScriptTemplate, buildWaitProbeScriptTemplate, buildHoverScript, buildHoverScriptTemplate, buildInputScriptTemplate, buildPressScriptTemplate, buildSelectScriptTemplate, textPage, buildTextScript, buildTextScriptTemplate } from './observe.js';
 import vm from 'node:vm';
 
 const text = value => ({ nodeType: 3, nodeValue: value });
@@ -33,7 +33,11 @@ test('editable and ARIA textbox subtrees never reveal user-entered text', () => 
     element('div', [text('secret')], { contenteditable: 'plaintext-only' }),
     element('div', [text('secret')], { role: 'textbox' }),
     element('div', [text('secret')], { role: 'searchbox' }), inherited]);
-  assert.deepEqual(observePage(documentFor(body), view).items, [{ type: 'text', text: 'visible' }]);
+  const observed = observePage(documentFor(body), view);
+  assert.equal(JSON.stringify(observed).includes('secret'), false, 'user-entered text inside editable regions must never leak');
+  assert.equal(observed.items[0].type, 'text');
+  assert.equal(observed.items[0].text, 'visible');
+  assert.equal(observed.items.filter(item => item.type === 'element').length, 5, 'editable controls are still targetable');
 });
 
 test('bounds number, length and total output', () => {
@@ -129,10 +133,19 @@ test('ArkTS script templates stay byte-identical to the generated ones', async (
   const source = fs.readFileSync(new URL('../../entry/src/main/ets/pages/BrowserObserveScript.ets', import.meta.url), 'utf8');
   const pairs = [
     ['BROWSER_OBSERVE_SCRIPT', buildObserveScript()],
+    ['BROWSER_OBSERVE_SCRIPT_TEMPLATE', buildObserveScriptTemplate()],
+    ['BROWSER_CLICK_AT_SCRIPT_TEMPLATE', buildClickAtScriptTemplate()],
+    ['BROWSER_SET_VALUE_SCRIPT_TEMPLATE', buildSetValueScriptTemplate()],
+    ['BROWSER_UPLOAD_FILES_SCRIPT_TEMPLATE', buildUploadFilesScriptTemplate()],
     ['BROWSER_CLICK_SCRIPT_TEMPLATE', buildClickScriptTemplate()],
     ['BROWSER_INPUT_SCRIPT_TEMPLATE', buildInputScriptTemplate()],
     ['BROWSER_PRESS_SCRIPT_TEMPLATE', buildPressScriptTemplate()],
     ['BROWSER_SELECT_SCRIPT_TEMPLATE', buildSelectScriptTemplate()],
+    ['BROWSER_DBLCLICK_SCRIPT_TEMPLATE', buildDblClickScriptTemplate()],
+    ['BROWSER_CHECK_SCRIPT_TEMPLATE', buildCheckScriptTemplate()],
+    ['BROWSER_DRAG_SCRIPT_TEMPLATE', buildDragScriptTemplate()],
+    ['BROWSER_SCROLL_ELEMENT_SCRIPT_TEMPLATE', buildScrollElementScriptTemplate()],
+    ['BROWSER_WAIT_PROBE_SCRIPT_TEMPLATE', buildWaitProbeScriptTemplate()],
     ['BROWSER_HOVER_SCRIPT_TEMPLATE', buildHoverScriptTemplate()],
     ['BROWSER_TEXT_SCRIPT_TEMPLATE', buildTextScriptTemplate()]
   ];

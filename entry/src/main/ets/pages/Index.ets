@@ -218,17 +218,22 @@ struct Index {
   private browserConsent: BrowserConsentControl = new BrowserConsentControl();
   private browserBridge?: BrowserBridge;
   // 不可信的主 GUI 标签，不是会话认证凭据。
-  private browserSessionId: string = '';
+  @State private browserSessionId: string = '';
   private browserAgentEpoch: number = 0;
   private browserLaunchId: string = '';
   private browserLaunchSession: string = '';
-  private browserHostForeground: boolean = true;
+  @State private browserHostForeground: boolean = true;
   @State private browserAgentMessage: string = '';
   @State private browserAgentConnected: boolean = false;
+  // 已由 Agent 或用户实际使用过共享浏览器；关掉标签/切走/掉线都不清除，
+  // 只有状态条“停止”才同时清除页面数据和这个状态。
+  @State private browserInUse: boolean = false;
   @State private browserAllowIntranet: boolean = false;
   @State private browserAllowAllPrivate: boolean = false;
   private stopBrowserAgent(message: string): void {
     this.browserAgentEpoch++;
+    this.browserLaunchId = '';
+    this.browserLaunchSession = '';
     this.browserConsent.cancel();
     const bridge = this.browserBridge;
     this.browserBridge = undefined;
@@ -241,7 +246,7 @@ struct Index {
   private startBrowserAgent(): boolean {
     this.stopBrowserAgent('');
     const runtime = this.runtime;
-    if (!runtime || !this.browserAvailable() || this.browserControl.currentGeneration() === null ||
+    if (!runtime || !this.browserSurfaceReady || !this.browserAvailable() || this.browserControl.currentGeneration() === null ||
       this.browserSessionId === '') { this.browserAgentMessage = '浏览器或当前会话不可用'; return false; }
     const epoch = ++this.browserAgentEpoch;
     const visibleSessionId = (): string | null => this.browserSessionId !== '' ? this.browserSessionId : null;
@@ -308,6 +313,7 @@ struct Index {
       bridge.start();
       if (epoch === this.browserAgentEpoch) {
         this.browserAgentConnected = true;
+        this.browserInUse = true;
         this.browserAgentMessage = '浏览器 Agent 已连接；受限模式下每次操作仍需确认。';
         return true;
       }
@@ -322,7 +328,14 @@ struct Index {
   @State private browserTop: number = 0;
   @State private browserWidth: number = 0;
   @State private browserHeight: number = 0;
+  @State private measuredWindowWidth: number = 0;
+  @State private measuredWindowHeight: number = 0;
+  private browserSurfaceReady: boolean = false;
   @State private browserVisible: boolean = false;
+  @State private browserFloating: boolean = false;
+  @State private browserStageId: string = '';
+  private browserStageGeneration: number = 0;
+  private browserStageSeq: number = 0;
   @State private stageWidth: number = 0;
   @State private stageHeight: number = 0;
   // 右侧栏终端 tab 的矩形（页面 CSS 像素 == vp），由页面的桥消息更新。
@@ -375,6 +388,7 @@ struct Index {
   private webDialog: boolean = false;
   private webRight: boolean = false;
   private webNav: boolean = false;
+  @State private webOverlayOpen: boolean = false;
   private keepAliveOn: boolean = false;
   private keepAliveDesired: boolean = false;
   private keepAliveInFlight: boolean = false;
@@ -435,17 +449,24 @@ struct Index {
   private uiWatchRunning: boolean = false;
   private readonly uiWatchScript: string =
     "(function(){try{" +
-    "var d=document.querySelector('[role=dialog][aria-label=\"导航\"],[role=dialog][aria-label=\"Navigation\"]');" +
+    "var vis=function(el){if(!el||el.hidden||el.getAttribute('aria-hidden')==='true'){return false;}" +
+    "if(el.closest&&el.closest('[hidden],[inert],[aria-hidden=\"true\"]')){return false;}" +
+    "var node=el;while(node&&node.nodeType===1){var cs=getComputedStyle(node);" +
+    "if(cs.display==='none'||Number(cs.opacity)===0){return false;}" +
+    "if(node===el&&(cs.visibility==='hidden'||cs.visibility==='collapse')){return false;}" +
+    "node=node.parentElement;}" +
+    "var r=el.getBoundingClientRect();return r.width>1&&r.height>1;};" +
+    "var anyVis=function(sel,pred){var list=document.querySelectorAll(sel);" +
+    "for(var i=0;i<list.length;i++){if(vis(list[i])&&(!pred||pred(list[i]))){return true;}}return false;};" +
     "var s=document.querySelector('[data-conversation-session]');" +
     "var ready=!!s&&(s.getAttribute('data-conversation-session')||'').length>0;" +
     "var boot=!!document.querySelector('[data-dsh-boot]');" +
     "var home=!boot&&!!document.querySelector('[data-composer-seat]');" +
-    "var nav=!!d&&d.getAttribute('aria-modal')==='true';" +
-    "var other=document.querySelector('[role=dialog]:not([aria-label=\"导航\"])');" +
-    "var menu=!!document.querySelector('[role=menu]');" +
-    "var rb=document.querySelector('[aria-label=\"收起右侧边栏\"]');" +
-    "var right=!!rb&&getComputedStyle(rb).visibility!=='hidden'&&rb.getBoundingClientRect().width>0;" +
-    "return JSON.stringify({nav:nav,dialog:!!other,menu:menu,right:right,ready:ready,home:home,session:s?s.getAttribute('data-conversation-session'):''});" +
+    "var nav=anyVis('[role=dialog][aria-label=\"导航\"],[role=dialog][aria-label=\"Navigation\"]',function(el){return el.getAttribute('aria-modal')==='true';});" +
+    "var dialog=anyVis('[role=dialog]:not([aria-label=\"导航\"]):not([aria-label=\"Navigation\"]),[role=alertdialog]',function(el){return el.getAttribute('role')==='alertdialog'||el.getAttribute('aria-modal')==='true';});" +
+    "var menu=anyVis('[role=menu]');" +
+    "var right=anyVis('[aria-label=\"收起右侧边栏\"],[aria-label=\"Collapse right sidebar\"]');" +
+    "return JSON.stringify({nav:nav,dialog:dialog,menu:menu,right:right,ready:ready,home:home,session:s?s.getAttribute('data-conversation-session'):''});" +
     "}catch(e){return '{}';}})()";
 
   private sampleUiState(): void {
@@ -462,7 +483,10 @@ struct Index {
             ? state['session'] as string : '';
           if (session !== this.browserSessionId) {
             this.browserSessionId = session;
+            this.browserLaunchId = '';
+            this.browserLaunchSession = '';
             if (this.browserBridge) { this.stopBrowserAgent('当前会话已变化，浏览器 Agent 已停止。'); }
+            this.browserControl.setVisible(this.browserAvailable());
           }
           if (state['ready'] === true) { this.markWebReady(); }
           else if (state['home'] === true) { this.armReadyFallback(); }
@@ -470,6 +494,7 @@ struct Index {
           this.webDialog = state['dialog'] === true;
           this.webMenu = state['menu'] === true;
           this.webRight = state['right'] === true;
+          this.webOverlayOpen = this.webMenu || this.webDialog || this.webNav;
         } catch (error) { /* 解析失败时保留上一次状态 */ }
       }).catch(() => {});
     } catch (error) { /* Web 未挂载 */ }
@@ -536,10 +561,8 @@ struct Index {
       if (expectedId !== '') { fs.unlinkSync(file); }
       return false;
     }
-    // 已绑定到别的会话时需要前台才能切换；从未打开过面板（会话为空）时
-    // 可以直接创建隐藏实例，后台也允许（自动预设在后台仍可操作）。
-    if (session !== this.browserSessionId && this.browserSessionId !== '' &&
-      !this.browserHostForeground) { return false; }
+    // 会话由 GUI 同步；异会话请求不能占用本轮轮询，否则较新的请求会饿死当前会话。
+    if (this.browserSessionId !== '' && session !== this.browserSessionId) { return false; }
     if (id !== this.browserLaunchId) {
       const script = '(function(){return typeof window.__dshOpenAgentBrowser === "function" && ' +
         'window.__dshOpenAgentBrowser(' + JSON.stringify(session) + ');})()';
@@ -554,10 +577,9 @@ struct Index {
         if (opened.startsWith('"')) {
           try { opened = JSON.parse(opened) as string; } catch (_error) { opened = ''; }
         }
-        // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话；侧栏
-        // 是否展开、浏览器 tab 是否已存在都不影响返回值。没有别的会话占用
-        // 浏览器时直接挂隐藏实例（容器 visibility: Hidden），用户之后打开
-        // 侧栏仍会选中同一个实例。helper 返回 false 时不挂载，保留可见会话校验。
+        // __dshOpenAgentBrowser 返回 true 只说明请求来自当前可见会话，不改变
+        // 任何侧栏或标签状态。没有别的会话占用浏览器时直接使用主界面下方的预挂载
+        // 实例，用户需要查看时可主动打开「共享浏览器」看到同一个实例。
         const sessionAvailable = this.browserSessionId === '' || this.browserSessionId === session;
         if (opened === 'true' && Date.now() < deadline && fs.accessSync(file) && sessionAvailable) {
           if (this.browserSessionId === '') {
@@ -577,7 +599,9 @@ struct Index {
     if (this.browserAvailable() && this.browserControl.currentGeneration() === null) {
       try { this.browserControl.setVisible(true); } catch (_error) {}
     }
-    if (this.browserLaunchSession === session && this.browserAvailable() &&
+    if (this.browserLaunchSession === session && this.browserSessionId === session &&
+      this.browserSurfaceReady && this.stageWidth > 1 &&
+      this.stageHeight > 1 && this.browserAvailable() &&
       this.browserControl.currentGeneration() !== null && !this.browserBridge && this.startBrowserAgent()) {
       this.browserLaunchSession = '';
     }
@@ -668,18 +692,30 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (this.browserActuallyVisible()) {
-      // 返回手势只收起侧栏：原生浏览器实例、页面和 Agent 会话都继续存活，重新
-      // 展开侧栏就能接着用。只有 tab 上的 ×（或页面关 tab）才调用 closeBrowser。
+    if (this.browserConsent.isPending()) {
+      this.browserConsent.cancel();
+      return true;
+    }
+    if (this.browserActuallyVisible() && !this.browserFloating) {
+      // 返回手势只收起停靠侧栏：原生浏览器实例、页面和 Agent 会话都继续存活，重新
+      // 展开侧栏就能接着用；浮动面板不归侧栏收起控制，交由页面常规返回处理。
+      // 标签 × / 原生“关闭”只调用 closeBrowserTab；真正停止只走状态条。
       this.collapseRightSidebar();
       // 收起由页面异步完成。页面没响应（脚本报错、aria-label 失效）时不能把用户
-      // 困在浮层里：下一拍仍然可见就退回原来的关闭行为。记录触发时的会话与状态，
-      // 避免用户迅速重新展开后被旧定时器误关。
+      // 困在浮层里：下一拍仍然可见就关闭浏览器标签（不停止浏览器）。记录触发时的 stage、代数与会话，
+      // 避免用户迅速重新展开、切换会话或切出浮层后被旧定时器误关。
       if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); }
       const backAt = Date.now();
+      const triggerStageId = this.browserStageId;
+      const triggerGen = this.browserStageGeneration;
+      const triggerSession = this.browserSessionId;
       this.backFallbackTimer = setTimeout(() => {
         this.backFallbackTimer = -1;
-        if (this.browserActuallyVisible() && Date.now() - backAt >= 750) { this.closeBrowser(); }
+        if (this.browserActuallyVisible() && !this.browserFloating && !this.webOverlayOpen &&
+          this.browserStageId === triggerStageId && this.browserStageGeneration === triggerGen &&
+          this.browserSessionId === triggerSession && Date.now() - backAt >= 750) {
+          this.closeBrowserTab();
+        }
       }, 800);
       return true;
     }
@@ -1067,22 +1103,61 @@ struct Index {
 
   // 把页面上报矩形裁到当前容器，屏幕旋转或键盘改变大小后也重新裁剪。
   private browserClipLeft(): number { return Math.max(0, Math.min(this.stageWidth, this.browserLeft)); }
-  private browserClipTop(): number { return Math.max(0, Math.min(this.stageHeight, this.browserTop)); }
+  private browserViewportHeight(): number {
+    return Math.max(0, this.stageHeight - this.insetTop - this.insetBottom);
+  }
+  private browserClipTop(): number { return Math.max(0, Math.min(this.browserViewportHeight(), this.browserTop)); }
   private browserClipWidth(): number {
     return Math.max(0, Math.min(this.stageWidth, this.browserLeft + this.browserWidth) - this.browserClipLeft());
   }
   private browserClipHeight(): number {
-    return Math.max(0, Math.min(this.stageHeight, this.browserTop + this.browserHeight) - this.browserClipTop());
+    return Math.max(0, Math.min(this.browserViewportHeight(), this.browserTop + this.browserHeight) - this.browserClipTop());
+  }
+  // 浏览器 Web 的尺寸固定在侧栏“完全打开”时的大小。侧栏推开/收起时页面里
+  // 的浏览器 tab 只是被 translateX 平移，DOM 矩形的宽高不变；这里直接使用
+  // 完整矩形并裁到主 Web 视口，避免按可见裁剪区逐帧缩放 ArkWeb 视口，
+  // 导致网页重排、卡顿以及截图/坐标点击不一致。
+  private browserMeasurementCurrent(): boolean {
+    // 可见时优先采用正在上报的 DOM 矩形。旋转时 DOM resize 和 ArkUI
+    // onAreaChange 顺序不确定，不能因最后一次 DOM 上报较早而一直隐藏。
+    return this.browserVisible || (Math.abs(this.measuredWindowWidth - this.stageWidth) < 1 &&
+      Math.abs(this.measuredWindowHeight - (this.stageHeight - this.insetTop - this.insetBottom)) < 1);
+  }
+  private browserOpenWidth(): number {
+    if (this.browserWidth > 1 && this.browserMeasurementCurrent()) {
+      return this.stageWidth > 1 ? Math.min(this.stageWidth, this.browserWidth) : this.browserWidth;
+    }
+    if (this.stageWidth > 1) {
+      // 手机窄屏上 DSH 右侧栏自动全屏；宽屏首次打开前按默认比例估算。
+      return this.stageWidth < 768 ? this.stageWidth : Math.max(300, Math.round(this.stageWidth * 0.45));
+    }
+    return 400;
+  }
+  private browserOpenHeight(): number {
+    const viewportHeight = Math.max(0, this.stageHeight - this.insetTop - this.insetBottom);
+    if (this.browserHeight > 1 && this.browserMeasurementCurrent()) {
+      return viewportHeight > 1 ? Math.min(this.browserHeight, viewportHeight) : this.browserHeight;
+    }
+    // 右侧栏完全打开时的 tab 内容区高度 = 主 Web 视口高度 - DSH dockkit 的 38vp 标签条。
+    return viewportHeight > 38 ? viewportHeight - 38 : 600;
   }
   private browserActuallyVisible(): boolean {
-    // 启动遮罩必须吃掉触摸；两个原生 tab 同时报可见时终端在上层。
-    return this.webReady && this.showBrowser && this.browserVisible &&
-      !(this.showTerminal && this.termVisible) && this.browserClipWidth() > 1 && this.browserClipHeight() > 1;
+    // 浏览器展示只取决于自身有效 stage、未被页面浮层（菜单/对话框/导航抽屉）遮挡
+    // 以及有效裁剪区域，不再与终端或其他侧栏组件硬编码互斥。
+    return this.webReady && this.showBrowser && this.browserStageId !== '' &&
+      this.browserVisible && !this.webOverlayOpen &&
+      this.browserClipWidth() > 1 && this.browserClipHeight() > 1;
   }
   private browserAvailable(): boolean {
     // 后台不再等于不可用：桥保留，auto / danger-full-access 下操作照常放行。
     // 需要人工确认的路径在 host.authorize 里单独按前景失败关闭。
     return this.webReady && this.showBrowser && this.browserSessionId !== '';
+  }
+  // 从未打开侧栏时也要让 Web 落在窗口内。收起时置于不透明主界面下，
+  // 不依赖离屏组件的首帧绘制，也不拿平移动画最后一帧的位置作为停放位置。
+  private browserStageLeft(): number {
+    if (this.browserActuallyVisible()) { return this.browserClipLeft(); }
+    return Math.max(0, this.stageWidth - this.browserOpenWidth());
   }
 
   private closeBrowser(): void {
@@ -1092,58 +1167,153 @@ struct Index {
     // attach 一个 BrowserView，保留实例才能让下一次工具调用直接重连。
     this.browserControl.reset();
     this.browserVisible = false;
+    this.browserFloating = false;
+    this.browserStageId = '';
+    this.measuredWindowWidth = 0;
+    this.measuredWindowHeight = 0;
+    this.browserInUse = false;
+    this.closeBrowserTab();
+  }
+  private browserStatusBarVisible(): boolean {
+    return this.webReady && this.url !== '' && this.showBrowser && this.browserInUse && !this.browserVisible;
+  }
+  private browserStatusBarHeight(): number {
+    return this.browserStatusBarVisible() ? 36 : 0;
+  }
+  // 用户点状态条“查看”：通过页面插件的 sidebarRight 服务打开同一个共享浏览器标签。
+  private showBrowserTab(): void {
+    if (!this.webReady || this.browserSessionId === '') { return; }
+    const session = this.browserSessionId;
     try {
       this.controller.runJavaScript(
-        '(function(){if(window.__dshBrowserClosed)window.__dshBrowserClosed();})()'
+        '(function(){try{return typeof window.__dshShowAgentBrowser === "function" && window.__dshShowAgentBrowser(' +
+        JSON.stringify(session) + ');}catch(e){return false;}})()'
+      ).catch(() => {});
+    } catch (error) { /* Web 未挂载 */ }
+  }
+  // 标签的 × 和原生“关闭”只关闭这个标签，不改变浏览器实例、页面、数据或中继。
+  private closeBrowserTab(): void {
+    if (!this.webReady || this.browserSessionId === '') { return; }
+    const session = this.browserSessionId;
+    try {
+      this.controller.runJavaScript(
+        '(function(){try{if(typeof window.__dshCloseAgentBrowserTabs === "function" && window.__dshCloseAgentBrowserTabs(' +
+        JSON.stringify(session) + '))return true;if(typeof window.__dshBrowserClosed === "function"){window.__dshBrowserClosed();return true;}return false;}catch(e){return false;}})()'
       ).catch(() => {});
     } catch (error) { /* Web 未挂载 */ }
   }
 
+  private resetBrowserStageState(): void {
+    if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1; }
+    this.browserStageId = '';
+    this.browserStageGeneration = 0;
+    this.browserStageSeq = 0;
+    this.browserVisible = false;
+    this.browserFloating = false;
+    this.browserLaunchId = '';
+    this.browserLaunchSession = '';
+    this.termVisible = false;
+    this.webMenu = false;
+    this.webDialog = false;
+    this.webNav = false;
+    this.webRight = false;
+    this.webOverlayOpen = false;
+  }
+
+  private parseBrowserStageId(raw: Object | undefined): string {
+    return typeof raw === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw) ? raw : '';
+  }
+
+  private parsePositiveInt(raw: Object | undefined, maxValue: number): number {
+    if (typeof raw !== 'number') { return 0; }
+    return Number.isSafeInteger(raw) && raw > 0 && raw <= maxValue ? raw : 0;
+  }
+
+  private parseFiniteCoord(raw: Object | undefined, minValue: number, maxValue: number): number | null {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) { return null; }
+    return raw >= minValue && raw <= maxValue ? raw : null;
+  }
+
+  // 仅用于布局与 stage 生命周期排序，绝不作为控制授权凭据。
+  // 限制 generation 上限与单次跳跃步长，防止异常/恶意消息推进至 MAX_SAFE_INTEGER 锁死后续合法 stage。
+  private acceptBrowserStage(stageId: string, generation: number, seq: number, allowNewStage: boolean): boolean {
+    if (stageId === '' || generation <= 0 || seq <= 0) { return false; }
+    if (generation < this.browserStageGeneration) { return false; }
+    if (generation === this.browserStageGeneration) {
+      if (this.browserStageId === '' || stageId !== this.browserStageId) { return false; }
+      if (seq <= this.browserStageSeq) { return false; }
+      this.browserStageSeq = seq;
+      return true;
+    }
+    if (!allowNewStage) { return false; }
+    if (generation - this.browserStageGeneration > 64) { return false; }
+    this.browserStageId = stageId;
+    this.browserStageGeneration = generation;
+    this.browserStageSeq = seq;
+    return true;
+  }
+
   private onTermBridge(text: string): void {
     const prefix = 'DSH_TERM:' + this.bridgeNonce + ':';
-    if (text.indexOf(prefix) !== 0) { return; }
+    if (text.length > 8192 || text.indexOf(prefix) !== 0) { return; }
     try {
-      const message = JSON.parse(text.slice(prefix.length)) as Record<string, Object>;
-      const op = message['op'] as string;
+      const parsed: Object = JSON.parse(text.slice(prefix.length)) as Object;
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) { return; }
+      const message = parsed as Record<string, Object>;
+      const op = typeof message['op'] === 'string' ? message['op'] as string : '';
       const owner = typeof message['owner'] === 'string' ? message['owner'] as string : '';
+      const stageId = this.parseBrowserStageId(message['stageId']);
+      const stageGeneration = this.parsePositiveInt(message['generation'], 1000000);
+      const stageSeq = this.parsePositiveInt(message['seq'], 10000000);
       if (op === 'browserOpen') {
         // 页面只能请求展示空面板，不能指定原生浏览器的初始地址。
+        if (!this.acceptBrowserStage(stageId, stageGeneration, stageSeq, true)) { return; }
         this.showBrowser = true;
+        this.browserInUse = true;
         this.browserVisible = false;
         if (!this.browserAgentConnected) { this.browserAgentMessage = ''; }
       } else if (op === 'browserBounds') {
+        if (!this.acceptBrowserStage(stageId, stageGeneration, stageSeq, false)) { return; }
         const label = message['sessionId'];
         const sessionId = typeof label === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(label) ? label : '';
         if (sessionId !== this.browserSessionId) {
           this.browserSessionId = sessionId;
+          this.browserLaunchId = '';
+          this.browserLaunchSession = '';
           if (this.browserBridge) { this.stopBrowserAgent('当前会话已变化，浏览器 Agent 已停止。'); }
         }
-        const left = Number(message['left']);
-        const top = Number(message['top']);
-        const width = Number(message['width']);
-        const height = Number(message['height']);
-        if (!Number.isFinite(left) || !Number.isFinite(top) ||
-          !Number.isFinite(width) || !Number.isFinite(height)) { return; }
-        this.browserLeft = left;
-        this.browserTop = top;
-        this.browserWidth = Math.max(1, width);
-        this.browserHeight = Math.max(1, height);
-        const nextVisible = message['visible'] === true && width > 1 && height > 1;
+        const left = this.parseFiniteCoord(message['left'], -100000, 100000);
+        const top = this.parseFiniteCoord(message['top'], -100000, 100000);
+        const width = this.parseFiniteCoord(message['width'], 0, 100000);
+        const height = this.parseFiniteCoord(message['height'], 0, 100000);
+        if (left === null || top === null || width === null || height === null) { return; }
+        // display:none 的隐藏会话会短暂上报 0×0；忽略这种矩形，保留最近一次
+        // 完整尺寸。侧栏平移时宽高保持完整矩形，只更新位置和可见性。
+        const hasRect = width > 1 && height > 1;
+        if (hasRect) {
+          this.browserLeft = left;
+          this.browserTop = top;
+          this.browserWidth = width;
+          this.browserHeight = height;
+          this.measuredWindowWidth = this.stageWidth;
+          this.measuredWindowHeight = this.stageHeight - this.insetTop - this.insetBottom;
+        }
+        const nextVisible = message['visible'] === true && hasRect;
         if (nextVisible !== this.browserVisible && this.backFallbackTimer >= 0) {
           clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1;
         }
         this.browserVisible = nextVisible;
+        this.browserFloating = nextVisible && message['isFloating'] === true;
         this.showBrowser = true;
       } else if (op === 'browserVisible') {
+        if (!this.acceptBrowserStage(stageId, stageGeneration, stageSeq, false)) { return; }
         const nextVisible = message['visible'] === true;
         if (nextVisible !== this.browserVisible && this.backFallbackTimer >= 0) {
           clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1;
         }
         this.browserVisible = nextVisible;
-      } else if (op === 'browserClose') {
-        this.stopBrowserAgent('浏览器已关闭，浏览器 Agent 已停止。');
-        this.browserControl.reset();
-        this.browserVisible = false;
+        if (!nextVisible || message['unmounted'] === true) { this.browserFloating = false; }
+        if (message['unmounted'] === true) { this.browserStageId = ''; }
       } else if (op === 'open') {
         if (!this.termOwnerMatches(owner)) { return; }
         if (owner !== '') { this.termOwner = owner; }
@@ -1162,14 +1332,14 @@ struct Index {
         this.webDialog = message['dialog'] === true;
         this.webMenu = message['menu'] === true;
         this.webRight = message['right'] === true;
+        this.webOverlayOpen = this.webMenu || this.webDialog || this.webNav;
       } else if (op === 'bounds') {
         if (!this.termOwnerMatches(owner)) { return; }
-        const left = Number(message['left']);
-        const top = Number(message['top']);
-        const width = Number(message['width']);
-        const height = Number(message['height']);
-        if (!Number.isFinite(left) || !Number.isFinite(top) ||
-          !Number.isFinite(width) || !Number.isFinite(height)) { return; }
+        const left = this.parseFiniteCoord(message['left'], -100000, 100000);
+        const top = this.parseFiniteCoord(message['top'], -100000, 100000);
+        const width = this.parseFiniteCoord(message['width'], 0, 100000);
+        const height = this.parseFiniteCoord(message['height'], 0, 100000);
+        if (left === null || top === null || width === null || height === null) { return; }
         if (owner !== '' && this.termOwner === '') { this.termOwner = owner; }
         this.termLeft = left;
         this.termTop = top;
@@ -1181,7 +1351,7 @@ struct Index {
         if (!this.termOwnerMatches(owner)) { return; }
         this.termVisible = message['visible'] === true;
       } else if (op === 'focus') {
-        if (!this.termOwnerMatches(owner)) { return; }
+        if (!this.termOwnerMatches(owner) || !this.webReady || !this.termVisible || this.webOverlayOpen) { return; }
         // 页面要求聚焦终端输入框时再弹键盘：终端 tab 打开本身不抢焦点，
         // 否则横屏下键盘一上来就把仅剩的几行终端压没了。
         try { this.getUIContext().getFocusController().requestFocus('term-input'); } catch (error) { /* 未挂载 */ }
@@ -1267,6 +1437,7 @@ struct Index {
     this.url = '';
     this.detail = '';
     this.webReady = false;
+    this.resetBrowserStageState();
     this.browserControl.setVisible(false);
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
@@ -1488,6 +1659,7 @@ struct Index {
     this.url = '';
     this.detail = '';
     this.webReady = false;
+    this.resetBrowserStageState();
     this.browserControl.setVisible(false);
     if (this.readyTimer >= 0) { clearTimeout(this.readyTimer); this.readyTimer = -1; }
     if (this.absoluteTimer >= 0) { clearTimeout(this.absoluteTimer); this.absoluteTimer = -1; }
@@ -1508,6 +1680,9 @@ struct Index {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      // 即使主 Web 尚未创建、背景透明或页面重载，也不能露出下层的第三方页面。
+      Row().width('100%').height('100%').backgroundColor(this.barDark ? '#202124' : '#FFFFFF')
+        .hitTestBehavior(HitTestMode.None)
       if (this.url !== '') {
         // 沉浸式下系统栏是隐藏的，但挖孔/底部手势条仍会盖住页面：这里按
         // 避让区给 Web 让出上下两条（inset 为 0 时就是原来的满屏）。
@@ -1553,6 +1728,9 @@ struct Index {
           .width('100%')
           .height('100%')
           .backgroundColor(this.barBg)
+          .onPageBegin(() => {
+            this.resetBrowserStageState();
+          })
           .onPageEnd(() => {
             // 静态页面加载完不等于界面可用：继续压着启动页，等 startUiWatch
             // 看到首个会话挂载后再放行。
@@ -1618,7 +1796,7 @@ struct Index {
         }
         .width('100%')
         .height('100%')
-        .padding({ top: this.insetTop, bottom: this.insetBottom })
+        .padding({ top: this.insetTop + this.browserStatusBarHeight(), bottom: this.insetBottom })
       }
       if (this.url === '' || !this.webReady) {
         Column({ space: 16 }) {
@@ -1705,6 +1883,7 @@ struct Index {
         .backgroundColor(this.barBg)
         // 启动页必须真正吃掉触摸：否则用户仍能点到下面半就绪的 Web UI。
         .hitTestBehavior(HitTestMode.Block)
+        .zIndex(8)
       }
       // 安全模式仍有隔离插件时，在 Web 上压一条提示：主界面已经能用，但用户
       // 需要知道哪些插件被停用，并能一键恢复。
@@ -1736,24 +1915,62 @@ struct Index {
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
-        .position({ x: 0, y: this.insetTop + 10 })
+        .position({ x: 0, y: this.insetTop + this.browserStatusBarHeight() + 10 })
+        .zIndex(5)
+      }
+      // 后台浏览器状态条：占用自己的顶部空间并下推主 Web，不覆盖正文或输入框；
+      // 用户正在看浏览器（browserVisible）时不显示，查看和停止只由此处主动点击。
+      if (this.browserStatusBarVisible()) {
+        Row({ space: 8 }) {
+          Circle()
+            .width(6).height(6)
+            .fill(this.browserAgentConnected ? '#34A853' : (this.barDark ? '#8A9299' : '#929AA3'))
+          Text('Agent 浏览器后台运行中')
+            .fontSize(12)
+            .fontColor(this.barDark ? '#F2F4F5' : '#1F3328')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Button('查看')
+            .height(28).fontSize(12)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.barDark ? '#344A3E' : '#CFEAD9')
+            .fontColor(this.barDark ? '#E6F5EA' : '#173D29')
+            .onClick(() => { this.showBrowserTab(); })
+          Button('停止')
+            .height(28).fontSize(12)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.barDark ? '#5A3030' : '#F6DCDC')
+            .fontColor(this.barDark ? '#FFD4D4' : '#8A1F1F')
+            .onClick(() => { this.closeBrowser(); })
+        }
+        .width('100%')
+        .height(this.browserStatusBarHeight())
+        .padding({ left: 16, right: 10 })
+        .backgroundColor(this.barDark ? '#21382B' : '#E2F2E9')
+        .position({ x: 0, y: this.insetTop })
+        .zIndex(7)
       }
       if (this.showBrowser) {
         BrowserView({
           control: this.browserControl,
           dark: this.barDark,
           isHostVisible: () => this.browserAvailable(),
-          stageLeft: this.browserClipLeft(),
+          stageLeft: this.browserStageLeft(),
           // 与终端相同：页面坐标以 Web 内容区为原点，沉浸式时 Web 被顶部避让区
           // 下推了 insetTop，浏览器浮层要跟着加同样的偏移。
-          stageTop: this.browserClipTop() + this.insetTop,
-          stageWidth: this.browserActuallyVisible() ? this.browserClipWidth() : 400,
-          stageHeight: this.browserActuallyVisible() ? this.browserClipHeight() : 600,
-          visible: this.browserActuallyVisible(),
+          stageTop: (this.browserActuallyVisible() ? this.browserClipTop() : 0) + this.insetTop,
+          presented: this.browserActuallyVisible(),
+          floating: this.browserFloating,
+          hostForeground: this.browserHostForeground,
+          onSurfaceReady: (ready: boolean) => { this.browserSurfaceReady = ready; },
+          stageWidth: this.browserOpenWidth(),
+          stageHeight: this.browserOpenHeight(),
           active: this.browserAvailable(),
           sessionId: this.browserSessionId,
           agentConnected: this.browserAgentConnected,
           agentMessage: this.browserAgentMessage,
+          onDownloadStarted: () => { this.browserBridge?.onDownloadStarted(); },
           allowIntranet: this.browserAllowIntranet,
           allowAllPrivate: this.browserAllowAllPrivate,
           blockedLocalPort: this.localPortNumber(),
@@ -1768,7 +1985,7 @@ struct Index {
               '已确认当前页面；后续每次操作仍需单独同意。页面仍可能变化。' :
               '无法恢复：请等待导航开始及页面结束，并确认浏览器和当前会话仍可见。';
           },
-          onClose: () => { this.closeBrowser(); }
+          onClose: () => { this.closeBrowserTab(); }
         })
       }
       BrowserConsentView({ control: this.browserConsent })
@@ -1779,10 +1996,10 @@ struct Index {
           stageLeft: this.termLeft,
           // 页面坐标的原点在 Web 内容区；沉浸式时 Web 被顶部避让区下推了
           // insetTop，终端浮层要跟着加同样的偏移。
-          stageTop: this.termTop + this.insetTop,
+          stageTop: this.termTop + this.insetTop + this.browserStatusBarHeight(),
           stageWidth: this.termWidth,
           stageHeight: this.termHeight,
-          visible: this.termVisible,
+          visible: this.webReady && this.termVisible && !this.webOverlayOpen,
           workspaceCwd: this.termCwd,
           onClose: () => { this.showTerminal = false; this.termVisible = false; this.termOwner = ''; }
         })
@@ -1793,8 +2010,10 @@ struct Index {
     .onAreaChange((_old: Area, area: Area) => {
       const width = Number(area.width);
       const height = Number(area.height);
-      this.stageWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
-      this.stageHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
+      // 切后台/分屏过渡可能短暂上报空窗口，保留最后一个有效尺寸。
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) { return; }
+      this.stageWidth = width;
+      this.stageHeight = height;
       this.browserControl.setVisible(this.browserAvailable());
     })
     // 两种模式都全屏：系统栏区域由外层背景铺满，颜色跟 Web 主题同步；

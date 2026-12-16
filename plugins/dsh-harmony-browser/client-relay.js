@@ -2,12 +2,17 @@
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { TextDecoder } from 'node:util';
+import { ALLOWED_KEYS, ALLOWED_WAIT_MODES, MAX_COORD } from './observe.js';
 
 import { isBlockedHost } from './policy.js';
 
 const exact = (o, keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.hasOwn(o, k));
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const bytes = s => Buffer.byteLength(s, 'utf8');
+const validRef = r => typeof r === 'string' && /^e\d{1,3}$/.test(r) && Number(r.slice(1)) < 80;
+const validB64 = t => typeof t === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(t) && t.length <= 2048;
+const validCoord = n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_COORD;
+const validPaths = a => Array.isArray(a) && a.length >= 1 && a.length <= 5 && a.every(p => typeof p === 'string' && p.startsWith('/') && p.length <= 512 && !/[\u0000-\u001f\u007f]/.test(p) && !p.split('/').includes('..'));
 
 /** Connect once to a privately delivered relay ready frame. No reconnect or retry. */
 export function connectRelay({ host, port, credential, sessionId, signal } = {}) {
@@ -37,38 +42,57 @@ export function connectRelay({ host, port, credential, sessionId, signal } = {})
         if (active) return Promise.reject(failure('busy', 'A request is already outstanding'));
         if (count >= 10000) return Promise.reject(failure('exhausted', 'Relay request limit reached'));
         if (!options || typeof options !== 'object' || Array.isArray(options)) return Promise.reject(failure('invalid_request', 'Invalid options'));
-        const { url, direction, ref, text, key, action, signal: requestSignal, getAutoPermission } = options;
+        const { url, direction, ref, fromRef, toRef, checked, text, key, action, mode, timeoutMs, x, y, paths, viewportOnly, scopeRef, signal: requestSignal, getAutoPermission } = options;
         const allowed = operation === 'open' ? ['url', 'signal', 'getAutoPermission'] :
           operation === 'scroll' ? ['direction', 'signal', 'getAutoPermission'] :
-          operation === 'click' || operation === 'hover' ? ['ref', 'signal', 'getAutoPermission'] :
-          (operation === 'fill' || operation === 'type' || operation === 'select') ? ['ref', 'text', 'signal', 'getAutoPermission'] :
+          operation === 'scroll_element' ? ['ref', 'direction', 'signal', 'getAutoPermission'] :
+          operation === 'click' || operation === 'dblclick' || operation === 'hover' ? ['ref', 'signal', 'getAutoPermission'] :
+          operation === 'click_at' ? ['x', 'y', 'signal', 'getAutoPermission'] :
+          operation === 'check' ? ['ref', 'checked', 'signal', 'getAutoPermission'] :
+          operation === 'drag' ? ['fromRef', 'toRef', 'signal', 'getAutoPermission'] :
+          operation === 'upload' ? ['ref', 'paths', 'signal', 'getAutoPermission'] :
+          (operation === 'fill' || operation === 'type' || operation === 'select' || operation === 'set_value') ? ['ref', 'text', 'signal', 'getAutoPermission'] :
           operation === 'press' ? ['key', 'signal', 'getAutoPermission'] :
           operation === 'navigate' ? ['action', 'signal', 'getAutoPermission'] :
           operation === 'text' ? ['offset', 'limit', 'signal', 'getAutoPermission'] :
-          operation === 'observe' ? ['signal', 'getAutoPermission'] : [];
-        if (!allowed.length || Object.keys(options).some(key => !allowed.includes(key))) return Promise.reject(failure('invalid_request', 'Invalid operation or options'));
+          operation === 'wait' ? ['mode', 'text', 'timeoutMs', 'signal', 'getAutoPermission'] :
+          operation === 'screenshot' || operation === 'downloads' ? ['signal', 'getAutoPermission'] :
+          operation === 'observe' ? ['viewportOnly', 'scopeRef', 'signal', 'getAutoPermission'] : [];
+        if (!allowed.length || Object.keys(options).some(k => !allowed.includes(k))) return Promise.reject(failure('invalid_request', 'Invalid operation or options'));
         if (getAutoPermission !== undefined && typeof getAutoPermission !== 'function') return Promise.reject(failure('invalid_request', 'Invalid automatic-approval resolver'));
         if (operation === 'open') {
           let valid = typeof url === 'string' && bytes(url) <= 4096 && !/[\u0000-\u0020\u007f]/.test(url);
           if (valid) { try { const u = new URL(url); valid = ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && !isBlockedHost(u.hostname); } catch { valid = false; } }
           if (!valid) return Promise.reject(failure('invalid_request', 'Invalid URL'));
         } else if (operation === 'scroll' && (!Object.hasOwn(options, 'direction') || !['up', 'down'].includes(direction))) return Promise.reject(failure('invalid_request', 'Invalid direction'));
-        else if ((operation === 'click' || operation === 'hover') && (!Object.hasOwn(options, 'ref') || typeof ref !== 'string' || !/^e\d{1,3}$/.test(ref) || Number(ref.slice(1)) >= 80)) return Promise.reject(failure('invalid_request', 'Invalid element reference'));
-        else if ((operation === 'fill' || operation === 'type' || operation === 'select') &&
-          (typeof ref !== 'string' || !/^e\d{1,3}$/.test(ref) || Number(ref.slice(1)) >= 80 ||
-            typeof text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length > 2048)) return Promise.reject(failure('invalid_request', 'Invalid element reference or encoded text'));
-        else if (operation === 'press' && (typeof key !== 'string' || !['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(key))) return Promise.reject(failure('invalid_request', 'Unsupported key'));
+        else if (operation === 'scroll_element' && (!validRef(ref) || !['up', 'down'].includes(direction))) return Promise.reject(failure('invalid_request', 'Invalid element reference or direction'));
+        else if ((operation === 'click' || operation === 'dblclick' || operation === 'hover') && (!Object.hasOwn(options, 'ref') || !validRef(ref))) return Promise.reject(failure('invalid_request', 'Invalid element reference'));
+        else if (operation === 'check' && (!validRef(ref) || typeof checked !== 'boolean')) return Promise.reject(failure('invalid_request', 'Invalid element reference or checked state'));
+        else if (operation === 'drag' && (!validRef(fromRef) || !validRef(toRef))) return Promise.reject(failure('invalid_request', 'Invalid drag element references'));
+        else if (operation === 'click_at' && (!validCoord(x) || !validCoord(y))) return Promise.reject(failure('invalid_request', 'Invalid coordinates'));
+        else if (operation === 'upload' && (!validRef(ref) || !validPaths(paths))) return Promise.reject(failure('invalid_request', 'Invalid upload reference or paths'));
+        else if ((operation === 'fill' || operation === 'type' || operation === 'select' || operation === 'set_value') && (!validRef(ref) || !validB64(text))) return Promise.reject(failure('invalid_request', 'Invalid element reference or encoded text'));
+        else if (operation === 'observe' && ((viewportOnly !== undefined && typeof viewportOnly !== 'boolean') || (scopeRef !== undefined && !validRef(scopeRef)))) return Promise.reject(failure('invalid_request', 'Invalid observe options'));
+        else if (operation === 'press' && (typeof key !== 'string' || !ALLOWED_KEYS.includes(key))) return Promise.reject(failure('invalid_request', 'Unsupported key'));
         else if (operation === 'navigate' && !['back', 'forward', 'refresh'].includes(action)) return Promise.reject(failure('invalid_request', 'Invalid navigation action'));
         else if (operation === 'text' && (!Number.isSafeInteger(options.offset) || options.offset < 0 || options.offset > 200000 || !Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 8000)) return Promise.reject(failure('invalid_request', 'Invalid text window'));
+        else if (operation === 'wait' && (!ALLOWED_WAIT_MODES.includes(mode) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 200 || timeoutMs > 15000 || !validB64(text) || (mode === 'dom_idle' && text !== '') || (mode !== 'dom_idle' && text === ''))) return Promise.reject(failure('invalid_request', 'Invalid wait parameters'));
         if (requestSignal?.aborted) return Promise.reject(failure('aborted', 'Request aborted before dispatch'));
         const id = `${prefix}_${++count}`;
         const frame = operation === 'open' ? { type: 'request', id, sessionId, operation, url } :
           operation === 'scroll' ? { type: 'request', id, sessionId, operation, direction } :
-          operation === 'click' || operation === 'hover' ? { type: 'request', id, sessionId, operation, ref } :
-          (operation === 'fill' || operation === 'type' || operation === 'select') ? { type: 'request', id, sessionId, operation, ref, text } :
+          operation === 'scroll_element' ? { type: 'request', id, sessionId, operation, ref, direction } :
+          operation === 'click' || operation === 'dblclick' || operation === 'hover' ? { type: 'request', id, sessionId, operation, ref } :
+          operation === 'click_at' ? { type: 'request', id, sessionId, operation, x, y } :
+          operation === 'check' ? { type: 'request', id, sessionId, operation, ref, checked } :
+          operation === 'drag' ? { type: 'request', id, sessionId, operation, fromRef, toRef } :
+          operation === 'upload' ? { type: 'request', id, sessionId, operation, ref, paths } :
+          (operation === 'fill' || operation === 'type' || operation === 'select' || operation === 'set_value') ? { type: 'request', id, sessionId, operation, ref, text } :
           operation === 'press' ? { type: 'request', id, sessionId, operation, key } :
           operation === 'navigate' ? { type: 'request', id, sessionId, operation, action } :
           operation === 'text' ? { type: 'request', id, sessionId, operation, offset: options.offset, limit: options.limit } :
+          operation === 'wait' ? { type: 'request', id, sessionId, operation, mode, text, timeoutMs } :
+          operation === 'observe' ? Object.assign({ type: 'request', id, sessionId, operation }, viewportOnly !== undefined ? { viewportOnly } : {}, scopeRef !== undefined ? { scopeRef } : {}) :
           { type: 'request', id, sessionId, operation };
         if (bytes(JSON.stringify(frame)) > 8192) return Promise.reject(failure('invalid_request', 'Request frame too large'));
         return new Promise((resolveRequest, rejectRequest) => {

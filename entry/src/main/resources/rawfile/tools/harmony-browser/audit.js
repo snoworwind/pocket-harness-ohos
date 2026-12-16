@@ -18,7 +18,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const ALLOWED_FIELDS = [
   'operation', 'sessionId', 'decision', 'reason', 'outcome', 'code',
-  'ref', 'direction', 'action', 'offset', 'limit', 'textLength',
+  'ref', 'fromRef', 'toRef', 'checked', 'mode', 'timeoutMs',
+  'x', 'y', 'fileCount', 'viewportOnly', 'scopeRef',
+  'direction', 'action', 'offset', 'limit', 'textLength',
   'scheme', 'host',
 ];
 
