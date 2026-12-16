@@ -56,6 +56,17 @@ assert.match(agents, /browserAllowIntranet/);
 assert.match(agents, /browserAllowAllPrivate/);
 assert.match(agents, /No automatic retry/);
 assert.doesNotMatch(agents, /relay request failed/);
+// 内置说明要与 21 项工具链和后台可操作性同步，不能再停在旧的 11 项流程。
+for (const tool of ['browser_open', 'browser_observe', 'browser_scroll', 'browser_scroll_element',
+  'browser_click', 'browser_click_at', 'browser_dblclick', 'browser_hover', 'browser_check',
+  'browser_drag', 'browser_text', 'browser_fill', 'browser_type', 'browser_set_value',
+  'browser_upload', 'browser_press', 'browser_select', 'browser_navigate', 'browser_wait',
+  'browser_screenshot', 'browser_downloads']) {
+  assert.ok(agents.includes(tool), '内置 AGENTS.md must mention ' + tool);
+}
+assert.match(agents, /viewportWidth\/imageWidth/);
+assert.match(agents, /viewportHeight\/imageHeight/);
+assert.doesNotMatch(agents, /先确认会话、应用在前台且浏览器面板可见/);
 
 // 每次启动只在内容变化时重写，但仍会覆盖用户/Agent 的改动。
 assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return; \}/);
