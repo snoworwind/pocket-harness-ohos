@@ -79,6 +79,10 @@ export default class EntryAbility extends UIAbility {
     }).catch(() => {});
   }
 
+  onWindowStageDestroy(): void {
+    this.win = undefined;
+  }
+
   onConfigurationUpdate(): void {
     if (!this.win) { return; }
     this.immersive(this.win, this.showSystemBars());

@@ -18,6 +18,7 @@ export interface BrowserBridgeApproval {
   // Only the length is surfaced for text entry: the approval UI must not log or
   // leak field content, which may be a password or other secret.
   textLength: number;
+  uploadPaths?: string[];
 }
 
 export interface BrowserBridgeHost {
@@ -294,15 +295,17 @@ export class BrowserBridge {
     try { this.host.onClosed?.(); } catch (_error) { /* closure must continue */ }
   }
 
-  private matches(generation: number, sessionId: string): boolean {
-    return !this.stopped && !this.navigationSubmitted &&
+  private matches(generation: number, sessionId: string, allowPendingNavigation: boolean = false): boolean {
+    return !this.stopped && (allowPendingNavigation || !this.navigationSubmitted) &&
       this.control.currentGeneration() === generation && this.host.visibleSessionId() === sessionId;
   }
 
-  private samePage(generation: number, sessionId: string, title: string, pageUrl: string): boolean {
-    if (!this.matches(generation, sessionId)) { return false; }
+  private samePage(generation: number, sessionId: string, title: string, pageUrl: string,
+    allowPendingNavigation: boolean = false): boolean {
+    if (!this.matches(generation, sessionId, allowPendingNavigation)) { return false; }
     const page = this.control.observe(generation);
-    return page !== null && page.title === title && page.url === pageUrl && this.matches(generation, sessionId);
+    return page !== null && page.title === title && page.url === pageUrl &&
+      this.matches(generation, sessionId, allowPendingNavigation);
   }
 
   private async authorize(request: BrowserRelayRequest, automatic: boolean = false): Promise<boolean> {
@@ -311,16 +314,17 @@ export class BrowserBridge {
     this.denialReason = '';
     if (this.stopped || !request.sessionId ||
       this.host.visibleSessionId() !== request.sessionId) { return false; }
-    if (request.operation !== 'open') { this.confirmPendingAutomatic(); }
-    if (this.navigationSubmitted) {
-      if (request.operation !== 'open') { this.denialReason = 'NavigationPending'; return false; }
-      this.resetNavigationState();
+    const isOpen = request.operation === 'open';
+    if (!isOpen) { this.confirmPendingAutomatic(); }
+    if (this.navigationSubmitted && !isOpen) {
+      this.denialReason = 'NavigationPending';
+      return false;
     }
     const generation = this.control.currentGeneration();
     if (generation === null) { return false; }
     const page: BrowserObservation | null = this.control.observe(generation);
     if (page === null) { this.denialReason = 'PageUnavailable'; return false; }
-    if (!this.matches(generation, request.sessionId)) { return false; }
+    if (!this.matches(generation, request.sessionId, isOpen)) { return false; }
     if (page.url === 'about:blank' && request.operation !== 'open' && request.operation !== 'downloads') {
       this.denialReason = 'PageUnavailable';
       return false;
@@ -372,14 +376,15 @@ export class BrowserBridge {
       request.operation === 'observe' ? scopeRef : ref;
     const details: BrowserBridgeApproval = { operation: request.operation, sessionId: request.sessionId,
       pageTitle: page.title, pageUrl: page.url, targetUrl: target, direction: direction, ref: approvalRef,
-      key: key, action: request.operation === 'wait' ? mode : action, textLength: textLengthOf(text) };
+      key: key, action: request.operation === 'wait' ? mode : action, textLength: textLengthOf(text),
+      uploadPaths: request.operation === 'upload' && Array.isArray(paths) ? paths.slice() : undefined };
     if (automatic) {
       try { this.host.automaticApproved?.(details); } catch (_error) { /* notification only */ }
     } else {
       const accepted = await this.host.authorize(details);
       if (!accepted) { return false; }
     }
-    if (!this.samePage(generation, request.sessionId, page.title, page.url)) { return false; }
+    if (!this.samePage(generation, request.sessionId, page.title, page.url, isOpen)) { return false; }
     const sigExtra1 = request.operation === 'text' ? String(offset) :
       request.operation === 'check' ? String(checked) :
       request.operation === 'drag' ? fromRef :
@@ -399,12 +404,12 @@ export class BrowserBridge {
     return true;
   }
 
-  private take(signature: string): ApprovedRequest {
+  private take(signature: string, allowPendingNavigation: boolean = false): ApprovedRequest {
     const approval = this.approved;
     this.approved = undefined;
     this.approvedAutomatic = false;
     if (!approval || approval.signature !== signature ||
-      !this.samePage(approval.generation, approval.sessionId, approval.pageTitle, approval.pageUrl)) {
+      !this.samePage(approval.generation, approval.sessionId, approval.pageTitle, approval.pageUrl, allowPendingNavigation)) {
       throw new Error('Browser binding changed');
     }
     return approval;
@@ -412,7 +417,10 @@ export class BrowserBridge {
 
   private async open(target: string): Promise<string> {
     const automatic = this.approvedAutomatic;
-    const approval = this.take(signatureOf('open', target));
+    const approval = this.take(signatureOf('open', target), true);
+    if (this.navigationSubmitted) {
+      this.resetNavigationState();
+    }
     this.beginNavigation(approval.sessionId, automatic);
     if (!this.control.armRebind(approval.generation) || !this.control.open(approval.generation, target)) {
       this.resetNavigationState();
@@ -805,12 +813,31 @@ export function isValidCoord(n: number): boolean {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10000;
 }
 
+const SENSITIVE_UPLOAD_DIRS: string[] = [
+  '.ssh', '.gnupg', '.aws', 'harness-home', 'browser-managed', 'logs'
+];
+const SENSITIVE_UPLOAD_FILES: string[] = [
+  'state.json', 'harmony-native.json', 'ready.json', '.git-credentials', '.netrc', '.npmrc'
+];
+
+function isSensitiveUploadPath(p: string): boolean {
+  const segs = p.replace(/\/+/g, '/').toLowerCase().split('/').filter((s: string) => s.length > 0);
+  if (segs.length === 0) { return false; }
+  if (segs[0] === 'proc') { return true; }
+  for (let i = 0; i < segs.length; i++) {
+    if (SENSITIVE_UPLOAD_DIRS.indexOf(segs[i]) >= 0) { return true; }
+  }
+  const last = segs[segs.length - 1];
+  return SENSITIVE_UPLOAD_FILES.indexOf(last) >= 0;
+}
+
 export function isValidUploadPaths(paths: string[] | undefined): boolean {
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 5) { return false; }
   for (let i = 0; i < paths.length; i++) {
     const p = paths[i];
     if (typeof p !== 'string' || !p.startsWith('/') || p.length > 512 ||
-      /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0) {
+      /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0 ||
+      isSensitiveUploadPath(p)) {
       return false;
     }
   }
@@ -820,7 +847,8 @@ export function isValidUploadPaths(paths: string[] | undefined): boolean {
 // Text never travels as source code: it is base64 and only decoded inside the
 // fixed page program. This also bounds the relay frame size.
 export function isValidEncodedText(text: string): boolean {
-  return typeof text === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(text) && text.length <= 2048;
+  return typeof text === 'string' && text.length <= 2048 && text.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(text);
 }
 
 export function textLengthOf(text: string): number {

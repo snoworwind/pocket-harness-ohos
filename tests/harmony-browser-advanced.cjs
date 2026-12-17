@@ -553,6 +553,12 @@ test('Browser.ets wires real file assignment, download, screenshot, and permissi
   // Security invariants preserved
   assert.match(src, /\.fileAccess\(false\)/);
   assert.match(src, /\.multiWindowAccess\(false\)/);
+  // Round 2 hardening: sandbox-rooted lstatSync, fd statSync TOCTOU check, and IPv6 NAT64/Teredo
+  assert.match(src, /getUploadSandboxRoots/);
+  assert.match(src, /ctx\.filesDir,\s*ctx\.cacheDir,\s*ctx\.tempDir/);
+  assert.match(src, /fs\.statSync\(file\.fd\)/);
+  assert.match(src, /g\[0\] === 0x0064 && g\[1\] === 0xff9b && g\[2\] === 0x0001/);
+  assert.match(src, /g\[0\] === 0x2001 && g\[1\] === 0x0000/);
 });
 
 

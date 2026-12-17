@@ -43,3 +43,16 @@ test('only address-in-use failures are retried on another port', () => {
   assert.equal(isWebPortInUse('Cannot find module "@local/plugin"'), false);
   assert.equal(isWebPortInUse('configuration entry is no longer available'), false);
 });
+
+test('webPortFromUrl supports IPv6 loopback and strips userinfo', () => {
+  assert.equal(webPortFromUrl('http://[::1]:8080/path'), 8080);
+  assert.equal(webPortFromUrl('http://user:pass@127.0.0.1:17431/?token=1'), 17431);
+  assert.equal(webPortFromUrl('http://user:pass@[::1]:17432/'), 17432);
+  assert.equal(webPortFromUrl('http://[::1]/'), 0);
+});
+
+test('webPortCandidates caps attempts to a reasonable upper bound', () => {
+  const plan = webPortCandidates(0, 17431, 100000);
+  assert.ok(plan.length <= 257);
+  assert.equal(plan[plan.length - 1], 0);
+});

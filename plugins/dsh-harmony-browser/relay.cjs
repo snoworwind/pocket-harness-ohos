@@ -153,6 +153,58 @@ function readBrowserNetworkPolicy() {
     return { allowIntranet: false, allowAllPrivate: false };
   }
 }
+const SENSITIVE_UPLOAD_DIRS = new Set([
+  '.ssh', '.gnupg', '.aws', 'harness-home', 'browser-managed', 'logs',
+]);
+const SENSITIVE_UPLOAD_FILES = new Set([
+  'state.json', 'harmony-native.json', 'ready.json', '.git-credentials', '.netrc', '.npmrc',
+]);
+function isSensitiveUploadPath(p) {
+  if (typeof p !== 'string') return true;
+  const segs = p.replace(/\/+/g, '/').toLowerCase().split('/').filter(Boolean);
+  if (segs.length === 0) return false;
+  if (segs[0] === 'proc') return true;
+  for (const seg of segs) {
+    if (SENSITIVE_UPLOAD_DIRS.has(seg)) return true;
+  }
+  return SENSITIVE_UPLOAD_FILES.has(segs[segs.length - 1]);
+}
+function parseIPv6(host) {
+  if (host.includes('%')) return null;
+  const halves = host.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part, allowV4) => {
+    if (part === '') return [];
+    const segs = part.split(':');
+    const out = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (allowV4 && i === segs.length - 1 && seg.includes('.')) {
+        if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(seg)) return null;
+        const octs = seg.split('.').map(n => parseInt(n, 10));
+        if (octs.some(n => !Number.isFinite(n) || n < 0 || n > 255)) return null;
+        out.push((octs[0] << 8) | octs[1], (octs[2] << 8) | octs[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(seg)) return null;
+        out.push(parseInt(seg, 16));
+      }
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0], true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0], false);
+  const right = parsePart(halves[1], true);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  const groups = left.slice();
+  for (let i = 0; i < missing; i++) groups.push(0);
+  for (let i = 0; i < right.length; i++) groups.push(right[i]);
+  return groups;
+}
 function classifyHost(hostname) {
   if (typeof hostname !== 'string') return 'invalid';
   let host = hostname.toLowerCase().trim();
@@ -162,23 +214,37 @@ function classifyHost(hostname) {
   if (host === 'localhost' || host.endsWith('.localhost')) return 'loopback';
   if (host.endsWith('.local') || host.endsWith('.internal')) return 'intranet';
   if (host.includes(':')) {
-    if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)) return 'loopback';
-    if (/^fe[89ab]/i.test(host)) return 'loopback';
-    if (/^f[cd]/i.test(host)) return 'intranet';
-    if (/^ff/i.test(host)) return 'invalid';
-    const v4m = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
-    if (v4m) return classifyHost(v4m[1]);
-    const v4h = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
-    if (v4h) {
-      const hi = parseInt(v4h[1], 16), lo = parseInt(v4h[2], 16);
-      return classifyHost(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    const g = parseIPv6(host);
+    if (!g) return 'invalid';
+    const allZero = (from, to) => {
+      for (let i = from; i < to; i++) if (g[i] !== 0) return false;
+      return true;
+    };
+    if (allZero(0, 7) && (g[7] === 0 || g[7] === 1)) return 'loopback';
+    if (allZero(0, 6)) return 'invalid';
+    if (allZero(0, 5) && g[5] === 0xffff) {
+      const hi = g[6], lo = g[7];
+      const mapped = classifyHost(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+      return mapped === 'public' ? 'invalid' : mapped;
     }
+    if ((allZero(0, 4) && g[4] === 0xffff && g[5] === 0) || (allZero(0, 3) && g[3] === 0xffff && g[4] === 0 && g[5] === 0)) return 'invalid';
+    if (g[0] === 0x0064 && g[1] === 0xff9b && allZero(2, 6)) return 'invalid';
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return 'invalid';
+    if (g[0] === 0x2001 && g[1] === 0x0000) return 'invalid';
+    if (g[0] === 0x2002) return 'invalid';
+    if (g[0] === 0x0100 && allZero(1, 4)) return 'invalid';
+    if ((g[0] & 0xfe00) === 0xfc00) return 'intranet';
+    if ((g[0] & 0xffc0) === 0xfe80) return 'loopback';
+    if ((g[0] & 0xffc0) === 0xfec0) return 'invalid';
+    if ((g[0] & 0xff00) === 0xff00) return 'invalid';
     return 'public';
   }
   if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) return 'invalid';
   const parts = host.split('.');
-  if (parts.length === 4 && parts.every(p => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
-    const o = parts.map(p => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : parseInt(p, 10)));
+  const isNumericPart = p => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p);
+  if (parts.length >= 2 && parts.length <= 3 && parts.every(isNumericPart)) return 'invalid';
+  if (parts.length === 4 && parts.every(isNumericPart)) {
+    const o = parts.map(p => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? (/^0[0-7]+$/.test(p) ? parseInt(p, 8) : NaN) : parseInt(p, 10)));
     if (o.some(n => !Number.isFinite(n) || n < 0 || n > 255)) return 'invalid';
     if (o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)) return 'loopback';
     if (o[0] === 10 || (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||
@@ -268,6 +334,11 @@ frames(process.stdin, 131072, obj => {
     stop('invalid native result; execution unknown'); return false;
   }
   active.result = true;
+  const rawReceiptMs = Number(process.env.DSH_RELAY_RECEIPT_TIMEOUT_MS);
+  if (Number.isSafeInteger(rawReceiptMs) && rawReceiptMs >= 50 && rawReceiptMs <= 30000) {
+    clearTimeout(active.timer);
+    active.timer = setTimeout(() => stop('receipt timed out; execution unknown'), rawReceiptMs);
+  }
   if (active.socket.destroyed || !active.socket.writable) { stop('client disconnected after result'); return false; }
   try { active.socket.write(JSON.stringify(obj) + '\n'); }
   catch { stop('client result delivery failed'); return false; }
@@ -308,7 +379,8 @@ const server = net.createServer(socket => {
       authenticated = true; unauthenticatedSockets.delete(socket); clearTimeout(helloTimer); send({type:'ready',version:1}); return true;
     }
     if (obj?.type === 'receipt') {
-      if (!active || active.socket !== socket) { socket.destroy(); return false; }
+      if (active && active.socket !== socket) { stop('invalid receipt'); return false; }
+      if (!active) { socket.destroy(); return false; }
       if (!exact(obj, ['type','id']) || !validId(obj.id) || !active.result || active.id !== obj.id) {
         stop('invalid receipt'); return false;
       }
@@ -316,9 +388,10 @@ const server = net.createServer(socket => {
       catch { stop('receipt acknowledgement failed; execution unknown'); return false; }
       clearTimeout(active.timer); active = null; return true;
     }
-    if (exact(obj, ['type','id','automatic']) && obj.type === 'policy') {
-      if (!active || active.socket !== socket) { socket.destroy(); return false; }
-      if (typeof obj.automatic !== 'boolean' || !validId(obj.id) || !active.awaitingPolicy || active.id !== obj.id) {
+    if (obj?.type === 'policy') {
+      if (active && active.socket !== socket) { stop('invalid approval reply'); return false; }
+      if (!active) { socket.destroy(); return false; }
+      if (!exact(obj, ['type','id','automatic']) || typeof obj.automatic !== 'boolean' || !validId(obj.id) || !active.awaitingPolicy || active.id !== obj.id) {
         stop('invalid approval reply'); return false;
       }
       active.awaitingPolicy = false;
@@ -330,9 +403,9 @@ const server = net.createServer(socket => {
     }
     let valid = validId(obj?.id) && obj.type === 'request' && typeof obj.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(obj.sessionId);
     const validRef = r => typeof r === 'string' && /^e\d{1,3}$/.test(r) && Number(r.slice(1)) < 80;
-    const validB64 = t => typeof t === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(t) && t.length <= 2048;
+    const validB64 = t => typeof t === 'string' && t.length <= 2048 && t.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(t);
     const validCoord = n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10000;
-    const validPaths = a => Array.isArray(a) && a.length >= 1 && a.length <= 5 && a.every(p => typeof p === 'string' && p.startsWith('/') && p.length <= 512 && !/[\u0000-\u001f\u007f]/.test(p) && !p.split('/').includes('..'));
+    const validPaths = a => Array.isArray(a) && a.length >= 1 && a.length <= 5 && a.every(p => typeof p === 'string' && p.startsWith('/') && p.length <= 512 && !/[\u0000-\u001f\u007f]/.test(p) && !p.split('/').includes('..') && !isSensitiveUploadPath(p));
     if (valid && obj.operation === 'observe') {
       const okKeys = Object.keys(obj).every(k => ['type','id','sessionId','operation','viewportOnly','scopeRef'].includes(k));
       valid = okKeys &&

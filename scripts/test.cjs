@@ -1,15 +1,112 @@
-const fs=require('node:fs');const path=require('node:path');const cp=require('node:child_process');
-const root=path.resolve(__dirname,'..');
-let ts;
-const candidates=[process.env.TYPESCRIPT_PATH,'typescript',process.env.DEVECO_HOME && path.join(process.env.DEVECO_HOME,'tools/hvigor/hvigor/node_modules/typescript'),'D:/D Program Files/DevEco Studio/tools/hvigor/hvigor/node_modules/typescript'];
-for(const candidate of candidates.filter(Boolean)){try{ts=require(candidate);break;}catch{}}
-if(!ts)throw Error('Install TypeScript or set TYPESCRIPT_PATH to its package directory');
-const dir=path.join(root,'entry/src/main/ets/core');const out=path.join(root,'.test-build');fs.mkdirSync(out,{recursive:true});
-const files=fs.readdirSync(dir).filter(x=>x.endsWith('.ts')).map(x=>path.join(dir,x));
-const options={strict:true,target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,outDir:out,skipLibCheck:true,types:[]};
-const program=ts.createProgram(files,options);const diagnostics=ts.getPreEmitDiagnostics(program);
-if(diagnostics.length){console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics,{getCanonicalFileName:x=>x,getCurrentDirectory:()=>root,getNewLine:()=> '\n'}));process.exit(1);}
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const cp = require('node:child_process');
+
+const root = path.resolve(__dirname, '..');
+
+function loadTypeScript() {
+  const candidates = [
+    process.env.TYPESCRIPT_PATH,
+    'typescript',
+    process.env.DEVECO_HOME &&
+      path.join(process.env.DEVECO_HOME, 'tools/hvigor/hvigor/node_modules/typescript'),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      return require(candidate);
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error('Install TypeScript or set TYPESCRIPT_PATH to its package directory');
+}
+
+function supportsTestTimeout(nodeVersion) {
+  const [major, minor] = nodeVersion.replace(/^v/, '').split('.').map(Number);
+  return major > 20 || (major === 20 && minor >= 11);
+}
+
+function discoverTests() {
+  // 排除共享辅助模块（posix-only.cjs）与不走 node:test 的独立脚本（fetch-redirect.cjs，由 package.json 单独执行）
+  const excludedRootTests = new Set(['posix-only.cjs', 'fetch-redirect.cjs']);
+  const testsDir = path.join(root, 'tests');
+  const rootTests = fs
+    .readdirSync(testsDir)
+    .filter((name) => name.endsWith('.cjs') && !excludedRootTests.has(name))
+    .sort()
+    .map((name) => path.join(testsDir, name));
+
+  const scriptTests = [
+    path.join(root, 'scripts/test-browser-control.cjs'),
+    path.join(root, 'scripts/test-browser-bridge.cjs'),
+  ].filter((file) => fs.existsSync(file));
+
+  const browserPluginDir = path.join(root, 'plugins/dsh-harmony-browser');
+  const browserPluginTests = fs
+    .readdirSync(browserPluginDir)
+    .filter(
+      (name) =>
+        name === 'test.mjs' ||
+        name.endsWith('.test.mjs') ||
+        name.endsWith('.test.cjs')
+    )
+    .sort()
+    .map((name) => path.join(browserPluginDir, name));
+
+  return [...rootTests, ...scriptTests, ...browserPluginTests];
+}
+
+const ts = loadTypeScript();
+
+const coreDir = path.join(root, 'entry/src/main/ets/core');
+const outDir = path.join(root, '.test-build');
+fs.mkdirSync(outDir, { recursive: true });
+
+const coreFiles = fs
+  .readdirSync(coreDir)
+  .filter((name) => name.endsWith('.ts'))
+  .map((name) => path.join(coreDir, name));
+
+const compilerOptions = {
+  strict: true,
+  target: ts.ScriptTarget.ES2020,
+  module: ts.ModuleKind.CommonJS,
+  outDir,
+  skipLibCheck: true,
+  types: [],
+};
+
+const program = ts.createProgram(coreFiles, compilerOptions);
+const diagnostics = ts.getPreEmitDiagnostics(program);
+if (diagnostics.length > 0) {
+  console.error(
+    ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCanonicalFileName: (fileName) => fileName,
+      getCurrentDirectory: () => root,
+      getNewLine: () => '\n',
+    })
+  );
+  process.exit(1);
+}
 program.emit();
-const nativeSource=fs.readFileSync(path.join(root,'entry/src/main/ets/platform/DeepSeek.ets'),'utf8');
-fs.writeFileSync(path.join(out,'DeepSeek.js'),ts.transpileModule(nativeSource,{compilerOptions:options}).outputText);
-const result=cp.spawnSync(process.execPath,['--test','--test-timeout=120000',path.join(root,'tests/core.cjs'),path.join(root,'tests/transport.cjs'),path.join(root,'tests/rpc.cjs'),path.join(root,'tests/attachment-pure-js.cjs'),path.join(root,'tests/harmony-image-addon.cjs'),path.join(root,'tests/web-compat-shim.cjs'),path.join(root,'tests/resource-url-shim.cjs'),path.join(root,'tests/strip-ts-polyfill.cjs'),path.join(root,'tests/secret-scan.cjs'),path.join(root,'tests/engine-ship-list-check.cjs'),path.join(root,'tests/engine-archive-markdown.cjs'),path.join(root,'tests/plugin-guard.cjs'),path.join(root,'tests/web-origin.cjs'),path.join(root,'tests/harmony-plugin-rawfile.cjs'),path.join(root,'tests/harmony-quote-toolbar.cjs'),path.join(root,'tests/runtime-manifest.cjs'),path.join(root,'tests/release-asset-audit.cjs'),path.join(root,'tests/runtime-allocations.cjs'),path.join(root,'tests/libreoffice-patch-list.cjs'),path.join(root,'tests/libreoffice-font-patch.cjs'),path.join(root,'tests/harmony-browser-plugin.cjs'),path.join(root,'tests/harmony-browser-isolation.cjs'),path.join(root,'tests/harmony-browser-integration-static.cjs'),path.join(root,'tests/harmony-browser-mailbox.cjs'),path.join(root,'tests/harmony-browser-relay.cjs'),path.join(root,'tests/harmony-browser-control.cjs'),path.join(root,'tests/harmony-browser-consent.cjs'),path.join(root,'tests/harmony-browser-credentials.cjs'),path.join(root,'tests/harmony-browser-click.cjs'),path.join(root,'tests/harmony-browser-actions.cjs'),path.join(root,'tests/harmony-browser-scripts.cjs'),path.join(root,'tests/harmony-browser-validation.cjs'),path.join(root,'tests/harmony-browser-bridge-guards.cjs'),path.join(root,'tests/browser-profile-patch.cjs'),path.join(root,'tests/browser-data-isolation.cjs'),path.join(root,'tests/native-build-wraps.cjs'),path.join(root,'tests/native-runtime-browser-install.cjs'),path.join(root,'tests/harmony-browser-packaging-static.cjs'),path.join(root,'tests/native-runtime-relay-factory.cjs'),path.join(root,'scripts/test-browser-control.cjs'),path.join(root,'scripts/test-browser-bridge.cjs'),path.join(root,'plugins/dsh-harmony-browser/test.mjs'),path.join(root,'plugins/dsh-harmony-browser/mailbox.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/integration.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/mailbox-v2.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/observe.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/relay.test.cjs'),path.join(root,'plugins/dsh-harmony-browser/client-relay.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/server.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/credential-provider.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/published-relay.test.mjs'),path.join(root,'plugins/dsh-harmony-browser/native-bridge.integration.test.mjs')],{stdio:'inherit'});process.exit(result.status??1);
+
+const nativeSource = fs.readFileSync(
+  path.join(root, 'entry/src/main/ets/platform/DeepSeek.ets'),
+  'utf8'
+);
+fs.writeFileSync(
+  path.join(outDir, 'DeepSeek.js'),
+  ts.transpileModule(nativeSource, { compilerOptions }).outputText
+);
+
+const nodeArgs = ['--test'];
+if (supportsTestTimeout(process.versions.node)) {
+  nodeArgs.push('--test-timeout=120000');
+}
+nodeArgs.push(...discoverTests());
+
+const result = cp.spawnSync(process.execPath, nodeArgs, { stdio: 'inherit' });
+process.exit(result.status ?? 1);

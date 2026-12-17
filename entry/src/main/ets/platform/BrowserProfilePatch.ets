@@ -29,6 +29,12 @@ export interface BrowserPatchRewrite {
   textWithRow: string;
 }
 
+interface LineSpan {
+  start: number;
+  end: number;
+  content: string;
+}
+
 export function browserPatchRow(name: string): string {
   return BROWSER_PATCH_BEGIN + '\n- insert:\n    - id: harmony-native-browser\n      name: \'' + name +
     '\'\n      config:\n        enabled: true\n' + BROWSER_PATCH_END + '\n';
@@ -55,8 +61,25 @@ function isOwnedBlockBody(body: string): boolean {
 
 function appendRow(text: string, row: string): string {
   let body = text;
-  // 只处理整个文档是空数组的情况；嵌套或其它用户 YAML 保持原样。
-  if (body.trim() === '[]') { body = ''; }
+  // 只处理整个文档是空数组（允许前后有空行或注释行）的情况；嵌套或其它用户 YAML 保持原样。
+  const rawLines = body.split('\n');
+  let emptyArrayIndex = -1;
+  let hasOtherContent = false;
+  for (let i = 0; i < rawLines.length; i++) {
+    const trimmed = rawLines[i].trim();
+    if (trimmed === '' || trimmed.startsWith('#')) { continue; }
+    if (trimmed === '[]' && emptyArrayIndex < 0) {
+      emptyArrayIndex = i;
+    } else {
+      hasOtherContent = true;
+      break;
+    }
+  }
+  if (!hasOtherContent && emptyArrayIndex >= 0) {
+    rawLines.splice(emptyArrayIndex, 1);
+    body = rawLines.join('\n');
+    if (body.trim() === '') { body = ''; }
+  }
   if (body.length > 0 && !body.endsWith('\n')) { body += '\n'; }
   return body + row;
 }
@@ -75,26 +98,50 @@ function hasStrayBrowserRegistration(text: string): boolean {
   return false;
 }
 
+function splitLineSpans(text: string): LineSpan[] {
+  const spans: LineSpan[] = [];
+  let pos = 0;
+  while (pos < text.length) {
+    const nl = text.indexOf('\n', pos);
+    if (nl < 0) {
+      const content = text.slice(pos).replace(/\r$/, '');
+      spans.push({ start: pos, end: text.length, content: content });
+      break;
+    }
+    const content = text.slice(pos, nl).replace(/\r$/, '');
+    spans.push({ start: pos, end: nl + 1, content: content });
+    pos = nl + 1;
+  }
+  return spans;
+}
+
 // 返回 null 表示无法安全改写（多个块、块内容不像我们写的、块外还有相关登记）。
 export function rewriteBrowserPatch(original: string, row: string): BrowserPatchRewrite | null {
   const text = typeof original === 'string' ? original : '';
-  const begin = text.indexOf(BROWSER_PATCH_BEGIN);
-  if (begin < 0) {
-    // 没有标记块时，只有完全没有相关登记才允许追加。
-    if (hasStrayBrowserRegistration(text) || text.indexOf('pocket-harness-browser') >= 0) { return null; }
+  const spans = splitLineSpans(text);
+  const beginIndices: number[] = [];
+  const endIndices: number[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    const trimmed = spans[i].content.trim();
+    if (trimmed === BROWSER_PATCH_BEGIN) { beginIndices.push(i); }
+    else if (trimmed === BROWSER_PATCH_END) { endIndices.push(i); }
+  }
+  if (beginIndices.length === 0) {
+    // 没有标记块时，只有完全没有相关登记或孤立结束标记才允许追加。
+    if (endIndices.length > 0 || hasStrayBrowserRegistration(text)) { return null; }
     return { textWithoutRow: text, textWithRow: appendRow(text, row) };
   }
-  // 多个块：不知道哪个是当前登记，保持原样交给用户处理。
-  if (text.indexOf(BROWSER_PATCH_BEGIN, begin + BROWSER_PATCH_BEGIN.length) >= 0) { return null; }
-  const endAt = text.indexOf(BROWSER_PATCH_END, begin);
-  if (endAt < 0) { return null; }
-  const head = text.slice(0, begin);
-  if (hasStrayBrowserRegistration(head) || head.indexOf('pocket-harness-browser') >= 0) { return null; }
-  if (!isOwnedBlockBody(text.slice(begin + BROWSER_PATCH_BEGIN.length, endAt))) { return null; }
-  let tail = text.slice(endAt + BROWSER_PATCH_END.length);
-  if (hasStrayBrowserRegistration(tail) || tail.indexOf('pocket-harness-browser') >= 0) { return null; }
-  // 块后紧跟的空行一起吃掉，否则每次升级都会多留一行。
-  if (tail.indexOf('\r\n') === 0) { tail = tail.slice(2); } else if (tail.indexOf('\n') === 0) { tail = tail.slice(1); }
+  // 多个块或缺少/多余结束标记：不知道哪个是当前登记，保持原样交给用户处理。
+  if (beginIndices.length > 1 || endIndices.length !== 1) { return null; }
+  const beginIdx = beginIndices[0];
+  const endIdx = endIndices[0];
+  if (endIdx <= beginIdx) { return null; }
+  const head = text.slice(0, spans[beginIdx].start);
+  if (hasStrayBrowserRegistration(head)) { return null; }
+  const body = text.slice(spans[beginIdx].end, spans[endIdx].start);
+  if (!isOwnedBlockBody(body)) { return null; }
+  const tail = text.slice(spans[endIdx].end);
+  if (hasStrayBrowserRegistration(tail)) { return null; }
   // 原位替换而不是追加到文件末尾：patch 里 insert/remove 的顺序有意义。
   return { textWithoutRow: head + tail, textWithRow: head + row + tail };
 }

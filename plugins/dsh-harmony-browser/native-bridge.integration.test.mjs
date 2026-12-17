@@ -5,9 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
-import ts from 'typescript';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const ts = require(process.env.TYPESCRIPT_PATH || 'typescript');
 import { registerRelayTools } from './index.js';
 import { createCredentialProvider } from './credential-provider.js';
 
@@ -22,10 +25,12 @@ function load(file, modules) {
     require(name) { if (!(name in modules)) throw Error('Unexpected import'); return modules[name]; } });
   return module.exports;
 }
-const browserScripts = load('entry/src/main/ets/pages/BrowserObserveScript.ets', {});
-const { BrowserRelay } = load('entry/src/main/ets/platform/BrowserRelay.ets', { '@kit.ArkTS': { url: { URL } }, '../pages/BrowserObserveScript': browserScripts });
-const { BrowserBridge } = load('entry/src/main/ets/platform/BrowserBridge.ets', { './BrowserRelay': { BrowserRelay }, '../pages/BrowserObserveScript': browserScripts });
-const browserSource = fs.readFileSync('entry/src/main/ets/pages/Browser.ets', 'utf8');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const relayPath = path.join(repoRoot, 'plugins/dsh-harmony-browser/relay.cjs');
+const browserScripts = load(path.join(repoRoot, 'entry/src/main/ets/pages/BrowserObserveScript.ets'), {});
+const { BrowserRelay } = load(path.join(repoRoot, 'entry/src/main/ets/platform/BrowserRelay.ets'), { '@kit.ArkTS': { url: { URL } }, '../pages/BrowserObserveScript': browserScripts });
+const { BrowserBridge } = load(path.join(repoRoot, 'entry/src/main/ets/platform/BrowserBridge.ets'), { './BrowserRelay': { BrowserRelay }, '../pages/BrowserObserveScript': browserScripts });
+const browserSource = fs.readFileSync(path.join(repoRoot, 'entry/src/main/ets/pages/Browser.ets'), 'utf8');
 const controlSource = browserSource.slice(browserSource.indexOf('export interface BrowserObservation'), browserSource.indexOf('// 独立 Web 实例'));
 const controlJs = ts.transpileModule(controlSource, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
 const controlModule = { exports: {} }; vm.runInNewContext(controlJs, { module: controlModule, exports: controlModule.exports, BROWSER_ALLOWED_KEYS: browserScripts.BROWSER_ALLOWED_KEYS });
@@ -48,7 +53,7 @@ test('real relay dispatches scroll under the auto preset and preserves direction
   registerRelayTools(ctx, d => d, undefined, capability);
   let processHandle, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
-    const child = spawn(process.execPath, ['--jitless', path.resolve('plugins/dsh-harmony-browser/relay.cjs'), '--publish-ready'],
+    const child = spawn(process.execPath, ['--jitless', relayPath, '--publish-ready'],
       { env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
     processHandle = child; child.stderr.resume(); child.stdout.setEncoding('utf8'); child.stdout.on('data', output);
     child.stdin.on('error', () => {}); child.on('exit', code => exit(code ?? -1));
@@ -85,7 +90,7 @@ test('real relay requires visible-page confirmation between open and observe', {
   registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
   let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
-    child = spawn(process.execPath, ['--jitless', path.resolve('plugins/dsh-harmony-browser/relay.cjs'), '--publish-ready'],
+    child = spawn(process.execPath, ['--jitless', relayPath, '--publish-ready'],
       { env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stderr.resume(); child.stdout.setEncoding('utf8'); child.stdout.on('data', output);
     child.stdin.on('error', () => {}); child.on('exit', code => exit(code ?? -1));
@@ -133,7 +138,7 @@ test('only Auto or full access reaches the relay; stricter presets are refused e
     registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
     let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
     const runtime = { startBrowserRelay(output, exit) {
-      child = spawn(process.execPath, ['--jitless', path.resolve('plugins/dsh-harmony-browser/relay.cjs'), '--publish-ready'],
+      child = spawn(process.execPath, ['--jitless', relayPath, '--publish-ready'],
         { env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
       child.stderr.resume(); child.stdout.setEncoding('utf8'); child.stdout.on('data', output);
       child.stdin.on('error', () => {}); child.on('exit', code => exit(code ?? -1));
@@ -187,7 +192,7 @@ test('real relay carries fill/press/select/navigate without leaking text to host
   registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
   let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
-    child = spawn(process.execPath, ['--jitless', path.resolve('plugins/dsh-harmony-browser/relay.cjs'), '--publish-ready'],
+    child = spawn(process.execPath, ['--jitless', relayPath, '--publish-ready'],
       { env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stderr.resume(); child.stdout.setEncoding('utf8'); child.stdout.on('data', output);
     child.stdin.on('error', () => {}); child.on('exit', code => exit(code ?? -1));

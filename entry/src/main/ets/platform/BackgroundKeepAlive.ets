@@ -20,6 +20,8 @@ const TAG = '[BackgroundKeepAlive]';
 export class BackgroundKeepAlive {
   private active: boolean = false;
   private listening: boolean = false;
+  // 固定回调引用：on/off 传入同一个引用，避免误清其它订阅或泄漏监听。
+  private readonly locationCallback = (_location: geoLocationManager.Location): void => {};
   // 最新一次请求的代号：只有它还等于当前代号时，进行中的步骤才继续。
   private generation: number = 0;
   // 串行链：上一次操作结束后才执行下一次，避免 start/stop 交错。
@@ -62,7 +64,7 @@ export class BackgroundKeepAlive {
         geoLocationManager.on('locationChange', {
           interval: 15,
           locationScenario: geoLocationManager.PowerConsumptionScenario.LOW_POWER_CONSUMPTION
-        }, () => {});
+        }, this.locationCallback);
         this.listening = true;
         subscribed = true;
       }
@@ -84,13 +86,14 @@ export class BackgroundKeepAlive {
       }
       await backgroundTaskManager.startBackgroundRunning(
         context, backgroundTaskManager.BackgroundMode.LOCATION, agent);
+      // 连续任务已启动，立即置 active=true，确保后续 generation 变化时 stopRunning 真正停止后台任务。
+      this.active = true;
       if (generation !== this.generation) {
         // 连续任务刚起来就被更新的 stop 取代：立刻撤销，别让它在页面退出后继续跑。
         await this.stopRunning(context);
         this.rollbackSubscription(subscribed);
         return false;
       }
-      this.active = true;
       hilog.info(0x0000, TAG, 'continuous task started');
       return true;
     } catch (error) {
@@ -105,7 +108,7 @@ export class BackgroundKeepAlive {
   private async doStop(context: common.UIAbilityContext): Promise<void> {
     try {
       if (this.listening) {
-        geoLocationManager.off('locationChange');
+        geoLocationManager.off('locationChange', this.locationCallback);
         this.listening = false;
       }
     } catch (error) {
@@ -118,7 +121,7 @@ export class BackgroundKeepAlive {
   private rollbackSubscription(subscribed: boolean): void {
     if (!subscribed || !this.listening) { return; }
     try {
-      geoLocationManager.off('locationChange');
+      geoLocationManager.off('locationChange', this.locationCallback);
       this.listening = false;
     } catch (error) {
       hilog.info(0x0000, TAG, 'rollback subscription failed: ' + (error as Error).message);

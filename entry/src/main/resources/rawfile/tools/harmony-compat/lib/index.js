@@ -101,6 +101,7 @@ export function apply(ctx, config) {
 			try {
 				handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW || 0), 0o600);
 				await handle.writeFile(body, "utf8");
+				await handle.sync();
 				await handle.close();
 				handle = undefined;
 				await rename(temporary, file);

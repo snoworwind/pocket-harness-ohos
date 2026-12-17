@@ -172,7 +172,12 @@ globalThis.fetch = async function harmonyFetch(input, init = {}) {
 
   const isNullBody = currentMethod === 'HEAD' || NULL_BODY_STATUSES.has(response.status);
   const rawEncoding = (response.headers.get('content-encoding') || '').trim().toLowerCase();
-  const wasDecompressed = !isNullBody && rawEncoding.length > 0 && rawEncoding !== 'identity';
+  const wasDecompressed =
+    !isNullBody &&
+    (rawEncoding === 'gzip' ||
+      rawEncoding === 'x-gzip' ||
+      rawEncoding === 'deflate' ||
+      rawEncoding === 'br');
 
   const headers = new WebHeaders();
   for (const [name, values] of Object.entries(response.headers.raw())) {

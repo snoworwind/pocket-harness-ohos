@@ -49,7 +49,7 @@ function devecoCandidates() {
         if (text) list.push(text);
       }
     }
-    list.push('D:\\D Program Files\\DevEco Studio', 'C:\\Program Files\\Huawei\\DevEco Studio');
+    list.push('C:\\Program Files\\Huawei\\DevEco Studio');
   } else if (process.platform === 'darwin') {
     list.push('/Applications/DevEco-Studio.app/Contents');
   } else {

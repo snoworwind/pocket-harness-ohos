@@ -178,9 +178,10 @@ const BRIDGE_DOCUMENT_SCRIPT: string =
   "}catch(e){}})();";
 
 // 下载桥配额（页面 → javaScriptProxy）。单分片 base64 文本 256 KiB、单任务
-// 256 MiB、同时最多 8 个未完成任务；5 分钟内没凑齐的分片任务按超时清理。
+// 64 MiB、所有进行中任务累计 64 MiB、同时最多 8 个未完成任务；5 分钟内没凑齐的分片任务按超时清理。
 const DOWNLOAD_CHUNK_LIMIT = 262144;
-const DOWNLOAD_BYTES_LIMIT = 268435456;
+const DOWNLOAD_BYTES_LIMIT = 67108864;
+const DOWNLOAD_TOTAL_BYTES_LIMIT = 67108864;
 const DOWNLOAD_JOB_LIMIT = 8;
 const DOWNLOAD_JOB_TIMEOUT = 300000;
 
@@ -369,6 +370,7 @@ struct Index {
   private context?: common.UIAbilityContext;
   // 下载：页面通过 javaScriptProxy 分片送来的内容，齐了之后弹系统保存框。
   private downloads: Map<string, DownloadJob> = new Map();
+  private downloadTotalBytes: number = 0;
   private downloadSink: DownloadSink = new DownloadSink();
   // 终端/下载桥的每次启动随机 nonce：只认注入到本地页面里的消息与下载任务。
   // UUID v4 由安全随机数生成，第三方页面拿不到同一文档里的 window.__dshNonce。
@@ -395,7 +397,9 @@ struct Index {
   private keepAliveDenied: boolean = false;
   private backFallbackTimer: number = -1;
   private darkModeQuery?: mediaquery.MediaQueryListener;
+  private destroyed: boolean = false;
   private darkModeHandler = (event: mediaquery.MediaQueryResult): void => {
+    if (this.destroyed) { return; }
     this.barDark = event.matches;
     this.applyBars(this.barDark, this.barDark ? '#101113' : '#F7F7F0');
   };
@@ -412,7 +416,7 @@ struct Index {
   @State private quarantineCount: number = 0;
   @State private quarantineError: string = '';
   private autoRestoreScheduled: boolean = false;
-  @State private barBg: string = '';
+  @State private barBg: string = '#F7F7F0';
   private appliedBarRevision: number = -1;
 
   aboutToAppear(): void {
@@ -447,6 +451,7 @@ struct Index {
   }
 
   private uiWatchRunning: boolean = false;
+  private uiSampleInFlight: boolean = false;
   private readonly uiWatchScript: string =
     "(function(){try{" +
     "var vis=function(el){if(!el||el.hidden||el.getAttribute('aria-hidden')==='true'){return false;}" +
@@ -470,10 +475,14 @@ struct Index {
     "}catch(e){return '{}';}})()";
 
   private sampleUiState(): void {
-    if (this.url === '') { return; }
+    if (this.url === '' || this.destroyed) { return; }
     this.pollBrowserLaunch();
+    if (this.uiSampleInFlight) { return; }
+    this.uiSampleInFlight = true;
     try {
       this.controller.runJavaScript(this.uiWatchScript).then((result: string) => {
+        this.uiSampleInFlight = false;
+        if (this.destroyed) { return; }
         try {
           this.uiAliveAt = Date.now();
           let text = String(result);
@@ -496,8 +505,11 @@ struct Index {
           this.webRight = state['right'] === true;
           this.webOverlayOpen = this.webMenu || this.webDialog || this.webNav;
         } catch (error) { /* 解析失败时保留上一次状态 */ }
-      }).catch(() => {});
-    } catch (error) { /* Web 未挂载 */ }
+      }).catch(() => { this.uiSampleInFlight = false; });
+    } catch (error) {
+      this.uiSampleInFlight = false;
+      /* Web 未挂载 */
+    }
   }
 
   // 返回手势需要同步判断页面上的浮层，runJavaScript 是异步的：就绪前每 120ms
@@ -640,6 +652,17 @@ struct Index {
 
   onPageShow(): void {
     this.browserHostForeground = true;
+    if (this.downloadTimer < 0) {
+      this.downloadTimer = setInterval(() => { this.cleanupDownloads(); }, 60000);
+    }
+    if (this.url !== '') {
+      if (this.barTimer < 0) {
+        this.barTimer = setInterval(() => { this.syncBarsFromPage(); this.syncInsets(); }, 2000);
+      }
+      if (this.keepAliveTimer < 0) {
+        this.keepAliveTimer = setInterval(() => { this.syncUiFlags(); }, 3000);
+      }
+    }
     if (this.browserBridge) { this.browserAgentMessage = '已回到前台，浏览器 Agent 保持连接。'; }
   }
   // 切后台不再停桥：中继与浏览器实例保留，auto / danger-full-access 下后台
@@ -647,6 +670,9 @@ struct Index {
   // 可见的确认界面，不能静默放行）。
   onPageHide(): void {
     this.browserHostForeground = false;
+    if (this.barTimer >= 0) { clearInterval(this.barTimer); this.barTimer = -1; }
+    if (this.keepAliveTimer >= 0) { clearInterval(this.keepAliveTimer); this.keepAliveTimer = -1; }
+    if (this.downloadTimer >= 0) { clearInterval(this.downloadTimer); this.downloadTimer = -1; }
     // 不清 browserLaunchSession：后台首次唤起需要它在下一次轮询启动中继。
     if (this.browserBridge) {
       this.browserAgentMessage = '已进入后台，浏览器 Agent 保持连接；自动放行模式仍可操作。';
@@ -654,6 +680,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.destroyed = true;
     this.stopBrowserAgent('页面已销毁，浏览器 Agent 已停止。');
     this.browserConsent.destroy();
     if (this.barTimer >= 0) { clearInterval(this.barTimer); this.barTimer = -1; }
@@ -796,6 +823,7 @@ struct Index {
     this.systemBarsApplied = true;
     this.systemBarsOn = want;
     window.getLastWindow(context).then((win: window.Window) => {
+      if (this.destroyed) { return; }
       this.applyWindowMode(win);
       // 布局模式/可见性变了，重新取避让区并同步栏色。
       this.applyBars(this.barDark, this.barBg);
@@ -991,20 +1019,23 @@ struct Index {
       job = created;
     }
     if (job.total !== total) { return false; }
-    if (job.filled[seq]) {
-      // 同一分片重发时先扣掉旧长度，避免重复消息把 bytes 上限刷爆。
-      job.bytes -= this.base64Bytes(job.parts[seq]);
-    } else {
+    const oldBytes = job.filled[seq] ? this.base64Bytes(job.parts[seq]) : 0;
+    const nextJobBytes = job.bytes - oldBytes + chunkBytes;
+    const nextTotalBytes = this.downloadTotalBytes - oldBytes + chunkBytes;
+    if (nextJobBytes > DOWNLOAD_BYTES_LIMIT || nextTotalBytes > DOWNLOAD_TOTAL_BYTES_LIMIT) {
+      this.downloadTotalBytes = Math.max(0, this.downloadTotalBytes - job.bytes);
+      this.downloads.delete(id);
+      return false;
+    }
+    if (!job.filled[seq]) {
       job.filled[seq] = true;
       job.got += 1;
     }
     job.parts[seq] = chunk;
-    job.bytes += chunkBytes;
-    if (job.bytes > DOWNLOAD_BYTES_LIMIT) {
-      this.downloads.delete(id);
-      return false;
-    }
+    job.bytes = nextJobBytes;
+    this.downloadTotalBytes = nextTotalBytes;
     if (job.got >= job.total) {
+      this.downloadTotalBytes = Math.max(0, this.downloadTotalBytes - job.bytes);
       this.downloads.delete(id);
       const done = job;
       this.saveDownload(id, done).catch(() => { this.replyDownload(id, ''); });
@@ -1013,13 +1044,19 @@ struct Index {
   }
   // 分片任务可能永远等不到最后一个分片：按创建时间惰性清理，定时器兜底。
   private cleanupDownloads(): void {
-    if (this.downloads.size === 0) { return; }
+    if (this.downloads.size === 0) { this.downloadTotalBytes = 0; return; }
     const now = Date.now();
     const expired: string[] = [];
     this.downloads.forEach((job: DownloadJob, id: string) => {
       if (now - job.createdAt >= DOWNLOAD_JOB_TIMEOUT) { expired.push(id); }
     });
-    for (const id of expired) { this.downloads.delete(id); }
+    for (const id of expired) {
+      const removed = this.downloads.get(id);
+      if (removed !== undefined) {
+        this.downloadTotalBytes = Math.max(0, this.downloadTotalBytes - removed.bytes);
+      }
+      this.downloads.delete(id);
+    }
   }
   // 页面送来的分片是 base64 字符串：按长度估算解码后字节数（含 '=' 补齐）。
   private base64Bytes(chunk: string): number {
@@ -1376,6 +1413,7 @@ struct Index {
     const context = this.context;
     if (!context) { return; }
     window.getLastWindow(context).then((win: window.Window) => {
+      if (this.destroyed) { return; }
       // 两种模式都是全屏布局：系统栏透明地盖在应用背景上，栏区露出的就是主题色。
       // 非沉浸式也走透明栏，避免设备把栏区刷成系统白底；显示与否由系统栏开关控制。
       try {
@@ -1402,6 +1440,7 @@ struct Index {
     const context = this.context;
     if (!context) { return; }
     window.getLastWindow(context).then((win: window.Window) => {
+      if (this.destroyed) { return; }
       this.updateInsets(win);
     }).catch(() => {});
   }
@@ -1422,8 +1461,9 @@ struct Index {
       // 底部两种模式一致：内容让开手势条/导航栏就好，栏区本身由应用背景铺满，
       // 不再多留一条系统白边。
       const bottomPx = Math.max(system.bottomRect.height, navigation.bottomRect.height);
-      const top = px2vp(topPx);
-      const bottom = px2vp(bottomPx);
+      const uiContext = this.getUIContext();
+      const top = uiContext.px2vp(topPx);
+      const bottom = uiContext.px2vp(bottomPx);
       if (Number.isFinite(top) && Math.abs(top - this.insetTop) > 0.5) { this.insetTop = top; }
       if (Number.isFinite(bottom) && Math.abs(bottom - this.insetBottom) > 0.5) { this.insetBottom = bottom; }
     } catch (error) { /* 拿不到避让区就不留边 */ }
@@ -1566,8 +1606,10 @@ struct Index {
         // 上一次启动没走到界面：先按安全模式起，只留内置 bundle，
         // 让用户能进界面处理插件，而不是卡在启动失败。
         const outcome = guard.quarantine('上次启动未完成');
-        if (outcome.moved.length > 0) {
-          this.status = '安全模式：已临时停用 ' + outcome.moved.length.toString() + ' 个插件';
+        if (outcome.moved.length > 0 || outcome.patchQuarantined) {
+          this.status = outcome.moved.length > 0
+            ? '安全模式：已临时停用 ' + outcome.moved.length.toString() + ' 个插件'
+            : '安全模式：已临时清理 cordis.patch.yml 中的第三方配置';
         }
         if (outcome.error !== '') {
           // 隔离有残留（目录不存在/移动失败/状态写不进）时提示出来，别静默。
@@ -1608,7 +1650,7 @@ struct Index {
         this.status = '插件导致启动失败，正在停用用户插件后重试';
         this.detail = message;
         const outcome = this.guard.quarantine(message.slice(0, 200));
-        if (outcome.moved.length > 0) {
+        if (outcome.moved.length > 0 || outcome.patchQuarantined) {
           try {
             await this.start(3);
             return;

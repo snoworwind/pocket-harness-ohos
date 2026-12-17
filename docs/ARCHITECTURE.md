@@ -102,7 +102,7 @@ node scripts/build.mjs --strict-runtime-manifest --deveco-home "<DevEco>"
 ## 官方 Web 服务
 
 - `--profile web` 首次运行会在 `$DSH_HOME/profiles/web/` 生成 `package.json`、`cordis.patch.yml` 和 `pnpm-workspace.yaml`，**不安装任何依赖**：bundle 从安装目录的 `node_modules` 解析。
-- 引擎归档按 sdk profile 的插件表裁剪过，但包含了 web profile 需要的全部插件（`dsh-web-app`、`dsh-host-webserver`、`dsh-host-frontend-static`、`dsh-web-frontend` 与整套 `dsh-client-ui-*`）。`scripts/check-engine-web.sh` 用宿主 Node 跑 `--profile web --dump-config` 验证这一点：291 条插件、stderr 为空。
+- 引擎归档按 sdk profile 的插件表裁剪过，但包含了 web profile 需要的全部插件（`dsh-web-app`、`dsh-host-webserver`、`dsh-host-frontend-static`、`dsh-web-frontend` 与整套 `dsh-client-ui-*`）。`scripts/check-engine-web.sh` 用宿主 Node 跑 `--profile web --dump-config` 验证这一点：341 条插件、stderr 为空。
 - 服务只绑 `127.0.0.1`，浏览器信任围栏接受回环地址；不要改成 `0.0.0.0`，那会把执行能力暴露到网络。
 
 ## 原生执行

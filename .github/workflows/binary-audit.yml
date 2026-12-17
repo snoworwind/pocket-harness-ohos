@@ -3,7 +3,18 @@ name: binary-audit
 on:
   push:
   pull_request:
+  release:
+    types: [published, prereleased]
   workflow_dispatch:
+    inputs:
+      require_artifacts:
+        description: 'Require runtime/HAP artifacts (1 = fail if missing, 0 = warn only; defaults to 1 when release_tag is set, else 0)'
+        required: false
+        default: ''
+      release_tag:
+        description: 'Optional GitHub Release tag to download and audit published artifacts'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -11,23 +22,56 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    env:
+      REQUIRE_ARTIFACTS: ${{ github.event_name == 'release' && '1' || (github.event_name == 'workflow_dispatch' && (inputs.require_artifacts != '' && inputs.require_artifacts || (inputs.release_tag != '' && '1' || '0')) || '0') }}
     steps:
       # 来源：https://api.github.com/repos/actions/checkout/git/ref/tags/v4
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install binutils (readelf)
         run: sudo apt-get update && sudo apt-get install -y binutils unzip
+      - name: Download release artifacts
+        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          mkdir -p entry/src/main/resources/rawfile/tools entry/build/default/outputs/default
+          gh release download "$RELEASE_TAG" \
+            --pattern 'official-engine.tar.gz' \
+            --pattern 'npm.tar.gz' \
+            --dir entry/src/main/resources/rawfile/tools \
+            --clobber || echo "::warning::未能从 Release $RELEASE_TAG 下载 tools 归档"
+          gh release download "$RELEASE_TAG" \
+            --pattern '*.hap' \
+            --dir entry/build/default/outputs/default \
+            --clobber || echo "::warning::未能从 Release $RELEASE_TAG 下载 HAP 产物"
       - name: Source manifest / archive audit
         run: |
           TOOLS=entry/src/main/resources/rawfile/tools
+          HAP_FILE=$(ls -1 entry/build/default/outputs/default/*.hap 2>/dev/null | head -n 1 || true)
           if [ -f "$TOOLS/official-engine.tar.gz" ] && [ -f "$TOOLS/npm.tar.gz" ]; then
-            bash scripts/audit-binaries.sh
+            if [ -n "$HAP_FILE" ]; then
+              HAP="$HAP_FILE" bash scripts/audit-binaries.sh
+            else
+              bash scripts/audit-binaries.sh
+            fi
+          elif [ "${REQUIRE_ARTIFACTS:-0}" = "1" ]; then
+            echo "::error::缺少 official-engine.tar.gz / npm.tar.gz（REQUIRE_ARTIFACTS=1 强制校验失败）"
+            exit 1
           else
             echo "::warning::缺少 official-engine.tar.gz / npm.tar.gz（构建产物不入库），跳过二进制审计"
           fi
       - name: HAP binary audit (when a HAP artifact is present)
         run: |
-          if ls entry/build/default/outputs/default/*.hap >/dev/null 2>&1; then
-            bash scripts/audit-sources.sh
+          shopt -s nullglob
+          HAPS=(entry/build/default/outputs/default/*.hap)
+          if [ "${#HAPS[@]}" -gt 0 ]; then
+            for hap in "${HAPS[@]}"; do
+              HAP="$hap" bash scripts/audit-sources.sh
+            done
+          elif [ "${REQUIRE_ARTIFACTS:-0}" = "1" ]; then
+            echo "::error::缺少 HAP 产物（REQUIRE_ARTIFACTS=1 强制校验失败）"
+            exit 1
           else
             echo "::warning::没有 HAP 产物，跳过 HAP 审计"
           fi

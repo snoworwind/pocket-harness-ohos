@@ -11,7 +11,7 @@ const begin = source.indexOf('export interface BrowserObservation');
 const end = source.indexOf('// 独立 Web 实例');
 assert.ok(begin >= 0 && end > begin);
 const js = ts.transpileModule(source.slice(begin, end), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
-const sandbox = { exports: {} }; vm.runInNewContext(js, sandbox);
+const sandbox = { exports: {}, setTimeout, clearTimeout, Date, BROWSER_ALLOWED_WAIT_MODES: ['dom_idle', 'text', 'url'], BROWSER_WAIT_PROBE_SCRIPT_TEMPLATE: 'probe(__PH_WAIT_MODE__,__PH_TEXT__)', BROWSER_WAIT_MODE_PLACEHOLDER: '__PH_WAIT_MODE__', BROWSER_TEXT_PLACEHOLDER: '__PH_TEXT__' }; vm.runInNewContext(js, sandbox);
 const { BrowserControl } = sandbox.exports;
 test('control requires visible attached browser and matching generation', () => {
   const c = new BrowserControl(); let shown = true, opened = 0;
@@ -26,11 +26,11 @@ test('control requires visible attached browser and matching generation', () => 
   shown = false; assert.equal(c.currentGeneration(), null);
   c.detach(); shown = true; assert.equal(c.currentGeneration(), null);
 });
-test('native scroll has fixed offsets and rejects stale or invalid input', () => {
+test('native scroll has fixed offsets and rejects stale or invalid input', async () => {
   const c = new BrowserControl(), offsets = [];
   c.attach(() => true, () => true, () => ({ generation: 0, title: 't', url: 'https://test/' }), async () => '', n => offsets.push(n));
   c.setVisible(true); const generation = c.currentGeneration();
-  c.scroll(generation, 'up'); c.scroll(generation, 'down');
+  await c.scroll(generation, 'up'); await c.scroll(generation, 'down');
   assert.deepEqual(offsets, [-400, 400]);
   assert.throws(() => c.scroll(generation, 'left'));
   c.pageBegin('https://new.test/'); assert.throws(() => c.scroll(generation, 'up'));
@@ -77,4 +77,39 @@ test('address bar completes a missing scheme and rejects explicit non-HTTP schem
   for (const raw of ['', '   ', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'about:blank']) {
     assert.equal(normalizeBrowserAddress(raw), '', raw);
   }
+});
+
+test('scroll rejects when browser generation changes during async scrollPage', async () => {
+  const c = new BrowserControl();
+  let resolveScroll;
+  c.attach(
+    () => true,
+    () => true,
+    () => ({ generation: 0, title: 't', url: 'https://test/' }),
+    async () => '',
+    () => new Promise(r => { resolveScroll = r; })
+  );
+  c.setVisible(true);
+  const generation = c.currentGeneration();
+  const pending = c.scroll(generation, 'down');
+  c.navigationChanged();
+  resolveScroll();
+  await assert.rejects(pending, /binding changed/);
+});
+
+test('upload rejects sensitive paths and waitFor enforces deadline on hanging probe', async () => {
+  const c = new BrowserControl();
+  c.attach(
+    () => true,
+    () => true,
+    () => ({ generation: 0, title: 't', url: 'https://test/' }),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    () => new Promise(() => {})
+  );
+  c.setVisible(true);
+  const generation = c.currentGeneration();
+  await assert.rejects(() => c.upload(generation, 'e1', ['/tmp/.ssh/id_rsa']), /Invalid upload path/);
+  const result = await c.waitFor(generation, 'dom_idle', '', 200);
+  assert.equal(result, 'timeout');
 });

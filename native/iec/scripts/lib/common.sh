@@ -145,6 +145,7 @@ iec_clone_if_missing() {
 		[ "$head" = "$commit" ] \
 			|| iec_err "$url 取到的 commit 是 ${head:-未知}，期望 $commit"
 	elif [ -n "$ref" ]; then
+		iec_unpinned "git clone $url ($ref，未固定 commit)"
 		iec_log "clone $url ($ref) -> $dir"
 		git clone --depth 1 --branch "$ref" "$url" "$dir" \
 			|| iec_err "git clone failed: $url ($ref)"

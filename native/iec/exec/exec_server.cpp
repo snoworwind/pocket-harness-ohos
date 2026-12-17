@@ -1403,13 +1403,16 @@ bool ExecServer::onWait(const Packet& req, Reply& reply) {
     // callback, and onTick may already have collected a forked child's status.
     ProcessInfo& info = it->second;
     const pid_t caller = static_cast<pid_t>(req.caller);
-    if (caller > 0 && caller != getpid() &&
-        info.standin_pid > 0 && caller != info.standin_pid &&
-        caller != info.parent_pid) {
-        Logger::GetInstance()->LogW(
-            "[exec] wait for pid %d refused: caller %d is not owner %d",
-            (int)pid, (int)caller, (int)info.standin_pid);
-        return false;
+    if (caller != getpid()) {
+        const bool is_owner = caller > 0 &&
+            ((info.standin_pid > 0 && caller == info.standin_pid) ||
+             (info.parent_pid > 0 && caller == info.parent_pid));
+        if (!is_owner) {
+            Logger::GetInstance()->LogW(
+                "[exec] wait for pid %d refused: caller %d is not owner %d",
+                (int)pid, (int)caller, (int)info.standin_pid);
+            return false;
+        }
     }
     if (info.alive && info.prikind != PrimaryLaunchKind::kNcp) {
         int status = 0;
@@ -1470,6 +1473,11 @@ bool ExecServer::onPtyPgrp(const Packet& req, Reply& reply) {
 }
 
 bool ExecServer::onPtySignal(const Packet& req, Reply& reply) {
+    if (static_cast<pid_t>(req.caller) != getpid()) {
+        Logger::GetInstance()->LogW(
+            "[exec] pty stop refused: caller %u is not host process", req.caller);
+        return false;
+    }
     if (req.body.size() != 12) return false;
     const pid_t group = get32(req.body.data());
     const pid_t sid = get32(req.body.data() + 4);
@@ -1521,13 +1529,17 @@ bool ExecServer::onSignal(const Packet& req, Reply& reply) {
 
     const ProcessInfo& info = it->second;
     const pid_t caller = static_cast<pid_t>(req.caller);
-    if (caller > 0 && caller != getpid() &&
-        info.standin_pid > 0 && caller != info.standin_pid &&
-        caller != info.parent_pid) {
-        Logger::GetInstance()->LogW(
-            "[exec] signal %d for pid %d refused: caller %d is not owner %d",
-            signo, (int)pid, (int)caller, (int)info.standin_pid);
-        return false;
+    if (caller != getpid()) {
+        const bool allowed =
+            caller > 0 &&
+            ((info.standin_pid > 0 && caller == info.standin_pid) ||
+             (info.parent_pid > 0 && caller == info.parent_pid));
+        if (!allowed) {
+            Logger::GetInstance()->LogW(
+                "[exec] signal %d for pid %d refused: caller %d is not owner %d",
+                signo, (int)pid, (int)caller, (int)info.standin_pid);
+            return false;
+        }
     }
 
     // Already reaped or recycled PID: treat like ESRCH so we never signal a
@@ -1580,13 +1592,14 @@ bool ExecServer::onSignalJob(const Packet& req, Reply& reply) {
         return false;
     }
     const pid_t caller = static_cast<pid_t>(req.caller);
-    if (caller > 0 && caller != getpid()) {
+    if (caller != getpid()) {
         const auto cit = procmap.find(caller);
-        if (cit != procmap.end() && !cit->second.job.empty() &&
-            !JobOwns(job, cit->second.job)) {
+        const bool allowed = (cit != procmap.end() && !cit->second.job.empty() &&
+                              JobOwns(job, cit->second.job));
+        if (!allowed) {
             Logger::GetInstance()->LogW(
-                "[exec] signal job %s refused: caller %d belongs to job %s",
-                job.c_str(), (int)caller, cit->second.job.c_str());
+                "[exec] signal job %s refused: unauthorized caller %d",
+                job.c_str(), (int)caller);
             return false;
         }
     }
@@ -1624,13 +1637,14 @@ bool ExecServer::onTerminateJob(const Packet& req, Reply& reply) {
         return false;
     }
     const pid_t caller = static_cast<pid_t>(req.caller);
-    if (caller > 0 && caller != getpid()) {
+    if (caller != getpid()) {
         const auto cit = procmap.find(caller);
-        if (cit != procmap.end() && !cit->second.job.empty() &&
-            !JobOwns(job, cit->second.job)) {
+        const bool allowed = (cit != procmap.end() && !cit->second.job.empty() &&
+                              JobOwns(job, cit->second.job));
+        if (!allowed) {
             Logger::GetInstance()->LogW(
-                "[exec] terminate job %s refused: caller %d belongs to job %s",
-                job.c_str(), (int)caller, cit->second.job.c_str());
+                "[exec] terminate job %s refused: unauthorized caller %d",
+                job.c_str(), (int)caller);
             return false;
         }
     }

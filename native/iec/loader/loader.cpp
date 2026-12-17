@@ -100,6 +100,7 @@ static void fault_handler(int sig, siginfo_t *si, void *uctx)
     raw_write_str("[elf] fault: ");
     raw_write_str(sig == SIGSEGV ? "SIGSEGV"
                   : sig == SIGBUS ? "SIGBUS"
+                  : sig == SIGILL ? "SIGILL"
                                    : "SIGABRT");
     raw_write_str(" pc=");
     raw_write_hex(pc);
@@ -179,7 +180,10 @@ uintptr_t lookup_symbol_vaddr(const u8 *img, size_t len, const char *want)
     memcpy(&eh, img, sizeof(eh));
     if (eh.e_shoff == 0 || eh.e_shentsize < sizeof(Elf64_Shdr)) return 0;
     const size_t shnum = eh.e_shnum;
-    if ((size_t)eh.e_shoff + shnum * (size_t)eh.e_shentsize > len) return 0;
+    if ((size_t)eh.e_shoff > len ||
+        shnum > (len - (size_t)eh.e_shoff) / (size_t)eh.e_shentsize)
+        return 0;
+    const size_t want_len = strlen(want);
     for (size_t i = 0; i < shnum; i++) {
         const Elf64_Shdr *sh =
             (const Elf64_Shdr *)(img + eh.e_shoff + i * eh.e_shentsize);
@@ -188,8 +192,10 @@ uintptr_t lookup_symbol_vaddr(const u8 *img, size_t len, const char *want)
         const Elf64_Shdr *str =
             (const Elf64_Shdr *)(img + eh.e_shoff +
                                  (size_t)sh->sh_link * eh.e_shentsize);
-        if ((size_t)sh->sh_offset + (size_t)sh->sh_size > len ||
-            (size_t)str->sh_offset + (size_t)str->sh_size > len)
+        if ((size_t)sh->sh_offset > len ||
+            (size_t)sh->sh_size > len - (size_t)sh->sh_offset ||
+            (size_t)str->sh_offset > len ||
+            (size_t)str->sh_size > len - (size_t)str->sh_offset)
             continue;
         const size_t nsym = sh->sh_size / sizeof(Elf64_Sym);
         for (size_t s = 0; s < nsym; s++) {
@@ -198,9 +204,12 @@ uintptr_t lookup_symbol_vaddr(const u8 *img, size_t len, const char *want)
                                     s * sizeof(Elf64_Sym));
             if (sym->st_name == 0 || sym->st_value == 0) continue;
             if ((size_t)sym->st_name >= str->sh_size) continue;
+            const size_t max_name = (size_t)str->sh_size - (size_t)sym->st_name;
             const char *nm =
                 (const char *)(img + str->sh_offset + sym->st_name);
-            if (strcmp(nm, want) == 0) return (uintptr_t)sym->st_value;
+            const size_t nm_len = strnlen(nm, max_name);
+            if (nm_len == want_len && memcmp(nm, want, want_len) == 0)
+                return (uintptr_t)sym->st_value;
         }
     }
     return 0;
@@ -410,6 +419,10 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
         size_t n;
     };
     MapEnt *ents = (MapEnt *)calloc((size_t)eh.e_phnum, sizeof(MapEnt));
+    if (!ents) {
+        error("[elf] oom allocating segment map table");
+        return -1;
+    }
     int nents = 0;
 
     /* Re-map each PT_LOAD writable, copy its file image, remember bounds. */
@@ -521,19 +534,24 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
             } else {
                 uint8_t *pg = (uint8_t *)stub;
                 uintptr_t sa = (uintptr_t)pg;
+                bool stub_ok = false;
 #if defined(ELFLOADER_ARCH_ARM64)
-                uint32_t *p = (uint32_t *)pg;
-                *p++ = 0xD10043FFu;  /* sub sp, sp, #16        */
-                *p++ = 0xB9000FE0u;  /* str w0, [sp, #12]      */
-                *p++ = 0x52800000u;  /* mov w0, #0             */
                 int64_t d1 = (int64_t)((dyn ? region : 0) + flush_vaddr) -
                              (int64_t)(sa + 12);
-                *p++ = 0x94000000u | ((uint32_t)(d1 >> 2) & 0x03FFFFFFu); /* bl flush */
-                *p++ = 0xB9400FE0u;  /* ldr w0, [sp, #12]      */
-                *p++ = 0x910043FFu;  /* add sp, sp, #16        */
                 int64_t d2 = (int64_t)to - (int64_t)(sa + 24);
-                *p++ = 0x14000000u | ((uint32_t)(d2 >> 2) & 0x03FFFFFFu); /* b _Exit */
-                __builtin___clear_cache((char *)pg, (char *)p);
+                if ((d1 & 3) == 0 && d1 >= -(1LL << 27) && d1 < (1LL << 27) &&
+                    (d2 & 3) == 0 && d2 >= -(1LL << 27) && d2 < (1LL << 27)) {
+                    uint32_t *p = (uint32_t *)pg;
+                    *p++ = 0xD10043FFu;  /* sub sp, sp, #16        */
+                    *p++ = 0xB9000FE0u;  /* str w0, [sp, #12]      */
+                    *p++ = 0x52800000u;  /* mov w0, #0             */
+                    *p++ = 0x94000000u | ((uint32_t)(d1 >> 2) & 0x03FFFFFFu); /* bl flush */
+                    *p++ = 0xB9400FE0u;  /* ldr w0, [sp, #12]      */
+                    *p++ = 0x910043FFu;  /* add sp, sp, #16        */
+                    *p++ = 0x14000000u | ((uint32_t)(d2 >> 2) & 0x03FFFFFFu); /* b _Exit */
+                    __builtin___clear_cache((char *)pg, (char *)p);
+                    stub_ok = true;
+                }
 #elif defined(ELFLOADER_ARCH_X86_64)
                 /* Call flush(NULL), then tail-call _Exit(saved_code).
                  *   push rdi            ; save exit code, keep 16-byte alignment
@@ -542,29 +560,28 @@ int load_segments(const u8 *img, size_t len, LoadInfo *info)
                  *   pop  rdi            ; restore exit code
                  *   jmp  rel32 _Exit
                  */
-                uint8_t *p = pg;
-                *p++ = 0x57;                              /* push rdi */
-                *p++ = 0x31; *p++ = 0xFF;                 /* xor edi,edi */
-                *p++ = 0xE8;                              /* call rel32 */
-                {
-                    int64_t rel = (int64_t)((dyn ? region : 0) + flush_vaddr) -
-                                  (int64_t)(sa + (uintptr_t)(p - pg) + 4);
-                    int32_t r32 = (int32_t)rel;
-                    memcpy(p, &r32, 4);
+                int64_t rel1 = (int64_t)((dyn ? region : 0) + flush_vaddr) -
+                               (int64_t)(sa + 8);
+                int64_t rel2 = (int64_t)to - (int64_t)(sa + 14);
+                if (rel1 >= INT32_MIN && rel1 <= INT32_MAX &&
+                    rel2 >= INT32_MIN && rel2 <= INT32_MAX) {
+                    uint8_t *p = pg;
+                    *p++ = 0x57;                              /* push rdi */
+                    *p++ = 0x31; *p++ = 0xFF;                 /* xor edi,edi */
+                    *p++ = 0xE8;                              /* call rel32 */
+                    int32_t r1 = (int32_t)rel1;
+                    memcpy(p, &r1, 4);
                     p += 4;
-                }
-                *p++ = 0x5F;                              /* pop rdi */
-                *p++ = 0xE9;                              /* jmp rel32 */
-                {
-                    int64_t rel = (int64_t)to -
-                                  (int64_t)(sa + (uintptr_t)(p - pg) + 4);
-                    int32_t r32 = (int32_t)rel;
-                    memcpy(p, &r32, 4);
+                    *p++ = 0x5F;                              /* pop rdi */
+                    *p++ = 0xE9;                              /* jmp rel32 */
+                    int32_t r2 = (int32_t)rel2;
+                    memcpy(p, &r2, 4);
                     p += 4;
+                    __builtin___clear_cache((char *)pg, (char *)p);
+                    stub_ok = true;
                 }
-                __builtin___clear_cache((char *)pg, (char *)p);
 #endif
-                if (mprotect_final(pg, 4096, PROT_READ | PROT_EXEC, "exit-stub") == 0) {
+                if (stub_ok && mprotect_final(pg, 4096, PROT_READ | PROT_EXEC, "exit-stub") == 0) {
                     to = sa;
                     trace("[elf] exit stub @%#lx: flush@%#lx then _Exit@%#lx",
                           (unsigned long)sa,
@@ -683,8 +700,7 @@ uintptr_t make_guest_stack(int argc, char *const argv[], const LoadInfo &li,
     char **ep = environ;
     size_t nenv = 0;
     if (ep) {
-        while (ep[nenv]) nenv++;
-        if (nenv >= 1024) nenv = 0; /* paranoid */
+        while (nenv < 1024 && ep[nenv]) nenv++;
     }
 
     Elf64_auxv_t host[512];

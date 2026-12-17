@@ -121,6 +121,7 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
       const parts = [];
       const kids = el.childNodes;
       const len = Math.min(Number(kids && kids.length) || 0, 64);
+      if (len === 0 && typeof el.textContent === 'string') return el.textContent;
       for (let i = 0; i < len; i++) {
         const piece = safeStaticText(kids[i], depthLeft - 1);
         if (piece) parts.push(piece);
@@ -342,7 +343,7 @@ export function observePage(doc, view, register, viewportOnly, scopeNode) {
           // Falls back to inner img[alt] or svg>title for icon-only buttons/links.
           // Inputs, selects, textareas, and editable regions are skipped so form values never leak.
           if (!isEditable && (tag === 'A' || tag === 'BUTTON' || tag === 'SUMMARY' || CAPTION_ROLES.has(normRole))) {
-            let caption = clip(clean(node.textContent), 80);
+            let caption = clip(clean(safeStaticText(node, 6)), 80);
             if (!caption && typeof node.querySelector === 'function') {
               try {
                 const img = node.querySelector('img[alt]');
@@ -746,7 +747,8 @@ function waitProbeScriptFor(mode, base64) {
     'o.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeOldValue:true,characterData:true});' +
     'globalThis.__phMutObs=o;}catch(e){}}' +
     'const last=typeof globalThis.__phLastMut==="number"?globalThis.__phLastMut:0;' +
-    'return (now-last)>=450?"ready":"pending";}' +
+    'if((now-last)>=450){try{if(globalThis.__phMutObs){if(typeof globalThis.__phMutObs.disconnect==="function")globalThis.__phMutObs.disconnect();globalThis.__phMutObs=null;}}catch(e){}return "ready";}' +
+    'return "pending";}' +
     decodeSnippet(base64) +
     'if(mode==="url"){return String(location.href||"").indexOf(text)>=0?"ready":"pending";}' +
     'if(mode==="text"){const body=document.body;const raw=body&&typeof body.innerText==="string"?body.innerText:(body&&typeof body.textContent==="string"?body.textContent:"");' +

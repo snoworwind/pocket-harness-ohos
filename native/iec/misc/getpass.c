@@ -30,7 +30,7 @@ char* getpass(const char* prompt) {
     struct termios oldt, newt;
     int have_tio = (tcgetattr(STDIN_FILENO, &oldt) == 0);
 
-    if (*prompt) {
+    if (prompt && *prompt) {
         ssize_t w = write(STDERR_FILENO, prompt, strlen(prompt));
         (void)w;
     }

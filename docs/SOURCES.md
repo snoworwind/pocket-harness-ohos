@@ -99,10 +99,10 @@
 | `pty.node` | node-pty 1.2.0-beta.15 源码里的 `src/unix/pty.cc`（微软，MIT） | `native/toolchain/build-addons.sh` 用 OHOS 工具链 + node-addon-api 编译成 NAPI 插件，加载路径为 `node-pty/build/Release/pty.node` | MIT |
 | `harmony_image.node` | 本仓库 `native/image-addon/`（静态链接 zlib 1.3.1 + libjpeg-turbo 3.2.1 + libpng 1.6.59 + libwebp 1.6.0 + stb） | `native/image-addon/build.sh`（经 `build-addons.sh` 触发），纯 C NAPI_VERSION=9（仅依赖 `libc.so`），由 `attachment-pure-js.epilogue.js` 优先加载 | MIT / IJG / BSD-3-Clause / libpng-2.0 / Zlib |
 | `librg.so` | ripgrep 14.1.1 源码（crates.io） | `scripts/rg/build-ripgrep.sh`，cargo 目标 `aarch64-unknown-linux-ohos`，编译成导出 `iec_rg_main` 的 cdylib；入口用启动器传入的 `_argc/_argv` 重建参数（dlopen 后 `std::env::args()` 拿到的是宿主 argv，会导致 `rg` 永远“没有 pattern”），`llvm-strip --strip-unneeded` 后 4.9 MB | Unlicense OR MIT |
-| `libgit.so` | Git 2.56.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2/OpenSSL/libcurl 成共享库；只导出 `iec_git_main` | GPL-2.0 |
-| `libgit-remote-http.so` | Git 2.56.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/OpenSSL/zlib | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/Apache-2.0-OpenSSL.txt`、`LICENSES/zlib.txt` |
+| `libgit.so` | Git 2.56.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2 成共享库（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；只导出 `iec_git_main` | GPL-2.0 |
+| `libgit-remote-http.so` | Git 2.56.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/GnuTLS 3.8.14/Nettle 3.10.2/GMP 6.3.0/zlib（默认 `GIT_TLS_BACKEND=gnutls`，支持后量子混合 TLS 1.3） | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/gnutls.txt`、`LICENSES/zlib.txt` |
 | `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，`Pillow`（`_imaging`/`_imagingft`/`_imagingmath`/`_imagingmorph`/`_webp`）静态链入 `libjpeg.a`/`libwebp*.a`/`libfreetype.a`，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`/`Pillow`/`openpyxl`/`et_xmlfile`/`XlsxWriter`/`python-pptx`/`pypdf`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
-| `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl 静态库 | curl |
+| `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl + GnuTLS 3.8.14 静态库 | curl / LGPL-2.1-or-later |
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |
 | `libbccmd.so` | GNU bc 1.07.1 | `native/iec/scripts/optional/build_bc.sh` | GPL-3.0 |
@@ -124,7 +124,7 @@
 | `libghcmd.so` | GitHub CLI 源码 | `native/iec/scripts/optional/build_gh.sh`，Go c-shared，入口 `iec_gh_main`；必须用 OpenHarmony Go 工具链（`GOOS=openharmony`，见 `fetch_go_ohos.sh`）产出 TLSDESC，stock Go 的 initial-exec TLS 会被鸿蒙 musl 拒绝 dlopen | MIT / Go BSD-3-Clause |
 | `libgitlfscmd.so` | Git LFS 源码 | `native/iec/scripts/optional/build_gitlfs.sh`，Go c-shared，入口 `iec_gitlfs_main`；同样要求 OpenHarmony Go 工具链（TLSDESC） | MIT / Go BSD-3-Clause |
 
-> 两个 git 库静态链接了 zlib 1.3.1、PCRE2 10.49、OpenSSL 3.0.22、libcurl 8.22.0；它们不单独随包分发，许可证原文分别在 `LICENSES/zlib.txt`、`LICENSES/pcre2.txt`、`LICENSES/Apache-2.0-OpenSSL.txt`、`LICENSES/curl.txt`。
+> `libgit.so` 静态链接了 zlib 1.3.1 与 PCRE2 10.49（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；`libgit-remote-http.so` 额外静态链接了 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0 与内置 leancrypto，支持后量子混合 TLS 1.3，不再链接 OpenSSL）。它们不单独随包分发，许可证原文分别在 `LICENSES/zlib.txt`、`LICENSES/pcre2.txt`、`LICENSES/curl.txt`、`LICENSES/gnutls.txt`。
 
 ## 数据归档
 

@@ -205,7 +205,7 @@ void SockServer::run() {
 
     std::map<int, Conn> conns;
 
-    while (running_) {
+    while (running_.load(std::memory_order_acquire)) {
         // Ahead of poll(), so a derived class still gets its turn on a pass where
         // poll() only times out and no event is delivered at all.
         onTick();
@@ -310,7 +310,7 @@ void SockServer::run() {
         for (auto& pending : kv.second.fds) closeFds(pending.second);
 }
 
-void SockServer::stop() { running_ = 0; }
+void SockServer::stop() { running_.store(false, std::memory_order_release); }
 
 void SockServer::startThread() {
     // Assigning over a still-joinable thread would end the process, so a second
@@ -368,8 +368,9 @@ bool SockServer::drain(int fd, Conn& c) {
             fdit = c.fds.erase(fdit);
         }
 
-        dispatch(fd, p);
+        const bool sent_ok = dispatch(fd, p);
         closeFds(p.fds);  // the handler owns what it dups; the rest is ours to close
+        if (!sent_ok) return false;
     }
     return true;
 }
@@ -380,36 +381,39 @@ const char* SockServer::validate(const Packet& p) {
     return nullptr;
 }
 
-void SockServer::dispatch(int fd, const Packet& req) {
+bool SockServer::dispatch(int fd, const Packet& req) {
     auto it = handlers_.find(req.op);
-    if (it == handlers_.end()) { sendError(fd, "unknown operation"); return; }
+    if (it == handlers_.end()) {
+        return sendError(fd, "unknown operation");
+    }
 
     Reply reply;
     if (!it->second(req, reply)) {
-        sendError(fd, "handler failed");
         closeFds(reply.fds);
-        return;
+        return sendError(fd, "handler failed");
     }
-    sendAll(fd, encode(req.op, reply.body), reply.fds);
+    const bool ok = sendAll(fd, encode(req.op, reply.body), reply.fds);
     // The kernel has taken its own reference of every fd it accepted, so ours can go.
     closeFds(reply.fds);
+    return ok;
 }
 
-void SockServer::sendError(int fd, const char* msg) {
-    sendAll(fd, encode(kOpError, std::vector<uint8_t>(msg, msg + strlen(msg))), {});
+bool SockServer::sendError(int fd, const char* msg) {
+    return sendAll(fd, encode(kOpError, std::vector<uint8_t>(msg, msg + strlen(msg))), {});
 }
 
-void SockServer::sendAll(int fd, const std::vector<uint8_t>& d, const std::vector<int>& fds) {
+bool SockServer::sendAll(int fd, const std::vector<uint8_t>& d, const std::vector<int>& fds) {
     size_t off = 0;
     while (off < d.size()) {
         ssize_t w = (off == 0 && !fds.empty())
                         ? sendWithFds(fd, d.data(), d.size(), fds)
                         : send(fd, d.data() + off, d.size() - off, MSG_NOSIGNAL);
-        if (w < 0) { if (errno == EINTR) continue; return; }
+        if (w < 0) { if (errno == EINTR) continue; return false; }
         // w == 0 should not happen on a stream socket; bail out rather than spin forever.
-        if (w == 0) return;
+        if (w == 0) return false;
         off += static_cast<size_t>(w);
     }
+    return true;
 }
 
 void SockServer::closeFds(std::vector<int>& fds) {

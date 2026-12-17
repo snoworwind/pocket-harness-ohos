@@ -16,6 +16,9 @@ export class DeepSeek implements Transport {
     if (this.rejectActive) { this.rejectActive(new Error('已停止')); }
   }
   complete(messages: Message[], tools: ToolDefinition[], onDelta: (message: Message) => void): Promise<Message> {
+    if (this.request !== undefined || this.rejectActive !== undefined) {
+      return Promise.reject(new Error('已有进行中的模型请求'));
+    }
     const base = this.settings.endpoint.replace(/\/+$/, '');
     if (!/^https:\/\/[^\s@?#]+$/.test(base)) { return Promise.reject(new Error('模型地址必须是有效的 HTTPS 基础地址')); }
     const body: RequestBody = {
@@ -33,7 +36,7 @@ export class DeepSeek implements Transport {
       let received = 0;
       const cleanup = (): void => {
         req.off('dataReceive'); req.off('dataEnd'); req.destroy();
-        this.request = undefined; this.rejectActive = undefined;
+        if (this.request === req) { this.request = undefined; this.rejectActive = undefined; }
       };
       const fail = (error: Error): void => {
         if (finished) { return; }

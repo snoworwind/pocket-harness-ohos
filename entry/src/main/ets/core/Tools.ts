@@ -1,5 +1,28 @@
 import { Approval, Parameters, SchemaProperty, ToolArgs, ToolDefinition, Workspace } from './Types';
 
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 export function safePath(path: string, allowRoot: boolean = false): string {
   if (allowRoot && (path === '.' || path === '')) { return ''; }
   if (!path || path.length > 240 || path.startsWith('/') || path.includes('\\') || /[:\x00-\x1f]/.test(path)) {
@@ -32,7 +55,7 @@ export class Tools {
     if (name === 'list_files') { return this.workspace.list(path); }
     if (name === 'read_file') { return this.workspace.read(path); }
     if (name !== 'write_file') { throw new Error('不支持的工具'); }
-    if (typeof args.content !== 'string' || args.content.length > 65536) { throw new Error('content 无效或超过限制'); }
+    if (typeof args.content !== 'string' || utf8ByteLength(args.content) > 65536) { throw new Error('content 无效或超过限制'); }
     // Read failures must not be mistaken for a missing file by the adapter.
     let before = await this.workspace.read(path);
     if (before === '__HARNESS_FILE_NOT_FOUND__') { before = '（新文件）'; }

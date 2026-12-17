@@ -18,8 +18,8 @@ function lines(stream) {
   }).on('close', () => { ended = true; while (waiters.length) waiters.shift()(null); });
   return () => queue.length ? Promise.resolve(queue.shift()) : ended ? Promise.resolve(null) : new Promise(resolve => waiters.push(resolve));
 }
-async function setup(t) {
-  const child = spawn(process.execPath, ['--jitless', path.join(__dirname, 'relay.cjs')], {stdio:['pipe','pipe','pipe']});
+async function setup(t, extraEnv = {}) {
+  const child = spawn(process.execPath, ['--jitless', path.join(__dirname, 'relay.cjs')], {env:{...process.env,...extraEnv},stdio:['pipe','pipe','pipe']});
   child.stderr.resume(); child.stdin.on('error', () => {});
   t.after(() => { child.kill(); });
   const out = lines(child.stdout), ready = await out();
@@ -175,8 +175,8 @@ test('frame and URL byte limits reject oversized input', async t => {
   const b = await r.connect(); await b.next(); b.sock.write('x'.repeat(8193)); await closed(b.sock);
 });
 
-test('missing receipt times out and trips circuit', {timeout: 40000}, async t => {
-  const r = await setup(t), a = await r.connect(), b = await r.connect(); await a.next(); await b.next();
+test('missing receipt times out and trips circuit', {timeout: 5000}, async t => {
+  const r = await setup(t, {DSH_RELAY_RECEIPT_TIMEOUT_MS:'200'}), a = await r.connect(), b = await r.connect(); await a.next(); await b.next();
   r.send(a.sock,{type:'request',id:'x',sessionId:'session',operation:'observe'}); await r.out();
   r.reply({type:'result',id:'x',ok:true,value:'data'}); await a.next();
   await Promise.all([closed(a.sock),closed(b.sock)]);

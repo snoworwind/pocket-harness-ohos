@@ -8,7 +8,7 @@
 # fs/tty/exec shims taking over its file and process calls.
 #
 # What it does:
-#   1. builds git's objects with -fPIC, reusing the static zlib/pcre2/openssl/
+#   1. builds git's objects with -fPIC, reusing the static zlib/pcre2/gnutls/
 #      libcurl artifacts the parent tree already built;
 #   2. renames the `main` in common-main.o to iec_git_main;
 #   3. links git.o + builtin/*.o + libgit.a + IEC shims into libgit.so.
@@ -57,6 +57,46 @@ DEPS_LIB="${IEC_DEPS_LIB:-$IEC_DEPS_DIR/usr/lib/aarch64-linux-ohos}"
 DEPS_INC="${IEC_DEPS_INC:-$IEC_DEPS_DIR/usr/include}"
 OPENSSL="${OPENSSL:-$IEC_OPENSSL_DIR}"
 CURL_PREFIX="${CURL_PREFIX:-$IEC_CURL_DIR}"
+# TLS 后端选择（供 libgit-remote-http.so 经 libcurl 使用）：gnutls（默认，完全合规且支持后量子 TLS 1.3）| mbedtls | openssl。
+# libgit.so 启用 NO_OPENSSL=YesPlease，不再直接静态链接 OpenSSL（-lssl -lcrypto）。
+# 默认使用 GnuTLS 3.8.14（LGPL-2.1-or-later，Nettle/GMP 选用 GPL-2.0-or-later，内置 leancrypto 支持混合后量子 TLS 1.3），
+# 彻底消除 GPL-2.0（Git）与 Apache-2.0（OpenSSL 3.x）的静态链接许可证冲突。
+GNUTLS_DIR="${IEC_GNUTLS_DIR:-$IEC_ROOT/build/gnutls}"
+MBEDTLS_DIR="${IEC_MBEDTLS_DIR:-$IEC_ROOT/build/mbedtls}"
+GIT_TLS_BACKEND="${GIT_TLS_BACKEND:-gnutls}"
+GIT_TLS_LIBDIR="${GIT_TLS_LIBDIR:-}"
+GIT_TLS_LIBS="${GIT_TLS_LIBS:-}"
+case "$GIT_TLS_BACKEND" in
+	gnutls)
+		[ -n "$GIT_TLS_LIBDIR" ] || GIT_TLS_LIBDIR="$GNUTLS_DIR/lib"
+		[ -n "$GIT_TLS_LIBS" ] || GIT_TLS_LIBS="-lgnutls -lhogweed -lnettle -lgmp"
+		TLS_LIBDIR_FLAG="${GIT_TLS_LIBDIR:+-L$GIT_TLS_LIBDIR}"
+		TLS_LDFLAGS_ARR=()
+		[ -n "$GIT_TLS_LIBDIR" ] && TLS_LDFLAGS_ARR+=(-L"$GIT_TLS_LIBDIR")
+		# shellcheck disable=SC2206
+		TLS_LDFLAGS_ARR+=($GIT_TLS_LIBS)
+		TLS_CURL_LDFLAGS="-L$CURL_PREFIX/lib ${GIT_TLS_LIBDIR:+-L$GIT_TLS_LIBDIR }-lcurl $GIT_TLS_LIBS -lz"
+		;;
+	mbedtls)
+		[ -n "$GIT_TLS_LIBDIR" ] || GIT_TLS_LIBDIR="$MBEDTLS_DIR/lib"
+		[ -n "$GIT_TLS_LIBS" ] || GIT_TLS_LIBS="-lmbedtls -lmbedx509 -lmbedcrypto"
+		TLS_LIBDIR_FLAG="${GIT_TLS_LIBDIR:+-L$GIT_TLS_LIBDIR}"
+		TLS_LDFLAGS_ARR=()
+		[ -n "$GIT_TLS_LIBDIR" ] && TLS_LDFLAGS_ARR+=(-L"$GIT_TLS_LIBDIR")
+		# shellcheck disable=SC2206
+		TLS_LDFLAGS_ARR+=($GIT_TLS_LIBS)
+		TLS_CURL_LDFLAGS="-L$CURL_PREFIX/lib ${GIT_TLS_LIBDIR:+-L$GIT_TLS_LIBDIR }-lcurl $GIT_TLS_LIBS -lz"
+		;;
+	openssl)
+		TLS_LIBDIR_FLAG="-L$OPENSSL/lib"
+		TLS_LDFLAGS_ARR=(-L"$OPENSSL/lib" -lssl -lcrypto)
+		TLS_CURL_LDFLAGS="-L$CURL_PREFIX/lib -L$OPENSSL/lib -lcurl -lssl -lcrypto -lz"
+		;;
+	*)
+		echo "ERROR: unsupported GIT_TLS_BACKEND=$GIT_TLS_BACKEND (expected: mbedtls|gnutls|openssl)" >&2
+		exit 1
+		;;
+esac
 
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT"
 TRIPLE_FLAGS="--target=$TARGET --sysroot=$SYSROOT"
@@ -76,14 +116,32 @@ err() { echo "ERROR: $*" >&2; exit 1; }
 
 [ -f "$DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
 [ -f "$DEPS_LIB/libpcre2-8.a" ] || "$IEC_ROOT/scripts/optional/build_pcre2.sh"
-[ -f "$OPENSSL/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
-[ -f "$CURL_PREFIX/lib/libcurl.a" ] || "$IEC_ROOT/scripts/optional/build_curl.sh"
+if [ "$GIT_TLS_BACKEND" = "gnutls" ]; then
+	if [ ! -f "$GIT_TLS_LIBDIR/libgnutls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libhogweed.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libnettle.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libgmp.a" ]; then
+		"$IEC_ROOT/scripts/optional/build_gnutls.sh"
+	fi
+elif [ "$GIT_TLS_BACKEND" = "mbedtls" ]; then
+	if [ ! -f "$GIT_TLS_LIBDIR/libmbedtls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libmbedx509.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libmbedcrypto.a" ]; then
+		"$IEC_ROOT/scripts/optional/build_mbedtls.sh"
+	fi
+elif [ "$GIT_TLS_BACKEND" = "openssl" ]; then
+	[ -f "$OPENSSL/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
+fi
+CURL_TLS_BACKEND="$GIT_TLS_BACKEND" "$IEC_ROOT/scripts/optional/build_curl.sh"
 
-for f in \
-	"$DEPS_LIB/libz.a" \
-	"$DEPS_LIB/libpcre2-8.a" \
-	"$OPENSSL/lib/libssl.a" \
-	"$CURL_PREFIX/lib/libcurl.a"; do
+REQUIRED_DEPS=(
+	"$DEPS_LIB/libz.a"
+	"$DEPS_LIB/libpcre2-8.a"
+	"$CURL_PREFIX/lib/libcurl.a"
+)
+if [ "$GIT_TLS_BACKEND" = "gnutls" ]; then
+	REQUIRED_DEPS+=("$GIT_TLS_LIBDIR/libgnutls.a" "$GIT_TLS_LIBDIR/libhogweed.a" "$GIT_TLS_LIBDIR/libnettle.a" "$GIT_TLS_LIBDIR/libgmp.a")
+elif [ "$GIT_TLS_BACKEND" = "mbedtls" ]; then
+	REQUIRED_DEPS+=("$GIT_TLS_LIBDIR/libmbedtls.a" "$GIT_TLS_LIBDIR/libmbedx509.a" "$GIT_TLS_LIBDIR/libmbedcrypto.a")
+elif [ "$GIT_TLS_BACKEND" = "openssl" ]; then
+	REQUIRED_DEPS+=("$OPENSSL/lib/libssl.a")
+fi
+for f in "${REQUIRED_DEPS[@]}"; do
 	[ -f "$f" ] || err "missing $f after building the git dependencies"
 done
 
@@ -111,17 +169,17 @@ make -C "$GIT_SRC" -j"$JOBS" uname_S=Linux \
 	CC="$CC_TARGET -fuse-ld=lld" \
 	AR="$AR" RANLIB="$RANLIB" \
 	CFLAGS="-O2 -fPIC -I$GIT_SRC -I$DEPS_INC $NO_FORTIFY" \
-	LDFLAGS="-fuse-ld=lld $TRIPLE_FLAGS -L$DEPS_LIB -L$OPENSSL/lib -L$CURL_PREFIX/lib $LD_MUSL" \
+	LDFLAGS="-fuse-ld=lld $TRIPLE_FLAGS -L$DEPS_LIB ${TLS_LIBDIR_FLAG:+$TLS_LIBDIR_FLAG }-L$CURL_PREFIX/lib $LD_MUSL" \
 	LDFLAGS_APPEND="$BUILD/pthread_cancel_stub.o" \
 	NO_GETTEXT=YesPlease NO_ICONV=YesPlease NO_PERL=YesPlease NO_PYTHON=YesPlease \
 	NO_TCLTK=YesPlease NO_EXPAT=YesPlease NO_INSTALL_HARDLINKS=YesPlease \
 	SKIP_DASHED_BUILT_INS=YesPlease NO_REGEX=NeedsStartEnd NO_RUST=YesPlease \
+	NO_OPENSSL=YesPlease \
 	USE_LIBPCRE2=YesPlease \
 	ZLIB_PATH="$IEC_DEPS_DIR/usr" \
-	OPENSSLDIR="$OPENSSL" \
 	CURLDIR="$CURL_PREFIX" \
 	CURL_CFLAGS="-I$CURL_PREFIX/include" \
-	CURL_LDFLAGS="-L$CURL_PREFIX/lib -lcurl -lssl -lcrypto -lz" \
+	CURL_LDFLAGS="$TLS_CURL_LDFLAGS" \
 	CURL_CONFIG="$CURL_PREFIX/bin/curl-config" \
 	git git-remote-http > "$BUILD/git-make.log" 2>&1 \
 	|| { tail -50 "$BUILD/git-make.log" >&2; err "git build failed (see $BUILD/git-make.log)"; }
@@ -180,8 +238,8 @@ $CC_TARGET -fuse-ld=lld -shared -o "$OUT" \
 	"$GIT_SRC/libgit.a" "$BUILD/pthread_cancel_stub.o" "$BUILD/exit_wrap.o" \
 	"$BUILD/iec_tty_shim.o" "$BUILD/iec_fs_shim.o" \
 	"$BUILD/iec_exec_shim.o" "$BUILD/iec_rpc.o" "$BUILD/iec_sock_client.o" \
-	-L"$DEPS_LIB" -L"$OPENSSL/lib" -L"$CURL_PREFIX/lib" \
-	-lcurl -lssl -lcrypto -lz -lpcre2-8 -lpthread -ldl -lm \
+	-L"$DEPS_LIB" \
+	-lz -lpcre2-8 -lpthread -ldl -lm \
 	-Wl,-soname,libgit.so "${WRAP_FLAGS[@]}" \
 	-Wl,-Bsymbolic-functions $HARDEN_LDFLAGS
 
@@ -205,8 +263,8 @@ $CC_TARGET -fuse-ld=lld -shared -o "$OUT_HELPER" \
 	"$GIT_SRC/libgit.a" "$BUILD/pthread_cancel_stub.o" "$BUILD/exit_wrap.o" \
 	"$BUILD/iec_tty_shim.o" "$BUILD/iec_fs_shim.o" \
 	"$BUILD/iec_exec_shim.o" "$BUILD/iec_rpc.o" "$BUILD/iec_sock_client.o" \
-	-L"$DEPS_LIB" -L"$OPENSSL/lib" -L"$CURL_PREFIX/lib" \
-	-lcurl -lssl -lcrypto -lz -lpcre2-8 -lpthread -ldl -lm \
+	-L"$DEPS_LIB" -L"$CURL_PREFIX/lib" \
+	-lcurl "${TLS_LDFLAGS_ARR[@]}" -lz -lpcre2-8 -lpthread -ldl -lm \
 	-Wl,-soname,libgit-remote-http.so "${WRAP_FLAGS[@]}" \
 	-Wl,-Bsymbolic-functions $HARDEN_LDFLAGS
 

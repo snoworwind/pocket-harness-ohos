@@ -7,15 +7,14 @@ export class SSEParser {
   push(text: string): void {
     this.buffer += text;
     if (this.buffer.length > 2097152) { throw new Error('SSE 帧超过 2 MiB'); }
-    let end = this.buffer.search(/\r?\n\r?\n/);
-    while (end >= 0) {
-      const frame = this.buffer.slice(0, end);
-      const separator = this.buffer.slice(end).startsWith('\r\n') ? 4 : 2;
-      this.buffer = this.buffer.slice(end + separator);
+    let match = /\r?\n\r?\n/.exec(this.buffer);
+    while (match !== null) {
+      const frame = this.buffer.slice(0, match.index);
+      this.buffer = this.buffer.slice(match.index + match[0].length);
       const data = frame.split(/\r?\n/).filter((line: string) => line.startsWith('data:'))
         .map((line: string) => line.slice(5).replace(/^ /, '')).join('\n');
       if (data.length > 0) { this.receive(data); }
-      end = this.buffer.search(/\r?\n\r?\n/);
+      match = /\r?\n\r?\n/.exec(this.buffer);
     }
   }
   finish(): void {
@@ -36,6 +35,7 @@ export class CompletionBuilder {
     const choice = chunk.choices[0];
     if (choice.finish_reason) { this.finishReason = choice.finish_reason; }
     const delta = choice.delta;
+    if (!delta) { return; }
     this.message.content += delta.content || '';
     this.message.reasoning_content = (this.message.reasoning_content || '') + (delta.reasoning_content || '');
     for (const part of delta.tool_calls || []) {

@@ -35,10 +35,13 @@ const FONT_SIZE = 14;
 const DEFAULT_FG = '#d6d6d6';
 const DEFAULT_BG = '#101113';
 const EMPTY_INPUT = new Uint8Array(0);
+const POLL_ACTIVE_MS = 25;
+const POLL_HIDDEN_MS = 300;
 
 class TerminalSession {
   private id: number = -1;
   private timer: number = -1;
+  private pollIntervalMs: number = POLL_ACTIVE_MS;
   private base64 = new util.Base64Helper();
   private encoder = new util.TextEncoder();
   private pending: Uint8Array = EMPTY_INPUT;
@@ -53,7 +56,20 @@ class TerminalSession {
     const handle = execStart({ cmd: command, args: args, cwd: cwd, env: env, envReplace: true,
       keepStdinOpen: true, pty: true, cols: 80, rows: 24, timeoutMs: 0, maxOutputBytes: 67108864 });
     this.id = handle.id;
-    this.timer = setInterval(() => this.poll(), 25);
+    this.timer = setInterval(() => this.poll(), this.pollIntervalMs);
+  }
+
+  setPollInterval(ms: number): void {
+    if (this.ended || this.pollIntervalMs === ms) { return; }
+    const speedingUp = ms < this.pollIntervalMs;
+    this.pollIntervalMs = ms;
+    if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
+    if (speedingUp) {
+      this.poll();
+    }
+    if (!this.ended) {
+      this.timer = setInterval(() => this.poll(), this.pollIntervalMs);
+    }
   }
 
   private poll(): void {
@@ -65,13 +81,13 @@ class TerminalSession {
       if (chunk.err) this.onOutput(this.base64.decodeSync(chunk.err));
       if (!chunk.running && chunk.outEof && chunk.errEof) {
         this.ended = true;
-        clearInterval(this.timer);
+        if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
         execRelease(this.id);
         this.onExit(chunk.code);
       }
     } catch (error) {
       this.ended = true;
-      clearInterval(this.timer);
+      if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
       try { execTerminate(this.id, 0); } catch (ignored) { /* 已退出 */ }
       try { execRelease(this.id); } catch (ignored) { /* 已释放 */ }
       this.onExit(-1);
@@ -80,12 +96,19 @@ class TerminalSession {
 
   write(text: string): void {
     if (this.ended || text.length === 0) return;
+    const maxPendingBytes = 1048576;
     const data = this.encoder.encodeInto(text);
+    const available = maxPendingBytes - this.pending.length;
+    if (available <= 0) {
+      this.flushInput();
+      return;
+    }
+    const chunk = data.length <= available ? data : data.subarray(0, available);
     if (this.pending.length === 0) {
-      this.pending = data;
+      this.pending = chunk;
     } else {
-      const joined = new Uint8Array(this.pending.length + data.length);
-      joined.set(this.pending); joined.set(data, this.pending.length);
+      const joined = new Uint8Array(this.pending.length + chunk.length);
+      joined.set(this.pending); joined.set(chunk, this.pending.length);
       this.pending = joined;
     }
     this.flushInput();
@@ -105,7 +128,7 @@ class TerminalSession {
   close(): void {
     if (this.ended) return;
     this.ended = true;
-    clearInterval(this.timer);
+    if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
     this.onOutput = () => {};
     this.onExit = () => {};
     try { execTerminate(this.id, 0); } catch (error) { /* 已退出 */ }
@@ -129,6 +152,7 @@ export struct TerminalView {
   @Prop @Watch('onVisibilityChange') visible: boolean = true;
   @State private status: string = '正在启动终端';
   @State private ready: boolean = false;
+  @State private exited: boolean = false;
   @State private keyBar: boolean = true;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
@@ -176,7 +200,9 @@ export struct TerminalView {
       this.keyboardChanged(win.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect.height);
     }).catch(() => {});
     this.start();
-    this.timer = setInterval(() => this.tick(), 33);
+    if (this.visible) {
+      this.timer = setInterval(() => this.tick(), 33);
+    }
   }
 
   aboutToDisappear(): void {
@@ -198,9 +224,19 @@ export struct TerminalView {
   onVisibilityChange(): void {
     if (this.visible) {
       this.dirty = true;
+      if (this.active) {
+        this.session?.setPollInterval(POLL_ACTIVE_MS);
+        if (this.timer < 0) {
+          this.timer = setInterval(() => this.tick(), 33);
+        }
+      }
       return;
     }
     if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
+    if (this.active) {
+      if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
+      this.session?.setPollInterval(POLL_HIDDEN_MS);
+    }
     // 不清空窗口焦点：此时编辑器或弹窗可能已经接管输入。
   }
 
@@ -224,21 +260,21 @@ export struct TerminalView {
 
   private async start(): Promise<void> {
     const context = this.context;
-    if (!context) { this.status = '没有应用上下文'; return; }
+    if (!context) { this.exited = true; this.status = '没有应用上下文'; return; }
     const runtime = this.runtime;
-    if (!runtime) { this.status = '运行时未就绪'; return; }
+    if (!runtime) { this.exited = true; this.status = '运行时未就绪'; return; }
     try {
       // 复用 Index 的运行时：probeCaps/startIecServer 已经在 ensure() 里做过。
       hilog.info(0, 'DSH_TERM', 'ensure runtime');
       await runtime.ensure();
       if (!this.active) return;
       this.root = runtime.rootDir;
-      if (this.root === '') { this.status = '运行时目录为空'; return; }
+      if (this.root === '') { this.exited = true; this.status = '运行时目录为空'; return; }
       this.status = '正在启动 bash';
       hilog.info(0, 'DSH_TERM', 'create screen');
       this.handle = term.create(this.cols, this.rows) as number;
       hilog.info(0, 'DSH_TERM', 'screen created: %{public}s', this.handle.toString());
-      if (this.handle === 0) { this.status = 'libvterm 初始化失败'; return; }
+      if (this.handle === 0) { this.exited = true; this.status = 'libvterm 初始化失败'; return; }
       this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
       hilog.info(0, 'DSH_TERM', 'start bash');
       const env: Record<string, string> = {};
@@ -259,13 +295,25 @@ export struct TerminalView {
           if (reply !== '') this.session?.write(reply);
           this.dirty = true;
         },
-        (code: number) => { this.status = 'bash 已退出（' + code.toString() + '）'; });
+        (code: number) => {
+          this.exited = true;
+          this.status = 'bash 已退出（' + code.toString() + '）';
+        });
+      if (!this.visible) {
+        this.session.setPollInterval(POLL_HIDDEN_MS);
+      }
       this.writeCd(workspace);
       this.status = '';
+      this.exited = false;
       this.ready = true;
       hilog.info(0, 'DSH_TERM', 'bash started');
       this.dirty = true;
     } catch (error) {
+      if (this.handle !== 0) {
+        try { term.destroy(this.handle); } catch (_ignored) { /* 已销毁 */ }
+        this.handle = 0;
+      }
+      this.exited = true;
       this.status = '终端启动失败：' + (error as Error).message;
     }
   }
@@ -414,11 +462,13 @@ export struct TerminalView {
   }
 
   private onTextChange(value: string): void {
+    const prevChars = Array.from(this.input);
+    const nextChars = Array.from(value);
     let common = 0;
-    while (common < value.length && common < this.input.length && value[common] === this.input[common]) common++;
-    const removed = this.input.length - common;
+    while (common < nextChars.length && common < prevChars.length && nextChars[common] === prevChars[common]) common++;
+    const removed = prevChars.length - common;
     if (removed > 0) this.send('\u007f'.repeat(removed));
-    const added = value.slice(common);
+    const added = nextChars.slice(common).join('');
     this.input = value;
     if (added.length > 0) this.send(added);
   }
@@ -455,11 +505,22 @@ export struct TerminalView {
         }
         .width('100%')
         .layoutWeight(1)
-        Text(this.status)
-          .fontSize(10)
-          .fontColor('#80ff80')
-          .width('100%')
-          .padding({ left: 8 })
+        Row({ space: 8 }) {
+          Text(this.status)
+            .fontSize(10)
+            .fontColor('#80ff80')
+            .layoutWeight(1)
+          if (this.exited) {
+            Button('关闭')
+              .fontSize(11)
+              .height(24)
+              .backgroundColor('#3a3d42')
+              .fontColor('#e8eaed')
+              .onClick(() => { this.onClose(); })
+          }
+        }
+        .width('100%')
+        .padding({ left: 8, right: 8 })
         if (this.keyBar) {
           Scroll() {
             Row({ space: 6 }) {
@@ -507,8 +568,18 @@ export struct TerminalView {
 
       if (!this.ready) {
         Column({ space: 10 }) {
-          LoadingProgress().width(36).height(36)
+          if (!this.exited) {
+            LoadingProgress().width(36).height(36)
+          }
           Text(this.status).fontSize(13).fontColor('#9aa0a6')
+          if (this.exited) {
+            Button('关闭')
+              .fontSize(13)
+              .height(32)
+              .backgroundColor('#3a3d42')
+              .fontColor('#e8eaed')
+              .onClick(() => { this.onClose(); })
+          }
         }
         .width('100%')
         .height('100%')

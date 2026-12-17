@@ -17,6 +17,7 @@
 
 #include <poll.h>
 
+#include <atomic>
 #include <cstddef>
 #include <csignal>
 #include <cstdint>
@@ -143,19 +144,19 @@ private:
 
     static const char* validate(const Packet& p);
 
-    void dispatch(int fd, const Packet& req);
+    bool dispatch(int fd, const Packet& req);
 
-    void sendError(int fd, const char* msg);
+    bool sendError(int fd, const char* msg);
 
-    static void sendAll(int fd, const std::vector<uint8_t>& d, const std::vector<int>& fds);
+    static bool sendAll(int fd, const std::vector<uint8_t>& d, const std::vector<int>& fds);
 
     static void closeFds(std::vector<int>& fds);
 
     std::string path_;
     int listen_fd_ = -1;
     bool bound_ = false;   // whether bind succeeded (decides whether to remove the socket file on destruction)
-    // Read and written by the signal handler, so use sig_atomic_t rather than std::atomic
-    volatile sig_atomic_t running_ = 1;
+    // Lock-free atomic flag shared across stop()/stopAndJoin() and the event loop thread.
+    std::atomic<bool> running_{true};
     // Only ever touched by the calling thread; empty until startThread() runs and
     // after stopAndJoin() has joined it, which is what makes the latter idempotent.
     std::thread thread_;

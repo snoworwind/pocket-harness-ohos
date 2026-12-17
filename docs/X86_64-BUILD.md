@@ -51,7 +51,7 @@ bash native/iec/tests/elf_dl_x86/run.sh
 
 ## 已知问题：预编译 libnode 的冷启动取模
 
-当前 x86_64 `libnode.so`（Node 24.22.1，本次验证用）有一个只在 x86 上出现的冷启动
+当前 x86_64 `libnode.so`（Node 26.15.0，本次验证用）有一个只在 x86 上出现的冷启动
 缺陷：**进程内第一次浮点取模会返回 NaN**，之后同一条表达式恢复正常。
 
 `@js-temporal/polyfill` 在模块初始化第一行就执行 `Date.now() % 1e6` 计算纪元纳秒，

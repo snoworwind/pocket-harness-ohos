@@ -171,3 +171,12 @@ test('a refused approval produces no side effect and no retry', async t => {
   assert.deepEqual(h.actions, []);
   assert.equal(h.approvals.length, 1);
 });
+
+test('C1: uploadPaths is forwarded into BrowserBridgeApproval', async t => {
+  const h = await harness(t, { allow: false });
+  const uploadRes = await h.client.request('upload', { ref: 'e1', paths: ['/tmp/demo.txt'] });
+  assert.equal(uploadRes.ok, false);
+  assert.equal(uploadRes.error, 'Denied');
+  assert.equal(h.approvals.at(-1).operation, 'upload');
+  assert.deepEqual(Array.from(h.approvals.at(-1).uploadPaths), ['/tmp/demo.txt']);
+});

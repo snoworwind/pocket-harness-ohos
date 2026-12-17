@@ -1,0 +1,29 @@
+GnuTLS 3.8.14, Nettle 3.10.2, GMP 6.3.0, and bundled leancrypto Notice
+
+Component licenses and elections for pocket-harness-ohos:
+
+1. GnuTLS 3.8.14
+   - License: LGPL-2.1-or-later (compatible with GNU Git GPL-2.0-only)
+   - Upstream: https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz
+   - SHA-256: 7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a
+
+2. Nettle 3.10.2
+   - License: LGPL-3.0-or-later OR GPL-2.0-or-later
+   - Election: Redistributed under GPL-2.0-or-later for the libgit-remote-http.so
+     (GNU Git GPL-2.0-only) static combination.
+   - Upstream: https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz
+   - SHA-256: fe9ff51cb1f2abb5e65a6b8c10a92da0ab5ab6eaf26e7fc2b675c45f1fb519b5
+
+3. GNU MP (GMP) 6.3.0
+   - License: LGPL-3.0-or-later OR GPL-2.0-or-later
+   - Election: Redistributed under GPL-2.0-or-later for the libgit-remote-http.so
+     (GNU Git GPL-2.0-only) static combination.
+   - Upstream: https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
+   - SHA-256: a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898
+
+4. bundled leancrypto (post-quantum hybrid TLS 1.3 support inside GnuTLS 3.8.14)
+   - License: GPL-2.0 OR BSD-3-Clause
+
+The full text of GPL-2.0 is provided in `LICENSES/GPL-2.0.txt`.
+LGPL-2.1-or-later text is distributed inside the GnuTLS source tarball
+(`LICENSE` / `COPYING.LESSERv2`).

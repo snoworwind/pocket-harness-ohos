@@ -303,7 +303,7 @@ void HandleClient(int fd) {
             close(fd);
             return;
         }
-        in_file = open(stdin_path.c_str(), O_RDONLY | O_CLOEXEC);
+        in_file = open(stdin_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (in_file < 0) {
             SendRefusal(fd, "python3: cannot open the stdin file\n");
             close(fd);
@@ -333,6 +333,7 @@ void HandleClient(int fd) {
         for (int pfd : {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1],
                         err_pipe[0], err_pipe[1]})
             if (pfd >= 0) close(pfd);
+        if (in_file >= 0) close(in_file);
         close(fd);
         return;
     }

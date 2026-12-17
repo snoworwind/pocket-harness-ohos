@@ -137,12 +137,16 @@ mkdir -p "$BUILD" "$PY_DEPS" "$OUTDIR" "$RESDIR" "$(dirname "$PYHDR_PKG")"
 fetch() {
 	local out="$1"; shift
 	[ -s "$out" ] && return 0
+	local tmp="$out.tmp"
 	local u
 	for u in "$@"; do
 		iec_log "download $u"
-		if curl -sL --retry 2 -m 900 -o "$out" "$u"; then
-			[ -s "$out" ] && return 0
+		rm -f "$tmp"
+		if curl -fsSL --retry 2 -m 900 -o "$tmp" "$u" && [ -s "$tmp" ]; then
+			mv "$tmp" "$out"
+			return 0
 		fi
+		rm -f "$tmp"
 	done
 	iec_err "download failed: $*"
 }
@@ -259,7 +263,9 @@ fi
 
 if [ ! -f "$PY_DEPS/lib/libreadline.a" ]; then
 	iec_log "build readline $RL_VER -> $PY_DEPS"
-	iec_unpinned "readline $RL_VER" "docs/SOURCES.md"
+	if [ "$RL_SHA256" = "UNPINNED" ]; then
+		iec_unpinned "readline $RL_VER" "docs/SOURCES.md"
+	fi
 	fetch "$BUILD/readline-$RL_VER.tar.gz" "${RL_URLS[@]}"
 	if [ "$RL_SHA256" != "UNPINNED" ]; then
 		iec_verify_sha256 "$BUILD/readline-$RL_VER.tar.gz" "$RL_SHA256" "readline $RL_VER"

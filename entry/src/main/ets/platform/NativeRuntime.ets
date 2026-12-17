@@ -72,6 +72,7 @@ export function redactLogText(text: string): string {
 export class NativeProcess implements EnginePipe {
   private id: number;
   private timer: number = -1;
+  private closeTimer: number = -1;
   private ended: boolean = false;
   private stopping: boolean = false;
   private released: boolean = false;
@@ -106,12 +107,14 @@ export class NativeProcess implements EnginePipe {
       }
       if (!chunk.running && chunk.outEof && chunk.errEof) {
         this.output(this.decoder.decodeToString(new Uint8Array(0), { stream: false }));
-        this.ended = true; clearInterval(this.timer);
+        this.ended = true; clearInterval(this.timer); this.timer = -1;
+        if (this.closeTimer >= 0) { clearTimeout(this.closeTimer); this.closeTimer = -1; }
         if (!this.released) { this.released = true; execRelease(this.id); }
         this.exit(chunk.code, this.stderr);
       }
     } catch (error) {
-      this.close(); this.ended = true; clearInterval(this.timer);
+      this.close(); this.ended = true; clearInterval(this.timer); this.timer = -1;
+      if (this.closeTimer >= 0) { clearTimeout(this.closeTimer); this.closeTimer = -1; }
       if (!this.released) {
         this.released = true;
         try { execRelease(this.id); } catch (ignored) { /* 已释放 */ }
@@ -138,7 +141,20 @@ export class NativeProcess implements EnginePipe {
   }
   close(): void {
     if (this.ended || this.stopping) { return; }
-    this.stopping = true; execCloseStdin(this.id); execTerminate(this.id, 300);
+    this.stopping = true;
+    try { execCloseStdin(this.id); } catch (_ignored) { /* 已关闭 */ }
+    try { execTerminate(this.id, 300); } catch (_ignored) { /* 已退出 */ }
+    this.closeTimer = setTimeout(() => {
+      this.closeTimer = -1;
+      if (this.ended) { return; }
+      this.ended = true;
+      if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
+      if (!this.released) {
+        this.released = true;
+        try { execRelease(this.id); } catch (_ignored) { /* 已释放 */ }
+      }
+      this.exit(-1, this.stderr || '原生进程关闭超时，已强制回收');
+    }, 3000);
   }
 }
 
@@ -147,6 +163,7 @@ export class NativeRuntime {
   private root: string = '';
   private libraries: string = '';
   private ready: boolean = false;
+  private ensurePromise?: Promise<void>;
   private rpc?: OfficialRpc;
   private process?: NativeProcess;
   private terminal?: NativeProcess;
@@ -161,6 +178,7 @@ export class NativeRuntime {
   // 日志轮转用的累计字节数：只在本进程内维护，启动时 stat 一次，
   // 避免每次 appendLog 都 stat（引擎 stdout 很频繁）。
   private logBytes: Record<string, number> = {};
+  private logLineBuffer: Record<string, string> = {};
   private logEncoder = new util.TextEncoder();
   engineVersion: string = '';
   // 终端页复用同一个运行时实例：ensure() 已经做过 probeCaps/startIecServer，
@@ -175,6 +193,17 @@ export class NativeRuntime {
   get isInstalling(): boolean { return this.installing; }
   constructor(context: common.UIAbilityContext) { this.context = context; }
   async ensure(onInstalling?: (active: boolean) => void): Promise<void> {
+    if (this.ensurePromise !== undefined) { return await this.ensurePromise; }
+    if (this.ready) { return; }
+    const run: Promise<void> = (async (): Promise<void> => {
+      await this.ensureUnlocked(onInstalling);
+    })();
+    this.ensurePromise = run;
+    return await run.finally(() => {
+      if (this.ensurePromise === run) { this.ensurePromise = undefined; }
+    });
+  }
+  private async ensureUnlocked(onInstalling?: (active: boolean) => void): Promise<void> {
     if (this.ready) { return; }
     const bootT0 = Date.now();
     const perfMark = (stage: string): void => {
@@ -624,14 +653,29 @@ export class NativeRuntime {
     } catch (error) { current = {}; }
     current[key] = value;
     this.ensureDir(dir);
-    const temporary = file + '.tmp';
+    this.writeFileAtomic(file, JSON.stringify(current) + '\n');
+  }
+  private writeFileAtomic(path: string, text: string): void {
+    const temporary = path + '.tmp';
     const out = fs.openSync(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
-      fs.writeSync(out.fd, JSON.stringify(current) + '\n');
-    } finally {
-      fs.closeSync(out);
+      try {
+        const bytes = this.logEncoder.encodeInto(text);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = fs.writeSync(out.fd, bytes.slice(offset).buffer);
+          if (count <= 0) { throw new Error('文件写入未完成'); }
+          offset += count;
+        }
+        fs.fsyncSync(out.fd);
+      } finally {
+        fs.closeSync(out);
+      }
+      fs.renameSync(temporary, path);
+    } catch (error) {
+      try { if (fs.accessSync(temporary)) { fs.unlinkSync(temporary); } } catch (_ignored) { /* 忽略 */ }
+      throw error as Error;
     }
-    fs.renameSync(temporary, file);
   }
   // 旧版本曾默认把 auto-review 插入行写进 profile。用户没有显式选择时，磁盘上
   // 已有这行就说明用户此前在用它：认可为开启并固化到 harmony-native.json，
@@ -710,14 +754,7 @@ export class NativeRuntime {
       const dir = this.context.filesDir + '/harness-home';
       this.ensureDir(dir);
       const file = dir + '/web-port';
-      const temporary = file + '.tmp';
-      const out = fs.openSync(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try {
-        fs.writeSync(out.fd, port.toString() + '\n');
-      } finally {
-        fs.closeSync(out);
-      }
-      fs.renameSync(temporary, file);
+      this.writeFileAtomic(file, port.toString() + '\n');
     } catch (error) { /* 写不进只影响下次能不能复用端口 */ }
   }
   // 候选顺序：上次成功的端口 → 固定基址起顺延的端口 → 0（内核随机）。
@@ -754,16 +791,18 @@ export class NativeRuntime {
     return new Promise<string>((resolve, reject) => {
       let seen = '';
       let settled = false;
+      let proc: NativeProcess | undefined = undefined;
       const timer = setTimeout(() => {
         if (settled) { return; }
-        settled = true; this.web?.close(); this.web = undefined;
+        settled = true;
+        if (this.web === proc) { this.web?.close(); this.web = undefined; this.webUrl = ''; }
         reject(new Error('官方 Web 服务 180 秒内没有就绪：' + redactLogText(seen.slice(-600))));
       }, 180000);
       const binary = this.root + '/engine/node_modules/@deepseek-ai/dsh/lib/bin.js';
       // 鸿蒙适配插件以 profile bundle 的形式登记（见 installHarmonyPlugin），
       // 不再用 --patch：通过 --patch 插入的行在设置表单里是只读的，开关点不动。
       const args: string[] = [binary, '--profile', 'web', '--port', port.toString(), '--no-open'];
-      this.web = new NativeProcess(this.root + '/bin/node',
+      proc = new NativeProcess(this.root + '/bin/node',
         args, this.context.filesDir, env,
         (text: string) => {
           this.appendLog('dsh.log', text);
@@ -782,14 +821,20 @@ export class NativeRuntime {
           }
         },
         (code: number, error: string) => {
+          this.flushLogBuffer('dsh.log');
+          this.flushLogBuffer('web-stderr.log');
+          if (this.web === proc) {
+            this.web = undefined;
+            this.webUrl = '';
+          }
           if (settled) { return; }
           settled = true; clearTimeout(timer);
-          this.web = undefined;
           // 引擎的 stderr 可能有几百行，界面只放得下开头几行；完整内容落到文件里，
           // 真机排查时用 hdc 直接取（files/logs/web-error.log）。
           this.writeLog('web-error.log', 'exit=' + code.toString() + '\n' + error + '\n\n--- stdout ---\n' + seen);
           reject(new Error('官方 Web 服务已退出（' + code.toString() + '）：' + redactLogText(error.slice(0, 1200))));
         }, (text: string) => { this.appendLog('web-stderr.log', text); });
+      this.web = proc;
     });
   }
   stopWebUI(): void {
@@ -830,8 +875,7 @@ export class NativeRuntime {
           const filtered = bundles.filter((item: string) => item !== name);
           if (filtered.length !== bundles.length) {
             profile['bundles'] = filtered;
-            const file = fs.openSync(manifestPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-            try { fs.writeSync(file.fd, JSON.stringify(manifest, null, 2) + '\n'); } finally { fs.closeSync(file); }
+            this.writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
           }
         }
       }
@@ -908,8 +952,7 @@ export class NativeRuntime {
     if (text.indexOf(marker) >= 0) { return; }
     if (text.length > 0 && !text.endsWith('\n')) { text += '\n'; }
     text += row;
-    const file = fs.openSync(patchPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-    try { fs.writeSync(file.fd, text); } finally { fs.closeSync(file); }
+    this.writeFileAtomic(patchPath, text);
   }
   // 只有 harmony-native.json 的 autoReview=true 才会走到这里（见 ensure()）。
   // 旧会话的权限预设可能记成 "auto"。这个预设由 dsh-experimental-auto-review 提供
@@ -939,8 +982,7 @@ export class NativeRuntime {
       if (text.indexOf(row) < 0) { return; }
       let next = text.split(row).join('');
       if (next.trim().length === 0) { next = '[]\n'; }
-      const file = fs.openSync(patchPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try { fs.writeSync(file.fd, next); } finally { fs.closeSync(file); }
+      this.writeFileAtomic(patchPath, next);
     } catch (error) { /* 清理失败只意味着旧插入行仍在 */ }
   }
   // 原生终端插件：随 HAP 以 rawfile 分发，启动时同步进 profile 的 node_modules，
@@ -997,8 +1039,7 @@ export class NativeRuntime {
         changed = true;
       }
       if (changed) {
-        const file = fs.openSync(patchPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-        try { fs.writeSync(file.fd, text); } finally { fs.closeSync(file); }
+        this.writeFileAtomic(patchPath, text);
       }
     } catch (error) { /* 插件没装上只是没有侧栏终端入口 */ }
   }
@@ -1128,40 +1169,56 @@ export class NativeRuntime {
   // 也保证分发物里始终带着 MIT / GPL / BSD 等许可证原文。
   private installNotices(): void {
     const dest = this.context.filesDir + '/notices';
-    const files: string[] = [
-      'THIRD_PARTY_NOTICES.md',
-      'LICENSES/Apache-2.0-LLVM.txt', 'LICENSES/Apache-2.0-OpenSSL.txt', 'LICENSES/Artistic-2.0.txt',
-      'LICENSES/DSH-MIT.txt', 'LICENSES/GPL-2.0.txt', 'LICENSES/GPL-3.0.txt',
-      'LICENSES/Go-BSD.txt', 'LICENSES/MPL-2.0.txt', 'LICENSES/Node-MIT.txt',
-      'LICENSES/Python-PSF.txt', 'LICENSES/bat-Apache-2.0.txt', 'LICENSES/bat-MIT.txt',
-      'LICENSES/bzip2.txt', 'LICENSES/curl.txt', 'LICENSES/dropbear.txt',
-      'LICENSES/gh.txt', 'LICENSES/git-lfs.txt', 'LICENSES/jq.txt',
-      'LICENSES/less.txt', 'LICENSES/libarchive.txt', 'LICENSES/libtomcrypt.txt',
-      'LICENSES/libtommath.txt', 'LICENSES/libvterm.txt', 'LICENSES/ncurses.txt',
-      'LICENSES/oniguruma.txt', 'LICENSES/openssh.txt', 'LICENSES/pcre2.txt',
-      'LICENSES/pip.txt', 'LICENSES/popt.txt', 'LICENSES/ripgrep-MIT.txt',
-      'LICENSES/ripgrep-UNLICENSE.txt', 'LICENSES/rsync.txt', 'LICENSES/setuptools.txt',
-      'LICENSES/shfmt.txt', 'LICENSES/sqlite.txt', 'LICENSES/toybox.txt',
-      'LICENSES/tree.txt', 'LICENSES/vim.txt', 'LICENSES/wheel.txt',
-      'LICENSES/xz.txt', 'LICENSES/yq.txt', 'LICENSES/zlib.txt', 'LICENSES/zstd.txt',
-      'LICENSES/agent-browser-Apache-2.0.txt', 'LICENSES/browser-use-MIT.txt', 'LICENSES/playwright-Apache-2.0.txt'
+    const fallbackLicenses: string[] = [
+      'Apache-2.0-LLVM.txt', 'Apache-2.0-OpenSSL.txt', 'Artistic-2.0.txt',
+      'DSH-MIT.txt', 'GPL-2.0.txt', 'GPL-3.0.txt',
+      'Go-BSD.txt', 'MPL-2.0.txt', 'Node-MIT.txt',
+      'Python-PSF.txt', 'agent-browser-Apache-2.0.txt', 'bat-Apache-2.0.txt',
+      'bat-MIT.txt', 'browser-use-MIT.txt', 'bzip2.txt',
+      'curl.txt', 'dropbear.txt', 'et_xmlfile.txt',
+      'freetype.txt', 'gh.txt', 'git-lfs.txt', 'gnutls.txt',
+      'jq.txt', 'less.txt', 'libarchive.txt',
+      'libjpeg-turbo.txt', 'libpng.txt', 'libtomcrypt.txt',
+      'libtommath.txt', 'libvterm.txt', 'libwebp.txt',
+      'libxml2.txt', 'libxslt.txt', 'lxml.txt', 'mbedtls.txt',
+      'ncurses.txt', 'oniguruma.txt', 'openpyxl.txt',
+      'openssh.txt', 'pcre2.txt', 'pillow.txt',
+      'pip.txt', 'playwright-Apache-2.0.txt', 'popt.txt',
+      'pypdf.txt', 'python-docx.txt', 'python-pptx.txt',
+      'ripgrep-MIT.txt', 'ripgrep-UNLICENSE.txt', 'rsync.txt',
+      'setuptools.txt', 'shfmt.txt', 'sqlite.txt',
+      'stb.txt', 'toybox.txt', 'tree.txt',
+      'typing_extensions.txt', 'vim.txt', 'wheel.txt',
+      'xlsxwriter.txt', 'xz.txt', 'yq.txt',
+      'zlib.txt', 'zstd.txt'
     ];
     try {
       this.ensureDir(dest);
       this.ensureDir(dest + '/LICENSES');
       const decoder = util.TextDecoder.create('utf-8');
-      const firstContent = this.context.resourceManager.getRawFileContentSync('notices/' + files[0]);
-      const firstText = decoder.decodeToString(firstContent);
-      if (this.matchesTextFile(dest + '/' + files[0], firstText) &&
-        fs.accessSync(dest + '/' + files[files.length - 1])) {
-        return;
+      const topFiles: string[] = ['THIRD_PARTY_NOTICES.md', 'LICENSE', 'BETTERSH-LICENSE', 'GUNCAT-LICENSE'];
+      for (const top of topFiles) {
+        try {
+          const content = this.context.resourceManager.getRawFileContentSync('notices/' + top);
+          this.writeTextIfChanged(dest + '/' + top, decoder.decodeToString(content));
+        } catch (_ignored) { /* 可选声明文件不存在时跳过 */ }
       }
-      this.writeTextIfChanged(dest + '/' + files[0], firstText);
-      for (let index = 1; index < files.length; index++) {
-        const file = files[index];
-        const content = this.context.resourceManager.getRawFileContentSync('notices/' + file);
-        const text = decoder.decodeToString(content);
-        this.writeTextIfChanged(dest + '/' + file, text);
+      let licenseNames: string[] = [];
+      try {
+        const dynamicList = this.context.resourceManager.getRawFileListSync('notices/LICENSES');
+        for (const entry of dynamicList) {
+          if (entry.length > 0 && entry.indexOf('/') < 0 && entry.indexOf('..') < 0) {
+            licenseNames.push(entry);
+          }
+        }
+      } catch (_ignored) { /* 动态枚举不可用时退回静态清单 */ }
+      if (licenseNames.length === 0) { licenseNames = fallbackLicenses; }
+      for (const entry of licenseNames) {
+        try {
+          const rel = 'LICENSES/' + entry;
+          const content = this.context.resourceManager.getRawFileContentSync('notices/' + rel);
+          this.writeTextIfChanged(dest + '/' + rel, decoder.decodeToString(content));
+        } catch (_ignored) { /* 单个许可文件缺失不影响其余文件 */ }
       }
     } catch (error) { /* 声明文件缺失不影响运行 */ }
   }
@@ -1297,27 +1354,69 @@ export class NativeRuntime {
   // 运行时目录被改坏时的整棵重建：停掉子进程、删掉这棵目录、把状态归零，
   // 然后重新走 ensure()（它会重新解包并写 .installed）。
   async repair(onInstalling?: (active: boolean) => void): Promise<void> {
-    // 在任何让出事件循环之前禁止新中继使用即将删除的运行时。
-    this.ready = false;
-    this.browserRelay?.close();
-    this.stopWebUI();
-    if (this.root) {
-      // 删除旧运行时同样要遍历整棵目录树，先让界面切到「正在解包」再动手。
-      if (onInstalling !== undefined) {
-        onInstalling(true);
-        await pause(300);
+    const previous = this.ensurePromise;
+    const run: Promise<void> = (async (): Promise<void> => {
+      if (previous !== undefined) {
+        try { await previous; } catch (_error) { /* 等待已有 ensure/repair 结束再重置 */ }
       }
-      this.retireRuntimeTree(this.root);
-    }
-    this.ready = false;
-    this.root = '';
-    this.env = {};
-    await this.ensure(onInstalling);
-    if (onInstalling !== undefined) { onInstalling(false); }
+      // 在任何让出事件循环之前禁止新中继使用即将删除的运行时。
+      this.ready = false;
+      this.browserRelay?.close();
+      this.stopWebUI();
+      if (this.root) {
+        // 删除旧运行时同样要遍历整棵目录树，先让界面切到「正在解包」再动手。
+        if (onInstalling !== undefined) {
+          onInstalling(true);
+          await pause(300);
+        }
+        this.retireRuntimeTree(this.root);
+      }
+      this.ready = false;
+      this.root = '';
+      this.env = {};
+      try {
+        await this.ensureUnlocked(onInstalling);
+      } finally {
+        if (onInstalling !== undefined) { onInstalling(false); }
+      }
+    })();
+    this.ensurePromise = run;
+    return await run.finally(() => {
+      if (this.ensurePromise === run) { this.ensurePromise = undefined; }
+    });
   }
   // 引擎的 stdout/stderr 追加写文件，排查终端/API 报错时能直接看。
   // 落盘前统一脱敏（redactLogText），并按累计字节轮转，避免凭据入盘/磁盘无限增长。
   private appendLog(name: string, text: string): void {
+    if (text.length === 0) { return; }
+    const combined = (this.logLineBuffer[name] ?? '') + text;
+    const lastNewline = combined.lastIndexOf('\n');
+    if (lastNewline >= 0) {
+      const ready = combined.slice(0, lastNewline + 1);
+      const tail = combined.slice(lastNewline + 1);
+      if (tail.length > 16384) {
+        this.logLineBuffer[name] = '';
+        this.writeRedactedLog(name, ready + tail);
+      } else {
+        this.logLineBuffer[name] = tail;
+        this.writeRedactedLog(name, ready);
+      }
+      return;
+    }
+    if (combined.length > 16384) {
+      this.logLineBuffer[name] = '';
+      this.writeRedactedLog(name, combined);
+    } else {
+      this.logLineBuffer[name] = combined;
+    }
+  }
+  private flushLogBuffer(name: string): void {
+    const pending = this.logLineBuffer[name];
+    if (pending === undefined || pending.length === 0) { return; }
+    this.logLineBuffer[name] = '';
+    this.writeRedactedLog(name, pending);
+  }
+  private writeRedactedLog(name: string, text: string): void {
     try {
       const dir = this.context.filesDir + '/logs';
       if (!fs.accessSync(dir)) { fs.mkdirSync(dir, true); }
@@ -1405,12 +1504,16 @@ export class NativeRuntime {
   }
   async connect(key: string, settings: Settings, hooks: EngineHooks): Promise<OfficialRpc> {
     if (this.rpc) { return this.rpc; }
+    const endpoint = settings.endpoint.replace(/\/+$/, '');
+    if (!/^https:\/\/[^\s@?#]+$/.test(endpoint)) {
+      throw new Error('模型地址必须是有效的 HTTPS 基础地址');
+    }
     await this.ensure();
     const env: Record<string, string> = this.buildEnv();
-    env.DEEPSEEK_API_KEY = key; env.DEEPSEEK_BASE_URL = settings.endpoint;
+    env.DEEPSEEK_API_KEY = key; env.DEEPSEEK_BASE_URL = endpoint;
     const process = new NativeProcess(this.root + '/bin/node', [this.root + '/engine/node_modules/@deepseek-ai/dsh/lib/bin.js', '--profile', 'sdk'],
       this.context.filesDir, env, (text: string) => { this.rpc?.receive(text); }, (code: number, error: string) => {
-        const safe = error.split(key).join('[REDACTED]');
+        const safe = key.length > 0 ? error.split(key).join('[REDACTED]') : error;
         this.rpc?.dispose('官方引擎已退出（' + code.toString() + '）：' + safe); this.rpc = undefined; this.owned.clear();
       });
     this.process = process; this.rpc = new OfficialRpc(process, hooks);
@@ -1487,6 +1590,7 @@ export class NativeRuntime {
   }
   stopShell(): void { this.shell?.close(); this.shell = undefined; }
   startTerminal(cwd: string, output: (text: string) => void, exit: (code: number, error: string) => void): void {
+    if (!this.ready) { exit(-1, '原生运行时未就绪'); return; }
     this.terminal?.close();
     this.terminal = new NativeProcess(this.root + '/bin/node', [this.root + '/engine/harmony/terminal-host.cjs', cwd],
       cwd, this.env, output, exit);

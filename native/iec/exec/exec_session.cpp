@@ -73,6 +73,7 @@ constexpr size_t kMaxArgs = 4096;
 constexpr size_t kMaxEnvEntries = 4096;
 constexpr int    kMaxTimeoutMs = 24 * 60 * 60 * 1000;
 constexpr int    kTerminateGraceMs = 800;
+constexpr int    kMaxTerminateGraceMs = 60 * 1000;
 constexpr int    kReaderPollMs = 200;
 constexpr int    kWatchdogHardWaitMs = 10 * 1000;
 
@@ -929,8 +930,9 @@ bool Terminate(int id, int grace_ms) {
     if (grace_ms <= 0) {
         KillSameProcess(pid, start_time);
     } else {
-        std::thread([pid, grace_ms, start_time] {
-            usleep(static_cast<useconds_t>(grace_ms) * 1000);
+        const int clamped_grace_ms = std::min(grace_ms, kMaxTerminateGraceMs);
+        std::thread([pid, clamped_grace_ms, start_time] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(clamped_grace_ms));
             // Delayed path: the pid may name a stranger by now. Re-read
             // /proc/<pid>/stat and drop the kill on any mismatch.
             KillSameProcess(pid, start_time);

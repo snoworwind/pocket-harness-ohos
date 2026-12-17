@@ -716,7 +716,11 @@ static const char* map_path(const char* path, char* buf, size_t bufsz) {
         size_t n = strlen(kPathMap[i].from);
         if (strncmp(check, kPathMap[i].from, n) != 0) continue;
         if (check[n] != '\0' && check[n] != '/') continue;   /* don't match /usr/share/X11/xkbevil by accident */
-        snprintf(buf, bufsz, "%s/%s%s", root, kPathMap[i].to_rel, check + n);
+        int written = snprintf(buf, bufsz, "%s/%s%s", root, kPathMap[i].to_rel, check + n);
+        if (written < 0 || (size_t)written >= bufsz) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
         iec_trace("[shim] map_path: %s -> %s\n", path, buf);
         return buf;
     }
@@ -729,6 +733,7 @@ static int resolve_simlinks(const char* path, char* out, size_t outsz) {
     char mapped[IEC_BUF];
     {
         const char* mp = map_path(path, mapped, sizeof mapped);
+        if (!mp) return -1;
         if (mp != path) path = mp;
     }
     /* The /proc/self/exe substitute (see the section above): first translate to the guest's
@@ -797,6 +802,7 @@ static int resolve_simlinks(const char* path, char* out, size_t outsz) {
             if (target[0] == '/') {
                 char remapped[IEC_BUF];
                 const char* mp = map_path(target, remapped, sizeof remapped);
+                if (!mp) return -1;
                 bad = cat_raw(next, &nl, sizeof next, mp, strlen(mp)) < 0;
             } else {
                 // Relative target: relative to the link's **containing directory** (that is acc;
@@ -1759,13 +1765,15 @@ char* IEC_EXPORT(realpath)(const char* path, char* resolved) {
 // checks are guaranteed by the compiler on the caller side; if it really is an out-of-bounds
 // call, the real implementation reports an error itself).
 #ifdef __GLIBC__
+extern void __chk_fail(void) __attribute__((__noreturn__));
+
 ssize_t IEC_EXPORT(__readlink_chk)(const char* path, char* buf, size_t len, size_t buflen) {
-    (void)buflen;
+    if (len > buflen) __chk_fail();
     return readlink(path, buf, len);
 }
 
 ssize_t IEC_EXPORT(__readlinkat_chk)(int dirfd, const char* path, char* buf, size_t len, size_t buflen) {
-    (void)buflen;
+    if (len > buflen) __chk_fail();
     return readlinkat(dirfd, path, buf, len);
 }
 
@@ -1994,35 +2002,72 @@ static int link_or_copy(int od, const char* oldp, int nd, const char* newp, int 
         return fsl(tgt, nd, newp);
     }
 
+    if (!S_ISREG(st.st_mode)) {
+        errno = S_ISDIR(st.st_mode) ? EPERM : le;
+        return -1;
+    }
+
     static int (*fop)(int, const char*, int, ...);
+    static int (*ffstat)(int, struct stat*);
     if (!fop) fop = IEC_REAL(r_openat, openat);
-    if (!fop) { errno = ENOSYS; return -1; }
-    int src = fop(od, oldp, O_RDONLY | O_CLOEXEC);
+    if (!ffstat) ffstat = IEC_REAL(r_fstat, fstat);
+    if (!fop || !ffstat) { errno = ENOSYS; return -1; }
+    int src = fop(od, oldp, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (src < 0) return -1;
-    int dst = fop(nd, newp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, (mode_t)(st.st_mode & 07777));
+    struct stat st2;
+    if (ffstat(src, &st2) != 0) {
+        int e = errno;
+        close(src);
+        errno = e;
+        return -1;
+    }
+    if (!S_ISREG(st2.st_mode)) {
+        close(src);
+        errno = S_ISDIR(st2.st_mode) ? EPERM : le;
+        return -1;
+    }
+    mode_t copy_mode = (mode_t)(st2.st_mode & 0777);
+    int dst = fop(nd, newp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, copy_mode);
     if (dst < 0) { int e = errno; close(src); errno = e; return -1; }
     /* O_CREAT's mode is trimmed by umask; restore it explicitly. Call the real
      * fchmod: the wrapper below is this shim's own and would consult the chmod
      * policy for an operation the fallback has to complete. */
     int (*ffchmod)(int, mode_t) = IEC_REAL(r_fchmod, fchmod);
-    if (ffchmod) ffchmod(dst, (mode_t)(st.st_mode & 07777));
+    if (ffchmod) ffchmod(dst, copy_mode);
     char buf[65536];
     int rc = 0;
     for (;;) {
         ssize_t r = read(src, buf, sizeof buf);
-        if (r < 0) { rc = -1; break; }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            rc = -1;
+            break;
+        }
         if (r == 0) break;
         size_t off = 0;
         while (off < (size_t)r) {
             ssize_t w = write(dst, buf + off, (size_t)r - off);
-            if (w <= 0) { rc = -1; break; }
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                rc = -1;
+                break;
+            }
+            if (w == 0) { errno = EIO; rc = -1; break; }
             off += (size_t)w;
         }
         if (rc < 0) break;
     }
     int se = errno;
     close(src);
-    close(dst);
+    if (close(dst) != 0 && rc == 0) {
+        se = errno;
+        rc = -1;
+    }
+    if (rc < 0) {
+        int (*funlink)(int, const char*, int) = IEC_REAL(r_unlinkat, unlinkat);
+        if (funlink) funlink(nd, newp, 0);
+        else unlinkat(nd, newp, 0);
+    }
     errno = se;
     return rc;
 }

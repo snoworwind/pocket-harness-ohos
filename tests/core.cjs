@@ -81,3 +81,48 @@ test('round limit bounds execution and leaves a valid history',async()=>{
   await assert.rejects(new Agent(transport,new Tools(workspace()),{changed(){},status(){},approve:async()=>true},2).run(s,'go'),/上限/);
   assert.equal(turns,2);assert.equal(s.messages.at(-1).role,'tool');
 });
+
+test('SSEParser slices mixed CRLF/LF delimiters accurately and CompletionBuilder skips null delta', () => {
+  const frames = [];
+  const p = new SSEParser(data => frames.push(data));
+  p.push('data: a\r\n\ndata: b\n\r\ndata: c\n\n');
+  p.finish();
+  assert.deepEqual(frames, ['a', 'b', 'c']);
+
+  const b = new CompletionBuilder();
+  b.accept(JSON.stringify({ choices: [{ delta: null }] }));
+  b.accept(JSON.stringify({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }));
+  b.accept('[DONE]');
+  assert.equal(b.result().content, 'ok');
+});
+
+test('Agent ignores late onDelta callbacks after stop()', async () => {
+  const s = newSession();
+  let agent;
+  let deltaChanges = 0;
+  const transport = {
+    cancel() {},
+    async complete(messages, tools, onDelta) {
+      agent.stop();
+      onDelta('late-content', 'late-reason');
+      throw new Error('已停止');
+    }
+  };
+  agent = new Agent(transport, new Tools(workspace()), {
+    changed() { deltaChanges++; },
+    status() {},
+    approve: async () => true
+  }, 3);
+  await assert.rejects(agent.run(s, 'go'), /停止/);
+  const assistantMsgs = s.messages.filter(m => m.role === 'assistant');
+  assert.equal(assistantMsgs.length, 0);
+});
+
+test('Tools enforces UTF-8 byte limit rather than UTF-16 code unit length', async () => {
+  const w = workspace();
+  const tools = new Tools(w);
+  // 25000 个中文字符 = 25000 UTF-16 码元 (< 65536)，但 UTF-8 占 75000 字节 (> 65536)
+  const huge = '中'.repeat(25000);
+  await assert.rejects(tools.run('write_file', JSON.stringify({ path: 'big.txt', content: huge }), async () => true, () => false), /超过/);
+  assert.equal(w.writes, 0);
+});

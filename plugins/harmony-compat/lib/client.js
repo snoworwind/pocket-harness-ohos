@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
 		// #region harmony-compat: 平台 UI 适配
 		// 这些是给鸿蒙壳层用的页面适配：浮层状态上报（返回手势）和
 		// 选区「引用文本」浮层位置修正。与终端 tab 无关，放在适配插件里。
-		(function installHarmonyUiCompat() {
+		function installHarmonyUiCompat() {
 			const bridge = function (op, payload) {
 				try {
 					if (window.top !== window) return;
@@ -75,7 +75,10 @@ window.__ModuleLoader__.load({
 					attributes: true,
 					attributeFilter: ['aria-modal', 'aria-expanded', 'aria-hidden', 'class', 'style', 'role'],
 				});
-				const pollTimer = window.setInterval(sample, 300);
+				const pollTimer = window.setInterval(function () {
+					if (document.hidden) return;
+					sample();
+				}, 300);
 				sample();
 				window.__dshOverlayWatchDispose = function () {
 					observer.disconnect();
@@ -111,7 +114,8 @@ window.__ModuleLoader__.load({
 						const button = document.querySelector(
 							'[data-text-interaction-surface] button[aria-label="引用文本"], '
 							+ '[data-text-interaction-surface] button[aria-label="Quote text"], '
-							+ 'button[aria-label="引用文本"]'
+							+ 'button[aria-label="引用文本"], '
+							+ 'button[aria-label="Quote text"]'
 						);
 						if (button === null) {
 							ensureObserved(null);
@@ -212,7 +216,8 @@ window.__ModuleLoader__.load({
 
 			watchOverlays();
 			installQuoteToolbarFix();
-		})();
+		}
+		installHarmonyUiCompat();
 		// #endregion
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
@@ -348,6 +353,19 @@ window.__ModuleLoader__.load({
 		* @param ctx - browser plugin context.
 		*/
 		function apply(ctx) {
+			ctx.effect(() => {
+				installHarmonyUiCompat();
+				return () => {
+					if (typeof window.__dshOverlayWatchDispose === "function") {
+						window.__dshOverlayWatchDispose();
+						delete window.__dshOverlayWatchDispose;
+					}
+					if (typeof window.__dshQuoteToolbarFixDispose === "function") {
+						window.__dshQuoteToolbarFixDispose();
+						delete window.__dshQuoteToolbarFixDispose;
+					}
+				};
+			}, "harmony-compat: ui compat");
 			const locale = "settings.harmony";
 			const namespace = "harmony-native";
 			ctx.effect(() => ctx.locale.register(locale, {

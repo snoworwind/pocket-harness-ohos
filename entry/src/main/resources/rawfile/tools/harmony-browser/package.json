@@ -5,5 +5,5 @@
   "private": true,
   "main": "index.js",
   "peerDependencies": { "@deepseek-ai/dsh-tools": "0.3.0-rc.2" },
-  "scripts": { "test": "node --test test.mjs server.test.mjs observe.test.mjs relay.test.cjs client-relay.test.mjs credential-provider.test.mjs published-relay.test.mjs mailbox.test.mjs mailbox-v2.test.mjs integration.test.mjs native-bridge.integration.test.mjs" }
+  "scripts": { "test": "node --test test.mjs server.test.mjs observe.test.mjs relay.test.cjs client-relay.test.mjs credential-provider.test.mjs published-relay.test.mjs mailbox.test.mjs mailbox-v2.test.mjs launch.test.mjs integration.test.mjs native-bridge.integration.test.mjs" }
 }
