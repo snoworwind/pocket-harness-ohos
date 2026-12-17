@@ -31,6 +31,11 @@ import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
+// libfoo.so, libfoo.so.13, libfoo.so.1.16.1 (multi-part SOVERSION)
+function isSharedLibraryName(name) {
+  return /\.so(?:\.\d+(?:\.\d+)*)?$/i.test(name);
+}
+
 const ALLOWLISTED_USERS = new Set([
   'builder',
   'runner',
@@ -425,7 +430,7 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
         fileHashes.set(normalizedKey, createHash('sha256').update(content).digest('hex'));
       }
 
-      const isBinaryMember = lower.endsWith('.so') || lower.endsWith('.node');
+      const isBinaryMember = isSharedLibraryName(lower) || lower.endsWith('.node');
       const isScriptMember = lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs') ||
         lower.endsWith('.py') || lower.endsWith('.sh') || lower.endsWith('.ets');
       const isConfigMember =
@@ -587,8 +592,7 @@ export function auditZipFile(zipPath, options = {}) {
         const tarRes = auditTarBuffer(buf, `${label}!${entry.name}`, options);
         findings.push(...tarRes.findings);
       } else if (
-        lower.endsWith('.so') ||
-        /\.so\.\d+$/i.test(lower) ||
+        isSharedLibraryName(lower) ||
         lower.endsWith('.node') ||
         lower.endsWith('.json') ||
         lower.endsWith('.json5') ||
@@ -597,7 +601,7 @@ export function auditZipFile(zipPath, options = {}) {
       ) {
         scannedCount++;
         const buf = extractZipEntry(fd, entry);
-        const isBin = lower.endsWith('.so') || /\.so\.\d+$/i.test(lower) || lower.endsWith('.node');
+        const isBin = isSharedLibraryName(lower) || lower.endsWith('.node');
         findings.push(
           ...auditBuffer(buf, `${label}!${entry.name}`, {
             ...options,
@@ -629,7 +633,7 @@ export function auditStagedAssets(projectRoot = DEFAULT_ROOT, options = {}) {
         const rel = `entry/libs/${abi}/${name}`;
         const forbidden = checkForbiddenFilename(rel);
         if (forbidden) findings.push(forbidden);
-        if (name.endsWith('.so') || /\.so\.\d+$/.test(name)) {
+        if (isSharedLibraryName(name)) {
           scannedFiles++;
           const buf = readFileSync(full);
           findings.push(...auditBuffer(buf, rel, { ...options, checkUtf16: true }));

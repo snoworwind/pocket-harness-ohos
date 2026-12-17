@@ -203,6 +203,27 @@ test('auditZipFile checks forbidden files, flat structure, and embedded binaries
   }
 });
 
+test('auditZipFile audits shared libraries with multi-part SOVERSION suffixes', async () => {
+  const { auditZipFile } = await loadAuditModule();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-audit-zip-sovers-'));
+  try {
+    const zipPath = path.join(tmpDir, 'native.zip');
+    fs.writeFileSync(
+      zipPath,
+      buildZipBuffer([
+        { name: 'libfontconfig-lo.so.1.16.1', data: Buffer.from('/Users/bob/src/fontconfig.c', 'utf16le') },
+        { name: 'libclean.so.7', data: Buffer.from('clean') },
+      ])
+    );
+    const res = auditZipFile(zipPath, { requireFlat: true, denyUsers: [] });
+    assert.equal(res.entryCount, 2);
+    assert.equal(res.scannedCount, 2);
+    assert.ok(res.findings.some((f) => f.includes('libfontconfig-lo.so.1.16.1') && f.includes('UTF-16LE')));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('normalize-tar.py strips non-zero uid/gid and uname/gname when Python is available', async (t) => {
   const pyCmd = ['python3', 'python'].find((cmd) => {
     const r = spawnSync(cmd, ['--version'], { stdio: 'ignore' });
