@@ -56,6 +56,15 @@ bash scripts/build-all-native-linux.sh -j 4
 - 中断后在同一环境重跑原命令。默认日志在 `/var/tmp/deepseek-harmony-native/logs/build-all/master.log`，LibreOffice 详细进度在 `/build/libreoffice/logs/make.log`。容器需保留自身及 `/build`、`/var/tmp` 数据。
 - `--list-steps` 列出阶段，`--only-step pack` 在已有完整产物上重新打包。若引擎清单因 npm 传递依赖变化而不匹配，优先还原依赖；确认接受变化后在原命令追加 `--refresh-ship-list`，检查 `git diff -- scripts/engine-ship-files.txt`。更多选项见 `--help`。
 
+**高并行构建示例**：以下参数在 Windows + WSL2 Ubuntu + Docker（Ubuntu 24.04）环境中完成过全量构建，WSL2 可用资源为 32 核、15 GiB 内存和 19 GiB Swap。
+
+```bash
+JOBS=24 NODE_JOBS=10 LO_JOBS=10 \
+  bash scripts/build-all-native-linux.sh --use-cn-mirror
+```
+
+通用任务使用 24 路并行，Node 和 LibreOffice 分别设为 10。不要同时传 `-j`，否则会覆盖这三个值。内存紧张时优先降低 `NODE_JOBS` 和 `LO_JOBS`。
+
 **手动分步构建**（已配置工具链时）：
 
 ```bash
