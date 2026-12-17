@@ -1,0 +1,67 @@
+# Build, sign and test Pocket Harness
+
+[Home](../README.en.md) · [简体中文](BUILD.md)
+
+## 1. Native runtime (WSL / Linux)
+
+Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../scripts/build-all-native-linux.sh) from a Linux checkout with LF line endings and no spaces in the path, such as `/build/pocket-harness-ohos`. It uses root or sudo to install packages, add LLVM and NodeSource repositories, download the SDK and toolchains, and configure IEC. Budget 150 GiB of disk, 16 GiB of memory and additional swap. Keep signing materials out of this checkout.
+
+```bash
+bash scripts/build-all-native-linux.sh -j 4
+```
+
+The 20 stages build Node, native addons, CLI libraries and LibreOffice, then validate the manifest, SDK and Web profiles, and release assets. This **does not build or sign a HAP**. If building the HAP elsewhere, transfer the generated libraries in `entry/libs/arm64-v8a/` and the archives and generated manifest in `entry/src/main/resources/rawfile/tools/`. Keep the plugin source directories intact.
+
+- `--use-cn-mirror` switches LLVM, Go and Rustup mirrors. GitHub and npm access is still required. For separate job limits, use `JOBS=8 NODE_JOBS=4 LO_JOBS=4` instead of `-j 4`.
+- To resume, rerun the same command in the same environment. Keep the container and its `/build` and `/var/tmp` data. Check `/var/tmp/deepseek-harmony-native/logs/build-all/master.log` and `/build/libreoffice/logs/make.log`.
+- Use `--list-steps` to list stages or `--only-step pack` to repackage existing outputs. If transitive npm dependencies have changed, restore the previous versions first. To accept a change, rerun with `--refresh-ship-list` and review `git diff -- scripts/engine-ship-files.txt`. See `--help` for all options.
+
+**High-parallelism example.** A full build completed on Windows with Ubuntu on WSL2 and an Ubuntu 24.04 Docker container. The host CPU had 16 cores and 32 threads. WSL2 had 32 logical processors, 15 GiB of memory and 19 GiB of swap.
+
+```bash
+JOBS=24 NODE_JOBS=10 LO_JOBS=10 \
+  bash scripts/build-all-native-linux.sh --use-cn-mirror
+```
+
+This sets 24 general jobs and 10 each for Node and LibreOffice. Do not add `-j`: it overrides all three limits. Reduce `NODE_JOBS` and `LO_JOBS` first if memory is tight.
+
+**Individual build steps** (with a configured toolchain):
+
+```bash
+bash native/toolchain/build-node24.sh        # Node 26.15.0 (--jitless)
+bash native/build-bash.sh                    # Bash 5.3
+bash native/iec/scripts/build_toybox.sh      # toybox
+bash native/iec/scripts/build_libarchive.sh  # libarchive
+bash native/iec/scripts/optional/build_git.sh # Git (with HTTPS)
+# Additional tools: native/iec/scripts/optional/ ; ARM64 LibreOffice: docs/LIBREOFFICE-OHOS-BUILD.md
+bash scripts/pack-native.sh                  # stage native libs + engine archive into entry/
+```
+
+For x86_64 emulators, see [docs/X86_64-BUILD.md](X86_64-BUILD.md).
+
+<a id="hap"></a>
+
+## 2. Build, sign and install the HAP
+
+**Already downloaded a release?** Skip compilation. Use the DevEco Studio signing tools to sign the unsigned HAP with a debug certificate for `com.snoworwind.phoh` and a debug profile that includes your device UDID. Connect the device and run `hdc install -r <signed-hap-path>`.
+
+**Building from source?** Install Node 18+ and DevEco Studio on Windows, macOS or Linux, then run from the repository root:
+
+```bash
+node scripts/build.mjs --deveco-home "<DevEco install dir>"
+node scripts/build.mjs --clean               # after changing native libs or archives
+```
+
+- `build-profile.json5` is gitignored and generated from `build-profile.example.json5` on first build; configure local debug signing (including device UDID).
+- **Release-signed HAPs cannot be installed with `hdc install`** (`9568322`); GitHub Releases ship an unsigned ARM64 HAP for self-signing with a debug certificate.
+
+## Tests
+
+```bash
+node scripts/test.cjs                  # host-side test suite
+node scripts/test-fetch-polyfill.cjs   # fetch polyfill tests
+node tests/fetch-redirect.cjs          # redirect security tests
+node scripts/runtime-manifest.mjs check # verify the manifest when archives are present
+npm run secrets:scan                   # secret scan
+npm run audit:release
+```
