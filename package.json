@@ -2,6 +2,9 @@
   "name": "deepseek-harmony-core-tests",
   "private": true,
   "version": "0.1.0",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "test": "node scripts/test.cjs && node scripts/test-fetch-polyfill.cjs && node tests/fetch-redirect.cjs",
     "hooks:install": "node scripts/install-hooks.mjs",

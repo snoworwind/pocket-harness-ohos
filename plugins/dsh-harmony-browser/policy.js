@@ -10,6 +10,9 @@
 //   1. A dangerous operation is never silently allowed. Under the strictest
 //      policy it is Forbidden; under looser policies it is still Prompted.
 //      "dangerous + AskForApproval::Never => Forbidden" (exec_policy.rs).
+//      Hard-forbidden classes (non-http/https schemes, credentialed URLs, and
+//      unknown operations) are Forbidden under every preset including
+//      danger-full-access.
 //   2. A rejection carries a concrete reason, so the caller learns *why*
 //      rather than a generic "denied" (e.g. PATCH_REJECTED_READ_ONLY_REASON).
 //
@@ -29,7 +32,7 @@ export const BrowserDecision = Object.freeze({
 // page state; `mutate` changes local form state; `external` can submit a form,
 // navigate, or otherwise leave the current page (mirrors Codex's split between
 // harmless and dangerous commands).
-export const OPERATION_IMPACT = Object.freeze({
+export const OPERATION_IMPACT = Object.freeze(Object.assign(Object.create(null), {
   observe: 'read',
   text: 'read',
   scroll: 'read',
@@ -52,7 +55,25 @@ export const OPERATION_IMPACT = Object.freeze({
   drag: 'external',
   navigate: 'external',
   open: 'external',
-});
+}));
+
+const SENSITIVE_UPLOAD_DIRS = new Set([
+  '.ssh', '.gnupg', '.aws', 'harness-home', 'browser-managed', 'logs',
+]);
+const SENSITIVE_UPLOAD_FILES = new Set([
+  'state.json', 'harmony-native.json', 'ready.json', '.git-credentials', '.netrc', '.npmrc',
+]);
+
+export function isSensitiveUploadPath(p) {
+  if (typeof p !== 'string') return true;
+  const segs = p.replace(/\/+/g, '/').toLowerCase().split('/').filter(Boolean);
+  if (segs.length === 0) return false;
+  if (segs[0] === 'proc') return true;
+  for (const seg of segs) {
+    if (SENSITIVE_UPLOAD_DIRS.has(seg)) return true;
+  }
+  return SENSITIVE_UPLOAD_FILES.has(segs[segs.length - 1]);
+}
 
 export function readBrowserNetworkPolicy() {
   try {
@@ -71,6 +92,43 @@ export function readBrowserNetworkPolicy() {
   }
 }
 
+function parseIPv6(host) {
+  if (host.includes('%')) return null;
+  const halves = host.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part, allowV4) => {
+    if (part === '') return [];
+    const segs = part.split(':');
+    const out = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (allowV4 && i === segs.length - 1 && seg.includes('.')) {
+        if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(seg)) return null;
+        const octs = seg.split('.').map(n => parseInt(n, 10));
+        if (octs.some(n => !Number.isFinite(n) || n < 0 || n > 255)) return null;
+        out.push((octs[0] << 8) | octs[1], (octs[2] << 8) | octs[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(seg)) return null;
+        out.push(parseInt(seg, 16));
+      }
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0], true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0], false);
+  const right = parsePart(halves[1], true);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  const groups = left.slice();
+  for (let i = 0; i < missing; i++) groups.push(0);
+  for (let i = 0; i < right.length; i++) groups.push(right[i]);
+  return groups;
+}
+
 export function classifyHost(hostname) {
   if (typeof hostname !== 'string') return 'invalid';
   let host = hostname.toLowerCase().trim();
@@ -80,23 +138,50 @@ export function classifyHost(hostname) {
   if (host === 'localhost' || host.endsWith('.localhost')) return 'loopback';
   if (host.endsWith('.local') || host.endsWith('.internal')) return 'intranet';
   if (host.includes(':')) {
-    if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host)) return 'loopback';
-    if (/^fe[89ab]/i.test(host)) return 'loopback';
-    if (/^f[cd]/i.test(host)) return 'intranet';
-    if (/^ff/i.test(host)) return 'invalid';
-    const v4m = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
-    if (v4m) return classifyHost(v4m[1]);
-    const v4h = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
-    if (v4h) {
-      const hi = parseInt(v4h[1], 16), lo = parseInt(v4h[2], 16);
-      return classifyHost(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    const g = parseIPv6(host);
+    if (!g) return 'invalid';
+    const allZero = (from, to) => {
+      for (let i = from; i < to; i++) if (g[i] !== 0) return false;
+      return true;
+    };
+    // ::/128 and ::1/128
+    if (allZero(0, 7) && (g[7] === 0 || g[7] === 1)) return 'loopback';
+    // ::/96 (deprecated IPv4-compatible IPv6, e.g. ::127.0.0.1, ::7f00:1)
+    if (allZero(0, 6)) return 'invalid';
+    // ::ffff:0:0/96 (IPv4-mapped IPv6)
+    if (allZero(0, 5) && g[5] === 0xffff) {
+      const hi = g[6], lo = g[7];
+      const mapped = classifyHost(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+      return mapped === 'public' ? 'invalid' : mapped;
     }
+    // ::ffff:0:0:0/96 (IPv4-translated IPv6)
+    if ((allZero(0, 4) && g[4] === 0xffff && g[5] === 0) || (allZero(0, 3) && g[3] === 0xffff && g[4] === 0 && g[5] === 0)) return 'invalid';
+    // 64:ff9b::/96 (NAT64 well-known prefix)
+    if (g[0] === 0x0064 && g[1] === 0xff9b && allZero(2, 6)) return 'invalid';
+    // 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return 'invalid';
+    // 2001:0::/32 (Teredo)
+    if (g[0] === 0x2001 && g[1] === 0x0000) return 'invalid';
+    // 2002::/16 (6to4)
+    if (g[0] === 0x2002) return 'invalid';
+    // 100::/64 (discard-only)
+    if (g[0] === 0x0100 && allZero(1, 4)) return 'invalid';
+    // fc00::/7 (unique local)
+    if ((g[0] & 0xfe00) === 0xfc00) return 'intranet';
+    // fe80::/10 (link-local)
+    if ((g[0] & 0xffc0) === 0xfe80) return 'loopback';
+    // fec0::/10 (deprecated site-local)
+    if ((g[0] & 0xffc0) === 0xfec0) return 'invalid';
+    // ff00::/8 (multicast)
+    if ((g[0] & 0xff00) === 0xff00) return 'invalid';
     return 'public';
   }
   if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) return 'invalid';
   const parts = host.split('.');
-  if (parts.length === 4 && parts.every(p => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
-    const o = parts.map(p => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : parseInt(p, 10)));
+  const isNumericPart = p => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p);
+  if (parts.length >= 2 && parts.length <= 3 && parts.every(isNumericPart)) return 'invalid';
+  if (parts.length === 4 && parts.every(isNumericPart)) {
+    const o = parts.map(p => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? (/^0[0-7]+$/.test(p) ? parseInt(p, 8) : NaN) : parseInt(p, 10)));
     if (o.some(n => !Number.isFinite(n) || n < 0 || n > 255)) return 'invalid';
     if (o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)) return 'loopback';
     if (o[0] === 10 || (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||
@@ -117,6 +202,19 @@ export function isBlockedHost(hostname, opts = readBrowserNetworkPolicy()) {
 function validRefShape(ref) {
   const match = typeof ref === 'string' ? /^e(\d{1,3})$/.exec(ref) : null;
   return !!match && Number(match[1]) < 80;
+}
+
+function isHardForbidden(operation, request) {
+  if (operation === 'upload' && request && typeof request === 'object') {
+    return Array.isArray(request.paths) && request.paths.some(p => isSensitiveUploadPath(p));
+  }
+  if (operation === 'open' && request && typeof request === 'object') {
+    let url;
+    try { url = new URL(request.url); } catch { return false; }
+    if (!['http:', 'https:'].includes(url.protocol)) return true;
+    if (url.username || url.password) return true;
+  }
+  return false;
 }
 
 // Return a human-readable reason when the request is dangerous, else null.
@@ -154,7 +252,7 @@ export function detectDanger(operation, request) {
     if (!validRefShape(request.ref)) return 'invalid element reference';
     if (!Array.isArray(request.paths) || request.paths.length < 1 || request.paths.length > 5) return 'invalid upload paths';
     for (const item of request.paths) {
-      if (typeof item !== 'string' || !item.startsWith('/') || item.length > 512 || /[\u0000-\u001f\u007f]/.test(item) || item.split('/').includes('..')) {
+      if (typeof item !== 'string' || !item.startsWith('/') || item.length > 512 || /[\u0000-\u001f\u007f]/.test(item) || item.split('/').includes('..') || isSensitiveUploadPath(item)) {
         return 'invalid upload file path';
       }
     }
@@ -207,7 +305,7 @@ export function detectDanger(operation, request) {
     if (request.scopeRef !== undefined && !validRefShape(request.scopeRef)) return 'invalid scopeRef';
     return null;
   }
-  return `unsupported operation ${operation}`;
+  return `unsupported operation ${String(operation)}`;
 }
 
 /**
@@ -220,15 +318,16 @@ export function detectDanger(operation, request) {
  * @returns {{ decision: string, reason: string }}
  */
 export function classifyOperation(operation, request, { preset = '' } = {}) {
+  if (typeof operation !== 'string' || !Object.hasOwn(OPERATION_IMPACT, operation)) {
+    return { decision: BrowserDecision.Forbid, reason: `unsupported operation ${String(operation)}` };
+  }
   const impact = OPERATION_IMPACT[operation];
-  if (!impact) return { decision: BrowserDecision.Forbid, reason: `unsupported operation ${operation}` };
 
   const danger = detectDanger(operation, request);
   if (danger) {
-    // Invariant 1: danger is never silently allowed. Only a preset that the
-    // user explicitly marked as full access may even ask; everything else is
-    // rejected outright with a concrete reason.
-    if (preset === 'danger-full-access') {
+    // Hard-forbidden classes (non-http/https schemes, credentialed URLs) are
+    // rejected under every preset, including danger-full-access.
+    if (preset === 'danger-full-access' && !isHardForbidden(operation, request)) {
       return { decision: BrowserDecision.Prompt, reason: `dangerous request requires confirmation: ${danger}` };
     }
     return { decision: BrowserDecision.Forbid, reason: `dangerous request rejected: ${danger}` };

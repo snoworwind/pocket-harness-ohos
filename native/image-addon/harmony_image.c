@@ -29,6 +29,8 @@
 #define PH_MAX_IMAGE_PIXELS 100000000ULL
 #define PH_MAX_GIF_FRAMES 1024
 #define PH_MAX_GIF_TOTAL_PIXELS 100000000ULL
+#define PH_MAX_WEBP_FRAMES 1024
+#define PH_MAX_WEBP_TOTAL_PIXELS 100000000ULL
 
 /* ── Error codes matching @deepseek-ai/dsh-attachment-local ─────────────────── */
 typedef enum {
@@ -608,11 +610,24 @@ static ph_status_t decode_webp_rgb_or_rgba(
       }
     }
   } else {
+    uint32_t frame_count = 1;
+    uint64_t frame_pixels = (uint64_t)w * (uint64_t)h;
+    uint64_t total_pixels = frame_pixels;
     while (WebPAnimDecoderHasMoreFrames(dec)) {
+      if (frame_count >= PH_MAX_WEBP_FRAMES) {
+        WebPAnimDecoderDelete(dec);
+        return make_error(PH_ERR_TOO_MANY_PIXELS, err_buf, err_cap, "WebP animation exceeds frame limit.");
+      }
+      if (frame_pixels > PH_MAX_WEBP_TOTAL_PIXELS - total_pixels) {
+        WebPAnimDecoderDelete(dec);
+        return make_error(PH_ERR_TOO_MANY_PIXELS, err_buf, err_cap, "WebP animation exceeds total decoded pixel limit.");
+      }
       if (!WebPAnimDecoderGetNext(dec, &frame_buf, &timestamp)) {
         WebPAnimDecoderDelete(dec);
         return make_error(PH_ERR_INVALID_IMAGE, err_buf, err_cap, "Corrupt WebP animation frame.");
       }
+      frame_count++;
+      total_pixels += frame_pixels;
     }
   }
 
@@ -1086,9 +1101,11 @@ static napi_value start_probe_job(napi_env env, napi_callback_info cb_info, int 
   napi_value argv[2];
   napi_get_cb_info(env, cb_info, &argc, argv, NULL, NULL);
 
-  napi_value promise;
-  napi_deferred deferred;
-  napi_create_promise(env, &deferred, &promise);
+  napi_value promise = NULL;
+  napi_deferred deferred = NULL;
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    return NULL;
+  }
 
   if (argc < 1) {
     napi_reject_deferred(env, deferred, build_coded_error(env, PH_ERR_INVALID_IMAGE, "Expected image buffer."));
@@ -1133,6 +1150,18 @@ static napi_value start_probe_job(napi_env env, napi_callback_info cb_info, int 
           job->max_dimension = (uint32_t)v;
         }
       }
+    }
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) == napi_ok && pending) {
+      free(job->input);
+      free(job);
+      napi_value exc = NULL;
+      if (napi_get_and_clear_last_exception(env, &exc) == napi_ok && exc) {
+        napi_reject_deferred(env, deferred, exc);
+      } else {
+        napi_reject_deferred(env, deferred, build_coded_error(env, PH_ERR_INVALID_IMAGE, "Invalid options."));
+      }
+      return promise;
     }
   }
 
@@ -1351,6 +1380,8 @@ static void transform_complete(napi_env env, napi_status status, void *data) {
 }
 
 static int get_opt_int(napi_env env, napi_value obj, const char *name, int def_val) {
+  bool pending = false;
+  if (napi_is_exception_pending(env, &pending) == napi_ok && pending) return def_val;
   napi_value prop;
   napi_valuetype pt;
   if (napi_get_named_property(env, obj, name, &prop) == napi_ok &&
@@ -1365,6 +1396,8 @@ static int get_opt_int(napi_env env, napi_value obj, const char *name, int def_v
 }
 
 static int get_opt_bool(napi_env env, napi_value obj, const char *name, int def_val) {
+  bool pending = false;
+  if (napi_is_exception_pending(env, &pending) == napi_ok && pending) return def_val;
   napi_value prop;
   napi_valuetype pt;
   if (napi_get_named_property(env, obj, name, &prop) == napi_ok &&
@@ -1380,9 +1413,11 @@ static napi_value js_transform(napi_env env, napi_callback_info cb_info) {
   napi_value argv[2];
   napi_get_cb_info(env, cb_info, &argc, argv, NULL, NULL);
 
-  napi_value promise;
-  napi_deferred deferred;
-  napi_create_promise(env, &deferred, &promise);
+  napi_value promise = NULL;
+  napi_deferred deferred = NULL;
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    return NULL;
+  }
 
   if (argc < 1) {
     napi_reject_deferred(env, deferred, build_coded_error(env, PH_ERR_INVALID_IMAGE, "Expected image buffer."));
@@ -1448,6 +1483,18 @@ static napi_value js_transform(napi_env env, napi_callback_info cb_info) {
           if (count > 0) job->quality_count = count;
         }
       }
+    }
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) == napi_ok && pending) {
+      free(job->input);
+      free(job);
+      napi_value exc = NULL;
+      if (napi_get_and_clear_last_exception(env, &exc) == napi_ok && exc) {
+        napi_reject_deferred(env, deferred, exc);
+      } else {
+        napi_reject_deferred(env, deferred, build_coded_error(env, PH_ERR_INVALID_IMAGE, "Invalid options."));
+      }
+      return promise;
     }
   }
 

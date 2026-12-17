@@ -16,6 +16,7 @@ export interface EngineHooks {
 }
 interface Pending { resolve(value: Object): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> | undefined }
 interface ApprovalSlot { settle(outcome: string): void }
+const MAX_TRACKED_ENTRIES = 500;
 function asciiJson(value: Object): string {
   return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (ch: string) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
 }
@@ -92,16 +93,30 @@ export class OfficialRpc {
     else { pending.reject(new Error('官方引擎缺少结果')); }
   }
   private async hostRequest(frame: any): Promise<void> {
+    const params = frame.params;
     let result: Object;
     if (frame.method === 'approval/request') {
-      const params = frame.params;
+      if (!params || typeof params !== 'object') {
+        await this.pipe.write(asciiJson({ jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: '缺少请求参数' } }) + '\n');
+        return;
+      }
       const outcome = await this.decideApproval({ sessionId: params.sessionId, toolName: params.toolName,
         callId: params.callId, reason: params.reason, arguments: this.calls.get(params.callId) || '（引擎未提供调用参数）' });
+      if (params.callId) { this.calls.delete(params.callId); }
       result = { outcome: outcome };
     } else if (frame.method === 'user-question/ask') {
-      const params = frame.params as QuestionRequest;
-      if (this.cancelledQuestions.has(params.requestId)) { result = { cancelled: true }; }
-      else { result = await this.hooks.question(params); }
+      if (!params || typeof params !== 'object') {
+        await this.pipe.write(asciiJson({ jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: '缺少请求参数' } }) + '\n');
+        return;
+      }
+      const req = params as QuestionRequest;
+      if (this.cancelledQuestions.has(req.requestId)) {
+        this.cancelledQuestions.delete(req.requestId);
+        result = { cancelled: true };
+      } else {
+        result = await this.hooks.question(req);
+        this.cancelledQuestions.delete(req.requestId);
+      }
     } else {
       await this.pipe.write(asciiJson({ jsonrpc: '2.0', id: frame.id, error: { code: -32601, message: '不支持的宿主请求' } }) + '\n'); return;
     }
@@ -120,7 +135,15 @@ export class OfficialRpc {
   }
   private notification(method: string, params: any): void {
     if (method === 'user-question.cancelled') {
-      this.cancelledQuestions.add(params.requestId); this.hooks.cancelled(params.requestId); return;
+      if (params.requestId !== undefined) {
+        if (this.cancelledQuestions.size >= MAX_TRACKED_ENTRIES) {
+          const oldest = this.cancelledQuestions.values().next();
+          if (!oldest.done) { this.cancelledQuestions.delete(oldest.value); }
+        }
+        this.cancelledQuestions.add(params.requestId);
+      }
+      this.hooks.cancelled(params.requestId);
+      return;
     }
     if (method === 'session.status') {
       this.hooks.event({ sessionId: params.sessionId, key: '', kind: method, role: '', text: params.status, raw: JSON.stringify(params) }); return;
@@ -140,8 +163,17 @@ export class OfficialRpc {
     else if (event.type === 'assistant/message') { role = 'assistant'; text = blocks(data.message?.content); }
     else if (event.type === 'tool/call') {
       role = 'tool'; text = '↳ ' + data.name + '\n' + data.arguments;
-      this.calls.set(data.callId, data.arguments);
-    } else if (event.type === 'tool/result') { role = 'tool'; text = blocks(data.message?.content); }
+      if (data.callId) {
+        if (this.calls.size >= MAX_TRACKED_ENTRIES) {
+          const oldest = this.calls.keys().next();
+          if (!oldest.done) { this.calls.delete(oldest.value); }
+        }
+        this.calls.set(data.callId, data.arguments);
+      }
+    } else if (event.type === 'tool/result') {
+      role = 'tool'; text = blocks(data.message?.content);
+      if (data.callId) { this.calls.delete(data.callId); }
+    }
     else if (event.type === 'turn/end') { role = ''; text = data.reason && data.reason.kind ? String(data.reason.kind) : ''; }
     this.hooks.event({ sessionId: params.sessionId, key: String(event.seq), kind: event.type, role: role, text: text, raw: JSON.stringify(event) });
   }
@@ -149,10 +181,18 @@ export class OfficialRpc {
     if (this.closed) { return; }
     this.closed = true;
     for (const pending of this.pending.values()) { if (pending.timer) { clearTimeout(pending.timer); } pending.reject(new Error(reason)); }
-    this.pending.clear(); this.calls.clear();
+    this.pending.clear(); this.calls.clear(); this.cancelledQuestions.clear();
     for (const slot of Array.from(this.approvals)) { slot.settle('cancelled'); }
-    const finish = (): void => { this.pipe.close(); this.hooks.cancelled('*'); };
-    // 先让已排队的宿主回复写完，再关闭传输层。
+    this.hooks.cancelled('*');
+    let pipeClosed = false;
+    const finish = (): void => {
+      if (pipeClosed) { return; }
+      pipeClosed = true;
+      if (fallbackTimer !== undefined) { clearTimeout(fallbackTimer); }
+      this.pipe.close();
+    };
+    const fallbackTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(finish, 1000);
+    // 先让已排队的宿主回复写完，再关闭传输层；若宿主回调挂起则超时兜底关闭。
     this.hostQueue.then(finish).catch(finish);
   }
 }

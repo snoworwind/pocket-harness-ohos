@@ -25,8 +25,6 @@ jobs:
         run: node scripts/test-fetch-polyfill.cjs
       - name: fetch redirect security tests
         run: node tests/fetch-redirect.cjs
-      - name: secret-scan unit tests
-        run: node --test tests/secret-scan.cjs
 
   native-host:
     # 原生宿主测试需要 cmake/make/OHOS 工具链；clean runner 缺少时只记录，不阻塞

@@ -49,18 +49,24 @@ export class Store {
   }
 }
 function atomicWrite(path: string, text: string): void {
-  const file = fs.openSync(path + '.tmp', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+  const temporary = path + '.tmp';
+  const file = fs.openSync(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
   try {
-    const bytes = new util.TextEncoder().encodeInto(text);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const count = fs.writeSync(file.fd, bytes.slice(offset).buffer);
-      if (count <= 0) { throw new Error('文件写入未完成'); }
-      offset += count;
-    }
-    fs.fsyncSync(file.fd);
-  } finally { fs.closeSync(file); }
-  fs.renameSync(path + '.tmp', path);
+    try {
+      const bytes = new util.TextEncoder().encodeInto(text);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const count = fs.writeSync(file.fd, bytes.slice(offset).buffer);
+        if (count <= 0) { throw new Error('文件写入未完成'); }
+        offset += count;
+      }
+      fs.fsyncSync(file.fd);
+    } finally { fs.closeSync(file); }
+    fs.renameSync(temporary, path);
+  } catch (error) {
+    try { if (fs.accessSync(temporary)) { fs.unlinkSync(temporary); } } catch (_ignored) { /* ignore */ }
+    throw error as Error;
+  }
 }
 export class NativeWorkspace implements Workspace {
   private root: string;
@@ -70,7 +76,14 @@ export class NativeWorkspace implements Workspace {
     let current = this.root;
     for (const part of safe.split('/').filter((p: string) => p.length > 0)) {
       current += '/' + part;
-      if (fs.accessSync(current) && fs.lstatSync(current).isSymbolicLink()) { throw new Error('工作区不允许符号链接'); }
+      let stat: fs.Stat | undefined = undefined;
+      try {
+        stat = fs.lstatSync(current);
+      } catch (error) {
+        if ((error as BusinessError).code === 13900002) { continue; }
+        throw error as Error;
+      }
+      if (stat.isSymbolicLink()) { throw new Error('工作区不允许符号链接'); }
     }
     return current;
   }
@@ -100,7 +113,14 @@ export class KeyStore {
   async save(key: string): Promise<void> {
     const attrs: asset.AssetMap = new Map();
     attrs.set(asset.Tag.ALIAS, this.alias());
-    if (key.length === 0) { await asset.remove(attrs); return; }
+    if (key.length === 0) {
+      try {
+        await asset.remove(attrs);
+      } catch (error) {
+        if ((error as BusinessError).code !== 24000002) { throw error as Error; }
+      }
+      return;
+    }
     attrs.set(asset.Tag.SECRET, new util.TextEncoder().encodeInto(key));
     attrs.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_UNLOCKED);
     attrs.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE);

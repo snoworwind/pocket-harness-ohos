@@ -43,6 +43,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <atomic>
 #include <thread>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -105,6 +106,7 @@ struct Pty {
 
 Pty g_pty[kMaxPtys];
 int g_next_pts = 0;
+std::atomic<bool> g_sigtstp_in_flight{false};
 
 // The inode of a socket, or 0 when there is none to be had. A socketpair gives each
 // of its ends an inode of its own, and every name for one end -- a dup, a descriptor
@@ -289,22 +291,37 @@ void signalFg(Pty& e, int sig) {
     const pid_t pgrp = e.fg_pgrp;
     const pid_t sid = e.fg_sid;
     if (sig == SIGTSTP) {
+        if (g_sigtstp_in_flight.exchange(true, std::memory_order_acq_rel)) {
+            Logger::GetInstance()->LogW(
+                "[tty] stop group %d skipped: previous SIGTSTP forward still in flight",
+                (int)pgrp);
+            return;
+        }
         // Dispatch the UDS RPC to ExecServer off the single TtyServer event-loop
         // thread so a slow or busy ExecServer cannot stall terminal I/O.
-        std::thread([pgrp, sid, sig]() {
-            uint8_t req[12], reply[4];
-            iec_put32(req, static_cast<uint32_t>(pgrp));
-            iec_put32(req + 4, static_cast<uint32_t>(sid));
-            iec_put32(req + 8, static_cast<uint32_t>(sig));
-            const int rc = iec_rpc_fixed(EXEC_SOCK_PATH, OP_PTY_SIGNAL, req,
-                                         sizeof req, reply, sizeof reply);
-            Logger::GetInstance()->LogI("[tty] stop group %d: exec server %s",
-                                        (int)pgrp,
-                                        rc == 0 ? "stopped it" : "did not match");
-            if (rc != 0 && trustedFgPgrp(pgrp, sid)) {
-                kill(-pgrp, sig);
-            }
-        }).detach();
+        try {
+            std::thread([pgrp, sid, sig]() {
+                struct InFlightGuard {
+                    ~InFlightGuard() {
+                        g_sigtstp_in_flight.store(false, std::memory_order_release);
+                    }
+                } guard;
+                uint8_t req[12], reply[4];
+                iec_put32(req, static_cast<uint32_t>(pgrp));
+                iec_put32(req + 4, static_cast<uint32_t>(sid));
+                iec_put32(req + 8, static_cast<uint32_t>(sig));
+                const int rc = iec_rpc_fixed(EXEC_SOCK_PATH, OP_PTY_SIGNAL, req,
+                                             sizeof req, reply, sizeof reply);
+                Logger::GetInstance()->LogI("[tty] stop group %d: exec server %s",
+                                            (int)pgrp,
+                                            rc == 0 ? "stopped it" : "did not match");
+                if (rc != 0 && trustedFgPgrp(pgrp, sid)) {
+                    kill(-pgrp, sig);
+                }
+            }).detach();
+        } catch (...) {
+            g_sigtstp_in_flight.store(false, std::memory_order_release);
+        }
         return;
     }
     kill(-pgrp, sig);

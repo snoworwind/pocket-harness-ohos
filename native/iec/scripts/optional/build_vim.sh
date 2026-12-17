@@ -47,10 +47,10 @@ fi
 if [ ! -f "$SRC/src/auto/config.mk" ]; then
 	( cd "$SRC" && ./configure \
 		--host=aarch64-linux-gnu --build=x86_64-pc-linux-gnu \
-		--prefix="$IEC_ROOT/build/vim-prefix" \
+		--prefix=/usr \
 		--with-features=small --disable-gui --without-x --disable-nls \
 		--enable-terminal --enable-multibyte --with-tlib=ncursesw \
-		CC="$CC_TARGET" CFLAGS="-O2 -fPIC -I$NC/include -I$NC/include/ncursesw" \
+		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -I$NC/include -I$NC/include/ncursesw" \
 		LDFLAGS="-L$NC/lib" > "$IEC_ROOT/build/vim-configure.log" 2>&1 ) \
 		|| { tail -40 "$IEC_ROOT/build/vim-configure.log" >&2; iec_err "vim configure failed"; }
 fi
@@ -80,6 +80,10 @@ PYOSDEF
 
 # Vim otherwise records the build account and hostname in :version.
 rm -f "$SRC/src/auto/pathdef.c"
+make -C "$SRC/src" auto/pathdef.c COMPILEDBY="Pocket Harness" > "$IEC_ROOT/build/vim-pathdef.log" 2>&1 \
+	|| { tail -30 "$IEC_ROOT/build/vim-pathdef.log" >&2; iec_err "vim pathdef generation failed"; }
+# pathdef.c 由 configure 记录的绝对编译/链接命令生成；先净化，再让主构建编译它。
+iec_sanitize_build_paths "$SRC/src/auto/pathdef.c"
 make -C "$SRC/src" -j"$JOBS" COMPILEDBY="Pocket Harness" > "$IEC_ROOT/build/vim-make.log" 2>&1 \
 	|| { tail -40 "$IEC_ROOT/build/vim-make.log" >&2; iec_err "vim build failed"; }
 

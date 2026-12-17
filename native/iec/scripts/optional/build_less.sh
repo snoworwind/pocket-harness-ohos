@@ -39,8 +39,8 @@ fi
 if [ ! -f "$BLD/Makefile" ]; then
 	( cd "$BLD" && "$SRC/configure" \
 		--host=aarch64-linux-gnu --build=x86_64-pc-linux-gnu \
-		--prefix="$IEC_ROOT/build/less-prefix" --with-regex=posix \
-		CC="$CC_TARGET" CFLAGS="-O2 -fPIC -I$NC/include -I$NC/include/ncursesw" \
+		--prefix=/usr --with-regex=posix \
+		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -I$NC/include -I$NC/include/ncursesw" \
 		LDFLAGS="-L$NC/lib" > "$IEC_ROOT/build/less-configure.log" 2>&1 ) \
 		|| { tail -30 "$IEC_ROOT/build/less-configure.log" >&2; iec_err "less configure failed"; }
 fi

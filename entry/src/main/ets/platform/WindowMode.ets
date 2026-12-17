@@ -12,6 +12,7 @@ export function windowModeRevision(): number { return modeRevision; }
 // （top + height）；部分机型挖孔 Rect 并不贴着屏幕顶边，只用 height 会把
 // 交界线算到前摄中心。底部手势条的 Rect 贴着屏幕底边，height 就是要让开的高度。
 export function avoidAreaBottom(rect: window.Rect): number {
+  if (rect.height <= 0) { return 0; }
   return rect.top + rect.height;
 }
 

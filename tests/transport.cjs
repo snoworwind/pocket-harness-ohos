@@ -45,3 +45,11 @@ test('truncated HTTP stream never commits partial response',async()=>{
 test('network errors clean up transport resources',async()=>{
   const s=setup();const p=s.transport.complete([],[],()=>{});s.fail();await assert.rejects(p,/网络/);assert.equal(s.destroyed,1);
 });
+
+test('concurrent complete() calls are rejected while a request is in flight',async()=>{
+  const s=setup();
+  const p1=s.transport.complete([{role:'user',content:'one'}],[],()=>{});
+  await assert.rejects(s.transport.complete([{role:'user',content:'two'}],[],()=>{}),/进行中/);
+  s.emit('dataReceive',new TextEncoder().encode(wire).buffer);s.emit('dataEnd');s.status(200);
+  assert.equal((await p1).content,'你好🌿');
+});

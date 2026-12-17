@@ -273,12 +273,19 @@ test('dangerous requests are never silently allowed under any preset', async () 
       assert.equal(decision, BrowserDecision.Forbid,
         `${operation} ${JSON.stringify(args)} must be forbidden under ${preset || 'default'}`);
     }
-    // An operation the policy does not know at all can never be prompted for:
-    // there is no approval dialog that could make it meaningful.
+    // Unknown operations, non-http(s) schemes, and credentialed URLs are
+    // hard-forbidden even under danger-full-access.
     const known = Object.hasOwn(OPERATION_IMPACT, operation);
+    let hardForbidden = !known;
+    if (operation === 'open' && args && typeof args.url === 'string') {
+      try {
+        const u = new URL(args.url);
+        if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) hardForbidden = true;
+      } catch {}
+    }
     const { decision } = classifyOperation(operation, args, { preset: 'danger-full-access' });
-    assert.equal(decision, known ? BrowserDecision.Prompt : BrowserDecision.Forbid,
-      `${operation} may only be asked about under full access, never silently allowed`);
+    assert.equal(decision, hardForbidden ? BrowserDecision.Forbid : BrowserDecision.Prompt,
+      `${operation} must be hard-forbidden or prompted under full access, never silently allowed`);
   }
 });
 

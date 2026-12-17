@@ -1,0 +1,23 @@
+# Features and limitations
+
+[Home](../README.en.md) · [简体中文](USAGE.md)
+
+This project packages the **official DeepSeek Harness** as a HarmonyOS app. The UI is the official web GUI (`dsh --profile web`), with the agent loop, tools, approvals, sessions and workspaces provided by `@deepseek-ai/dsh`. Node, Bash, Git, Python, ripgrep, LibreOffice and other CLI tools are cross-compiled for `aarch64-linux-ohos` and bundled inside the HAP — no adb, Termux or remote server required. The built-in terminal is rendered natively with libvterm in the right sidebar.
+
+Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](SOURCES.md))
+
+## Features
+
+- **Official Web GUI**: agent loop, tool calls, approvals, sessions and workspaces run on the upstream engine, with port reuse and client state restoration across launches.
+- **Native terminal**: closable right-sidebar PTY tab with job control (`Ctrl-Z`, `fg`, `bg`), libvterm rendering, and automatic working-directory tracking.
+- **Built-in toolchain**: cross-compiled CLI tools and Python 3.12 runtime; ARM64 ships LibreOffice tools (`office` skill) by default, plus an isolated ArkWeb Agent browser (`dsh-harmony-browser`, available under `auto` / `danger-full-access` presets).
+- **HarmonyOS integration**: priority-based back gesture, immersive/system bar toggle, selection quote positioning, main-thread attachment upload hook, and native image processing (`harmony_image.node`).
+- **No-JIT & TLS trust**: pure-JS `fetch` polyfill for `--jitless` Node; full TLS verification with Mozilla roots plus optional `extra-ca.pem`.
+
+## Known Limitations
+
+- The app unpacks the runtime on first launch, when the runtime version changes, or if installation checks fail. Updates limited to native libraries (including the terminal) or shell plugins can reuse the existing runtime. Normal cold start (excluding unpacking) is about 6 s on Mate 80 Pro Max; see the [validation notes](VALIDATION.md) for test coverage.
+- `dsh web` binds `127.0.0.1` only; OS-level process sandboxing (bwrap / Landlock) is unavailable on HarmonyOS, so boundaries rely on permission presets and tool switches.
+- No on-device `make`/`cc`/`gcc`; pip/npm packages with native extensions must be prebuilt on a build host.
+- Background keep-alive uses a location continuous task (requires approximate-location permission; denying it only affects background survival).
+- Not included: MCP console, voice, plugin marketplace, and persistent background execution.

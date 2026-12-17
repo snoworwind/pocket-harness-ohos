@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, createBrowserCore, registerBrowserTools, validateUrl } from './index.js';
-import { BrowserDecision, classifyOperation, detectDanger } from './policy.js';
+import { BrowserDecision, classifyHost, classifyOperation, detectDanger } from './policy.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,12 +59,17 @@ test('registration adapter registers twenty-one definitions', async () => {
 });
 
 // Codex-derived invariant: a dangerous request is never silently allowed.
-// danger-full-access may only downgrade Forbid to Prompt, never to Allow.
+// Non-http(s) schemes, credentialed URLs, and unknown/prototype operations are
+// hard-forbidden under every preset including danger-full-access.
 test('policy: danger is never silently allowed under any preset', () => {
   for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,<b>x', 'http://user:pass@example.com/']) {
-    assert.equal(classifyOperation('open', { url }, { preset: 'danger-full-access' }).decision, BrowserDecision.Prompt);
-    for (const preset of ['', 'read-only', 'workspace-write', 'auto', 'custom']) {
+    for (const preset of ['', 'read-only', 'workspace-write', 'auto', 'danger-full-access', 'custom']) {
       assert.equal(classifyOperation('open', { url }, { preset }).decision, BrowserDecision.Forbid);
+    }
+  }
+  for (const protoOp of ['toString', 'constructor', '__proto__', 'valueOf']) {
+    for (const preset of ['', 'auto', 'danger-full-access']) {
+      assert.equal(classifyOperation(protoOp, {}, { preset }).decision, BrowserDecision.Forbid);
     }
   }
 });
@@ -118,4 +123,101 @@ test('audit helpers drop identifying URL parts and never echo text', () => {
   assert.deepEqual(urlAuditFields('not a url'), {});
   assert.equal(encodedTextLength(Buffer.from('secret').toString('base64')), 6);
   assert.equal(encodedTextLength(null), undefined);
+});
+
+test('policy: H1 blocks IPv6 reserved ranges, zone IDs, and IPv4 shorthand', () => {
+  const blocked = [
+    'http://[::]/',
+    'http://[::1]/',
+    'http://[::127.0.0.1]/',
+    'http://[::7f00:1]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:0:0:1.2.3.4]/',
+    'http://[64:ff9b::1]/',
+    'http://[64:ff9b:1::127.0.0.1]/',
+    'http://[64:ff9b:1::1]/',
+    'http://[2001::1]/',
+    'http://[2001:0::1]/',
+    'http://[2002::1]/',
+    'http://[fc00::1]/',
+    'http://[fd12:3456::1]/',
+    'http://[fe80::1]/',
+    'http://[fec0::1]/',
+    'http://[ff02::1]/',
+    'http://[100::1]/',
+    'http://[fe80::1%25eth0]/',
+    'http://127.1/',
+    'http://10.1/',
+    'http://127.0.1/'
+  ];
+  for (const url of blocked) {
+    assert.equal(classifyOperation('open', { url }, { preset: 'auto' }).decision, BrowserDecision.Forbid, url);
+  }
+  assert.equal(classifyHost('[2001:4860:4860::8888]'), 'public');
+  assert.equal(classifyHost('[64:ff9b:1::127.0.0.1]'), 'invalid');
+  assert.equal(classifyHost('[2001::1]'), 'invalid');
+  assert.equal(classifyHost('127.1'), 'invalid');
+  assert.equal(classifyHost('10.1'), 'invalid');
+  assert.equal(classifyHost('[fe80::1%eth0]'), 'invalid');
+  assert.equal(classifyHost('0178.0.0.1'), 'invalid');
+  assert.equal(classifyHost('019.0.0.1'), 'invalid');
+  assert.equal(classifyOperation('open', { url: 'http://0178.0.0.1/' }, { preset: 'auto' }).decision, BrowserDecision.Forbid);
+  assert.equal(classifyOperation('open', { url: 'http://019.0.0.1/' }, { preset: 'auto' }).decision, BrowserDecision.Forbid);
+});
+
+test('policy: C1 blocks sensitive upload paths under all presets', () => {
+  const sensitive = [
+    '/data/user/.ssh/id_rsa',
+    '/data/user/.gnupg/secring.gpg',
+    '/data/user/.aws/credentials',
+    '/tmp/harness-home/state.json',
+    '//tmp//harness-home//note.txt',
+    '/data/browser-managed/ready.json',
+    '/tmp/logs/app.log',
+    '/var/run/state.json',
+    '/home/user/.git-credentials',
+    '/home/user/.netrc',
+    '/home/user/.npmrc',
+    '/proc/self/environ',
+    '///proc//1/cmdline'
+  ];
+  for (const p of sensitive) {
+    for (const preset of ['', 'auto', 'danger-full-access']) {
+      assert.equal(classifyOperation('upload', { ref: 'e1', paths: [p] }, { preset }).decision, BrowserDecision.Forbid, `${preset}: ${p}`);
+    }
+  }
+  const benign = [
+    '/tmp/state.json.example',
+    '/tmp/my-logs/app.txt',
+    '/tmp/proc/notes.txt'
+  ];
+  for (const p of benign) {
+    assert.equal(classifyOperation('upload', { ref: 'e1', paths: [p] }, { preset: 'auto' }).decision, BrowserDecision.Allow, `benign path should be allowed: ${p}`);
+  }
+});
+
+test('index: realpathSync blocks symlinked parent dir to sensitive path and UTF-8 truncation is byte-safe', async () => {
+  const { createBrowserCore, renderUntrustedBrowserResult } = await import('./index.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-upload-sec-'));
+  const sshDir = path.join(dir, '.ssh');
+  const linkDir = path.join(dir, 'innocent');
+  fs.mkdirSync(sshDir, { mode: 0o700 });
+  fs.writeFileSync(path.join(sshDir, 'secret.txt'), 'secret');
+  fs.symlinkSync(sshDir, linkDir);
+  try {
+    let called = false;
+    const core = createBrowserCore({
+      authorize: async () => true,
+      execute: async () => { called = true; return 'ok'; }
+    });
+    await assert.rejects(() => core.request('upload', { ref: 'e1', paths: [path.join(linkDir, 'secret.txt')] }));
+    assert.equal(called, false, 'symlinked sensitive path must be blocked before relay');
+
+    const chinese = '中'.repeat(30000);
+    const rendered = renderUntrustedBrowserResult(chinese, 1024);
+    assert.ok(Buffer.byteLength(rendered, 'utf8') <= 1024 + 512);
+    assert.match(rendered, /truncated/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

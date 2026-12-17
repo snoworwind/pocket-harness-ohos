@@ -16,11 +16,24 @@ const shell = pty.spawn(shellPath, shellArgs, {
 });
 
 let killTimer = null;
+function killShell(signal) {
+  const pid = shell && Number.isInteger(shell.pid) && shell.pid > 0 ? shell.pid : 0;
+  if (pid > 0 && process.platform !== 'win32') {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch (_) {
+      // 进程组发信号失败时回退到直接通知 PTY 进程
+    }
+  }
+  try { shell.kill(signal); } catch (_) {}
+}
+
 function shutdown() {
-  try { shell.kill(); } catch (_) {}
+  killShell('SIGTERM');
   if (!killTimer) {
     killTimer = setTimeout(() => {
-      try { shell.kill('SIGKILL'); } catch (_) {}
+      killShell('SIGKILL');
       process.exit(0);
     }, 2000);
     if (typeof killTimer.unref === 'function') killTimer.unref();

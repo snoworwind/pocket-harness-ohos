@@ -39,7 +39,9 @@ inline bool SafeSymlinkTarget(const char* link_name, const char* target) {
     if (target[0] == '/') return false;
 
     int depth = 0;
-    const std::string link(link_name);
+    std::string link(link_name);
+    while (!link.empty() && link.back() == '/') link.pop_back();
+    if (link.empty()) return false;
     const size_t slash = link.find_last_of('/');
     const std::string dir = slash == std::string::npos ? std::string() : link.substr(0, slash);
     for (size_t i = 0; i < dir.size();) {

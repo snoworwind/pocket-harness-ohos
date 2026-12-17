@@ -134,3 +134,29 @@ test('user-question/ask 原样回传界面答案', async () => {
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepStrictEqual(lastFrame(written).result, answer);
 });
+
+test('hostRequest 缺少 params 时返回 -32602', async () => {
+  const { rpc, written } = harness();
+  rpc.receive('{"jsonrpc":"2.0","id":20,"method":"approval/request"}\n');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.strictEqual(lastFrame(written).error.code, -32602);
+});
+
+test('dispose 先通知 cancelled("*") 并在挂起请求时兜底关闭管道', async () => {
+  const order = [];
+  const { rpc, pipe } = harness({
+    question: () => new Promise(() => {}),
+    cancelled: (id) => order.push('cancelled:' + id),
+  });
+  const origClose = pipe.close;
+  pipe.close = () => { order.push('close'); origClose(); };
+  rpc.receive(JSON.stringify({
+    jsonrpc: '2.0', id: 21, method: 'user-question/ask',
+    params: { requestId: 'r-hang', sessionId: 's', questions: [{ id: 'q1', question: '?' }] }
+  }) + '\n');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  rpc.dispose('退出');
+  assert.strictEqual(order[0], 'cancelled:*');
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  assert.ok(pipe.closed, '挂起 question 时 dispose 兜底定时器应关闭管道');
+});

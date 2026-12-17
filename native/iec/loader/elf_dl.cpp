@@ -37,6 +37,10 @@
 #error "unsupported relocation model"
 #endif
 
+#ifndef DT_GNU_HASH
+#define DT_GNU_HASH 0x6ffffef5
+#endif
+
 // Defined in tlsdesc.S. It saves every register except x0, calls the C body
 // below, and restores them; see the comment in that file for the measured
 // reason the C ABI is not sufficient here.
@@ -112,71 +116,181 @@ static void dlog(const char *fmt, ...)
     fflush(stderr);
 }
 
-Elf64_Dyn *find_dynamic(uintptr_t base)
+bool in_span(const DlObj *o, uintptr_t off, size_t sz)
 {
+    return off <= o->span && sz <= o->span - off;
+}
+
+Elf64_Dyn *find_dynamic(uintptr_t base, size_t span)
+{
+    if (span < sizeof(Elf64_Ehdr)) return nullptr;
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)base;
+    if (eh->e_phoff > span ||
+        (size_t)eh->e_phnum > (span - (size_t)eh->e_phoff) / sizeof(Elf64_Phdr))
+        return nullptr;
     const Elf64_Phdr *ph = (const Elf64_Phdr *)(base + eh->e_phoff);
-    for (int i = 0; i < eh->e_phnum; i++)
-        if (ph[i].p_type == PT_DYNAMIC)
-            return (Elf64_Dyn *)(base + ph[i].p_vaddr);
+    for (int i = 0; i < eh->e_phnum; i++) {
+        if (ph[i].p_type != PT_DYNAMIC) continue;
+        if (ph[i].p_vaddr >= span || span - (size_t)ph[i].p_vaddr < sizeof(Elf64_Dyn))
+            return nullptr;
+        return (Elf64_Dyn *)(base + ph[i].p_vaddr);
+    }
     return nullptr;
 }
 
-// Bounded symbol count: use DT_HASH's nchain when present, otherwise a
-// conservative cap that every lookup guards with DT_STRSZ.
+// Bounded symbol count: prefer DT_HASH, then DT_GNU_HASH, then DT_STRTAB - DT_SYMTAB,
+// and always clamp by the remaining mapped span.
 void collect_symtab(DlObj *o, Elf64_Dyn *dyn)
 {
-    uintptr_t sym_va = 0, str_va = 0, strsz = 0, hash_va = 0;
-    for (Elf64_Dyn *d = dyn; d->d_tag != DT_NULL; d++) {
+    uintptr_t sym_va = 0, str_va = 0, strsz = 0, hash_va = 0, gnu_hash_va = 0;
+    bool has_sym = false, has_str = false;
+    for (Elf64_Dyn *d = dyn; ((uintptr_t)(d + 1) - o->base) <= o->span && d->d_tag != DT_NULL; d++) {
         switch (d->d_tag) {
-        case DT_SYMTAB: sym_va = (uintptr_t)d->d_un.d_ptr; break;
-        case DT_STRTAB: str_va = (uintptr_t)d->d_un.d_ptr; break;
+        case DT_SYMTAB: sym_va = (uintptr_t)d->d_un.d_ptr; has_sym = true; break;
+        case DT_STRTAB: str_va = (uintptr_t)d->d_un.d_ptr; has_str = true; break;
         case DT_STRSZ: strsz = (uintptr_t)d->d_un.d_val; break;
         case DT_HASH: hash_va = (uintptr_t)d->d_un.d_ptr; break;
+        case DT_GNU_HASH: gnu_hash_va = (uintptr_t)d->d_un.d_ptr; break;
         default: break;
         }
     }
-    o->symtab = (const Elf64_Sym *)(o->base + sym_va);
-    o->strtab = (const char *)(o->base + str_va);
-    o->strsz = strsz;
-    if (hash_va) {
-        const uint32_t *h = (const uint32_t *)(o->base + hash_va);
-        o->nsym = h[1];
+
+    if (has_str && str_va < o->span) {
+        o->strtab = (const char *)(o->base + str_va);
+        const size_t max_str = o->span - str_va;
+        o->strsz = (strsz <= max_str) ? (size_t)strsz : max_str;
+        while (o->strsz > 0 && o->strtab[o->strsz - 1] != '\0') {
+            o->strsz--;
+        }
+        if (o->strsz == 0) {
+            o->strtab = nullptr;
+        }
     } else {
-        o->nsym = 1 << 20;
+        o->strtab = nullptr;
+        o->strsz = 0;
     }
+
+    if (!has_sym || sym_va >= o->span) {
+        o->symtab = nullptr;
+        o->nsym = 0;
+        return;
+    }
+
+    o->symtab = (const Elf64_Sym *)(o->base + sym_va);
+    const size_t max_nsym = (o->span - sym_va) / sizeof(Elf64_Sym);
+    size_t nsym = 0;
+    bool nsym_found = false;
+
+    if (hash_va && in_span(o, hash_va, 2 * sizeof(uint32_t))) {
+        const uint32_t *h = (const uint32_t *)(o->base + hash_va);
+        nsym = h[1];
+        nsym_found = true;
+    } else if (gnu_hash_va && in_span(o, gnu_hash_va, 4 * sizeof(uint32_t))) {
+        const uint32_t *gh = (const uint32_t *)(o->base + gnu_hash_va);
+        const uint32_t nbuckets = gh[0];
+        const uint32_t symoffset = gh[1];
+        const uint32_t bloom_size = gh[2];
+        const uintptr_t bloom_off = gnu_hash_va + 4 * sizeof(uint32_t);
+        if (bloom_size <= (o->span - bloom_off) / sizeof(uint64_t)) {
+            const uintptr_t buckets_off = bloom_off + (size_t)bloom_size * sizeof(uint64_t);
+            if (nbuckets <= (o->span - buckets_off) / sizeof(uint32_t)) {
+                const uint32_t *buckets = (const uint32_t *)(o->base + buckets_off);
+                const uintptr_t chains_off = buckets_off + (size_t)nbuckets * sizeof(uint32_t);
+                uint32_t max_sym = 0;
+                for (uint32_t i = 0; i < nbuckets; i++) {
+                    if (buckets[i] > max_sym) max_sym = buckets[i];
+                }
+                if (max_sym < symoffset) {
+                    nsym = symoffset;
+                    nsym_found = true;
+                } else {
+                    size_t idx = max_sym;
+                    const size_t max_chains = (o->span - chains_off) / sizeof(uint32_t);
+                    const uint32_t *chains = (const uint32_t *)(o->base + chains_off);
+                    while (idx - symoffset < max_chains && idx < max_nsym) {
+                        const uint32_t val = chains[idx - symoffset];
+                        idx++;
+                        if (val & 1u) {
+                            nsym = idx;
+                            nsym_found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!nsym_found) {
+        if (has_str && str_va > sym_va && str_va <= o->span) {
+            nsym = (str_va - sym_va) / sizeof(Elf64_Sym);
+        } else {
+            nsym = max_nsym;
+        }
+    }
+    o->nsym = (nsym <= max_nsym) ? nsym : max_nsym;
 }
 
-void collect_relocs(DlObj *o, Elf64_Dyn *dyn)
+bool collect_relocs(DlObj *o, Elf64_Dyn *dyn)
 {
-    for (Elf64_Dyn *d = dyn; d->d_tag != DT_NULL; d++) {
+    uintptr_t rela_va = 0, jmprel_va = 0;
+    size_t relasz = 0, pltrelsz = 0;
+    bool has_rela = false, has_jmprel = false;
+
+    for (Elf64_Dyn *d = dyn; ((uintptr_t)(d + 1) - o->base) <= o->span && d->d_tag != DT_NULL; d++) {
         switch (d->d_tag) {
         case DT_RELA:
-            o->rela = (const Elf64_Rela *)(o->base + d->d_un.d_ptr);
+            rela_va = (uintptr_t)d->d_un.d_ptr;
+            has_rela = true;
             break;
         case DT_RELASZ:
-            o->nrela = (size_t)d->d_un.d_val / sizeof(Elf64_Rela);
+            relasz = (size_t)d->d_un.d_val;
             break;
         case DT_JMPREL:
-            o->jmprel = (const Elf64_Rela *)(o->base + d->d_un.d_ptr);
+            jmprel_va = (uintptr_t)d->d_un.d_ptr;
+            has_jmprel = true;
             break;
         case DT_PLTRELSZ:
-            o->njmprel = (size_t)d->d_un.d_val / sizeof(Elf64_Rela);
+            pltrelsz = (size_t)d->d_un.d_val;
             break;
         case DT_SONAME: {
-            const char *s = o->strtab + d->d_un.d_val;
-            snprintf(o->soname, sizeof(o->soname), "%s", s);
+            if (o->strtab && (size_t)d->d_un.d_val < o->strsz) {
+                const char *s = o->strtab + d->d_un.d_val;
+                const size_t max_len = o->strsz - (size_t)d->d_un.d_val;
+                const size_t n = strnlen(s, max_len);
+                snprintf(o->soname, sizeof(o->soname), "%.*s", (int)n, s);
+            }
             break;
         }
         default:
             break;
         }
     }
+
+    if (has_rela && relasz > 0) {
+        if (!in_span(o, rela_va, relasz)) {
+            elog("[dl] %s: DT_RELA [%#lx,+%#zx) out of span %#zx",
+                 o->soname, (unsigned long)rela_va, relasz, o->span);
+            return false;
+        }
+        o->rela = (const Elf64_Rela *)(o->base + rela_va);
+        o->nrela = relasz / sizeof(Elf64_Rela);
+    }
+    if (has_jmprel && pltrelsz > 0) {
+        if (!in_span(o, jmprel_va, pltrelsz)) {
+            elog("[dl] %s: DT_JMPREL [%#lx,+%#zx) out of span %#zx",
+                 o->soname, (unsigned long)jmprel_va, pltrelsz, o->span);
+            return false;
+        }
+        o->jmprel = (const Elf64_Rela *)(o->base + jmprel_va);
+        o->njmprel = pltrelsz / sizeof(Elf64_Rela);
+    }
+    return true;
 }
 
 const char *sym_name(const DlObj *o, size_t idx)
 {
-    if (idx >= o->nsym) return nullptr;
+    if (!o->symtab || !o->strtab || idx >= o->nsym) return nullptr;
     const Elf64_Sym *s = &o->symtab[idx];
     if (s->st_name == 0 || (size_t)s->st_name >= o->strsz) return nullptr;
     return o->strtab + s->st_name;
@@ -186,7 +300,7 @@ const char *sym_name(const DlObj *o, size_t idx)
 // scope. A weak undefined symbol may legitimately resolve to 0.
 uintptr_t resolve_sym(DlObj *o, size_t idx)
 {
-    if (idx >= o->nsym) return 0;
+    if (!o->symtab || idx >= o->nsym) return 0;
     const Elf64_Sym *s = &o->symtab[idx];
     if (s->st_shndx != SHN_UNDEF && s->st_value)
         return o->base + s->st_value;
@@ -255,21 +369,29 @@ void *tls_block_for(DlObj *o)
 // PT_TLS has to be read from the caller's image buffer, because that buffer is
 // released after elf_dlopen_mem() returns. The template pointer itself points
 // into the mapped image (the .tdata bytes belong to a PT_LOAD segment).
-void collect_tls(DlObj *o, const void *img)
+bool collect_tls(DlObj *o, const void *img)
 {
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
-    if (eh->e_phoff == 0 || eh->e_phnum == 0) return;
+    if (eh->e_phoff == 0 || eh->e_phnum == 0) return true;
     const Elf64_Phdr *ph = (const Elf64_Phdr *)((const char *)img + eh->e_phoff);
     for (int i = 0; i < eh->e_phnum; i++) {
         if (ph[i].p_type != PT_TLS) continue;
+        if (ph[i].p_filesz > ph[i].p_memsz ||
+            !in_span(o, (uintptr_t)ph[i].p_vaddr, (size_t)ph[i].p_filesz)) {
+            elog("[dl] %s: invalid PT_TLS vaddr=%#lx filesz=%#lx memsz=%#lx (span=%#zx)",
+                 o->soname, (unsigned long)ph[i].p_vaddr,
+                 (unsigned long)ph[i].p_filesz, (unsigned long)ph[i].p_memsz, o->span);
+            return false;
+        }
         o->tls_tmpl = o->base + ph[i].p_vaddr;
         o->tls_filesz = (size_t)ph[i].p_filesz;
         o->tls_memsz = (size_t)ph[i].p_memsz;
         o->tls_align = ph[i].p_align ? (size_t)ph[i].p_align : 8;
         dlog("[dl] %s: PT_TLS filesz=%zu memsz=%zu align=%zu",
              o->soname, o->tls_filesz, o->tls_memsz, o->tls_align);
-        return;
+        return true;
     }
+    return true;
 }
 
 int apply_relocs(DlObj *o)
@@ -386,8 +508,9 @@ int apply_relocs(DlObj *o)
 void preload_needed(DlObj *o, Elf64_Dyn *dyn)
 {
     if (!o->strtab) return;
-    for (Elf64_Dyn *d = dyn; d->d_tag != DT_NULL; d++) {
+    for (Elf64_Dyn *d = dyn; ((uintptr_t)(d + 1) - o->base) <= o->span && d->d_tag != DT_NULL; d++) {
         if (d->d_tag != DT_NEEDED) continue;
+        if ((size_t)d->d_un.d_val >= o->strsz) continue;
         const char *nm = o->strtab + d->d_un.d_val;
         if (!nm || !*nm) continue;
         void *h = dlopen(nm, RTLD_NOW | RTLD_GLOBAL);
@@ -406,7 +529,7 @@ void run_init(DlObj *o, Elf64_Dyn *dyn)
 {
     uintptr_t init = 0, arr = 0;
     size_t arrsz = 0;
-    for (Elf64_Dyn *d = dyn; d->d_tag != DT_NULL; d++) {
+    for (Elf64_Dyn *d = dyn; ((uintptr_t)(d + 1) - o->base) <= o->span && d->d_tag != DT_NULL; d++) {
         switch (d->d_tag) {
         case DT_INIT:         init = (uintptr_t)d->d_un.d_ptr; break;
         case DT_INIT_ARRAY:   arr = (uintptr_t)d->d_un.d_ptr; break;
@@ -414,12 +537,12 @@ void run_init(DlObj *o, Elf64_Dyn *dyn)
         default: break;
         }
     }
-    if (init) {
+    if (init && init < o->span) {
         dlog("[dl] %s: calling DT_INIT %#lx", o->soname,
              (unsigned long)(o->base + init));
         ((void (*)(void))(o->base + init))();
     }
-    if (arr && arrsz) {
+    if (arr && arrsz && in_span(o, arr, arrsz)) {
         const uintptr_t *a = (const uintptr_t *)(o->base + arr);
         size_t n = arrsz / sizeof(uintptr_t);
         for (size_t i = 0; i < n; i++) {
@@ -478,17 +601,23 @@ static void *dlopen_mem_impl(const void *img, size_t len, const char *name)
     if (elf_map_image(img, len, &o->base, &o->span) != 0) return nullptr;
     snprintf(o->soname, sizeof(o->soname), "%s", name ? name : "anon.so");
 
-    Elf64_Dyn *dyn = find_dynamic(o->base);
+    Elf64_Dyn *dyn = find_dynamic(o->base, o->span);
     if (!dyn) {
-        elog("[dl] %s: no PT_DYNAMIC", o->soname);
+        elog("[dl] %s: no valid PT_DYNAMIC", o->soname);
         munmap((void *)o->base, o->span);
         return nullptr;
     }
 
     collect_symtab(o, dyn);
-    collect_tls(o, img);
+    if (!collect_tls(o, img)) {
+        munmap((void *)o->base, o->span);
+        return nullptr;
+    }
     preload_needed(o, dyn);
-    collect_relocs(o, dyn);
+    if (!collect_relocs(o, dyn)) {
+        munmap((void *)o->base, o->span);
+        return nullptr;
+    }
 
     if (apply_relocs(o) != 0) {
         elog("[dl] %s: relocation failed", o->soname);
@@ -512,7 +641,7 @@ static void *dlopen_mem_impl(const void *img, size_t len, const char *name)
 static void *dlsym_impl(void *handle, const char *name)
 {
     DlObj *o = (DlObj *)handle;
-    if (!o || !o->used || !name) return nullptr;
+    if (!o || !o->used || !o->symtab || !name) return nullptr;
     for (size_t i = 0; i < o->nsym; i++) {
         const Elf64_Sym *s = &o->symtab[i];
         if (s->st_shndx == SHN_UNDEF || s->st_value == 0) continue;

@@ -24,9 +24,12 @@ ElfHead ReadHead(const std::string& path) {
     ssize_t n;
     int fd;
 
-    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return head;
-    fd = open(path.c_str(), O_RDONLY);
+    fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return head;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return head;
+    }
     n = read(fd, buf, sizeof buf);
     close(fd);
     if (n < 20) return head;              // no room for e_machine

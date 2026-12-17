@@ -51,7 +51,7 @@ if [ ! -f "$PREFIX/lib/libonig.a" ]; then
 		|| { tail -20 "$WORK/onig-autoreconf.log" >&2; iec_err "oniguruma autoreconf failed"; }
 	./configure --host=aarch64-linux-gnu --build=x86_64-linux-gnu \
 		--prefix="$PREFIX" --disable-shared --enable-static \
-		CC="$CC_TARGET" CFLAGS="-O2 -fPIC" > "$WORK/onig-configure.log" 2>&1 \
+		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" > "$WORK/onig-configure.log" 2>&1 \
 		|| { tail -20 "$WORK/onig-configure.log" >&2; iec_err "oniguruma configure failed"; }
 	make -j"${JOBS:-8}" > "$WORK/onig-make.log" 2>&1 \
 		|| { tail -20 "$WORK/onig-make.log" >&2; iec_err "oniguruma make failed"; }
@@ -68,7 +68,7 @@ if [ ! -f Makefile ]; then
 	./configure --host=aarch64-linux-gnu --build=x86_64-linux-gnu \
 		--prefix="$PREFIX" --with-oniguruma="$PREFIX" \
 		--disable-docs --disable-maintainer-mode --enable-static --disable-shared \
-		CC="$CC_TARGET" CFLAGS="-O2 -fPIC" > "$WORK/jq-configure.log" 2>&1 \
+		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" > "$WORK/jq-configure.log" 2>&1 \
 		|| { tail -20 "$WORK/jq-configure.log" >&2; iec_err "jq configure failed"; }
 fi
 # builtin.inc 只是 sed；version.h/config_opts.inc 由 make 规则生成。
@@ -76,6 +76,9 @@ fi
 	src/builtin.jq > src/builtin.inc
 make src/version.h src/config_opts.inc > "$WORK/jq-gen.log" 2>&1 \
 	|| { tail -20 "$WORK/jq-gen.log" >&2; iec_err "jq generated headers failed"; }
+# config.status --config 会把 configure 的构建机绝对路径写进 JQ_CONFIG。
+# 换成与编译器前缀映射相同的占位路径，避免 :version 泄漏主机目录。
+iec_sanitize_build_paths src/config_opts.inc
 printf '#define JQ_VERSION "%s"\n' "$JQ_VER" > src/version.h
 make -j"${JOBS:-8}" libjq.la > "$WORK/jq-make.log" 2>&1 \
 	|| { tail -20 "$WORK/jq-make.log" >&2; iec_err "libjq build failed"; }
@@ -84,7 +87,7 @@ make -j"${JOBS:-8}" libjq.la > "$WORK/jq-make.log" 2>&1 \
 # 3) 链接成命令 so（复用 extra-cmds 的 shim 对象）
 [ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
 OBJ="$WORK/jq_main.o"
-$CC_TARGET -O2 -fPIC -I. -Isrc -I"$PREFIX/include" -Dmain=iec_jq_main -D_GNU_SOURCE \
+$CC_TARGET -O2 -fPIC $IEC_PREFIX_MAP_FLAGS -I. -Isrc -I"$PREFIX/include" -Dmain=iec_jq_main -D_GNU_SOURCE \
 	-c src/main.c -o "$OBJ"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat

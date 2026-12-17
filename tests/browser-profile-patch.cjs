@@ -125,3 +125,18 @@ test('a third-party config referencing the guide id does not block the upgrade (
   assert.equal(rewrite.textWithRow, row + tail);
   assert.equal(rewrite.textWithoutRow, tail);
 });
+
+test('commented empty array [] is replaced cleanly without leaving broken YAML', () => {
+  const original = '# user comment\n[]\n';
+  const rewrite = rewriteBrowserPatch(original, row);
+  assert.ok(rewrite);
+  assert.equal(rewrite.textWithRow, '# user comment\n' + row);
+  assert.equal(rewrite.textWithoutRow, '# user comment\n[]\n');
+});
+
+test('marker text embedded inside another comment line is not treated as a patch block', () => {
+  const original = '# note: see # pocket-harness-browser begin for details\n- insert:\n    - id: other\n';
+  const rewrite = rewriteBrowserPatch(original, row);
+  assert.ok(rewrite);
+  assert.equal(rewrite.textWithRow, original + row);
+});

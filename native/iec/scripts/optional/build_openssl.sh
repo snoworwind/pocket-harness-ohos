@@ -35,7 +35,8 @@ OSSL_SYSDIR="${IEC_OPENSSL_SYSDIR:-/etc/ssl}"
 if [ -f "$OUT/lib/libssl.a" ] && [ -f "$OUT/lib/libcrypto.a" ]; then
 	# A tree built before the OPENSSLDIR fix still embeds the build machine's
 	# path. Reusing it would ship the same broken `openssl req`/`ca`.
-	if grep -aq '/Users/\|/home/[^/]*/.*build/openssl' "$OUT/lib/libcrypto.a"; then
+	if grep -aq '/Users/\|/home/[^/]*/.*build/openssl' "$OUT/lib/libcrypto.a" \
+		|| grep -aqF "$IEC_ROOT" "$OUT/lib/libcrypto.a" "$OUT/lib/libssl.a"; then
 		iec_err "existing $OUT/lib/libcrypto.a embeds a build-host OPENSSLDIR; delete $OUT and rebuild"
 	fi
 	iec_log "openssl already built: $OUT"
@@ -65,14 +66,22 @@ esac
 
 rm -rf "$BLD"
 mkdir -p "$BLD"
+# 把目标三元组、sysroot 和路径映射封装在相对路径的编译器中转内：OpenSSL 会把
+# $(CC) 原样写入 buildinf（`openssl version -f`）。若直接把带绝对路径的 CLANG
+# 命令传给 Configure，即便 --prefix 已改为 /usr 仍会把构建机路径带进二进制。
+cat > "$BLD/cc" <<EOF
+#!/bin/sh
+exec "$CLANG" $IEC_PREFIX_MAP_FLAGS --target="$TARGET" --sysroot="$SYSROOT" "\$@"
+EOF
+chmod +x "$BLD/cc"
 
 iec_log "configure openssl ($OSSL_TARGET, static, openssldir=$OSSL_SYSDIR)"
 ( cd "$BLD" && \
-  CC="$CLANG --target=$TARGET --sysroot=$SYSROOT" \
+  CC=./cc \
   AR="$CLANG_DIR/llvm-ar" RANLIB="$CLANG_DIR/llvm-ranlib" \
   CROSS_COMPILE= \
   perl "$SRC/Configure" "$OSSL_TARGET" \
-	--prefix="$OUT" --openssldir="$OSSL_SYSDIR" --libdir=lib \
+	--prefix=/usr --openssldir="$OSSL_SYSDIR" --libdir=lib \
 	no-shared no-module no-tests -fPIC \
 	> "$BLD/configure.log" 2>&1 ) \
 	|| { tail -30 "$BLD/configure.log" >&2; iec_err "openssl Configure failed"; }
@@ -80,15 +89,20 @@ iec_log "configure openssl ($OSSL_TARGET, static, openssldir=$OSSL_SYSDIR)"
 iec_log "build openssl (this takes a few minutes)"
 make -C "$BLD" -j"$JOBS" > "$BLD/make.log" 2>&1 \
 	|| { tail -40 "$BLD/make.log" >&2; iec_err "openssl make failed"; }
-make -C "$BLD" install_sw > "$BLD/install.log" 2>&1 \
+STAGE="$BLD/install-root"
+rm -rf "$STAGE" "$OUT"
+make -C "$BLD" install_sw DESTDIR="$STAGE" > "$BLD/install.log" 2>&1 \
 	|| { tail -30 "$BLD/install.log" >&2; iec_err "openssl install failed"; }
+mkdir -p "$OUT"
+cp -a "$STAGE/usr/." "$OUT/"
 
 for f in lib/libssl.a lib/libcrypto.a include/openssl/ssl.h; do
 	[ -e "$OUT/$f" ] || iec_err "missing $OUT/$f"
 done
 # OPENSSLDIR must be the runtime fallback, never this build machine's tree:
 # `openssl req`/`ca` are fatal when the compiled-in config path is missing.
-if grep -aq '/Users/\|/home/[^/]*/.*build/openssl' "$OUT/lib/libcrypto.a"; then
-	iec_err "libcrypto.a embeds a build-host OPENSSLDIR; expected $OSSL_SYSDIR (delete $OUT and rebuild)"
+if grep -aq '/Users/\|/home/[^/]*/.*build/openssl' "$OUT/lib/libcrypto.a" \
+	|| grep -aqF "$IEC_ROOT" "$OUT/lib/libcrypto.a" "$OUT/lib/libssl.a"; then
+	iec_err "OpenSSL 产物仍包含构建机路径；预期 $OSSL_SYSDIR 且前缀为 /usr（删除 $OUT 后重编）"
 fi
 iec_log "openssl ready: $OUT"

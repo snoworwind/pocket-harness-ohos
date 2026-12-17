@@ -6,6 +6,8 @@
 // origin，表现为重启后回到新对话、部分设置复位。壳层持久化首次选中的端口并在
 // 下次启动复用；被占用时才顺延，最后退回内核随机分配。
 
+const MAX_PORT_ATTEMPTS = 256;
+
 /** 端口是否可用于监听（避开特权端口与非法值）。 */
 export function isUsableWebPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1024 && port <= 65535;
@@ -18,7 +20,8 @@ export function isUsableWebPort(port: number): boolean {
 export function webPortCandidates(saved: number, base: number, attempts: number): number[] {
   const candidates: number[] = [];
   if (isUsableWebPort(saved)) { candidates.push(saved); }
-  for (let index = 0; index < attempts; index++) {
+  const bounded = Number.isFinite(attempts) ? Math.max(0, Math.min(Math.floor(attempts), MAX_PORT_ATTEMPTS)) : 0;
+  for (let index = 0; index < bounded; index++) {
     const port = base + index;
     if (isUsableWebPort(port) && candidates.indexOf(port) < 0) { candidates.push(port); }
   }
@@ -26,11 +29,24 @@ export function webPortCandidates(saved: number, base: number, attempts: number)
   return candidates;
 }
 
-/** 从 `dsh web:` 打印的 URL 里取实际端口；解析不到返回 0。 */
+/** 从 `dsh web:` 打印的 URL 里取实际端口；解析不到返回 0。支持 IPv6 并剥离 user:pass@。 */
 export function webPortFromUrl(link: string): number {
-  const match = /^https?:\/\/[^/:]+:([0-9]+)/.exec(link);
-  if (!match) { return 0; }
-  const port = Number(match[1]);
+  const schemeMatch = /^https?:\/\/([^/?#]+)/i.exec(link);
+  if (!schemeMatch) { return 0; }
+  let authority = schemeMatch[1];
+  const at = authority.lastIndexOf('@');
+  if (at >= 0) { authority = authority.slice(at + 1); }
+  let portText = '';
+  if (authority.startsWith('[')) {
+    const match = /^\[[^\]]+\]:([0-9]+)$/.exec(authority);
+    if (!match) { return 0; }
+    portText = match[1];
+  } else {
+    const match = /^[^:]+:([0-9]+)$/.exec(authority);
+    if (!match) { return 0; }
+    portText = match[1];
+  }
+  const port = Number(portText);
   return isUsableWebPort(port) ? port : 0;
 }
 

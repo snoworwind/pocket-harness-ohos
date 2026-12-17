@@ -340,6 +340,9 @@ bool ExtractRegularFile(const ArchiveApi& api, Archive* a,
     if (mode == 0) mode = 0644;
     mode |= 0600;
 
+    // 清理可能残留的同名 .IEC_SYMLINK 标记，避免普通文件与模拟符号链接并存。
+    unlinkat(dir_fd, (base + kIecSymlinkSuffix).c_str(), 0);
+
     int fd = openat(dir_fd, base.c_str(),
                     O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
     if (fd < 0 && errno == ELOOP) {
@@ -551,6 +554,7 @@ bool ExtractTar(const unsigned char* data, size_t size,
                 ok = false;
                 break;
             }
+            unlinkat(dir_fd, (base + kIecSymlinkSuffix).c_str(), 0);
             unlinkat(dir_fd, base.c_str(), 0);
             if (linkat(target_dir_fd, target_base.c_str(), dir_fd, base.c_str(),
                        0) != 0) {
@@ -570,7 +574,7 @@ bool ExtractTar(const unsigned char* data, size_t size,
         const mode_t filetype = api.entry_filetype(entry) & kAeIfmt;
         if (symlink_target || filetype == kAeIflnk) {
             if (!symlink_target ||
-                !iec::SafeSymlinkTarget(name ? name : "", symlink_target)) {
+                !iec::SafeSymlinkTarget(rel.c_str(), symlink_target)) {
                 Logger::GetInstance()->LogE(
                     "[iec] archive: unsafe symlink %s -> %s",
                     name ? name : "(null)",

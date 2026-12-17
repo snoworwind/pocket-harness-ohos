@@ -35,11 +35,11 @@ if [ ! -f "$SRC/lib/Makefile" ]; then
 	tar xzf "$TAR" -C "$SRC" --strip-components=1
 fi
 
-$CC_TARGET -O2 -fPIC -c "$IEC_ROOT/scripts/optional/compat_qsort_r.c" \
+$CC_TARGET -O2 -fPIC $IEC_PREFIX_MAP_FLAGS -c "$IEC_ROOT/scripts/optional/compat_qsort_r.c" \
 	-o "$WORK/compat_qsort_r.o"
 
 make -C "$SRC/lib" -j"$JOBS" libzstd.a \
-	CC="$CLANG --target=$TARGET --sysroot=$SYSROOT" CFLAGS="-O2 -fPIC" \
+	CC="$CLANG --target=$TARGET --sysroot=$SYSROOT" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" \
 	> "$WORK/libzstd-make.log" 2>&1 \
 	|| { tail -30 "$WORK/libzstd-make.log" >&2; iec_err "libzstd build failed"; }
 [ -f "$SRC/lib/libzstd.a" ] || iec_err "libzstd.a was not built"
@@ -50,7 +50,7 @@ cp -f "$SRC/lib/libzstd.a" "$IEC_DEPS_LIB/"
 cp -f "$SRC/lib/zstd.h" "$SRC/lib/zstd_errors.h" "$SRC/lib/zdict.h" "$IEC_DEPS_INC/"
 
 make -C "$SRC/programs" -j"$JOBS" zstd \
-	CC="$CLANG --target=$TARGET --sysroot=$SYSROOT" CFLAGS="-O2 -fPIC" \
+	CC="$CLANG --target=$TARGET --sysroot=$SYSROOT" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" \
 	LDFLAGS="$WORK/compat_qsort_r.o -fuse-ld=lld" \
 	> "$WORK/zstd-make.log" 2>&1 \
 	|| { tail -30 "$WORK/zstd-make.log" >&2; iec_err "zstd CLI build failed"; }

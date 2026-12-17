@@ -22,7 +22,7 @@ test('returns visible text and controls without form values or hidden subtrees',
     element('div', [text('aria hidden')], { 'aria-hidden': 'true' }),
     element('iframe', [text('frame secret')]), element('script', [text('script secret')])]);
   assert.deepEqual(observePage(documentFor(body), view), { title: 'Test page', url: 'https://example.test/', items: [
-    { type: 'text', text: 'hello' }, { type: 'element', tag: 'button' }, { type: 'text', text: 'Go' },
+    { type: 'text', text: 'hello' }, { type: 'element', tag: 'button', caption: 'Go' }, { type: 'text', text: 'Go' },
     { type: 'element', tag: 'input', label: 'Search' }, { type: 'element', tag: 'textarea' }, { type: 'element', tag: 'select' },
   ] });
 });
@@ -154,4 +154,24 @@ test('ArkTS script templates stay byte-identical to the generated ones', async (
     assert.ok(match, 'missing ' + name + ' in BrowserObserveScript.ets');
     assert.equal(JSON.parse(match[1]), expected, name + ' has drifted from observe.js');
   }
+});
+
+test('dom_idle disconnects MutationObserver on idle and caption uses safeStaticText', () => {
+  const domIdle = buildWaitProbeScriptTemplate().replace('__PH_WAIT_MODE__', 'dom_idle').replace('__PH_TEXT__', '');
+  let disconnected = 0;
+  class FakeMO {
+    observe() {}
+    disconnect() { disconnected++; }
+  }
+  const sandbox = {
+    document: { documentElement: {}, body: {}, readyState: 'complete' },
+    MutationObserver: FakeMO,
+    Date: { now: () => 1000 }
+  };
+  sandbox.globalThis = sandbox;
+  assert.equal(vm.runInNewContext(domIdle, sandbox), 'pending');
+  sandbox.Date = { now: () => 2000 };
+  assert.equal(vm.runInNewContext(domIdle, sandbox), 'ready');
+  assert.equal(disconnected, 1, 'dom_idle must disconnect MutationObserver when ready');
+  assert.equal(sandbox.__phMutObs, null);
 });

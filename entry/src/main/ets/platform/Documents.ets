@@ -2,6 +2,15 @@ import { common } from '@kit.AbilityKit';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 
+function sanitizeExportName(name: string): string {
+  let base = name.replace(/\\/g, '/');
+  const slash = base.lastIndexOf('/');
+  if (slash >= 0) { base = base.slice(slash + 1); }
+  base = base.replace(/[\x00-\x1f\\/:*?"<>|]/g, '_').trim();
+  if (base === '' || base === '.' || base === '..') { return 'export.txt'; }
+  return base.slice(0, 128);
+}
+
 export class Documents {
   private context: common.UIAbilityContext;
   constructor(context: common.UIAbilityContext) { this.context = context; }
@@ -27,7 +36,7 @@ export class Documents {
   }
   async exportText(name: string, content: string): Promise<boolean> {
     const viewPicker = new picker.DocumentViewPicker(this.context);
-    const selected = await viewPicker.save({ newFileNames: [name] });
+    const selected = await viewPicker.save({ newFileNames: [sanitizeExportName(name)] });
     if (selected.length === 0) { return false; }
     const file = fs.openSync(selected[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {

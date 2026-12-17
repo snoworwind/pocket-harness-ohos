@@ -47,3 +47,17 @@ test('invalid timeouts and presentation errors fail closed', async () => {
   assert.equal(await c.request(approval(), Infinity), false);
   assert.equal(await c.request(approval()), false);
 });
+
+test('BrowserConsent copies uploadPaths and renders C1/contrast/hitTest hardening', async () => {
+  const c = new BrowserConsentControl(); let shown, token;
+  c.attach((details, id) => { shown = details; token = id; });
+  const data = { ...approval(), operation: 'upload', ref: 'e2', uploadPaths: ['/tmp/a.txt', '/tmp/b.txt'] };
+  const p = c.request(data); data.uploadPaths.push('/tmp/c.txt');
+  assert.deepEqual(shown.uploadPaths, ['/tmp/a.txt', '/tmp/b.txt']);
+  c.decide(token, true); assert.equal(await p, true);
+  assert.match(source, /#1F2328/);
+  assert.match(source, /HitTestMode\.Block/);
+  assert.match(source, /uploadPaths/);
+  assert.match(source, /click_at/);
+  assert.match(source, /set_value/);
+});

@@ -40,11 +40,14 @@ bool ReadShebang(const std::string& path, std::string& interp, std::string& arg)
     ssize_t n;
     int fd;
 
-    // Only a regular file can be one, and asking anything else has no defined answer: a
-    // fifo named as a program would block the thread serving the request.
-    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
-    fd = open(path.c_str(), O_RDONLY);
+    // Open non-blocking first and fstat the fd to eliminate FIFO TOCTOU:
+    // opening a FIFO without O_NONBLOCK would block the thread serving the request.
+    fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return false;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return false;
+    }
     n = read(fd, buf, kHeaderMax);
     close(fd);
     if (n < 3 || buf[0] != '#' || buf[1] != '!') return false;

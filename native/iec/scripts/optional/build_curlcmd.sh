@@ -4,7 +4,7 @@
 # 复用 build_curl.sh 的 curl 构建树：libcurl.a 已经是 -fPIC 的静态库，命令行本身的
 # 目标文件也在同一次 make 里生成。这里只做两件事：
 #   1) 把 curl 的 main 改名成 iec_curl_main（llvm-objcopy --redefine-sym）；
-#   2) 把工具对象 + libcurl.a + openssl/zlib 静态库 + IEC 的 fs/tty/exec shim
+#   2) 把工具对象 + libcurl.a + GnuTLS/zlib 静态库（按 CURL_TLS_BACKEND 切换） + IEC 的 fs/tty/exec shim
 #      链成一个 .so。
 #
 # 为什么不用 -Dmain=iec_curl_main 重新 configure：curl 的 configure 会拿 CPPFLAGS/CFLAGS
@@ -33,14 +33,27 @@ SHIM_B="$IEC_ROOT/build/extra-cmds"
 WORK="$IEC_ROOT/build/curlcmd"
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld"
 
-# libcurl.a 不在就先跑依赖脚本（它同时会把 curl 命令行目标文件编出来）。
-[ -f "$IEC_ROOT/build/curl/lib/libcurl.a" ] || "$IEC_ROOT/scripts/optional/build_curl.sh"
+GNUTLS_DIR="${IEC_GNUTLS_DIR:-$IEC_ROOT/build/gnutls}"
+MBEDTLS_DIR="${IEC_MBEDTLS_DIR:-$IEC_ROOT/build/mbedtls}"
+CURL_TLS_BACKEND="${CURL_TLS_BACKEND:-gnutls}"
+# 确保 libcurl.a 使用与当前 CURL_TLS_BACKEND 一致的 TLS 后端构建。
+CURL_TLS_BACKEND="$CURL_TLS_BACKEND" bash "$IEC_ROOT/scripts/optional/build_curl.sh"
 if [ ! -f "$SRC/curl-tool_main.o" ]; then
 	make -C "$BLD" -j"${JOBS:-8}" > "$BLD/make.log" 2>&1 \
 		|| { tail -30 "$BLD/make.log" >&2; iec_err "curl tool build failed"; }
 fi
 
 mkdir -p "$WORK" "$OUT_DIR"
+TLS_STATIC_LIBS=()
+if [ "$CURL_TLS_BACKEND" = "gnutls" ]; then
+	TLS_STATIC_LIBS=("$GNUTLS_DIR/lib/libgnutls.a" "$GNUTLS_DIR/lib/libtasn1.a" "$GNUTLS_DIR/lib/libleancrypto.a" "$GNUTLS_DIR/lib/libhogweed.a" "$GNUTLS_DIR/lib/libnettle.a" "$GNUTLS_DIR/lib/libgmp.a")
+elif [ "$CURL_TLS_BACKEND" = "mbedtls" ]; then
+	TLS_STATIC_LIBS=("$MBEDTLS_DIR/lib/libmbedtls.a" "$MBEDTLS_DIR/lib/libmbedx509.a" "$MBEDTLS_DIR/lib/libmbedcrypto.a")
+elif [ "$CURL_TLS_BACKEND" = "openssl" ]; then
+	TLS_STATIC_LIBS=("$IEC_OPENSSL_DIR/lib/libssl.a" "$IEC_OPENSSL_DIR/lib/libcrypto.a")
+else
+	iec_err "unsupported CURL_TLS_BACKEND=$CURL_TLS_BACKEND (expected: gnutls|mbedtls|openssl)"
+fi
 
 # 1) main -> iec_curl_main
 "$CLANG_DIR/llvm-objcopy" --redefine-sym main=iec_curl_main \
@@ -69,7 +82,7 @@ $CC_TARGET -shared -o "$OUT_DIR/libcurlcmd.so" "$WORK/curl_main.o" "${OBJS[@]}" 
 	"$SHIM_B"/iec_tty_shim.o "$SHIM_B"/iec_fs_shim.o "$SHIM_B"/iec_exec_shim.o \
 	"$SHIM_B"/iec_rpc.o "$SHIM_B"/iec_sock_client.o "$SHIM_B"/exit_wrap.o \
 	"$IEC_ROOT/build/curl/lib/libcurl.a" \
-	"$IEC_OPENSSL_DIR/lib/libssl.a" "$IEC_OPENSSL_DIR/lib/libcrypto.a" \
+	"${TLS_STATIC_LIBS[@]}" \
 	"$IEC_DEPS_LIB/libz.a" \
 	-Wl,-soname,libcurlcmd.so -Wl,-Bsymbolic-functions "${WF[@]}" -lpthread -ldl -lm
 

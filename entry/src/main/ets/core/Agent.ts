@@ -22,6 +22,7 @@ export class Agent {
         history.push(...session.messages);
         // Streaming preview is not committed until the full response validates.
         const response = await this.transport.complete(history, toolDefinitions(), (message: Message) => {
+          if (this.stopped) { return; }
           this.hooks.status(message.content || (message.reasoning_content ? '正在深入思考…' : '正在调用工具…'));
         });
         if (this.stopped) { throw new Error('已停止'); }

@@ -1,26 +1,28 @@
 # @deepseek-ai/dsh-harmony-compat
 
-DeepSeek Harness 0.2.2-rc.1 的鸿蒙适配插件（Host 半 + Web Client 半）。
-提供两个开关：
+DeepSeek Harness（当前适配 `0.3.0-rc.2`，沿用 `0.2.2-rc.1` 起的 volatile 设置投影机制）的鸿蒙适配插件（Host 半 + Web Client 半）。
+
+## 提供的开关与能力
+
+Host 半在设置页注册四个布尔开关（全部默认 `false`）：
 
 - **鸿蒙适配 / 后台保活**（`keepAlive`，默认 `false`）；
-- **显示系统状态栏与底部手势条**（`showSystemBars`，默认 `false`，即保持沉浸式全屏）。
+- **显示系统状态栏与底部手势条**（`showSystemBars`，默认 `false`，即保持沉浸式全屏）；
+- **允许 Agent 浏览器访问局域网/内网地址**（`browserAllowIntranet`，默认 `false`）；
+- **允许 Agent 浏览器访问全部私有地址**（`browserAllowAllPrivate`，默认 `false`）。
 
-开关本身不执行任何动作。Host 半只负责把当前值镜像到
-`$DSH_HOME/harmony-native.json`；HarmonyOS 应用（`entry/src/main/ets/pages/Index.ets`）
-每 3 秒读一次该文件：`keepAlive` 变化时启停后台定位连续任务
-（`entry/src/main/ets/platform/NativeRuntime.ets` 的 `readKeepAlive()`，文件缺失按 `false` 处理），
-`showSystemBars` 变化时切换系统栏可见性（`readShowSystemBars()`；窗口始终全屏布局，
-只切换状态栏/导航栏的显示，避免非沉浸式底部出现系统白条）。
+Client 半同时提供鸿蒙交互适配：上报当前浮层状态以配合系统返回手势优先级处理，以及调整选区引用浮层位置避让原生工具栏。
+
+开关本身不执行任何动作。Host 半只负责把当前值镜像到 `$DSH_HOME/harmony-native.json`；HarmonyOS 应用（`entry/src/main/ets/pages/Index.ets`）定期读取该文件：`keepAlive` 变化时启停后台定位连续任务（`NativeRuntime.ets` 的 `readKeepAlive()`，文件缺失按 `false` 处理），`showSystemBars` 变化时切换系统栏可见性（`readShowSystemBars()`；窗口始终全屏布局，只切换状态栏/导航栏的显示，避免非沉浸式底部出现系统白条），`browserAllowIntranet` 与 `browserAllowAllPrivate` 由 Agent 浏览器策略层读取。
 
 ## 文件镜像
 
 | 项 | 值 |
 | --- | --- |
 | 路径 | `$DSH_HOME/harmony-native.json`（应用里是 `filesDir/harness-home/harmony-native.json`） |
-| 内容 | `{"keepAlive":false,"showSystemBars":false}`，单行 JSON；其它字段（如 `autoReview`）原样保留 |
-| 时机 | 插件挂载时写一次；之后每次 Loader 提交这两个字段的新值都重写 |
-| 原子性 | 先写同目录 `<file>.<pid>.tmp`，再 `rename` 覆盖目标文件 |
+| 内容 | `{"keepAlive":false,"showSystemBars":false,"browserAllowIntranet":false,"browserAllowAllPrivate":false}`，单行 JSON；其它字段（如 `autoReview`、`browserAgent`）原样保留 |
+| 时机 | 插件挂载时写一次；之后每次 Loader 提交这些字段的新值都重写 |
+| 原子性 | 先写同目录 `<file>.<pid>.<rand>.tmp`，再 `rename` 覆盖目标文件 |
 | 失败 | 仅 `ctx.logger.warn`，不阻塞设置写入 |
 
 Host 用 `@deepseek-ai/dsh-home-paths` 的 `dshHomePath()` 解析 home：
@@ -28,7 +30,7 @@ Host 用 `@deepseek-ai/dsh-home-paths` 的 `dshHomePath()` 解析 home：
 
 ## 设置如何注册（与最初设想的差异）
 
-0.2.2-rc.1 **没有** `settings.register(namespace, schema)` 这样的 API。真实实现是：
+DSH 没有 `settings.register(namespace, schema)` 这样的 API。真实实现是：
 
 - `@deepseek-ai/dsh-settings` 的 `SettingsForms.describe()` 遍历当前 profile 的每个
   活动 entry，取 `entry.fiber.runtime.Config` 里带 `.volatile()` 的字段投影成表单；
@@ -41,9 +43,9 @@ Host 用 `@deepseek-ai/dsh-home-paths` 的 `dshHomePath()` 解析 home：
 
 因此：
 
-- Host 的 `Config = z.object({ keepAlive: z.boolean().default(false).volatile(), showSystemBars: z.boolean().default(false).volatile() })`；
+- Host 的 `Config = z.object({ keepAlive: z.boolean().default(false).volatile(), showSystemBars: z.boolean().default(false).volatile(), browserAllowIntranet: z.boolean().default(false).volatile(), browserAllowAllPrivate: z.boolean().default(false).volatile() })`；
 - **profile entry id 必须叫 `harmony-native`**，命名空间才会是 `harmony-native`；
-- Client 用 `ctx.configForms.get("harmony-native")`、`form.set("keepAlive" | "showSystemBars", value)`。
+- Client 用 `ctx.configForms.get("harmony-native")`、`form.set(...)` 读写上述字段。
 
 这正是 `cordis.patch.yml` 里 id 用 `harmony-native`（而不是任务书初稿里的
 `harmony-compat`）的原因：包名仍是 `@deepseek-ai/dsh-harmony-compat`，但 entry id
@@ -101,7 +103,7 @@ dsh --profile web --patch <engine-archive>/patches/harmony-compat.cordis.patch.y
 | `package.json` | ESM 包清单；`exports["./client"]` + `dsh.client` |
 | `cordis.patch.yml` | profile 插入行 |
 | `lib/index.js` | Host：`Config`、`loader/volatile-update` 监听、原子镜像 |
-| `lib/client.js` | 浏览器模块：locale 字典、`settings.general.item` 行、`Switch` |
+| `lib/client.js` | 浏览器模块：locale 字典、`settings.general.item` 开关、返回手势浮层状态与引用浮层适配 |
 
 ## 验证
 
@@ -110,5 +112,5 @@ node --check lib/index.js
 node --check lib/client.js
 ```
 
-浏览器端只能在真实 Web UI 里验证：设置 → 通用应出现两行文案与两个 `Switch`；
-切换后 `$DSH_HOME/harmony-native.json` 内容跟随变化，应用轮询后启停后台任务或切换系统栏。
+浏览器端只能在真实 Web UI 里验证：设置 → 通用应出现对应开关项；
+切换后 `$DSH_HOME/harmony-native.json` 内容跟随变化，应用与浏览器策略层据此生效。

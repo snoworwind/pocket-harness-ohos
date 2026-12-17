@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <utility>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -335,49 +336,62 @@ void Logger::LogV(int level, const char* fmt, va_list ap) {
     const std::string tagged =
         Redact(std::string("[") + LevelTag(level) + "] " + buf);
 
-    std::lock_guard<std::mutex> lk(mu_);
+    CustomWriter custom_writer;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
 
-    if (log_stderr_) {
-        fprintf(stderr, "%s\n", tagged.c_str());
-        fflush(stderr);
+        if (log_stderr_) {
+            fprintf(stderr, "%s\n", tagged.c_str());
+            fflush(stderr);
+        }
+
+        custom_writer = custom_writer_;
+
+        if (log_file_ && !file_path_.empty()) {
+            const size_t slash = file_path_.find_last_of('/');
+            if (slash != std::string::npos) {
+                mkdir(file_path_.substr(0, slash).c_str(), 0755);  // EEXIST is fine
+            }
+
+            const off_t add = static_cast<off_t>(tagged.size()) + 1;
+            if (!file_size_known_) {
+                struct stat st {};
+                file_bytes_ = stat(file_path_.c_str(), &st) == 0 ? st.st_size : 0;
+                file_size_known_ = true;
+            }
+            if (file_bytes_ > 0 && file_bytes_ + add > kMaxFileBytes) {
+                // .2 is the oldest; drop it, shift .1 down, then the live file.
+                const std::string oldest = file_path_ + "." + std::to_string(kMaxRotations);
+                unlink(oldest.c_str());
+                for (int i = kMaxRotations - 1; i >= 1; i--) {
+                    const std::string from = file_path_ + "." + std::to_string(i);
+                    const std::string to = file_path_ + "." + std::to_string(i + 1);
+                    rename(from.c_str(), to.c_str());
+                }
+                rename(file_path_.c_str(), (file_path_ + ".1").c_str());
+                file_bytes_ = 0;
+            }
+            const int log_fd = open(file_path_.c_str(),
+                                    O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+                                    0600);
+            if (log_fd >= 0) {
+                FILE* f = fdopen(log_fd, "a");
+                if (f) {
+                    fprintf(f, "%s\n", tagged.c_str());
+                    fclose(f);
+                    file_bytes_ += add;
+                } else {
+                    close(log_fd);
+                }
+            }
+        }
     }
 
-    if (custom_writer_) {
+    if (custom_writer) {
         try {
-            custom_writer_(level, tagged);
+            custom_writer(level, tagged);
         } catch (...) {
             // A sink must not take the process down.
-        }
-    }
-
-    if (log_file_ && !file_path_.empty()) {
-        const size_t slash = file_path_.find_last_of('/');
-        if (slash != std::string::npos) {
-            mkdir(file_path_.substr(0, slash).c_str(), 0755);  // EEXIST is fine
-        }
-
-        const off_t add = static_cast<off_t>(tagged.size()) + 1;
-        if (!file_size_known_) {
-            struct stat st {};
-            file_bytes_ = stat(file_path_.c_str(), &st) == 0 ? st.st_size : 0;
-            file_size_known_ = true;
-        }
-        if (file_bytes_ > 0 && file_bytes_ + add > kMaxFileBytes) {
-            // .2 is the oldest; drop it, shift .1 down, then the live file.
-            const std::string oldest = file_path_ + "." + std::to_string(kMaxRotations);
-            unlink(oldest.c_str());
-            for (int i = kMaxRotations - 1; i >= 1; i--) {
-                const std::string from = file_path_ + "." + std::to_string(i);
-                const std::string to = file_path_ + "." + std::to_string(i + 1);
-                rename(from.c_str(), to.c_str());
-            }
-            rename(file_path_.c_str(), (file_path_ + ".1").c_str());
-            file_bytes_ = 0;
-        }
-        if (FILE* f = fopen(file_path_.c_str(), "a")) {
-            fprintf(f, "%s\n", tagged.c_str());
-            fclose(f);
-            file_bytes_ += add;
         }
     }
 }

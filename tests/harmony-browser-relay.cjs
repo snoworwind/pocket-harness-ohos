@@ -168,3 +168,56 @@ test('invalid URL or duplicate frame closes relay without dispatch', async () =>
   other.send('{"type":"request","id":"x","id":"y","sessionId":"session-a","operation":"observe"}\n');
   assert.equal(other.closed, 1); assert.equal(other.authorization, undefined);
 });
+
+test('blockedLocalPort returns Denied without closing the relay', async () => {
+  const state = setup(async () => true, false, false, { networkPolicy: () => ({ allowIntranet: false, allowAllPrivate: true, blockedLocalPort: 8765 }) });
+  state.send(ready); await tick();
+  state.send({ type: 'request', id: 'r1', sessionId: 'session-a', operation: 'open', url: 'http://127.0.0.1:8765/' });
+  await settle(state);
+  assert.equal(state.closed, 0, 'blockedLocalPort must refuse safely without tearing down the relay');
+  assert.equal(state.results().length, 1);
+  assert.equal(state.results()[0].ok, false);
+  assert.equal(state.results()[0].error, 'Denied');
+});
+
+test('relay rejects sensitive upload paths, invalid base64 padding, and IPv6/IPv4-shorthand private hosts', async () => {
+  for (const p of [
+    '/tmp/.ssh/id_rsa',
+    '/proc/self/environ',
+    '///proc//1/cmdline',
+    '/home/u/.gnupg/secring.gpg',
+    '/home/u/.aws/credentials',
+    '/home/u/.git-credentials',
+    '/home/u/.netrc',
+    '/home/u/.npmrc',
+    '//tmp//harness-home//a.txt'
+  ]) {
+    const s1 = setup(); s1.send(ready); await tick();
+    s1.send({ type: 'request', id: 'r1', sessionId: 'session-a', operation: 'upload', ref: 'e1', paths: [p] });
+    assert.equal(s1.closed, 1, p);
+  }
+
+  const benign = setup(async () => false); benign.send(ready); await tick();
+  benign.send({ type: 'request', id: 'r1b', sessionId: 'session-a', operation: 'upload', ref: 'e1', paths: ['/tmp/state.json.example'] });
+  await settle(benign);
+  assert.equal(benign.closed, 0, 'state.json.example must not be falsely blocked');
+  assert.deepEqual(benign.authorization.paths, ['/tmp/state.json.example']);
+
+  const s2 = setup(); s2.send(ready); await tick();
+  s2.send({ type: 'request', id: 'r2', sessionId: 'session-a', operation: 'fill', ref: 'e1', text: 'abc' });
+  assert.equal(s2.closed, 1, 'base64 length not divisible by 4 must be rejected');
+
+  for (const url of [
+    'http://[::7f00:1]/',
+    'http://[fe80::1]/',
+    'http://[64:ff9b:1::127.0.0.1]/',
+    'http://[2001::1]/',
+    'http://127.1/',
+    'http://10.1/'
+  ]) {
+    const s = setup(async () => true, false, false, { allowLocalhost: () => false });
+    s.send(ready); await tick();
+    s.send({ type: 'request', id: 'r3', sessionId: 'session-a', operation: 'open', url });
+    assert.equal(s.closed, 1, url);
+  }
+});

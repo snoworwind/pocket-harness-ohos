@@ -364,7 +364,10 @@ window.__ModuleLoader__.load({
         send('open', { owner: ownerRef.current, cols: 80, rows: 24 });
         report();
         syncSessionCwd(activeSessionId());
-        const timer = window.setInterval(report, 300);
+        const timer = window.setInterval(function () {
+          if (document.hidden) return;
+          report();
+        }, 300);
         const stopTransitionFollow = followAncestorTransitions(element, report);
         const raf = window.requestAnimationFrame(report);
 
@@ -504,7 +507,10 @@ window.__ModuleLoader__.load({
         window.__dshBrowserClosed = nativeClosed;
         send('browserOpen', { stageId: stageId, generation: generation, seq: ++seq });
         report();
-        const timer = window.setInterval(report, 300);
+        const timer = window.setInterval(function () {
+          if (document.hidden) return;
+          report();
+        }, 300);
         const stopTransitionFollow = followAncestorTransitions(element, report);
         const raf = window.requestAnimationFrame(report);
         return function () {
@@ -592,21 +598,20 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'sidebarRight', 'sidebarRightTabs'],
       apply(ctx) {
-        window.__dshHarmonyTerminalApply = true;
         // Validate that a launch request belongs to the currently visible session.
         // Never expand the sidebar, open/select a tab, or disturb the user's active component.
-        window.__dshOpenAgentBrowser = function (sessionId) {
+        const openAgentBrowser = window.__dshOpenAgentBrowser = function (sessionId) {
           return typeof sessionId === 'string' && sessionId !== '' && sessionId === activeSessionId();
         };
         // 以下入口只由壳层的用户点击“查看”/关闭标签调用；Agent 启动路径不调用。
-        window.__dshShowAgentBrowser = function (sessionId) {
+        const showAgentBrowser = window.__dshShowAgentBrowser = function (sessionId) {
           if (typeof sessionId !== 'string' || sessionId === '' || sessionId !== activeSessionId()) return false;
           try {
             ctx.sidebarRight.openTabIn(sessionId, 'browser-harmony');
             return true;
           } catch (error) { return false; }
         };
-        window.__dshCloseAgentBrowserTabs = function (sessionId) {
+        const closeAgentBrowserTabs = window.__dshCloseAgentBrowserTabs = function (sessionId) {
           if (typeof sessionId !== 'string' || sessionId === '' || sessionId !== activeSessionId()) return false;
           try {
             if (typeof ctx.sidebarRight.tabsIn !== 'function' || typeof ctx.sidebarRight.closeIn !== 'function') return false;
@@ -620,6 +625,32 @@ window.__ModuleLoader__.load({
             return true;
           } catch (error) { return false; }
         };
+        // 系统返回键由壳层转到页面：收起右侧栏，终端会话不动。用服务判断/收起，
+        // 不依赖按语言变化的 aria-label。
+        const collapseRightSidebar = window.__dshCollapseRightSidebar = function () {
+          try {
+            if (ctx.sidebarRight && ctx.sidebarRight.isExpanded && ctx.sidebarRight.isExpanded()) {
+              ctx.sidebarRight.toggleExpanded();
+              return true;
+            }
+          } catch (error) { /* 服务未就绪 */ }
+          return false;
+        };
+        ctx.effect(function () {
+          window.__dshHarmonyTerminalApply = true;
+          window.__dshOpenAgentBrowser = openAgentBrowser;
+          window.__dshShowAgentBrowser = showAgentBrowser;
+          window.__dshCloseAgentBrowserTabs = closeAgentBrowserTabs;
+          window.__dshCollapseRightSidebar = collapseRightSidebar;
+          return function () {
+            if (window.__dshOpenAgentBrowser === openAgentBrowser) delete window.__dshOpenAgentBrowser;
+            if (window.__dshShowAgentBrowser === showAgentBrowser) delete window.__dshShowAgentBrowser;
+            if (window.__dshCloseAgentBrowserTabs === closeAgentBrowserTabs) delete window.__dshCloseAgentBrowserTabs;
+            if (window.__dshCollapseRightSidebar === collapseRightSidebar) delete window.__dshCollapseRightSidebar;
+            delete window.__dshHarmonyTerminalApply;
+            delete window.__dshHarmonyTerminalReady;
+          };
+        }, 'harmony-terminal.globals');
         try {
         ctx.effect(function () {
           return ctx.sidebarRightTabs.register({
@@ -686,17 +717,6 @@ window.__ModuleLoader__.load({
           });
         }, 'harmony-terminal.about');
 
-        // 系统返回键由壳层转到页面：收起右侧栏，终端会话不动。用服务判断/收起，
-        // 不依赖按语言变化的 aria-label。
-        window.__dshCollapseRightSidebar = function () {
-          try {
-            if (ctx.sidebarRight && ctx.sidebarRight.isExpanded && ctx.sidebarRight.isExpanded()) {
-              ctx.sidebarRight.toggleExpanded();
-              return true;
-            }
-          } catch (error) { /* 服务未就绪 */ }
-          return false;
-        };
         window.__dshHarmonyTerminalReady = true;
         ctx.effect(function () { return watchActiveSession(); }, 'harmony-terminal.cwd');
         } catch (error) {

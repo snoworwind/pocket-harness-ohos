@@ -1,27 +1,42 @@
-# Harmony 原生浏览器服务端核心（未接入）
+# `@local/dsh-harmony-browser-v7` — HarmonyOS Agent 浏览器插件
 
-此目录提供 DSH 工具适配器、中继和独立测试。`apply()` 默认不注册工具；显式启用时，插件从应用私有目录按需读取短期中继凭据。
+此目录提供 DeepSeek Harness（`0.3.0-rc.2`）的 HarmonyOS Agent 浏览器插件、本地中继（`relay.cjs`）与宿主测试套件。插件已接入应用壳层的独立 ArkWeb `incognitoMode: true` 实例，详细架构与真机回归结果见 [docs/BROWSER.md](../../docs/BROWSER.md) 与 [docs/VALIDATION.md](../../docs/VALIDATION.md)。
 
-浏览器确认是否弹出由调用会话的实时权限预设决定：只有 `auto` 与 `danger-full-access` 跳过原生确认，其余（含 `custom`、服务缺失或异常）一律要求原生确认。预设只从 `permissionPresets.current(agent.session)` 读取，不接受工具参数、网页或 GUI 自报；调用开始时不是自动模式的请求，即使中途切换也不会自动放行。该判定不能消除检查与执行之间的跨进程竞态。当前原生授权界面及文件权限验证尚未完整接入或真机验收，不能仅凭加载插件、页面 JavaScript、回环地址或请求中自报的身份认定其安全。运行 `node --test plugins/dsh-harmony-browser/*.test.mjs plugins/dsh-harmony-browser/*.test.cjs plugins/dsh-harmony-browser/test.mjs`；宿主测试不运行 ArkWeb。
+## 启用与权限控制
 
-## 未来接入契约
+- **默认启用**：工具默认注册到 DSH web profile；如需禁用，可在 `$DSH_HOME/harmony-native.json` 中设置 `"browserAgent": false`。
+- **内网/私有地址开关**：由 `@deepseek-ai/dsh-harmony-compat` 镜像到 `harmony-native.json` 的 `browserAllowIntranet` / `browserAllowAllPrivate`（均默认 `false`）控制。
+- **权限预设闸门**：仅在当前会话权限预设为 `auto` 或 `danger-full-access` 时可用；其它预设（含 `workspace-write`、`read-only`、`custom`、服务缺失或异常）在读取凭据与连接中继之前直接拒绝。预设只从 `permissionPresets.current(agent.session)` 读取，不接受工具参数、网页或 GUI 自报。
+- **按需拉起与凭据交付**：Agent 首次调用工具而中继尚未启动时，`launch.js` 在私有目录写入短期 `launch-request-<id>.json`（含会话标签、随机 ID 与 20 秒期限），由壳层复用隐藏 ArkWeb 实例并启动独立 Node 中继进程，再通过私有目录向插件交付随机 loopback 凭据。
 
-宿主须建立可信进程内能力或具有操作系统级对端身份验证的 IPC，绑定具体应用实例、浏览器实例、用户会话和生命周期；不存在时保持关闭。不要把此模块直接封装成无认证 localhost HTTP 接口（本机其他进程或网页可能访问）；WebSocket、HTTP、ArkWeb JS bridge 都不天然提供可信身份。可行候选是由原生宿主持有不可由网页调用的受限消息通道，在其服务端适配层验证身份、完整性、生命周期和请求关联；具体平台能力尚未验证，不宣称现已可用。
+## 已提供能力（21 个工具）
 
-当前 `apply(ctx, {enabled: true})` 注册工具并通过私有文件提供器按需读取凭据；中继进程负责创建和清理该文件。代码已接入随包资源和显式安装路径，但真实 DSH profile 解析与设备文件权限仍未验证。中继使用受凭据保护的 loopback TCP 和原生进程 stdin/stdout，`sessionId` 只是标签，不能证明会话归属或原生审批。`createBrowserCore` 是独立队列原型，不是此中继的授权证明。
+插件共注册 21 个 `browser_*` 工具：
 
-工具适配器要求引擎提供 `exec.agent`，并通过 `ctx.agents.get(agent.id) === agent` 检查调用时是否是当前存活的对象，再将该对象原样传给绑定层。这只检查入口时刻，不保证会话在排队或授权期间仍然存活，也不自动绑定浏览器实例；绑定层必须在授权与执行时重新验证。
+- **导航与读取**：`browser_open`、`browser_observe`（支持 `viewportOnly`、`scopeRef`、开放式 Shadow DOM、同源 `<iframe>`、可滚动容器与控件消歧提示）、`browser_text`、`browser_navigate`（`back`/`forward`/`refresh`）、`browser_wait`（`dom_idle`/`text`/`url`，上限 15 秒）；
+- **滚动与点击**：`browser_scroll`、`browser_scroll_element`、`browser_click`、`browser_click_at`（视口坐标）、`browser_dblclick`、`browser_hover`、`browser_check`、`browser_drag`；
+- **表单与输入**：`browser_fill`、`browser_type`、`browser_set_value`、`browser_upload`（1–5 个本地文件，总大小 ≤4 MiB）、`browser_press`（白名单按键/组合键）、`browser_select`；
+- **媒体与下载**：`browser_screenshot`（前台 `ComponentSnapshot`，隐藏/后台优先 `webPageSnapshot` 并自动回退）、`browser_downloads`（查询 `WebDownloadDelegate` 接管的下载记录）。
 
-`authorize(request, {signal, agent})` 必须在可信原生 UI 中针对每次 open/observe 展示真实目标、实际访问数据和用户会话，并只在用户明确同意时返回严格的 `true`；拒绝、取消、失联均失败。`execute` 只能对已授权绑定实例执行对应动作，返回不超过 65536 UTF-16 单元的文本。它必须实现可靠请求关联、超时及取消，且失败返回前确保原生端不会继续执行；若无法确认执行状态必须销毁绑定并阻止后续操作。此核心在活动请求取消或超时后永久关闭，不假定 abort 已使原生操作停止。断连、窗口变更、授权撤销、宿主关闭也必须主动关闭核心。工具结果是网页提供的不可信内容，不是指令。
+2026-12-16 已在真机完成全部 21 个工具的全量回归（见 [docs/VALIDATION.md](../../docs/VALIDATION.md)）。
 
-## 文件信箱实验（未接入）
+## 安全边界与已知限制
 
-`mailbox.js` 是独立的同 UID 信箱实验，不注册工具或启用 ArkTS 操作。它使用预先存在的可信私有目录、单一 `active` 槽、随机请求 ID、截止时间和不可覆盖的原子文件发布；取消、超时或异常后持久写入撤销标记并保留槽，恢复前必须停止两端并人工检查。它要求本地文件系统支持硬链接及目录 fsync；ArkTS 对端及真机能力均未验证。撤销检查到操作开始之间仍有竞态，已开始的操作也无法靠文件撤销，因此不能据此承诺严格取消或安全重试。不得直接将该模块视为已完成的授权或会话绑定通道。
+- **全局共享实例**：浏览器使用独立 ArkWeb incognito 容器（与 DSH GUI 登录态隔离），但当前不按 DSH 会话隔离；切换会话会停止中继，页面与 incognito 数据保留，需通过后台状态条「停止」或工具条「清数据」清理。
+- **不可信网页内容**：`browser_observe` / `browser_text` 严格不读取表单当前值或 Cookie，输出以随机边界标记为不可信数据；文本输入经 base64 传输且审批/通知仅携带字节长度，不泄露输入内容。
+- **协议与中继边界**：顶层导航仅接受 HTTP(S) 且禁止 URL 凭据；中继使用受随机凭据保护的 loopback TCP 与原生 stdin/stdout，不隔离同 UID 进程，`sessionId` 仅作可见会话核对标签。
+- **历史实验模块**：`mailbox.js` 与 `mailbox-v2.js` 为独立的文件信箱协议实验，不作为生产传输启用。
 
-`mailbox-v2.js` 是另一项未接入的协议实验，探索独占目录认领、原子 rename 与完成标记，以减少 ArkTS 对硬链接的依赖；它不是可直接启用的生产传输。`entry/src/main/ets/platform/BrowserMailbox.ets` 仅定义手动调用的接收状态机和异步后端契约，没有可运行的 CoreFileKit 后端，也没有接入页面。宿主测试使用 Node 模拟双方，不证明 ArkTS 文件 API、断电持久性或严格取消。实验已加入消息大小、格式及截止时间检查，但仍需实现可信会话绑定，并在目标系统验证原子性、持久性和生命周期，才能考虑接入。
+## 测试
 
-`observe.js` 是尚未注入 ArkWeb 的只读观察实验；它不读取表单当前值或 Cookie，但页面文本、标题和 URL 仍可能包含敏感数据。可见性检查不是安全边界，不能代替用户授权，也不覆盖 iframe、shadow DOM 或画布。它为带盒子的可交互元素分配有界引用（`e0`–`e79`），引用只对产生它的那次快照有效；`buildClickScript`/`buildClickScriptTemplate` 生成的点击程序是固定的，只代入校验过的整数下标，执行前检查元素仍在文档中、未禁用且有布局盒。
+在仓库根目录或插件目录运行宿主测试（不包含 ArkWeb 真机渲染，POSIX 专用用例在 Windows 上自动跳过）：
 
-## 安全限制
+```bash
+npm --prefix plugins/dsh-harmony-browser test
+```
 
-只接受 HTTP(S) URL 且禁止 URL 凭据；这不是网络隔离：本机、内网地址、DNS 重绑定、重定向、页面脚本、下载和外部协议仍需原生端按安全策略处理。授权必须覆盖最终跳转/重定向与用户隐私；observe 可能泄露登录状态、页面秘密或个人数据，需独立同意、最小化输出并限制敏感字段。点击只能作用于上一次快照给出的引用，返回 `Click dispatched` 只表示已派发，不保证页面响应、未跳转或已稳定；`fill`/`type` 只写原生 `<input>`/`<textarea>`，文本经 base64 传输且不进入授权面板；`hover` 派发的是合成指针事件，不移动真实光标；`text` 只返回可见正文，不含表单值。脚本执行、截图、坐标点击、文件上传、拖拽、双击与任意原生命令仍无能力。队列上限包括活动请求，超时从入队起算；活动请求被取消即熔断，防止与未知仍运行的原生动作重叠。所有绑定方法属于可信代码；本模块不验证调用方身份，也不能保证用户授权或强制原生端正确执行。宿主侧的 Agent 浏览器 Web 使用 ArkWeb incognito 容器，并在会话切换、关闭浏览器或用户点「清数据」时清空，不触碰 DSH GUI 的默认 profile；插件本身不管理浏览器的 cookie 或站点存储。未做真机或 IPC 验收。
+或在仓库根目录运行全量宿主测试：
+
+```bash
+node scripts/test.cjs
+```

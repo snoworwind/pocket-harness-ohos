@@ -6,7 +6,8 @@
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
+        // 在上方 signingConfigs 中填入名为 "default" 的签名配置后，取消下一行注释启用：
+        // "signingConfig": "default",
         "targetSdkVersion": "6.1.1(24)",
         "compatibleSdkVersion": "5.1.0(18)",
         "runtimeOS": "HarmonyOS",

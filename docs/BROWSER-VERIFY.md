@@ -15,7 +15,7 @@ Node 侧宿主测试（Windows 上 369 项：304 通过 / 65 项 POSIX-only 跳�
    ```bash
    hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
    ```
-4. 打开开关：设置 → 实验性功能 → Agent 浏览器（`browserAgent=true`）。
+4. 确认开关状态：Agent 浏览器默认已启用（无需手动打开；如需禁用，可在 `$DSH_HOME/harmony-native.json` 中设置 `browserAgent: false`）。
 5. 确认权限预设：先用 `read-only` 验证工具调用被直接拒绝（不弹确认面板、不取凭据、不连中继），再切到 `auto` 验证可用。
 
 ## 0.1 界面与返回手势（v5 起）
@@ -117,7 +117,7 @@ hdc shell ps -ef | grep relay
 
 常见原因：
 
-- **relay 未启动**：`browserAgent` 开关未开，或启动时被权限预设拒绝。
+- **relay 未启动**：`browserAgent` 默认已启用，请检查是否在 `$DSH_HOME/harmony-native.json` 中显式设置了 `browserAgent: false`，或启动时被权限预设拒绝。
 - **每次操作都失败**：会话不可见（切到后台），`visibleSessionId` 不匹配。
 - **引用一直 stale**：页面有定时刷新或 SPA 重渲染，需要在操作前立即 observe。
 - **输入不生效**：确认 ref 指向 `<input>`/`<textarea>`/`contenteditable`，检查工具返回的自检状态，并用截图或页面状态核对；`contenteditable` 文本不会出现在 `browser_text` 中，但 `browser_fill`/`browser_type` 可以写入。

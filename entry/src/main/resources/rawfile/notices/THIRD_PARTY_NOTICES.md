@@ -11,13 +11,17 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 | 组件 | 版本 / 来源 | 许可证 | 提示文本 |
 | --- | --- | --- | --- |
-| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.1，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`；引擎归档内每个 npm 包另带自己的 `LICENSE` |
-| 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
+| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.2，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`；引擎归档内每个 npm 包另带自己的 `LICENSE` |
+| 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、浏览器插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
-| `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：返回手势状态、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
+| `@local/dsh-harmony-browser-v7`（Agent 浏览器插件与中继） | `plugins/dsh-harmony-browser` | MIT | `LICENSE` |
+| `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：后台保活、系统栏、返回手势、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
 | GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含下述两项补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.0，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
-| OpenSSL（静态链接进 `libgit-remote-http.so`） | 3.0.22，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
+| OpenSSL（静态链接进 `libpython.so`、`libsftpcmd.so` 与 `libopensslcmd.so`；不再链接进 Git） | 3.0.22，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
+| GnuTLS（静态链接进 `libgit-remote-http.so` 与 `libcurlcmd.so`，含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1） | 3.8.14，<https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz> | GnuTLS/libtasn1 为 LGPL-2.1-or-later；Nettle/GMP 选用 GPL-2.0-or-later；leancrypto 项目整体为 GPL-2.0 OR BSD-3-Clause，逐文件条款见聚合许可证 | [gnutls.txt](LICENSES/gnutls.txt)、[LGPL-2.1.txt](LICENSES/LGPL-2.1.txt)、[leancrypto.txt](LICENSES/leancrypto.txt)、[leancrypto-BSD.txt](LICENSES/leancrypto-BSD.txt)、[leancrypto-GPL-2.0.txt](LICENSES/leancrypto-GPL-2.0.txt) |
+| GnuTLS 内嵌的 unistring/gnulib 辅助代码（启用 `--with-included-unistring` 时静态编入） | 随 GnuTLS 3.8.14 源码分发，逐文件头部标注 | LGPL-3.0-or-later OR GPL-2.0-or-later | [LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)、[GPL-2.0.txt](LICENSES/GPL-2.0.txt) |
+| mbedTLS（可选回退 TLS 后端，默认构建不链接） | 3.6.6 LTS，<https://github.com/Mbed-TLS/mbedtls> | Apache-2.0 OR GPL-2.0-or-later | `LICENSES/mbedtls.txt` |
 | libcurl（静态链接进 `libgit-remote-http.so`） | 8.22.0，<https://curl.se/download/curl-8.22.0.tar.gz> | curl | `LICENSES/curl.txt` |
 | PCRE2（静态链接进 `libgit.so`） | 10.49，<https://github.com/PCRE2Project/pcre2> | BSD-3-Clause | `LICENSES/pcre2.txt` |
 | zlib（静态链接进两个 git 库） | 1.3.1，<https://zlib.net> | zlib | `LICENSES/zlib.txt` |
@@ -28,6 +32,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |
 | ripgrep | 14.1.1 | Unlicense OR MIT | `LICENSES/ripgrep-UNLICENSE.txt`、`LICENSES/ripgrep-MIT.txt` |
 | CPython | 3.12.14，<https://www.python.org> | PSF-2.0 | `LICENSES/Python-PSF.txt` |
+| libffi（静态链接进 `libpython.so`） | commit `de7afe7aa9e8ab7ac36429428a7222caae1e7988`，<https://github.com/libffi/libffi> | MIT | 见上游源码树 `LICENSE` |
 | pip / setuptools / wheel | 24.3.1 / 75.6.0 / 0.45.1，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
 | libxml2（静态链接进 `libpython.so`） | 2.13.6，<https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.tar.xz> | MIT | `LICENSES/libxml2.txt` |
 | libxslt / libexslt（静态链接进 `libpython.so`） | 1.1.42，<https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.tar.xz> | MIT | `LICENSES/libxslt.txt` |
@@ -51,12 +56,12 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | less | 668，<https://www.greenwoodsoftware.com/less/> | Less License（BSD 风格） | `LICENSES/less.txt` |
 | GNU Readline / ncurses | 8.2 / 6.4 | GPL-3.0 / MIT-style | `LICENSES/GPL-3.0.txt`、`LICENSES/ncurses.txt` |
 | Vim | 9.1.1000，tiny/small 构建 | Vim License | `LICENSES/vim.txt` |
-| tree | 2.2.1，<https://github.com/Old-Man-Programmer/tree> | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
+| tree | 2.2.1，<https://github.com/Old-Man-Programmer/tree> | GPL-2.0 | `LICENSES/tree.txt` |
 | SQLite | 3.50.4 amalgamation | Public domain | `LICENSES/sqlite.txt` |
 | rsync / popt | 3.4.1 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
-| XZ Utils / liblzma | 5.8.1 | Public domain / LGPL-2.1+（liblzma） | `LICENSES/xz.txt` |
+| XZ Utils / liblzma | 5.8.1 | 0BSD | `LICENSES/xz.txt` |
 | zstd | 1.5.7，<https://github.com/facebook/zstd> | BSD-3-Clause | `LICENSES/zstd.txt` |
-| bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，`native/iec/thirdparty/bzip2-1.0.8/` | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
+| bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
 | shfmt | 3.10.0，<https://github.com/mvdan/sh/tree/v3.10.0> | BSD-3-Clause | `LICENSES/shfmt.txt` |
 | yq | 4.44.6，<https://github.com/mikefarah/yq/tree/v4.44.6> | MIT | `LICENSES/yq.txt` |
 | bat | 0.25.0，<https://github.com/sharkdp/bat/tree/v0.25.0> | MIT OR Apache-2.0 | `LICENSES/bat-MIT.txt`、`LICENSES/bat-Apache-2.0.txt` |
@@ -67,10 +72,16 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | libvterm | 随仓库源码 | MIT | `LICENSES/libvterm.txt` |
 | libc++（`libc++_shared.so`） | DevEco Studio SDK 自带 | Apache-2.0 WITH LLVM-exception | `LICENSES/Apache-2.0-LLVM.txt` |
 | LibreOffice（headless 运行时，`libsofficeapp.so` 等） | 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`） | MPL-2.0 | `LICENSES/MPL-2.0.txt`；运行时内另带 LibreOffice 自带的 `LICENSE`/`NOTICE` |
-| IEC / Bettersh / Guncat | 本仓库 `native/iec` | MIT | `native/iec/LICENSE`、`native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
+| IEC / Bettersh | 本仓库 `native/iec` | MIT | `native/iec/LICENSE`、`native/BETTERSH-LICENSE` |
+| Guncat | 本仓库 `native/iec`（参考衍生部分） | Apache-2.0 | `native/GUNCAT-LICENSE` |
 | node-pty（`pty.node`） | 1.2.0-beta.15 源码 | MIT | 见上游 `LICENSE` |
 | `@deepseek-ai/node-addon-system`（`system.node`） | 官方源码 | BSD-3-Clause | 见上游 `LICENSE` |
 | `@deepseek-ai/dsh-node-addon-require-builtin` | 官方源码 | MIT | 见上游 `LICENSE` |
+| `@pocket-harness/harmony-image`（`harmony_image.node`） | 本仓库 `native/image-addon/`（静态链入下列图像库与 `zlib 1.3.1`） | MIT | `LICENSE` |
+| `libjpeg-turbo`（静态链入 `harmony_image.node`） | 3.2.1，<https://github.com/libjpeg-turbo/libjpeg-turbo> | IJG / BSD-3-Clause / Zlib | `LICENSES/libjpeg-turbo.txt` |
+| `libpng`（静态链入 `harmony_image.node`） | 1.6.59，<https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/> | libpng-2.0 | `LICENSES/libpng.txt` |
+| `libwebp`（静态链入 `harmony_image.node`） | 1.6.0，<https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz> | BSD-3-Clause | `LICENSES/libwebp.txt` |
+| `stb`（`stb_image.h` / `stb_image_resize2.h`，编入 `harmony_image.node`） | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799`，<https://github.com/nothings/stb> | MIT OR Unlicense | `LICENSES/stb.txt` |
 | `@vscode/ripgrep` 兼容包 | 本工程重写 | MIT | `LICENSE` |
 | Mozilla CA 根证书集（`cacert.pem`） | Mozilla，纯数据 | MPL-2.0（数据本身为公开证书） | <https://www.mozilla.org/MPL/2.0/> |
 | Carlito / Caladea / Liberation Fonts（Office 度量兼容字体） | LibreOffice 外部字体包（`fetch-fonts.sh` SHA-256 校验） | SIL OFL 1.1 | 随引擎归档附带对应 `LICENSE`/`COPYING`/`OFL` |
@@ -112,13 +123,59 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 没有修改上游源码：
 
 - 源码包：<https://github.com/git/git/archive/refs/tags/v2.56.0.tar.gz>；
-- 编译脚本：`native/iec/scripts/optional/build_git.sh`（把 Git 编成导出 `iec_git_main` 的共享库）；
-- 同时静态链接的依赖源码：OpenSSL 3.0.22、libcurl 8.22.0、PCRE2 10.49、zlib 1.3.1，
+- 编译脚本：`native/iec/scripts/optional/build_git.sh`（把 Git 编成导出 `iec_git_main` 的共享库，`libgit.so` 启用 `NO_OPENSSL=YesPlease`，`libgit-remote-http.so` 默认采用 `GIT_TLS_BACKEND=gnutls`，完全不链接 OpenSSL）；
+- 同时静态链接的依赖源码：PCRE2 10.49、zlib 1.3.1（`libgit.so`）以及 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，`libgit-remote-http.so`），
   下载地址见上表；许可证原文在 `LICENSES/`；
 - 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
 
 GPL-2.0 全文见 `LICENSES/GPL-2.0.txt`。
+
+## GNU bc 的对应源码
+
+分发的 `libbccmd.so` 由 GNU bc 1.07.1 的**原样源码**交叉编译得到，没有修改上游源码：
+
+- 源码包：<https://ftp.gnu.org/gnu/bc/bc-1.07.1.tar.gz>，SHA-256 `62adfca89b0a1c0164c2cdca59ca210c1d44c3ffc46daf9931cf4942664cb02a`；
+- 编译脚本：`native/iec/scripts/optional/build_bc.sh`（导出 `iec_bc_main`）；
+- 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
+
+## GNU Readline 的对应源码
+
+静态链接进 `libpython.so` 的 Readline 由 GNU Readline 8.2 的**原样源码**交叉编译得到，没有修改上游源码：
+
+- 源码包：<https://ftp.gnu.org/gnu/readline/readline-8.2.tar.gz>，SHA-256 `3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35`；
+- 编译脚本：`native/iec/scripts/optional/build_python.sh`；
+- 同时链接的依赖源码：ncurses 6.4（许可证原文见 `LICENSES/ncurses.txt`）；
+- 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
+
+## rsync 的对应源码
+
+分发的 `librsynccmd.so` 由 rsync 3.4.1（含内置 popt）的**原样源码**交叉编译得到，没有修改上游源码：
+
+- 源码包：<https://download.samba.org/pub/rsync/src/rsync-3.4.1.tar.gz>，SHA-256 `2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52`；
+- 编译脚本：`native/iec/scripts/optional/build_rsync.sh`；
+- 内置 popt 许可证原文见 `LICENSES/popt.txt`；
+- 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+GPL-3.0 全文见 `LICENSES/rsync.txt` 与 `LICENSES/GPL-3.0.txt`。
+
+## tree 的对应源码
+
+分发的 `libtreecmd.so` 由 tree 2.2.1（commit `d501b58ff9cbfd64272c8cbcad0bda36a3fada06`）的**原样源码**交叉编译得到，没有修改上游源码：
+
+- 源码包：<https://github.com/Old-Man-Programmer/tree/archive/d501b58ff9cbfd64272c8cbcad0bda36a3fada06.tar.gz>，SHA-256 `6daa27cd1f01f1b2d806f1c71b3cb78f896987e197d4215ea834f09373ff5fdf`；
+- 编译脚本：`native/iec/scripts/optional/build_tree.sh`；
+- 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
+- 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
+
+GPL-2.0 全文见 `LICENSES/tree.txt`。
 
 ## LibreOffice 的对应源码
 
@@ -138,10 +195,17 @@ MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
 
 ## 对上游 DSH 的修改
 
-本应用没有修改 `@deepseek-ai/dsh` 的源码，只做了三件事：
+本应用在打包 `@deepseek-ai/dsh` `0.3.0-rc.2` 引擎归档与配置 profile 时做了以下调整：
 
-1. 在 profile 里新增客户端插件 `@local/dsh-harmony-terminal`，把右侧栏终端交给系统原生渲染；
-2. 在 profile 里新增客户端插件 `@deepseek-ai/dsh-harmony-compat`，提供返回手势所需的浮层状态上报与引用浮层定位；
-3. 在 profile 补丁里禁用自带 Web 终端插件（`ui-sidebar-terminal`），因为它依赖的 PTY 在鸿蒙沙箱内不可用。
+1. 在 profile 里新增客户端/宿主插件：
+   - `@local/dsh-harmony-terminal`：把右侧栏终端交给系统原生 libvterm 渲染；
+   - `@deepseek-ai/dsh-harmony-compat`：提供后台保活、系统栏切换、内网访问开关、返回手势浮层状态上报与引用浮层定位；
+   - `@local/dsh-harmony-browser-v7`（`plugins/dsh-harmony-browser`）：提供隔离 ArkWeb 的 Agent 浏览器工具与中继；
+2. 在 profile 补丁里禁用自带 Web 终端插件（`ui-sidebar-terminal`），因为它依赖的常规 PTY 在鸿蒙沙箱内不可用；
+3. 在打包引擎归档时应用了 4 个引擎补丁脚本（位于 `scripts/engine-patch/`）：
+   - `scripts/engine-patch/attachment-pure-js.mjs`（含 `attachment-pure-js.epilogue.js`）：为附件与图片处理提供纯 JS 及原生 `harmony_image.node` 适配路径；
+   - `scripts/engine-patch/boot-perf-cache.mjs`：优化冷启动配置与模块加载缓存；
+   - `scripts/engine-patch/libreoffice-ohos.mjs`：适配 HarmonyOS ARM64 LibreOffice headless 运行时与 Worker 启动路径；
+   - `scripts/engine-patch/ptc-ohos.mjs`：适配鸿蒙沙箱下的 PTC 进程与环境约束。
 
 DSH 采用 MIT 许可，上述修改与再分发均在许可范围内。

@@ -171,11 +171,30 @@ function validRelayRef(ref: string | undefined): boolean {
 }
 
 function validRelayBase64(text: string | undefined): boolean {
-  return typeof text === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(text) && text.length <= 2048;
+  return typeof text === 'string' && text.length <= 2048 && text.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(text);
 }
 
 function validRelayCoord(n: number | undefined): boolean {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10000;
+}
+
+const SENSITIVE_UPLOAD_DIRS: string[] = [
+  '.ssh', '.gnupg', '.aws', 'harness-home', 'browser-managed', 'logs'
+];
+const SENSITIVE_UPLOAD_FILES: string[] = [
+  'state.json', 'harmony-native.json', 'ready.json', '.git-credentials', '.netrc', '.npmrc'
+];
+
+function isSensitiveUploadPath(p: string): boolean {
+  const segs = p.replace(/\/+/g, '/').toLowerCase().split('/').filter((s: string) => s.length > 0);
+  if (segs.length === 0) { return false; }
+  if (segs[0] === 'proc') { return true; }
+  for (let i = 0; i < segs.length; i++) {
+    if (SENSITIVE_UPLOAD_DIRS.indexOf(segs[i]) >= 0) { return true; }
+  }
+  const last = segs[segs.length - 1];
+  return SENSITIVE_UPLOAD_FILES.indexOf(last) >= 0;
 }
 
 function validRelayPaths(paths: string[] | undefined): boolean {
@@ -183,11 +202,50 @@ function validRelayPaths(paths: string[] | undefined): boolean {
   for (let i = 0; i < paths.length; i++) {
     const p = paths[i];
     if (typeof p !== 'string' || !p.startsWith('/') || p.length > 512 ||
-      /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0) {
+      /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0 ||
+      isSensitiveUploadPath(p)) {
       return false;
     }
   }
   return true;
+}
+
+function parseIPv6(host: string): number[] | null {
+  if (host.indexOf('%') >= 0) { return null; }
+  const halves = host.split('::');
+  if (halves.length > 2) { return null; }
+  const parsePart = (part: string, allowV4: boolean): number[] | null => {
+    if (part === '') { return []; }
+    const segs = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (allowV4 && i === segs.length - 1 && seg.indexOf('.') >= 0) {
+        if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(seg)) { return null; }
+        const octs = seg.split('.').map((n: string) => parseInt(n, 10));
+        if (octs.some((n: number) => !Number.isFinite(n) || n < 0 || n > 255)) { return null; }
+        out.push((octs[0] << 8) | octs[1]);
+        out.push((octs[2] << 8) | octs[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(seg)) { return null; }
+        out.push(parseInt(seg, 16));
+      }
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0], true);
+    return groups !== null && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0], false);
+  const right = parsePart(halves[1], true);
+  if (left === null || right === null) { return null; }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) { return null; }
+  const groups = left.slice();
+  for (let i = 0; i < missing; i++) { groups.push(0); }
+  for (let i = 0; i < right.length; i++) { groups.push(right[i]); }
+  return groups;
 }
 
 // Count UTF-8 bytes, rejecting unpaired surrogate code units.
@@ -228,6 +286,7 @@ export class BrowserRelay {
   // the protocol forbids overlapping checks.
   private policyId: string = '';
   private policySettle?: (automatic: boolean) => void;
+  private policyTimer: number = -1;
 
   constructor(factory: BrowserRelayFactory, callbacks: BrowserRelayCallbacks) {
     this.callbacks = callbacks;
@@ -251,6 +310,7 @@ export class BrowserRelay {
     clearTimeout(this.timer);
     this.pending = '';
     // A pending policy question must settle: fail closed to manual approval.
+    if (this.policyTimer !== -1) { clearTimeout(this.policyTimer); this.policyTimer = -1; }
     const settle = this.policySettle;
     this.policySettle = undefined;
     this.policyId = '';
@@ -271,9 +331,20 @@ export class BrowserRelay {
       if (!process) { reject(new Error('Approval check unavailable')); return; }
       this.policyId = id;
       this.policySettle = resolve;
+      if (this.policyTimer !== -1) { clearTimeout(this.policyTimer); }
+      this.policyTimer = setTimeout(() => {
+        if (this.policySettle === resolve) {
+          this.policyTimer = -1;
+          this.policySettle = undefined;
+          this.policyId = '';
+          this.close();
+          reject(new Error('Approval check timed out'));
+        }
+      }, 3000);
       try {
         process.write('{"type":"policy-check","id":"' + id + '"}\n').catch(() => {
           if (this.policySettle === resolve) {
+            if (this.policyTimer !== -1) { clearTimeout(this.policyTimer); this.policyTimer = -1; }
             this.policySettle = undefined;
             this.policyId = '';
             this.close();
@@ -281,6 +352,7 @@ export class BrowserRelay {
           reject(new Error('Approval check failed'));
         });
       } catch (_error) {
+        if (this.policyTimer !== -1) { clearTimeout(this.policyTimer); this.policyTimer = -1; }
         this.policySettle = undefined;
         this.policyId = '';
         reject(new Error('Approval check failed'));
@@ -328,6 +400,7 @@ export class BrowserRelay {
         typeof frame.automatic !== 'boolean' || this.policySettle === undefined || frame.id !== this.policyId) {
         this.close(); return;
       }
+      if (this.policyTimer !== -1) { clearTimeout(this.policyTimer); this.policyTimer = -1; }
       const settle = this.policySettle;
       this.policySettle = undefined;
       this.policyId = '';
@@ -404,6 +477,7 @@ export class BrowserRelay {
           ? this.callbacks.networkPolicy()
           : { allowIntranet: false, allowAllPrivate: false, blockedLocalPort: 0 };
         let blocked = kind === 'invalid';
+        let blockedByLocalPort = false;
         if (kind === 'intranet') {
           blocked = !(policy.allowIntranet || policy.allowAllPrivate);
         } else if (kind === 'loopback') {
@@ -412,12 +486,19 @@ export class BrowserRelay {
           } else {
             const reqPort = parsed.port !== '' ? Number(parsed.port) : (protocol === 'https' ? 443 : 80);
             if (policy.blockedLocalPort && policy.blockedLocalPort > 0 && reqPort === policy.blockedLocalPort) {
-              blocked = true;
+              blockedByLocalPort = true;
             }
           }
         }
         if ((protocol !== 'http' && protocol !== 'https') || blocked || parsed.username || parsed.password) {
           this.close(); return;
+        }
+        if (blockedByLocalPort) {
+          this.ids.add(frame.id);
+          this.busy = true;
+          this.arm(29000);
+          this.replyDenied(frame.id, 'Denied').catch(() => this.close());
+          return;
         }
       } catch (_error) { this.close(); return; }
     } else { this.close(); return; }
@@ -434,6 +515,15 @@ export class BrowserRelay {
     this.execute(request).catch(() => this.close());
   }
 
+  private async replyDenied(id: string, error: string): Promise<void> {
+    if (this.stopped || !this.process) { return; }
+    const result: ResultFrame = { type: 'result', id: id, ok: false, error: error };
+    const encoded = asciiJson(result);
+    if (encoded.length - 1 > 131072) { this.close(); return; }
+    try { await this.process.write(encoded); } catch (_error) { this.close(); return; }
+    if (!this.stopped) { this.busy = false; clearTimeout(this.timer); }
+  }
+
   private classifyHost(hostname: string): string {
     let host = hostname.toLowerCase().trim();
     if (host.startsWith('[') && host.endsWith(']')) { host = host.slice(1, -1); }
@@ -442,22 +532,38 @@ export class BrowserRelay {
     if (host === 'localhost' || host.endsWith('.localhost')) { return 'loopback'; }
     if (host.endsWith('.local') || host.endsWith('.internal')) { return 'intranet'; }
     if (host.indexOf(':') >= 0) {
-      if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host) || /^fe[89ab]/i.test(host)) { return 'loopback'; }
-      if (/^f[cd]/i.test(host)) { return 'intranet'; }
-      if (/^ff/i.test(host)) { return 'invalid'; }
-      const v4m = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
-      if (v4m) { return this.classifyHost(v4m[1]); }
-      const v4h = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
-      if (v4h) {
-        const hi = parseInt(v4h[1], 16), lo = parseInt(v4h[2], 16);
-        return this.classifyHost(((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff));
+      const g = parseIPv6(host);
+      if (g === null) { return 'invalid'; }
+      const allZero = (from: number, to: number): boolean => {
+        for (let i = from; i < to; i++) { if (g[i] !== 0) { return false; } }
+        return true;
+      };
+      if (allZero(0, 7) && (g[7] === 0 || g[7] === 1)) { return 'loopback'; }
+      if (allZero(0, 6)) { return 'invalid'; }
+      if (allZero(0, 5) && g[5] === 0xffff) {
+        const hi = g[6];
+        const lo = g[7];
+        const mapped = this.classifyHost(((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff));
+        return mapped === 'public' ? 'invalid' : mapped;
       }
+      if ((allZero(0, 4) && g[4] === 0xffff && g[5] === 0) || (allZero(0, 3) && g[3] === 0xffff && g[4] === 0 && g[5] === 0)) { return 'invalid'; }
+      if (g[0] === 0x0064 && g[1] === 0xff9b && allZero(2, 6)) { return 'invalid'; }
+      if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) { return 'invalid'; }
+      if (g[0] === 0x2001 && g[1] === 0x0000) { return 'invalid'; }
+      if (g[0] === 0x2002) { return 'invalid'; }
+      if (g[0] === 0x0100 && allZero(1, 4)) { return 'invalid'; }
+      if ((g[0] & 0xfe00) === 0xfc00) { return 'intranet'; }
+      if ((g[0] & 0xffc0) === 0xfe80) { return 'loopback'; }
+      if ((g[0] & 0xffc0) === 0xfec0) { return 'invalid'; }
+      if ((g[0] & 0xff00) === 0xff00) { return 'invalid'; }
       return 'public';
     }
     if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) { return 'invalid'; }
     const parts = host.split('.');
-    if (parts.length === 4 && parts.every((p: string) => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
-      const o = parts.map((p: string) => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : parseInt(p, 10)));
+    const isNum = (p: string): boolean => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p);
+    if (parts.length >= 2 && parts.length <= 3 && parts.every(isNum)) { return 'invalid'; }
+    if (parts.length === 4 && parts.every(isNum)) {
+      const o = parts.map((p: string) => /^0x/i.test(p) ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? (/^0[0-7]+$/.test(p) ? parseInt(p, 8) : NaN) : parseInt(p, 10)));
       if (o.some((n: number) => !Number.isFinite(n) || n < 0 || n > 255)) { return 'invalid'; }
       if (o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)) { return 'loopback'; }
       if (o[0] === 10 || (o[0] === 100 && o[1] >= 64 && o[1] <= 127) ||

@@ -30,11 +30,67 @@ const BROWSER_HISTORY_FORWARD_SCRIPT: string =
 const BROWSER_WEB_COMPONENT_ID: string = 'ph-agent-browser-web';
 const BROWSER_UPLOAD_MAX_BYTES: number = 4 * 1024 * 1024;
 
+function parseIPv6(host: string): number[] | null {
+  if (host.indexOf('%') >= 0) { return null; }
+  const halves = host.split('::');
+  if (halves.length > 2) { return null; }
+  const parsePart = (part: string, allowV4: boolean): number[] | null => {
+    if (part === '') { return []; }
+    const segs = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (allowV4 && i === segs.length - 1 && seg.indexOf('.') >= 0) {
+        if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(seg)) { return null; }
+        const octs = seg.split('.').map((n: string) => parseInt(n, 10));
+        if (octs.some((n: number) => !Number.isFinite(n) || n < 0 || n > 255)) { return null; }
+        out.push((octs[0] << 8) | octs[1]);
+        out.push((octs[2] << 8) | octs[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(seg)) { return null; }
+        out.push(parseInt(seg, 16));
+      }
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0], true);
+    return groups !== null && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0], false);
+  const right = parsePart(halves[1], true);
+  if (left === null || right === null) { return null; }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) { return null; }
+  const groups = left.slice();
+  for (let i = 0; i < missing; i++) { groups.push(0); }
+  for (let i = 0; i < right.length; i++) { groups.push(right[i]); }
+  return groups;
+}
+
 // 仅供宿主持有；调用者负责先完成用户授权。代数随实例、可见性和导航变化失效。
 export interface BrowserObservation {
   generation: number;
   title: string;
   url: string;
+}
+
+const SENSITIVE_UPLOAD_DIRS: string[] = [
+  '.ssh', '.gnupg', '.aws', 'harness-home', 'browser-managed', 'logs'
+];
+const SENSITIVE_UPLOAD_FILES: string[] = [
+  'state.json', 'harmony-native.json', 'ready.json', '.git-credentials', '.netrc', '.npmrc'
+];
+
+function isSensitiveUploadPath(p: string): boolean {
+  const segs = p.replace(/\/+/g, '/').toLowerCase().split('/').filter((s: string) => s.length > 0);
+  if (segs.length === 0) { return false; }
+  if (segs[0] === 'proc') { return true; }
+  for (let i = 0; i < segs.length; i++) {
+    if (SENSITIVE_UPLOAD_DIRS.indexOf(segs[i]) >= 0) { return true; }
+  }
+  const last = segs[segs.length - 1];
+  return SENSITIVE_UPLOAD_FILES.indexOf(last) >= 0;
 }
 
 export interface BrowserDownloadEntry {
@@ -269,7 +325,10 @@ export class BrowserControl {
     if (this.currentGeneration() !== generation || (direction !== 'up' && direction !== 'down')) {
       throw new Error('Browser binding changed');
     }
-    return this.scrollPage(direction === 'up' ? -400 : 400);
+    return Promise.resolve(this.scrollPage(direction === 'up' ? -400 : 400)).then((result: string): string => {
+      if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+      return result;
+    });
   }
 
   // The caller must have consumed native approval and must validate the session
@@ -312,7 +371,8 @@ export class BrowserControl {
   }
 
   private validBase64(value: string): string {
-    if (typeof value !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length > 2048) {
+    if (typeof value !== 'string' || value.length > 2048 || value.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
       throw new Error('Invalid encoded text');
     }
     return value;
@@ -348,7 +408,8 @@ export class BrowserControl {
     for (let i = 0; i < paths.length; i++) {
       const p = paths[i];
       if (typeof p !== 'string' || !p.startsWith('/') || p.length > 512 ||
-        /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0) {
+        /[\u0000-\u001f\u007f]/.test(p) || p.split('/').indexOf('..') >= 0 ||
+        isSensitiveUploadPath(p)) {
         throw new Error('Invalid upload path');
       }
     }
@@ -463,15 +524,28 @@ export class BrowserControl {
     const deadline = Date.now() + timeoutMs;
     while (true) {
       if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
-      const raw = await this.runWaitProbe(mode, base64);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) { return 'timeout'; }
+      let probeTimer: number = -1;
+      const probeTimeout = new Promise<string>((resolve: (v: string) => void) => {
+        probeTimer = setTimeout(() => resolve('timeout'), remaining);
+      });
+      let raw: string;
+      try {
+        raw = await Promise.race([this.runWaitProbe(mode, base64), probeTimeout]);
+      } finally {
+        if (probeTimer !== -1) { clearTimeout(probeTimer); }
+      }
       if (this.currentGeneration() !== generation) { throw new Error('Browser binding changed'); }
+      if (raw === 'timeout') { return 'timeout'; }
       let status: string = raw;
       if (typeof raw === 'string' && raw.startsWith('"')) {
         try { status = JSON.parse(raw) as string; } catch (_error) { status = 'error'; }
       }
       if (status === 'ready' || status === 'error') { return status; }
-      if (Date.now() >= deadline) { return 'timeout'; }
-      await new Promise<void>((resolve: () => void) => { setTimeout(() => resolve(), 150); });
+      const sleepMs = Math.min(150, deadline - Date.now());
+      if (sleepMs <= 0) { return 'timeout'; }
+      await new Promise<void>((resolve: () => void) => { setTimeout(() => resolve(), sleepMs); });
     }
   }
 
@@ -569,8 +643,8 @@ export struct BrowserView {
         }
         const scopeIdx = scopeRef ? String(Number(scopeRef.slice(1))) : '-1';
         const script = BROWSER_OBSERVE_SCRIPT_TEMPLATE
-          .replace(BROWSER_OBSERVE_VIEWPORT_ONLY_PLACEHOLDER, viewportOnly === true ? 'true' : 'false')
-          .replace(BROWSER_OBSERVE_SCOPE_INDEX_PLACEHOLDER, scopeIdx);
+          .replace(BROWSER_OBSERVE_VIEWPORT_ONLY_PLACEHOLDER, () => viewportOnly === true ? 'true' : 'false')
+          .replace(BROWSER_OBSERVE_SCOPE_INDEX_PLACEHOLDER, () => scopeIdx);
         return this.controller.runJavaScript(script);
       },
       (offset: number): Promise<string> => {
@@ -584,33 +658,33 @@ export struct BrowserView {
       },
       (ref: string): Promise<string> => {
         const index = Number(ref.slice(1));
-        const script = BROWSER_CLICK_SCRIPT_TEMPLATE.replace(BROWSER_CLICK_INDEX_PLACEHOLDER, String(index));
+        const script = BROWSER_CLICK_SCRIPT_TEMPLATE.replace(BROWSER_CLICK_INDEX_PLACEHOLDER, () => String(index));
         return this.controller.runJavaScript(script);
       },
       (ref: string, base64: string, mode: string): Promise<string> => {
         const index = Number(ref.slice(1));
-        const script = BROWSER_INPUT_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, String(index))
-          .replace(BROWSER_TEXT_PLACEHOLDER, base64).replace(BROWSER_MODE_PLACEHOLDER, mode);
+        const script = BROWSER_INPUT_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, () => String(index))
+          .replace(BROWSER_TEXT_PLACEHOLDER, () => base64).replace(BROWSER_MODE_PLACEHOLDER, () => mode);
         return this.controller.runJavaScript(script);
       },
       (key: string): Promise<string> => {
-        return this.controller.runJavaScript(BROWSER_PRESS_SCRIPT_TEMPLATE.replace(BROWSER_KEY_PLACEHOLDER, key));
+        return this.controller.runJavaScript(BROWSER_PRESS_SCRIPT_TEMPLATE.replace(BROWSER_KEY_PLACEHOLDER, () => key));
       },
       (ref: string, base64: string): Promise<string> => {
         const index = Number(ref.slice(1));
-        const script = BROWSER_SELECT_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, String(index))
-          .replace(BROWSER_TEXT_PLACEHOLDER, base64);
+        const script = BROWSER_SELECT_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, () => String(index))
+          .replace(BROWSER_TEXT_PLACEHOLDER, () => base64);
         return this.controller.runJavaScript(script);
       },
       (ref: string): Promise<string> => {
         const index = Number(ref.slice(1));
-        const script = BROWSER_HOVER_SCRIPT_TEMPLATE.replace(BROWSER_CLICK_INDEX_PLACEHOLDER, String(index));
+        const script = BROWSER_HOVER_SCRIPT_TEMPLATE.replace(BROWSER_CLICK_INDEX_PLACEHOLDER, () => String(index));
         return this.controller.runJavaScript(script);
       },
       (offset: number, limit: number): Promise<string> => {
         const script = BROWSER_TEXT_SCRIPT_TEMPLATE
-          .replace(BROWSER_TEXT_OFFSET_PLACEHOLDER, String(offset))
-          .replace(BROWSER_TEXT_LIMIT_PLACEHOLDER, String(limit));
+          .replace(BROWSER_TEXT_OFFSET_PLACEHOLDER, () => String(offset))
+          .replace(BROWSER_TEXT_LIMIT_PLACEHOLDER, () => String(limit));
         return this.controller.runJavaScript(script);
       },
       (action: string): boolean => {
@@ -623,48 +697,48 @@ export struct BrowserView {
       (): void => { this.clearSessionData(false); },
       (ref: string): Promise<string> => {
         const index = Number(ref.slice(1));
-        const script = BROWSER_DBLCLICK_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, String(index));
+        const script = BROWSER_DBLCLICK_SCRIPT_TEMPLATE.replace(BROWSER_INDEX_PLACEHOLDER, () => String(index));
         return this.controller.runJavaScript(script);
       },
       (ref: string, checked: boolean): Promise<string> => {
         const index = Number(ref.slice(1));
         const script = BROWSER_CHECK_SCRIPT_TEMPLATE
-          .replace(BROWSER_INDEX_PLACEHOLDER, String(index))
-          .replace(BROWSER_CHECKED_PLACEHOLDER, checked ? 'true' : 'false');
+          .replace(BROWSER_INDEX_PLACEHOLDER, () => String(index))
+          .replace(BROWSER_CHECKED_PLACEHOLDER, () => checked ? 'true' : 'false');
         return this.controller.runJavaScript(script);
       },
       (fromRef: string, toRef: string): Promise<string> => {
         const fromIndex = Number(fromRef.slice(1));
         const toIndex = Number(toRef.slice(1));
         const script = BROWSER_DRAG_SCRIPT_TEMPLATE
-          .replace(BROWSER_FROM_INDEX_PLACEHOLDER, String(fromIndex))
-          .replace(BROWSER_TO_INDEX_PLACEHOLDER, String(toIndex));
+          .replace(BROWSER_FROM_INDEX_PLACEHOLDER, () => String(fromIndex))
+          .replace(BROWSER_TO_INDEX_PLACEHOLDER, () => String(toIndex));
         return this.controller.runJavaScript(script);
       },
       (ref: string, offset: number): Promise<string> => {
         const index = Number(ref.slice(1));
         const script = BROWSER_SCROLL_ELEMENT_SCRIPT_TEMPLATE
-          .replace(BROWSER_INDEX_PLACEHOLDER, String(index))
-          .replace(BROWSER_SCROLL_OFFSET_PLACEHOLDER, String(offset));
+          .replace(BROWSER_INDEX_PLACEHOLDER, () => String(index))
+          .replace(BROWSER_SCROLL_OFFSET_PLACEHOLDER, () => String(offset));
         return this.controller.runJavaScript(script);
       },
       (mode: string, base64: string): Promise<string> => {
         const script = BROWSER_WAIT_PROBE_SCRIPT_TEMPLATE
-          .replace(BROWSER_WAIT_MODE_PLACEHOLDER, mode)
-          .replace(BROWSER_TEXT_PLACEHOLDER, base64);
+          .replace(BROWSER_WAIT_MODE_PLACEHOLDER, () => mode)
+          .replace(BROWSER_TEXT_PLACEHOLDER, () => base64);
         return this.controller.runJavaScript(script);
       },
       (x: number, y: number): Promise<string> => {
         const script = BROWSER_CLICK_AT_SCRIPT_TEMPLATE
-          .replace(BROWSER_X_PLACEHOLDER, String(x))
-          .replace(BROWSER_Y_PLACEHOLDER, String(y));
+          .replace(BROWSER_X_PLACEHOLDER, () => String(x))
+          .replace(BROWSER_Y_PLACEHOLDER, () => String(y));
         return this.controller.runJavaScript(script);
       },
       (ref: string, base64: string): Promise<string> => {
         const index = Number(ref.slice(1));
         const script = BROWSER_SET_VALUE_SCRIPT_TEMPLATE
-          .replace(BROWSER_INDEX_PLACEHOLDER, String(index))
-          .replace(BROWSER_TEXT_PLACEHOLDER, base64);
+          .replace(BROWSER_INDEX_PLACEHOLDER, () => String(index))
+          .replace(BROWSER_TEXT_PLACEHOLDER, () => base64);
         return this.controller.runJavaScript(script);
       },
       (ref: string, paths: string[]): Promise<string> => this.uploadFiles(ref, paths),
@@ -726,36 +800,111 @@ export struct BrowserView {
     return 'application/octet-stream';
   }
 
+  private getUploadSandboxRoots(): string[] {
+    const roots: string[] = [];
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      if (ctx) {
+        const candidates: string[] = [ctx.filesDir, ctx.cacheDir, ctx.tempDir];
+        for (let i = 0; i < candidates.length; i++) {
+          const raw = candidates[i];
+          if (typeof raw === 'string' && raw.length > 0) {
+            const norm = raw.replace(/\/+/g, '/').replace(/\/+$/, '');
+            if (norm.length > 0 && roots.indexOf(norm) < 0) {
+              roots.push(norm);
+            }
+          }
+        }
+      }
+    } catch (_error) {
+      // 测试环境下 UIContext 不可用时返回空列表
+    }
+    return roots;
+  }
+
   private readUploadFiles(paths: string[]): BrowserUploadFile[] {
     const files: BrowserUploadFile[] = [];
+    const sandboxRoots = this.getUploadSandboxRoots();
     let total = 0;
     for (let i = 0; i < paths.length; i++) {
-      const path = paths[i];
+      const path = paths[i].replace(/\/+/g, '/');
+      if (isSensitiveUploadPath(path)) {
+        throw new Error('Upload path targets a sensitive location');
+      }
       let exists = false;
       try { exists = fs.accessSync(path); } catch (_error) { exists = false; }
       if (!exists) { throw new Error('Upload file does not exist'); }
+      let matchedRoot = '';
+      for (let r = 0; r < sandboxRoots.length; r++) {
+        const candidate = sandboxRoots[r];
+        if (path.startsWith(candidate + '/') && candidate.length > matchedRoot.length) {
+          matchedRoot = candidate;
+        }
+      }
+      if (matchedRoot !== '') {
+        const rel = path.slice(matchedRoot.length + 1);
+        const segments = rel.split('/').filter((seg: string) => seg.length > 0);
+        let current = matchedRoot;
+        for (let j = 0; j < segments.length; j++) {
+          current += '/' + segments[j];
+          if (isSensitiveUploadPath(current)) {
+            throw new Error('Upload path targets a sensitive location');
+          }
+          const segStat = fs.lstatSync(current);
+          if (segStat.isSymbolicLink()) {
+            throw new Error('Upload path must not traverse symbolic links');
+          }
+          if (j < segments.length - 1 && !segStat.isDirectory()) {
+            throw new Error('Upload path parent is not a directory');
+          }
+        }
+      } else {
+        const segments = path.split('/').filter((seg: string) => seg.length > 0);
+        let current = '';
+        for (let j = 0; j < segments.length - 1; j++) {
+          current += '/' + segments[j];
+          if (isSensitiveUploadPath(current)) {
+            throw new Error('Upload path targets a sensitive location');
+          }
+          let segStat: fs.Stat | undefined = undefined;
+          try { segStat = fs.lstatSync(current); } catch (_error) { segStat = undefined; }
+          if (segStat !== undefined) {
+            if (segStat.isSymbolicLink()) {
+              throw new Error('Upload path must not traverse symbolic links');
+            }
+            if (!segStat.isDirectory()) {
+              throw new Error('Upload path parent is not a directory');
+            }
+          }
+        }
+      }
       const stat = fs.lstatSync(path);
       if (stat.isSymbolicLink() || !stat.isFile()) { throw new Error('Upload path must be a regular file'); }
       if (stat.size > BROWSER_UPLOAD_MAX_BYTES || total + stat.size > BROWSER_UPLOAD_MAX_BYTES) {
         throw new Error('Upload files exceed the 4 MiB total limit');
       }
-      total += stat.size;
       const name = this.fileBaseName(path);
-      const buffer = new ArrayBuffer(stat.size);
-      if (stat.size > 0) {
-        const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
-        try {
-          let offset = 0;
-          while (offset < stat.size) {
-            const part = new ArrayBuffer(stat.size - offset);
-            const count = fs.readSync(file.fd, part);
-            if (count <= 0 || count > stat.size - offset) { throw new Error('Upload file read failed'); }
-            new Uint8Array(buffer).set(new Uint8Array(part, 0, count), offset);
-            offset += count;
-          }
-        } finally {
-          fs.closeSync(file);
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      let buffer: ArrayBuffer;
+      try {
+        const fdStat = fs.statSync(file.fd);
+        if (!fdStat.isFile()) { throw new Error('Upload path must be a regular file'); }
+        if (fdStat.ino !== stat.ino) { throw new Error('Upload file changed during read'); }
+        if (fdStat.size > BROWSER_UPLOAD_MAX_BYTES || total + fdStat.size > BROWSER_UPLOAD_MAX_BYTES) {
+          throw new Error('Upload files exceed the 4 MiB total limit');
         }
+        total += fdStat.size;
+        buffer = new ArrayBuffer(fdStat.size);
+        let offset = 0;
+        while (offset < fdStat.size) {
+          const part = new ArrayBuffer(fdStat.size - offset);
+          const count = fs.readSync(file.fd, part);
+          if (count <= 0 || count > fdStat.size - offset) { throw new Error('Upload file read failed'); }
+          new Uint8Array(buffer).set(new Uint8Array(part, 0, count), offset);
+          offset += count;
+        }
+      } finally {
+        fs.closeSync(file);
       }
       files.push({
         name: name,
@@ -779,6 +928,34 @@ export struct BrowserView {
     const base = raw.replace(/[\\/]/g, '_').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\.\./g, '_').trim();
     if (base === '' || base === '.') { return 'download-' + String(Date.now()); }
     return base.slice(0, 120);
+  }
+
+  private findDownloadEntry(webDownloadItem: webview.WebDownloadItem): BrowserDownloadEntry | null {
+    const guid = webDownloadItem.getGuid() || '';
+    if (guid !== '') {
+      for (let i = 0; i < this.downloadItems.length; i++) {
+        if (this.downloadItems[i].guid === guid) { return this.downloadItems[i]; }
+      }
+    }
+    let fullPath = '';
+    try { fullPath = webDownloadItem.getFullPath() || ''; } catch (_e) {}
+    if (fullPath !== '') {
+      for (let i = this.downloadItems.length - 1; i >= 0; i--) {
+        if (this.downloadItems[i].path === fullPath || this.downloadItems[i].guid === fullPath) {
+          return this.downloadItems[i];
+        }
+      }
+    }
+    let suggested = '';
+    try { suggested = this.sanitizeFileName(webDownloadItem.getSuggestedFileName() || ''); } catch (_e) {}
+    if (suggested !== '') {
+      for (let i = this.downloadItems.length - 1; i >= 0; i--) {
+        if (this.downloadItems[i].status === 'downloading' && this.downloadItems[i].fileName === suggested) {
+          return this.downloadItems[i];
+        }
+      }
+    }
+    return null;
   }
 
   private findOrCreateDownloadEntry(guid: string, fileName: string, targetPath: string): BrowserDownloadEntry {
@@ -826,42 +1003,33 @@ export struct BrowserView {
       });
       this.downloadDelegate.onDownloadUpdated((webDownloadItem: webview.WebDownloadItem) => {
         try {
-          const guid = webDownloadItem.getGuid();
-          for (let i = 0; i < this.downloadItems.length; i++) {
-            if (this.downloadItems[i].guid === guid) {
-              this.downloadItems[i].percentComplete = webDownloadItem.getPercentComplete();
-              this.downloadItems[i].receivedBytes = webDownloadItem.getReceivedBytes();
-              this.downloadItems[i].totalBytes = webDownloadItem.getTotalBytes();
-              break;
-            }
+          const entry = this.findDownloadEntry(webDownloadItem);
+          if (entry !== null) {
+            entry.percentComplete = webDownloadItem.getPercentComplete();
+            entry.receivedBytes = webDownloadItem.getReceivedBytes();
+            entry.totalBytes = webDownloadItem.getTotalBytes();
           }
         } catch (_error) {}
       });
       this.downloadDelegate.onDownloadFinish((webDownloadItem: webview.WebDownloadItem) => {
         try {
-          const guid = webDownloadItem.getGuid();
+          const entry = this.findDownloadEntry(webDownloadItem);
           const fullPath = webDownloadItem.getFullPath();
-          for (let i = 0; i < this.downloadItems.length; i++) {
-            if (this.downloadItems[i].guid === guid) {
-              this.downloadItems[i].status = 'finished';
-              this.downloadItems[i].percentComplete = 100;
-              if (fullPath) { this.downloadItems[i].path = fullPath; }
-              this.notice = '下载完成：' + this.downloadItems[i].fileName;
-              this.control.recordDiagnostic('download:finished ' + this.downloadItems[i].fileName);
-              break;
-            }
+          if (entry !== null) {
+            entry.status = 'finished';
+            entry.percentComplete = 100;
+            if (fullPath) { entry.path = fullPath; }
+            this.notice = '下载完成：' + entry.fileName;
+            this.control.recordDiagnostic('download:finished ' + entry.fileName);
           }
         } catch (_error) {}
       });
       this.downloadDelegate.onDownloadFailed((webDownloadItem: webview.WebDownloadItem) => {
         try {
-          const guid = webDownloadItem.getGuid();
-          for (let i = 0; i < this.downloadItems.length; i++) {
-            if (this.downloadItems[i].guid === guid) {
-              this.downloadItems[i].status = 'failed';
-              this.control.recordDiagnostic('download:failed ' + this.downloadItems[i].fileName);
-              break;
-            }
+          const entry = this.findDownloadEntry(webDownloadItem);
+          if (entry !== null) {
+            entry.status = 'failed';
+            this.control.recordDiagnostic('download:failed ' + entry.fileName);
           }
         } catch (_error) {}
       });
@@ -989,8 +1157,23 @@ export struct BrowserView {
 
   // 清空 Agent 浏览器自己的 incognito cookie/storage，并把页面退回空白页，
   // 避免上一个会话的页面继续显示给下一个会话。
+  private clearCacheSubdir(subDir: string): void {
+    const cacheDir = this.getCacheDir();
+    if (cacheDir === '') { return; }
+    const dir = cacheDir + '/' + subDir;
+    try {
+      if (!fs.accessSync(dir)) { return; }
+      const names = fs.listFileSync(dir);
+      for (let i = 0; i < names.length; i++) {
+        try { fs.unlinkSync(dir + '/' + names[i]); } catch (_e) {}
+      }
+    } catch (_e) {}
+  }
+
   private clearSessionData(showNotice: boolean): void {
     this.downloadItems = [];
+    this.clearCacheSubdir('browser-screenshots');
+    this.clearCacheSubdir('browser-downloads');
     clearAgentBrowserData();
     this.resetPage();
     if (showNotice) {
@@ -1071,26 +1254,41 @@ export struct BrowserView {
     if (host === 'localhost' || host.endsWith('.localhost')) { return 'loopback'; }
     if (host.endsWith('.local') || host.endsWith('.internal')) { return 'intranet'; }
     if (host.indexOf(':') >= 0) {
-      if (host === '::1' || host === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(host) || /^fe[89ab]/i.test(host)) { return 'loopback'; }
-      if (/^f[cd]/i.test(host)) { return 'intranet'; }
-      if (/^ff/i.test(host)) { return 'invalid'; }
-      const v4mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
-      if (v4mapped) { return this.classifyHost(v4mapped[1]); }
-      const v4hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
-      if (v4hex) {
-        const hi = parseInt(v4hex[1], 16);
-        const lo = parseInt(v4hex[2], 16);
-        return this.classifyHost(((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff));
+      const g = parseIPv6(host);
+      if (g === null) { return 'invalid'; }
+      const allZero = (from: number, to: number): boolean => {
+        for (let i = from; i < to; i++) { if (g[i] !== 0) { return false; } }
+        return true;
+      };
+      if (allZero(0, 7) && (g[7] === 0 || g[7] === 1)) { return 'loopback'; }
+      if (allZero(0, 6)) { return 'invalid'; }
+      if (allZero(0, 5) && g[5] === 0xffff) {
+        const hi = g[6];
+        const lo = g[7];
+        const mapped = this.classifyHost(((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff));
+        return mapped === 'public' ? 'invalid' : mapped;
       }
+      if ((allZero(0, 4) && g[4] === 0xffff && g[5] === 0) || (allZero(0, 3) && g[3] === 0xffff && g[4] === 0 && g[5] === 0)) { return 'invalid'; }
+      if (g[0] === 0x0064 && g[1] === 0xff9b && allZero(2, 6)) { return 'invalid'; }
+      if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) { return 'invalid'; }
+      if (g[0] === 0x2001 && g[1] === 0x0000) { return 'invalid'; }
+      if (g[0] === 0x2002) { return 'invalid'; }
+      if (g[0] === 0x0100 && allZero(1, 4)) { return 'invalid'; }
+      if ((g[0] & 0xfe00) === 0xfc00) { return 'intranet'; }
+      if ((g[0] & 0xffc0) === 0xfe80) { return 'loopback'; }
+      if ((g[0] & 0xffc0) === 0xfec0) { return 'invalid'; }
+      if ((g[0] & 0xff00) === 0xff00) { return 'invalid'; }
       return 'public';
     }
     if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) { return 'invalid'; }
     const parts = host.split('.');
-    if (parts.length === 4 && parts.every((p: string) => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(p))) {
-      const octets: number[] = parts.map((p: string) => {
-        if (/^0x/i.test(p)) { return parseInt(p, 16); }
-        if (p.length > 1 && p.startsWith('0')) { return parseInt(p, 8); }
-        return parseInt(p, 10);
+    const isNum = (part: string): boolean => /^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(part);
+    if (parts.length >= 2 && parts.length <= 3 && parts.every(isNum)) { return 'invalid'; }
+    if (parts.length === 4 && parts.every(isNum)) {
+      const octets: number[] = parts.map((part: string) => {
+        if (/^0x/i.test(part)) { return parseInt(part, 16); }
+        if (part.length > 1 && part.startsWith('0')) { return /^0[0-7]+$/.test(part) ? parseInt(part, 8) : NaN; }
+        return parseInt(part, 10);
       });
       if (octets.some((n: number) => !Number.isFinite(n) || n < 0 || n > 255)) { return 'invalid'; }
       const a = octets[0], b = octets[1];
@@ -1107,6 +1305,7 @@ export struct BrowserView {
       const parsed = new url.URL(target);
       const protocol = parsed.protocol.toLowerCase().replace(/:$/, '');
       if (!(protocol === 'http' || protocol === 'https')) { return false; }
+      if (parsed.username !== '' || parsed.password !== '') { return false; }
       const kind = this.classifyHost(parsed.hostname);
       if (kind === 'public') { return true; }
       if (kind === 'intranet') { return this.allowIntranet || this.allowAllPrivate; }
