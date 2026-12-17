@@ -28,23 +28,31 @@ jobs:
       # 来源：https://api.github.com/repos/actions/checkout/git/ref/tags/v4
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install binutils (readelf)
-        run: sudo apt-get update && sudo apt-get install -y binutils unzip
-      - name: Download release artifacts
+        run: sudo apt-get update && sudo apt-get install -y binutils unzip zstd
+      - name: Download release HAP
         if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
         run: |
-          mkdir -p entry/src/main/resources/rawfile/tools entry/build/default/outputs/default
-          gh release download "$RELEASE_TAG" \
-            --pattern 'official-engine.tar.gz' \
-            --pattern 'npm.tar.gz' \
-            --dir entry/src/main/resources/rawfile/tools \
-            --clobber || echo "::warning::未能从 Release $RELEASE_TAG 下载 tools 归档"
+          mkdir -p entry/build/default/outputs/default
           gh release download "$RELEASE_TAG" \
             --pattern '*.hap' \
             --dir entry/build/default/outputs/default \
-            --clobber || echo "::warning::未能从 Release $RELEASE_TAG 下载 HAP 产物"
+            --clobber
+      - name: Extract runtime archives from release HAP
+        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+        run: |
+          HAPS=(entry/build/default/outputs/default/*.hap)
+          if [ "${#HAPS[@]}" -eq 0 ] || [ ! -f "${HAPS[0]}" ]; then
+            echo "::error::没有可用的 Release HAP，无法提取运行时归档"
+            exit 1
+          fi
+          TOOLS=entry/src/main/resources/rawfile/tools
+          mkdir -p "$TOOLS"
+          for archive in official-engine.tar.gz npm.tar.gz; do
+            unzip -p "${HAPS[0]}" "resources/rawfile/tools/$archive" > "$TOOLS/$archive"
+          done
       - name: Source manifest / archive audit
         run: |
           TOOLS=entry/src/main/resources/rawfile/tools

@@ -19,7 +19,9 @@ if [ -z "$WA" ]; then
   WA="$(mktemp -d "${TMPDIR:-/tmp}/pocket-harness-audit.XXXXXX")"
   OWN_WA=1
 fi
-cleanup() { [ "$OWN_WA" -eq 1 ] && rm -rf "$WA"; }
+cleanup() {
+  if [ "$OWN_WA" -eq 1 ]; then rm -rf "$WA"; fi
+}
 trap cleanup EXIT
 
 [ -f "$HAP" ] || { echo "找不到 HAP：$HAP" >&2; exit 1; }
