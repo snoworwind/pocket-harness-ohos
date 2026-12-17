@@ -400,7 +400,7 @@ Calc PNG 渲染保留原生图块、选表及区域选择。以下各节保留�
 - `docs/BROWSER.md`：预设表改为三档（`auto`、`danger-full-access`、其它不可用），删除
   “`browser_open` 后仍需用户点确认”的描述，写清危险参数在 `auto` 下拒绝、
   `danger-full-access` 下自动放行。
-- `docs/BROWSER-VERIFY.md`：`read-only` 用例改为验证“直接拒绝且不弹面板”，冒烟步骤改为
+- 当时的浏览器验证清单：`read-only` 用例改为验证“直接拒绝且不弹面板”，冒烟步骤改为
   自动确认并重绑。
 
 验证：`node tests/browser-data-isolation.cjs`、`node tests/harmony-browser-integration-static.cjs`
@@ -583,7 +583,7 @@ start? show=true available=true gen=false
 6. **中文长文本输入上限不一致**：插件按 512 字符放行（base64 最多 2048），但 client-relay 与 `BrowserController` 仍卡在 1536，约 385 个汉字以上会报含糊的 `Browser relay request failed`。四层（插件、client-relay、relay、ArkTS）统一为 2048。
 7. **次要边界**：`browser_scroll` 改用固定 `window.scrollTo(0, scrollY±400)`（真机 `controller.scrollBy` 出现报告成功但页面不动）；`fill/type` 按 `maxlength` 截断并返回 `truncated`（之前原生 setter 会绕过 maxlength）；`Tab` 由固定脚本按文档顺序移动焦点；`browser_text` 在 `offset == 200000` 时不再越过预算多返回一段；页面失败状态统一返回明确结果，不再触发 `UNKNOWN`。
 
-同步更新：`plugins/dsh-harmony-browser/observe.js` 及其生成的 `entry/src/main/ets/pages/BrowserObserveScript.ets`、rawfile 副本、`docs/BROWSER.md`、`docs/BROWSER-VERIFY.md`。插件登记升到 `@local/dsh-harmony-browser-v6`（v5 目录在设备上已存在时不会覆盖文件，必须换版本号），`BrowserProfilePatch.ets` 的已知列表保留 v5 以便原地替换。
+同步更新：`plugins/dsh-harmony-browser/observe.js` 及其生成的 `entry/src/main/ets/pages/BrowserObserveScript.ets`、rawfile 副本、`docs/BROWSER.md` 和当时的浏览器验证清单。插件登记升到 `@local/dsh-harmony-browser-v6`（v5 目录在设备上已存在时不会覆盖文件，必须换版本号），`BrowserProfilePatch.ets` 的已知列表保留 v5 以便原地替换。
 
 验证：`node scripts/test.cjs` **295 项 / 289 通过 / 6 项 POSIX-only 跳过 / 0 失败**；浏览器专项 `node --test tests/harmony-browser-*.cjs tests/browser-*.cjs` **117 项全通过**；插件测试 87 项全通过；`node scripts/test-browser-bridge.cjs`、`node scripts/test-browser-control.cjs` 通过；`node scripts/test-fetch-polyfill.cjs` 仍有一项与本轮无关的“undici.fetch 身份不一致”失败（未改 fetch 相关代码）；`npm run secrets:scan` 通过；`runtime-manifest check` 因设备上没有构建归档而跳过。
 
@@ -604,7 +604,7 @@ start? show=true available=true gen=false
 调整：
 - `Browser.ets` 的 `sessionChanged()` 只更新会话标记，不再清 incognito、不再 `resetPage()`；页面与登录态保留。
 - 清理只由状态栏「清数据」和关闭浏览器（`aboutToDisappear`）触发；Agent 中继仍会在会话变化时停止（`Index`），新会话要操作需重新连接。
-- 同步更新内置 `AGENTS.md`（浏览器数据属于浏览器实例，切换 DSH 会话不清）、`docs/BROWSER.md` 的「隔离与限制」、`docs/BROWSER-VERIFY.md` §3.1。
+- 同步更新内置 `AGENTS.md`（浏览器数据属于浏览器实例，切换 DSH 会话不清）、`docs/BROWSER.md` 的「隔离与限制」和当时的浏览器验证清单。
 - `tests/browser-data-isolation.cjs`：改为断言 `sessionChanged()` 内不得出现 `clearSessionData` / `clearAgentBrowserData` / `resetPage`。
 
 验证：`node tests/browser-data-isolation.cjs` 通过；`node scripts/test.cjs` 见下。真机待复验：A 会话登录后切到 B，B 仍看到同一页面与登录态；点「清数据」后清空；关闭浏览器后重新打开是空白页。
@@ -640,7 +640,7 @@ SDK 结论（本机 DevEco 26.0.1 / API 26 的 `@ohos.web.webview.d.ts` 与 `com
 - `node scripts/test.cjs`：290 项 / 287 通过 / 3 失败；3 个失败仍是 `tests/harmony-browser-credentials.cjs` 里与本次改动无关的既有失败（干净 HEAD 上同样失败）。
 - 新增 `tests/browser-data-isolation.cjs`：静态断言 incognito 创建、只清 incognito、会话切换/关闭/手动清理与 GUI 不使用 incognito。
 
-未验收：真机上的 GUI 登录态保持、跨会话无残留、清理后目标站点确实退出登录。按 `docs/BROWSER-VERIFY.md` §3.1 执行。
+未验收：真机上的 GUI 登录态保持、跨会话无残留、清理后目标站点确实退出登录。
 
 > 2026-11-30 后续调整：切换会话不再清数据，也不再重置页面；清理只由关闭浏览器与「清数据」触发。本节中“会话切换会清掉上一个会话的数据”的描述已过时。
 

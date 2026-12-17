@@ -4,7 +4,7 @@
 //   - 清数据只能清 incognito（API 的第二个参数必须为 true），不能清默认 profile；
 //   - 切换会话不得清数据/重置页面（用户可能只是切过去看一眼）；
 //   - 关闭浏览器与手动“清数据”才清 incognito 并把页面退回 about:blank。
-// 真机行为仍需按 docs/BROWSER-VERIFY.md 验证。
+// 静态检查不能替代真机验证，实测结果见 docs/VALIDATION.md。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

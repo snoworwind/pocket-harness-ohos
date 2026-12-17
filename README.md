@@ -20,7 +20,7 @@
 | 我想了解 | 入口 |
 | --- | --- |
 | 日常使用 | [功能与限制](docs/USAGE.md) · [终端](docs/TERMINAL.md) · [浏览器](docs/BROWSER.md) |
-| 权限与兼容性 | [安全边界](docs/SECURITY.md) · [真机验收](docs/VALIDATION.md) · [浏览器验证](docs/BROWSER-VERIFY.md) |
+| 权限与兼容性 | [安全边界](docs/SECURITY.md) · [真机验收](docs/VALIDATION.md) |
 | 参与开发 | [架构](docs/ARCHITECTURE.md) · [工程约定](AGENTS.md) · [组件来源](docs/SOURCES.md) |
 | 阅读源码 | [ArkTS 界面](entry/src/main/ets/) · [插件](plugins/) · [原生运行时](native/) · [构建脚本](scripts/) |
 
