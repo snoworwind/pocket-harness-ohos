@@ -10,7 +10,7 @@ ArkUI Index（只留一个 Web 组件 + 启动状态）
           Web 组件加载 dsh 打印的 http://127.0.0.1:<port>/?token=…
 ```
 
-界面不是自己画的：HAP 里没有会话气泡、审批面板和终端页，只有官方 `@deepseek-ai/dsh` 的浏览器前端。Agent Loop、工具注册、审批、会话存储、工作区浏览、设置页全部由官方 Web GUI 提供；只有**侧栏终端**由本工程用 libvterm 原生绘制。本工程负责四件事：把官方引擎解包到应用沙箱、起一个只监听回环地址的 `dsh web`、用 Web 组件把它显示出来、在右侧栏 tab 的位置叠加原生终端。
+界面不是自己画的：HAP 里没有会话气泡、审批面板和终端页，只有官方 `@deepseek-ai/dsh` 的浏览器前端。Agent Loop、工具注册、审批、会话存储、工作区浏览、设置页全部由官方 Web GUI 提供；只有**侧栏终端**由本工程用 libghostty-vt 原生绘制。本工程负责四件事：把官方引擎解包到应用沙箱、起一个只监听回环地址的 `dsh web`、用 Web 组件把它显示出来、在右侧栏 tab 的位置叠加原生终端。
 
 ## 启动时序
 
@@ -80,7 +80,7 @@ Mate 80 Pro Max 真机实测普通冷启动（不含首次解包或运行时变�
 - 不包含应用 `versionName`：只改 ArkTS/UI 时复用旧运行时；
 - 不包含绝对路径：换构建目录或构建机不会误换版本。
 
-例如，HAR 将 `native/terminal/terminal_napi.cpp` 编译为 `libdsh_terminal.so`，由 `Terminal.ets` 直接导入。修改终端实现后应干净构建并覆盖安装 HAP。验证更新时可对比 HAP 内的库与构建后已剥离符号的库，`runtime-manifest.json` 的版本只反映上述摘要输入的变化。下次发布需同步重建原生库 ZIP。
+例如，HAR 将 `native/terminal/terminal_napi.cpp`、`terminal_core.cpp` 与 `libghostty-vt/prebuilt/lib/<abi>/libghostty-vt.a` 链接为 `libdsh_terminal.so`，由 `Terminal.ets` 直接导入。libghostty-vt 静态库由 `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Docker 容器内生成（见 [docs/TERMINAL.md](TERMINAL.md)），不入库；缺失时 CMake 会直接失败并提示。修改终端实现后应干净构建并覆盖安装 HAP。验证更新时可对比 HAP 内的库与构建后已剥离符号的库，`runtime-manifest.json` 的版本只反映上述摘要输入的变化。下次发布需同步重建原生库 ZIP。
 
 工作流：
 

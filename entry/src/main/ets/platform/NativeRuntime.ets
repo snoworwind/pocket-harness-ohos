@@ -1187,7 +1187,7 @@ export class NativeRuntime {
       'jq.txt', 'leancrypto.txt', 'leancrypto-BSD.txt',
       'leancrypto-GPL-2.0.txt', 'less.txt', 'libarchive.txt',
       'libjpeg-turbo.txt', 'libpng.txt', 'libtomcrypt.txt',
-      'libtommath.txt', 'libvterm.txt', 'libwebp.txt',
+      'libghostty-vt.txt', 'libtommath.txt', 'libwebp.txt',
       'libxml2.txt', 'libxslt.txt', 'lxml.txt', 'mbedtls.txt',
       'ncurses.txt', 'oniguruma.txt', 'openpyxl.txt',
       'openssh.txt', 'pcre2.txt', 'pillow.txt',

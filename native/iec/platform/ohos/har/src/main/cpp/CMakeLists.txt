@@ -95,23 +95,42 @@ iec_link_hardening(ncploader PRIVATE)
 
 # Build the terminal from source as part of every HAP build. Otherwise a stale
 # library left in obj/ can silently ship without changes to the NAPI wrapper.
+# The VT engine is libghostty-vt (see native/terminal/libghostty-vt/README.md). Its static
+# archive and headers are produced inside a fresh WSL Docker container by
+# scripts/build-terminal-libghostty-vt-docker.sh; they are gitignored and must
+# exist before hvigor runs CMake.
 set(DSH_TERMINAL_ROOT "${IEC_ROOT}/../terminal")
+set(DSH_GHOSTTY_VT_ROOT "${DSH_TERMINAL_ROOT}/libghostty-vt")
+if(OHOS_ARCH)
+    set(DSH_GHOSTTY_VT_ABI "${OHOS_ARCH}")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|arm64-v8a)$")
+    set(DSH_GHOSTTY_VT_ABI "arm64-v8a")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(DSH_GHOSTTY_VT_ABI "x86_64")
+else()
+    message(FATAL_ERROR "dsh_terminal: unsupported OHOS ABI '${CMAKE_SYSTEM_PROCESSOR}'")
+endif()
+set(DSH_GHOSTTY_VT_LIB
+    "${DSH_GHOSTTY_VT_ROOT}/prebuilt/lib/${DSH_GHOSTTY_VT_ABI}/libghostty-vt.a")
+if(NOT EXISTS "${DSH_GHOSTTY_VT_LIB}")
+    message(FATAL_ERROR
+        "dsh_terminal: missing ${DSH_GHOSTTY_VT_LIB}\n"
+        "Run scripts/build-terminal-libghostty-vt-docker.sh in WSL first "
+        "(it builds inside a fresh Docker container).")
+endif()
 add_library(dsh_terminal SHARED
     "${DSH_TERMINAL_ROOT}/terminal_napi.cpp"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/encoding.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/keyboard.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/mouse.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/parser.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/pen.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/screen.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/state.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/unicode.c"
-    "${DSH_TERMINAL_ROOT}/libvterm/src/vterm.c")
-target_include_directories(dsh_terminal PRIVATE "${DSH_TERMINAL_ROOT}/libvterm/include")
-target_link_libraries(dsh_terminal PRIVATE libace_napi.z.so)
+    "${DSH_TERMINAL_ROOT}/terminal_core.cpp")
+target_include_directories(dsh_terminal PRIVATE
+    "${DSH_TERMINAL_ROOT}"
+    "${DSH_GHOSTTY_VT_ROOT}/prebuilt/include")
+target_link_libraries(dsh_terminal PRIVATE
+    libace_napi.z.so
+    "${DSH_GHOSTTY_VT_LIB}")
 iec_compile_hardening(dsh_terminal PRIVATE)
 iec_link_hardening(dsh_terminal PRIVATE)
 if(IEC_CC_HAS_FILE_PREFIX_MAP)
-    target_compile_options(dsh_terminal PRIVATE "-ffile-prefix-map=${DSH_TERMINAL_ROOT}=/build/terminal")
+    target_compile_options(dsh_terminal PRIVATE
+        "-ffile-prefix-map=${DSH_TERMINAL_ROOT}=/build/terminal"
+        "-ffile-prefix-map=${DSH_GHOSTTY_VT_ROOT}=/build/ghostty-vt")
 endif()
-
