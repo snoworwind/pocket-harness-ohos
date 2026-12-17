@@ -70,7 +70,68 @@ if [[ "${SKIP_TOOLCHAIN:-0}" != 1 ]]; then
   fi
 fi
 
-run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
+# A completed configure is the checkpoint: make may still be downloading or
+# compiling. Hash the prepared tree (including generated configuration), not
+# just HEAD: core normally comes from a tarball and patches are uncommitted.
+checkpoint=$LO_WORK/.lo-configured.sha256
+fingerprint() {
+  "$PYTHON" - "$ROOT" "$SRC" <<'PY'
+import hashlib, os, stat, subprocess, sys
+from pathlib import Path
+
+root, src = map(Path, sys.argv[1:])
+digest = hashlib.sha256()
+
+def add(value):
+    digest.update(os.fsencode(value) + b'\0')
+
+def visit(path):
+    mode = path.lstat().st_mode
+    add(path)
+    add(str(mode))
+    if stat.S_ISLNK(mode):
+        add(os.readlink(path))
+    elif stat.S_ISREG(mode):
+        with path.open('rb') as f:
+            add(hashlib.file_digest(f, 'sha256').hexdigest())
+    elif stat.S_ISDIR(mode):
+        for child in sorted(path.iterdir()):
+            if child.name != '.git' and child not in outputs:
+                visit(child)
+    else:
+        raise SystemExit(f'Unexpected source file: {path}')
+
+core = src / 'core'
+outputs = {core / d for d in ('workdir', 'workdir_for_build', 'instdir',
+                             'instdir_for_build', 'external/tarballs')}
+for key in ('LO_CORE_REVISION', 'LO_CORE_TARBALL_SHA256', 'AIRWORD_REVISION',
+            'KIT_REVISION', 'OHOS_SDK', 'OHOS_LLVM_BIN', 'PYTHON', 'HOME',
+            'CC_FOR_BUILD', 'CXX_FOR_BUILD', 'PKG_CONFIG_FOR_BUILD',
+            'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS', 'LO_ASAN', 'LO_ENABLE_PDFIUM'):
+    add(key)
+    add(os.getenv(key, ''))
+for name in ('native/libreoffice/build.sh', 'native/libreoffice/patches',
+             'scripts/prepare-libreoffice-ohos.py', 'scripts/configure-libreoffice-ohos.sh',
+             'native/iec/scripts/optional/node-ohos/libcxx_abi_compat.cc'):
+    visit(root / name)
+for tree in (core, src / 'airword', src / 'kit'):
+    if (tree / '.git').exists():
+        add(subprocess.check_output(['git', '-C', tree, 'rev-parse', 'HEAD']))
+    visit(tree)
+print(digest.hexdigest())
+PY
+}
+
+if [[ -s "$checkpoint" && -s "$SRC/core/config_host.mk" && -s "$SRC/core/Makefile" ]] &&
+   current=$(fingerprint) && [[ "$current" =~ ^[0-9a-f]{64}$ ]] &&
+   [[ "$(<"$checkpoint")" == "$current" ]]; then
+  echo '== resume configured LibreOffice tree (prepare/configure unchanged)'
+else
+  if [[ -e "$checkpoint" ]]; then
+    echo '== checkpoint invalid; running normal prepare (use a clean LO_WORK if already patched)' >&2
+    rm -f -- "$checkpoint"
+  fi
+  run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   "$SRC/core" "$SRC/airword" "$SRC/kit" \
   --extra-patches "$ROOT/native/libreoffice/patches/0001-ohos-build-fixes.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0002-dsh-pdf-rendering.patch" \
@@ -101,7 +162,12 @@ run prepare "$PYTHON" "$ROOT/scripts/prepare-libreoffice-ohos.py" \
   --extra-patches "$ROOT/native/libreoffice/patches/0027-office-calc-metadata-and-formula-prefix.patch" \
   --extra-patches "$ROOT/native/libreoffice/patches/0028-office-odf-export-statistics.patch"
 
-run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
+  run configure bash "$ROOT/scripts/configure-libreoffice-ohos.sh" "$SRC/core"
+  current=$(fingerprint)
+  tmp=$(mktemp "$checkpoint.XXXXXX")
+  printf '%s\n' "$current" >"$tmp"
+  mv -f -- "$tmp" "$checkpoint"
+fi
 
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
   echo "== make -j$JOBS"

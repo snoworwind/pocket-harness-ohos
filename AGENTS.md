@@ -46,6 +46,12 @@ node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配
 
 ### WSL / Linux（原生库）
 
+全量 ARM64 构建优先使用 `bash scripts/build-all-native-linux.sh -j 4`（独立 Ubuntu 24.04 x86_64，安装系统依赖和第三方软件源，详见 [README](README.md#构建与签名)）。使用当前检出，不自动切分支；首次生成 `native/iec/scripts/env.sh`，已有手写配置需先备份移走。不要与单库构建并发写同一棵树。
+
+- 用 `--list-steps` 查阶段名。默认 `NATIVE_ROOT=/var/tmp/deepseek-harmony-native`，看 `logs/build-all/master.log`、同目录子日志及 `.build-all-state/*.done`。同版本同环境直接重跑；标记不追踪所有输入，换分支、工具链或 SDK 时用独立的干净工作副本和构建目录。`--from-step node --force` 从 node 起忽略阶段标记，不清空子项目缓存。`--only-step` 不会自动补前置依赖。
+- LibreOffice 默认 `LO_WORK=/build/libreoffice`。已完成 configure 且源码、补丁和配置指纹相符时可续编；旧树无指纹或不匹配且已打补丁时，换新的 `--lo-work`，不要强行写标记。`--skip-libreoffice` 同时跳过 pack，不能作为发布验收。
+- `--refresh-ship-list` 会从完整引擎的 sdk/web dump 生成并自检 `scripts/engine-ship-files.txt`，仅在确认依赖变化时显式使用。不要手改清单或关闭审计。全量验收检查 20 个阶段标记、最后一次退出码及 `pack` 的运行时清单、双配置比对与发布审计日志；需要重新验收已有产物时用 `--only-step pack`。
+
 `native/iec` 的算法/服务端可在宿主测试；交叉编译需要 OHOS SDK 与构建根目录：把 `native/iec/scripts/env.sh.example` 复制为 `native/iec/scripts/env.sh`，按本机情况设置 `OHOS_SDK`、`NATIVE_BASE` 等路径。
 - **Node / 引擎版本唯一真源**：Node 版本以 `native/iec/scripts/lib/node-version.sh`（`NODE_VERSION`）为准，引擎版本以 `scripts/pack-native.sh`（`ENGINE_VERSION`）为准。若本机存在多套构建树（例如旧版 Node 与新版 Node 共存），重编 `libnode.so`、`pty.node`、`harmony_image.node` 或执行 `pack-native.sh` 前必须先核对 `NATIVE_ROOT`、`IEC_NODE_SRC`、`IEC_NODE_BUILD` 与当前 `NODE_VERSION` / `ENGINE_VERSION` 一致（相关脚本已内置版本强校验，不匹配会直接失败）。
 - **`iec/scripts/env.sh` 覆写顺序**：在机器本地的 `iec/scripts/env.sh` 中，若需要 `source env.sh.example`，必须先设置 `OHOS_SDK` 等本地覆盖值再 `source env.sh.example`；反之 `env.sh.example` 里的 `${OHOS_SDK:-/apps/harmony/...}` 会先把默认路径填进去，导致后面的 `: "${OHOS_SDK:=...}"` 失效。

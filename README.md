@@ -44,6 +44,20 @@ docs/                 架构说明、真机验收、组件来源与安全边界�
 
 ### 1. 原生运行时（WSL / Linux）
 
+**从源码一键构建 ARM64**：在独立的 Ubuntu 24.04 x86_64 容器或虚拟机中，进入本仓库的 Linux 工作副本（建议 `/build/pocket-harness-ohos`，使用 LF、路径不含空格）。[构建脚本](scripts/build-all-native-linux.sh) 会使用 root 或 sudo 安装系统依赖、添加 LLVM 和 NodeSource 等软件源、下载 SDK 和工具链，并写入本地 IEC 配置。建议预留 150 GiB 磁盘、16 GiB 内存和额外交换空间。不要直接在存放签名材料的工作副本中运行。
+
+```bash
+bash scripts/build-all-native-linux.sh -j 4
+```
+
+脚本按 20 个阶段构建 Node、原生插件、命令库及 LibreOffice，再打包到 `entry/libs/arm64-v8a/` 和 `entry/src/main/resources/rawfile/tools/`，检查清单、SDK/Web 引擎配置和发布资产。**不生成或签名 HAP**。在另一台机器构建 HAP 时，同步这两处的构建产物和生成的运行时清单，保留源码插件。
+
+- 网络受限时可加 `--use-cn-mirror`（LLVM、Go、Rustup；仍需访问 GitHub 和 npm）。可分别设置 `JOBS=8 NODE_JOBS=4 LO_JOBS=4` 代替 `-j 4`。
+- 中断后在同一环境重跑原命令。默认日志在 `/var/tmp/deepseek-harmony-native/logs/build-all/master.log`，LibreOffice 详细进度在 `/build/libreoffice/logs/make.log`。容器需保留自身及 `/build`、`/var/tmp` 数据。
+- `--list-steps` 列出阶段，`--only-step pack` 在已有完整产物上重新打包。若引擎清单因 npm 传递依赖变化而不匹配，优先还原依赖；确认接受变化后在原命令追加 `--refresh-ship-list`，检查 `git diff -- scripts/engine-ship-files.txt`。更多选项见 `--help`。
+
+**手动分步构建**（已配置工具链时）：
+
 ```bash
 bash native/toolchain/build-node24.sh        # Node 26.15.0（--jitless）
 bash native/build-bash.sh                    # Bash 5.3

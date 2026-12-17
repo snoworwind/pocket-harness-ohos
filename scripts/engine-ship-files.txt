@@ -504,6 +504,16 @@
 @aws-sdk/core/dist-es/submodules/account-id-endpoint/AccountIdEndpointModeConstants.js
 @aws-sdk/core/dist-es/submodules/account-id-endpoint/NodeAccountIdEndpointModeConfigOptions.js
 @aws-sdk/core/dist-es/submodules/account-id-endpoint/index.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/CredentialRefreshLifecycle.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/Mutex.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/classifyCredentialCacheState.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/constants.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/createCredentialRefreshProvider.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/createProfileKeyedRefreshProvider.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/memoizeFactory.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/types.js
+@aws-sdk/core/dist-es/submodules/client/credential-refresh/unrecoverable.js
+@aws-sdk/core/dist-es/submodules/client/credentialRequestTimeout.js
 @aws-sdk/core/dist-es/submodules/client/emitWarningIfUnsupportedVersion.js
 @aws-sdk/core/dist-es/submodules/client/getDefaultSocketTimeout.js
 @aws-sdk/core/dist-es/submodules/client/index.browser.js
@@ -511,6 +521,8 @@
 @aws-sdk/core/dist-es/submodules/client/index.native.js
 @aws-sdk/core/dist-es/submodules/client/longPollMiddleware.js
 @aws-sdk/core/dist-es/submodules/client/middleware-host-header/hostHeaderMiddleware.js
+@aws-sdk/core/dist-es/submodules/client/middleware-logger/lazyLog.browser.js
+@aws-sdk/core/dist-es/submodules/client/middleware-logger/lazyLog.js
 @aws-sdk/core/dist-es/submodules/client/middleware-logger/loggerMiddleware.js
 @aws-sdk/core/dist-es/submodules/client/middleware-recursion-detection/configuration.js
 @aws-sdk/core/dist-es/submodules/client/middleware-recursion-detection/getRecursionDetectionPlugin.browser.js
@@ -523,6 +535,7 @@
 @aws-sdk/core/dist-es/submodules/client/middleware-user-agent/constants.js
 @aws-sdk/core/dist-es/submodules/client/middleware-user-agent/encode-features.js
 @aws-sdk/core/dist-es/submodules/client/middleware-user-agent/user-agent-middleware.js
+@aws-sdk/core/dist-es/submodules/client/ncDefaultConfigProvider.js
 @aws-sdk/core/dist-es/submodules/client/region-config-resolver/awsRegionConfig.js
 @aws-sdk/core/dist-es/submodules/client/region-config-resolver/extensions.js
 @aws-sdk/core/dist-es/submodules/client/region-config-resolver/stsRegionDefaultResolver.browser.js
@@ -562,6 +575,7 @@
 @aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/clock-skew-defaults.js
 @aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/clock-skew-node-config.js
 @aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/index.js
+@aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/invalidateRejectedCredentials.js
 @aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/resolveAwsSdkSigV4AConfig.js
 @aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/resolveAwsSdkSigV4Config.js
 @aws-sdk/core/dist-es/submodules/httpAuthSchemes/index.browser.js
@@ -9799,6 +9813,7 @@
 @smithy/core/dist-es/submodules/cbor/codec-v2/CborShapeSerializer2.js
 @smithy/core/dist-es/submodules/cbor/index.js
 @smithy/core/dist-es/submodules/cbor/parseCborBody.js
+@smithy/core/dist-es/submodules/checksum/ShaWebCryptoOptions.js
 @smithy/core/dist-es/submodules/checksum/chunked-blob-reader/chunked-blob-reader.js
 @smithy/core/dist-es/submodules/checksum/chunked-blob-reader/chunked-blob-reader.native.js
 @smithy/core/dist-es/submodules/checksum/crc32/Crc32Js.js
