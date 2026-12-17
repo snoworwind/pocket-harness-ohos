@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
 
     const TAB_ID = 'harmony-native-terminal';
     const TAB_KIND = 'terminal-harmony';
-    // 壳层只有一路原生终端（一个 PTY + 一块 libvterm 画面），所以所有桥消息
+    // 壳层只有一路原生终端（一个 PTY + 一块 libghostty-vt 画面），所以所有桥消息
     // 都用固定 owner：标签 id 由页面内核生成，随版本/恢复策略变化，不能当键用。
     const OWNER = TAB_ID;
 

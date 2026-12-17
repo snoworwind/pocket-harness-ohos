@@ -69,7 +69,8 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | Git LFS | 源码，<https://github.com/git-lfs/git-lfs> | MIT | `LICENSES/git-lfs.txt` |
 | Go runtime（gh/git-lfs 静态链接） | 随 Go 工具链 | BSD-3-Clause | `LICENSES/Go-BSD.txt` |
 | diff / nc / hexdump 命令 | 本仓库 `native/iec/scripts` | MIT | `LICENSE` |
-| libvterm | 随仓库源码 | MIT | `LICENSES/libvterm.txt` |
+| libghostty-vt（静态链接进 `libdsh_terminal.so`） | 1.1.0，<https://lib.ghostty.org/vt/>（源码包 SHA-256 `e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570`） | MIT | `LICENSES/libghostty-vt.txt` |
+| libghostty-vt 随源码/依赖包的第三方代码（Highway 1.2.0、simdutf 9.0.0、uucode 0.2.0、Wuffs 0.4.0-alpha.10、translate_c 2.0.0） | 随 libghostty-vt 1.1.0 发布包；Highway 为 Apache-2.0 OR BSD-3-Clause，simdutf/Wuffs 为 Apache-2.0 OR MIT，uucode 为 MIT AND Unicode-3.0，translate_c 为 MIT（仅构建期使用） | 见左（部分依赖可按构建选项裁剪） | 上游 `deps/libghostty-vt-third-party.json` 及依赖包内 `LICENSE` |
 | libc++（`libc++_shared.so`） | DevEco Studio SDK 自带 | Apache-2.0 WITH LLVM-exception | `LICENSES/Apache-2.0-LLVM.txt` |
 | LibreOffice（headless 运行时，`libsofficeapp.so` 等） | 27.2.0.0.alpha0+（core `4f8889f928840ed79f608083640e178becc96292`） | MPL-2.0 | `LICENSES/MPL-2.0.txt`；运行时内另带 LibreOffice 自带的 `LICENSE`/`NOTICE` |
 | IEC / Bettersh | 本仓库 `native/iec` | MIT | `native/iec/LICENSE`、`native/BETTERSH-LICENSE` |
@@ -198,7 +199,7 @@ MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
 本应用在打包 `@deepseek-ai/dsh` `0.3.0-rc.2` 引擎归档与配置 profile 时做了以下调整：
 
 1. 在 profile 里新增客户端/宿主插件：
-   - `@local/dsh-harmony-terminal`：把右侧栏终端交给系统原生 libvterm 渲染；
+   - `@local/dsh-harmony-terminal`：把右侧栏终端交给系统原生 libghostty-vt 渲染；
    - `@deepseek-ai/dsh-harmony-compat`：提供后台保活、系统栏切换、内网访问开关、返回手势浮层状态上报与引用浮层定位；
    - `@local/dsh-harmony-browser-v7`（`plugins/dsh-harmony-browser`）：提供隔离 ArkWeb 的 Agent 浏览器工具与中继；
 2. 在 profile 补丁里禁用自带 Web 终端插件（`ui-sidebar-terminal`），因为它依赖的常规 PTY 在鸿蒙沙箱内不可用；

@@ -2,6 +2,25 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-17 · 版本升至 0.2.2.2（22）并在 Windows 构建 HAP（构建通过，用户真机验证终端正常）
+
+- **版本**：`AppScope/app.json5` 的 `versionName` 从 `0.2.2.1` 升至 `0.2.2.2`，`versionCode` 从 21 升至 22；`README.md`、`README.en.md` 版本表同步更新。
+- **构建**：按用户确认可在 Windows 端构建 HAP，执行 `node scripts/build.mjs --clean --deveco-home "D:\D Program Files\DevEco Studio"`；运行时清单保持 `0.3.0-rc.2-5bd0ceddb0b3`，hvigor `assembleHap` 成功（`BUILD SUCCESSFUL in 35 s 600 ms`）。终端依赖 `libghostty-vt.a` 仍来自 WSL 全新 Docker 容器构建（`native/terminal/libghostty-vt/prebuilt/`，不入库），HAR CMake 在干净构建中重新编译并链接 `libdsh_terminal.so`。
+- **产物**：`entry/build/default/outputs/default/entry-default-unsigned.hap`（`301,916,942` B，SHA-256 `5077c93edaf835181321163eb309650d4de7cef2e9fcc9557aa85d57584f1a01`）；`entry-default-signed.hap`（`302,640,940` B，SHA-256 `f703f71539a985118787e7d5716f7436516d436f77f62d22dff56bb5e3fb1e3e`）。
+- **HAP 内核对**：`module.json` 为 `versionName: 0.2.2.2`、`versionCode: 22`；`libs/arm64-v8a/libdsh_terminal.so` 为 `1,121,736` B（SHA-256 `90f002261845edf3f866275de7388d22f6401a94435fa75d78199383b427b7a3`），导出 `ghostty_terminal_new` 与 `RegisterDshTerminalModule`，`NEEDED` 为 `libace_napi.z.so`、`libc++_shared.so`、`libc.so`，HAP 内无 libvterm 文件/符号；`resources/rawfile/notices/LICENSES/libghostty-vt.txt` 已随包。
+- **真机覆盖安装（已验证）**：`hdc install -r entry-default-signed.hap` 返回 `install bundle successfully.`；`bm dump -n com.snoworwind.phoh` 显示 `versionName: 0.2.2.2`、`versionCode: 22`。
+- **真机终端验证（用户报告，已验证）**：覆盖安装 `0.2.2.2` 后，用户实测右侧栏终端正常（libghostty-vt 内核）。本记录以用户报告为准；未逐项记录输入法、全屏 TUI、回滚 reflow 等细分场景。
+
+## 2026-12-17 · 侧栏终端从 libvterm 迁移到 libghostty-vt（Docker 交叉构建已验证，真机未验收）
+
+- **分支与改动**：新建分支 `feat/terminal-libghostty-vt`；删除 `native/terminal/libvterm/`（21 个文件）与 `LICENSES/libvterm.txt`；新增 `native/terminal/terminal_core.{h,cpp}`、`native/terminal/tests/terminal_core_selftest.cpp`、`native/terminal/libghostty-vt/README.md`、`native/terminal/scripts/build-libghostty-vt-container.sh`、`scripts/build-terminal-libghostty-vt-docker.sh`。`terminal_napi.cpp` 保留原 10 个 NAPI 导出与 16 字节 cell 布局，内部改为调用 libghostty-vt；HAR CMake 改为编译 `terminal_napi.cpp` + `terminal_core.cpp` 并静态链接 `libghostty-vt.a`。
+- **固定依赖**：libghostty-vt `1.1.0`（源码包 SHA-256 `e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570`，离线 Zig 依赖包 SHA-256 `a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8`），Zig `0.17.1`（x86_64 Linux 包 SHA-256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`）。
+- **全新 Docker 构建（已通过）**：在 WSL 启动全新的 `ubuntu:24.04` 容器 `dsh-libghostty-vt-20261217231220-567471`（`--rm`，结束后自动删除；仓库以只读、OHOS Linux SDK 以只读挂载），容器内下载并校验上述 Zig/源码/依赖包，并行执行 `zig build -Demit-lib-vt`：`aarch64-linux-musl`、`x86_64-linux-musl`、宿主 `x86_64-linux-gnu`，参数为 `-Dcpu=baseline -Doptimize=ReleaseSmall -Dsimd=true -Dvt-features=-all,+render-state,+grid-introspection`。产出 `libghostty-vt.a`：arm64 `1,754,692` B，x86_64 `1,916,696` B；头文件与静态库写入 `native/terminal/libghostty-vt/prebuilt/`（`.gitignore` 忽略，不入库）。**所有编译工作均在容器内执行，未使用 WSL/Windows 宿主工具链。**
+- **容器内宿主自测（已通过）**：`terminal_core_selftest.cpp` 用 g++ `-fsanitize=address,undefined` 编译并链接宿主机 Zig 库，7 组测试全部通过（`terminal_core_selftest: all tests passed`），覆盖纯文本/cursor、SGR 属性与真彩色、宽字符、回滚与 resize、DSR/DA 回复、备用屏、非法输入与缓冲区。`readOutput` 只排空终端查询回复。
+- **容器内 OHOS 交叉链接验证（已通过）**：用 Linux OHOS SDK 的 `clang++ --target=aarch64-linux-ohos` 与 `x86_64-linux-ohos` 分别编译 `terminal_core.cpp`/`terminal_napi.cpp`，链接 `libghostty-vt.a`、`-lace_napi.z -lc++_shared`，以 `-Wl,-z,defs -Wl,--no-undefined` 通过；产物 `verify/arm64-v8a/libdsh_terminal.so`（`1,248,272` B，ELF64 AArch64）与 `verify/x86_64/libdsh_terminal.so`（`1,364,920` B，ELF64 x86-64），`NEEDED` 均为 `libace_napi.z.so`、`libc++_shared.so`、`libc.so`。原 `libdsh_terminal.so` 为 `463,728` B（debug 构建目录），体积增加来自 libghostty-vt 内核。
+- **仓库检查**：`node scripts/test.cjs` 在 Windows 宿主上为 `379 通过 / 68 跳过 / 1 失败`；唯一失败是既有的 `plugins/dsh-harmony-browser/test.mjs:199` 在 Windows 临时目录创建符号链接 `EPERM`，与本次终端改动无关（本轮未修改该插件）。`node scripts/test-fetch-polyfill.cjs` 全部通过；`node tests/fetch-redirect.cjs` 全部通过；`node scripts/runtime-manifest.mjs check` → `OK 0.3.0-rc.2-5bd0ceddb0b3`；`npm run secrets:scan` 未发现敏感文件；`node --test tests/notices-sync.cjs` 4 项通过（第三方声明/许可证/rawfile 副本/NativeRuntime 回退清单一致）。
+- **HAP 与真机未验收**：遵照“编译必须在 WSL 全新 Docker 环境”的要求，本轮没有在 Windows/DevEco 上运行 hvigor 打包 HAP（HAR CMake 的 Windows 编译路径未实际跑过），也没有连接真机安装。设备端待验收项：ArkTS Canvas 绘制与 cursor、输入法/回车提交、`Ctrl-Z`/作业控制、resize 后 reflow 与回滚宽度、全屏 TUI（vim 等）、备用屏退出恢复以及多次开关终端的资源释放。当前 cell 仍只存单个 `u32` 基础码点，组合字符/emoji/彩色下划线/鼠标/剪贴板的完整支持不在本次验收范围。
+
 ## 2026-12-17 · ArkWeb 离线误报导致冷启动连接异常（真机已验证）
 
 真机每次冷启动 `0.2.2.1` 都在启动页停留较久，进入主界面后左下角显示「连接异常，刷新重试」，手动刷新即可恢复会话。启动页的 60 秒与 120 秒超时兜底只是让主界面延迟出现，并非根因。

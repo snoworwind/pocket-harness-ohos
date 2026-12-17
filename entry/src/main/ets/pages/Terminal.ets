@@ -274,7 +274,7 @@ export struct TerminalView {
       hilog.info(0, 'DSH_TERM', 'create screen');
       this.handle = term.create(this.cols, this.rows) as number;
       hilog.info(0, 'DSH_TERM', 'screen created: %{public}s', this.handle.toString());
-      if (this.handle === 0) { this.exited = true; this.status = 'libvterm 初始化失败'; return; }
+      if (this.handle === 0) { this.exited = true; this.status = 'libghostty-vt 初始化失败'; return; }
       this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
       hilog.info(0, 'DSH_TERM', 'start bash');
       const env: Record<string, string> = {};

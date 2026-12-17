@@ -7,7 +7,7 @@
 ## 1. 项目形态
 
 - HarmonyOS 应用（bundleName 见 `AppScope/app.json5`）：ArkUI 外壳 + 官方 DeepSeek Harness Web GUI。
-- 进程模型：`Index` → `NativeRuntime` → 启动 IEC 原生执行/终端服务 → `node engine/bin.js --profile web` → ArkWeb 加载 `http://127.0.0.1:<port>`；右侧栏终端由 libvterm 原生绘制。
+- 进程模型：`Index` → `NativeRuntime` → 启动 IEC 原生执行/终端服务 → `node engine/bin.js --profile web` → ArkWeb 加载 `http://127.0.0.1:<port>`；右侧栏终端由 libghostty-vt 原生绘制。
 - 运行时目录：`filesDir/runtime-<manifest.version>/`，每次清单版本变化会在设备上整棵重解包并清理旧目录；`harness-home/` 保存会话/设置，升级不删。
 - 命令不是 ELF：每个命令是 `runtime-<ver>/bin/<name>` 的 `#IECSOv2` 文本启动器，指向随 HAP 安装的 `.so` 与入口符号，由 IEC 执行服务装载。
 - 应用启动时会往 `$DSH_HOME/AGENTS.md` 写入一份**内置全局说明**，并把 Pocket Harness 内置技能同步到 `$DSH_HOME/skills/pocket-harness-*/SKILL.md`（均校验并覆盖，内容相同则不重写）。`AGENTS.md` 只保留每次对话都需要的短信息和技能导航，详细用法放 `rawfile/agents/skills/`，由 DSH 官方 `$DSH_HOME/skills` 发现机制按需告知模型。用户/项目规则应写在工作区的 `AGENTS.md`，不要改这些内置文件。写说明时优先正写“能做什么、怎么做”；缺失项只在不说会导致踩坑时才点名。
@@ -20,7 +20,7 @@
 | `entry/src/main/ets/platform/NativeRuntime.ets` | 运行时准备、命令启动器、环境变量、Web 服务启动 |
 | `native/iec/` | IEC 原生执行核：exec/tty/fs shim、loader、服务端、OHOS HAR |
 | `native/iec/platform/ohos/har/` | `libiec_server.so`、`libdsh_terminal.so`、`libncploader.so` 的构建与 rawfile |
-| `native/terminal/` | libvterm 终端 |
+| `native/terminal/` | libghostty-vt 终端（`terminal_core.*` 状态适配、`terminal_napi.cpp` NAPI 封装、`libghostty-vt/prebuilt/` 为 WSL 全新 Docker 生成的静态库与头文件，被 gitignore） |
 | `plugins/` | DSH 侧插件（harmony-compat、终端、自动审核等） |
 | `scripts/` | 构建、打包、清单、测试脚本 |
 | `docs/` | ARCHITECTURE / VALIDATION / SOURCES / X86_64-BUILD 等 |
@@ -114,6 +114,7 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 ### 3.5 其它不可回退点
 
 - `node-pty` 的 `pty.node` 必须链接 tty+exec shim 并用 `--wrap` 接管 `forkpty/openpty/posix_openpt/execvp`，不能用 libc 直连。
+- 终端内核使用 libghostty-vt；其静态库与头文件由 `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Docker 容器内用 Zig 0.17.1 生成到 `native/terminal/libghostty-vt/prebuilt/`（不入库），HAP 构建前须先运行该脚本；不要改回把预编译 `.a` 提交入库或依赖 Windows 本机编译终端依赖。`terminal_core.*` 与 `terminal_napi.cpp` 的宿主自测也在该容器内执行。
 - 所有 C++ 产物（`libnode.so`、`pty.node`、`require_builtin.node`）必须用 libc++ 22 头文件 + `_LIBCPP_ABI_NAMESPACE __n1` 编译（SDK 的 `libc++_shared.so` 只导出 `__n1`）。
 - C++ 服务端逻辑保持“纯函数可测”：路由/解析的判据放 `exec_route.cpp`、`path_resolver.cpp`，宿主测试在 `native/iec/tools/*selftest*`。
 - ArkTS 中加新环境变量时放在 `NativeRuntime.buildEnv()`；设备端不存在的绝对路径不要写进二进制。

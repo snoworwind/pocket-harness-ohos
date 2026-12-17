@@ -48,10 +48,14 @@ x86_64 模拟器运行时构建见 [docs/X86_64-BUILD.md](X86_64-BUILD.md)。
 **从源码构建**：在 Windows、macOS 或 Linux 上安装 Node 18+ 和 DevEco Studio，从仓库根目录执行：
 
 ```bash
+# 先在 WSL 中生成终端内核 libghostty-vt 静态库（全新 Docker 容器内编译，产物不入库）
+wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
+# 再构建 HAP
 node scripts/build.mjs --deveco-home "<DevEco 安装目录>"
 node scripts/build.mjs --clean               # 改动原生库或归档后使用
 ```
 
+- `libdsh_terminal.so` 现在由 `terminal_napi.cpp` + `terminal_core.cpp` 静态链接 `libghostty-vt.a`；`native/terminal/libghostty-vt/prebuilt/` 不存在时 hvigor/CMake 会报错并提示先运行上面的 Docker 脚本（详见 [终端文档](TERMINAL.md)）。
 - `build-profile.json5` 已由 `.gitignore` 忽略，首次构建由 `build-profile.example.json5` 生成；需在本地配置调试签名（含设备 UDID）。
 - **release 签名的 HAP 无法通过 `hdc install` 安装**（会报 `9568322`）；GitHub Release 提供未签名 arm64 HAP，需自行用调试证书签名安装。
 

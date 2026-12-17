@@ -2,14 +2,14 @@
 
 [项目首页](../README.md) · [English](USAGE.en.md)
 
-把**官方 DeepSeek Harness** 搬进鸿蒙应用：界面直接使用官方 Web GUI（`dsh --profile web`），Agent Loop、工具调用、审批、会话与工作区由 `@deepseek-ai/dsh` 提供；Node、Bash、Git、Python、ripgrep、LibreOffice 等交叉编译为 `aarch64-linux-ohos` 原生库随 HAP 安装，无需 adb、Termux 或远程服务器。右侧栏内置基于 libvterm 原生绘制的 PTY 终端。
+把**官方 DeepSeek Harness** 搬进鸿蒙应用：界面直接使用官方 Web GUI（`dsh --profile web`），Agent Loop、工具调用、审批、会话与工作区由 `@deepseek-ai/dsh` 提供；Node、Bash、Git、Python、ripgrep、LibreOffice 等交叉编译为 `aarch64-linux-ohos` 原生库随 HAP 安装，无需 adb、Termux 或远程服务器。右侧栏内置基于 libghostty-vt 原生绘制的 PTY 终端。
 
 主要运行时: Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.0、CPython 3.12.14、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](SOURCES.md)）
 
 ## 核心功能
 
 - **官方 Web GUI**：Agent Loop、工具调用、审批、会话与工作区全部走官方引擎，端口跨启动复用并恢复客户端状态。
-- **原生终端**：右侧栏可关闭 PTY 终端，支持作业控制（`Ctrl-Z`/`fg`/`bg`）、libvterm 绘制及工作目录随会话自动跟随。
+- **原生终端**：右侧栏可关闭 PTY 终端，支持作业控制（`Ctrl-Z`/`fg`/`bg`）、libghostty-vt 绘制及工作目录随会话自动跟随。
 - **内置工具链**：交叉编译原生命令行工具与 Python 3.12 运行时；ARM64 默认内置 LibreOffice 文档工具（`office` skill），并提供隔离 ArkWeb 的 Agent 浏览器（`dsh-harmony-browser`，`auto` / `danger-full-access` 预设可用）。
 - **鸿蒙交互适配**：按浮层优先级响应返回手势、沉浸式/系统栏切换、选区引用避让、主线程附件上传及原生图片处理（`harmony_image.node`）。
 - **无 JIT 与 TLS 信任**：注入纯 JS `fetch` 补丁适配 `--jitless` Node；使用 Mozilla 根证书 + 可选 `extra-ca.pem` 校验 TLS。

@@ -133,6 +133,10 @@ run(
 );
 
 // ── 构建 ──────────────────────────────────────────────────────────────────
+const terminalArchive = join(root, 'native', 'terminal', 'libghostty-vt', 'prebuilt', 'lib', 'arm64-v8a', 'libghostty-vt.a');
+if (!existsSync(terminalArchive)) {
+  fail('缺少终端内核 libghostty-vt 静态库：先在 WSL 运行 `wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh`（在全新 Docker 容器内编译，产物不入库）');
+}
 const harProfile = readFileSync(join(root, 'native', 'iec', 'platform', 'ohos', 'har', 'build-profile.json5'), 'utf8');
 if (/\babiFilters\s*:\s*\[[^\]]*["']arm64-v8a["']/.test(harProfile)) {
   const manifest = JSON.parse(readFileSync(join(root, 'entry', 'src', 'main', 'resources', 'rawfile', 'tools', 'runtime-manifest.json'), 'utf8'));

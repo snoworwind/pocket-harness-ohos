@@ -56,6 +56,10 @@ native/iec/thirdparty/bzip2-*/
 native/iec/build/
 native/iec/thirdparty/*.tar.gz
 native/iec/thirdparty/*.tar.xz
+# libghostty-vt 静态库/头文件由 scripts/build-terminal-libghostty-vt-docker.sh
+# 在 WSL 的隔离 Docker 环境中生成，不入库。
+native/terminal/libghostty-vt/prebuilt/
+native/terminal/libghostty-vt/prebuilt.new/
 native/iec/platform/ohos/har/build/
 # npm.tar.gz 是 build_node.sh 的构建产物，不再进入版本库；
 # 发布流程需要 `git rm --cached` 移除旧的跟踪项（见 docs/SOURCES.md）。

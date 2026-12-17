@@ -1,6 +1,6 @@
-# 侧栏终端（libvterm）
+# 侧栏终端（libghostty-vt）
 
-终端是右侧栏里的一个可关闭 tab：tab 由 DSH 客户端插件注册，画面由 ArkTS 用 libvterm 原生绘制，PTY 走 IEC 的执行/终端服务。
+终端是右侧栏里的一个可关闭 tab：tab 由 DSH 客户端插件注册，画面由 ArkTS 原生绘制，PTY 走 IEC 的执行/终端服务，VT 状态机使用 **libghostty-vt 1.1.0**（Neovim 替换 libvterm 时采用的同款终端内核）。
 
 ## 分工
 
@@ -11,24 +11,55 @@
   - 从 `/api/session/list` 读取当前会话的 `cwd`，通过 `cwd` 消息下发给终端（切换会话/工作区时重新对齐）。
 - `entry/src/main/ets/pages/Terminal.ets`
   - `TerminalView` 绝对定位铺在 stage 矩形上，键盘弹出时压缩高度；
-  - `libdsh_terminal.so`（libvterm 封装）负责屏幕单元与光标；
+  - `libdsh_terminal.so` 负责屏幕单元、光标与回滚；
   - 用 IEC `execStart` 起 `bin/bash -i`（`pty: true`，保持 stdin），25ms 轮询输出，输入与窗口尺寸通过 `execWrite` / `execResize` 下发。
 - `entry/src/main/ets/pages/Index.ets`
-  - `onConsole` 解析 `DSH_TERM:<nonce>:` 桥消息（nonce 由文档起点脚本注入，每次启动
-  随机生成，防止跨源页面伪造），维护 stage 矩形与浮层状态；
+  - `onConsole` 解析 `DSH_TERM:<nonce>:` 桥消息（nonce 由文档起点脚本注入，每次启动随机生成，防止跨源页面伪造），维护 stage 矩形与浮层状态；
   - 返回手势：终端可见时先收起右侧栏，会话继续运行；只有 tab 的 × 才 `close` 并终止会话。
 
-## 关键修复
+## 原生层
+
+- `native/terminal/terminal_core.h` / `terminal_core.cpp`
+  - 纯 C++ 的终端状态适配层，封装 `GhosttyTerminal`、`GhosttyRenderState` 与网格读取，不依赖 NAPI，可在宿主直接跑自测；
+  - `create(cols, rows)`：`ghostty_terminal_new()` + render state；设置 `GHOSTTY_TERMINAL_OPT_WRITE_PTY` 回调收集 DSR/DA 等回复，`readOutput` 排空返回；回滚上限保持 2000 行（同时把默认 10 KB 字节上限放开，避免提前截断）；
+  - `input`：`ghostty_terminal_vt_write()`；`resize`：`ghostty_terminal_resize()`（带 reflow）；
+  - `copyScreen`：每帧 `ghostty_render_state_update()` 后遍历 dirty render state，按既有 16 字节 cell 格式（chars / fg / bg / attrs / width）写入，颜色 `0xFFFFFFFF` 仍表示默认色由 ArkTS 主题决定；
+  - `scrollbackCount` 取 `GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS`，`copyScrollback(index)` 通过 `GHOSTTY_POINT_TAG_HISTORY` 网格引用读取历史物理行；
+  - `cursor` 取终端光标 `visible/x/y` 并沿用 bit0 可见、bit1..15 列、bit16..31 行的打包格式。
+- `native/terminal/terminal_napi.cpp`
+  - 保留原有 NAPI 导出：`create` / `destroy` / `input` / `resize` / `copyScreen` / `scrollbackCount` / `copyScrollback` / `cursor` / `cellBytes` / `readOutput`；
+  - 48 位不透明句柄（代数 + 槽位）与全局互斥锁逻辑不变；`Terminal.ets` 的调用点无需改动。
+- `native/terminal/tests/terminal_core_selftest.cpp`
+  - 宿主自测：纯文本、SGR 属性/真彩色、宽字符、回滚与 resize、终端回复、备用屏、非法输入/缓冲区。
+
+## libghostty-vt 的构建（WSL 全新 Docker）
+
+终端依赖在 WSL 的全新 Docker 容器中编译，**不在 Windows 或 WSL 宿主上直接编译**：
+
+```bash
+# 仓库根目录；当前用户无 Docker 权限时用 wsl -u root
+wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
+```
+
+- 每次启动并自动删除一个全新的 `ubuntu:24.04` 容器；容器内下载并校验 Zig `0.17.1`、libghostty-vt `1.1.0` 源码包与离线依赖包；
+- 用 `aarch64-linux-musl` / `x86_64-linux-musl` 目标（`-Dcpu=baseline`、`ReleaseSmall`、默认开启 SIMD、`-Dvt-features=-all,+render-state,+grid-introspection`）生成静态库，再由容器内挂载的 OHOS SDK clang 交叉链接 `libdsh_terminal.so` 做符号验证；同时编译并运行宿主自测（ASan/UBSan）；
+- 产物落在 `native/terminal/libghostty-vt/prebuilt/`（`include/`、`lib/<abi>/libghostty-vt.a`、`verify/`、`BUILDINFO`），被 `.gitignore` 忽略，不入库；HAP 构建时由 HAR CMake 链接。详见 `native/terminal/libghostty-vt/README.md`。
+- 不要改回把 `.a`/`.so` 提交入库，也不要在 `build.mjs` 之外依赖宿主安装的 Zig。
+
+## 关键修复/设计记录
 
 - **bash 启动即 139**：`libbash.so` 的入口是 `main(argc, argv, envp)` 三参形状，而 `runtime-manifest.json` 里 bash/sh 没有声明 `arity`，启动器只传两个参数，`envp` 拿到寄存器垃圾值。给 bash/sh 补 `"arity": 3` 后修复。
 - **命令库与执行核不匹配**：命令库内嵌的 tty/exec/fs shim 必须与 `libiec_server.so` 同源重建；终端 139 的另一半原因就是 arm64 命令库早于 PTY 相关提交，已按当前 `native/iec` 重编。
 - **终端工作目录**：终端默认进入当前 DSH 会话的 `cwd`（而不是固定的 `files/home`），切换会话时同一 shell 内 `cd` 过去，不重建会话。
 - **键盘**：Web 页面不处理软键盘，终端视图在 `keyboardHeightChange` 时把输入区抬到 IME 上方，横屏时压缩终端高度。
 - **关闭语义**：收起侧栏只是隐藏视图，会话继续跑；tab 的 × 才发 `close` 并释放 PTY。
+- **libghostty-vt 迁移**：libvterm 已无上游维护，Neovim 已将其替换为 libghostty-vt；本工程保留原 16 字节 cell 协议与 NAPI 接口，将状态机整体换成 libghostty-vt，获得原生回滚 reflow，并为后续补齐鼠标/剪贴板/彩色下划线留出空间。
 
 ## 已知边界
 
-- 仅支持 arm64 与 x86_64 两种 OHOS ABI；
-- 全屏 TUI 应用（vim 等）依赖 libvterm 的能力与 PTY 尺寸，部分鼠标/剪贴板转义序列未实现；
+- 仅支持 arm64 与 x86_64 两种 OHOS ABI（HAP 默认只打包 arm64-v8a；x86_64 需按 `docs/X86_64-BUILD.md` 构建）；
+- cell 仍沿用 libvterm 时代的单 `u32` 码点布局，组合字符/emoji grapheme 只绘制首个码点；属性位也暂未暴露 faint/invisible/overline/彩色下划线等新能力；
+- 暂未接入同步输出（DEC 2026）渲染保持、鼠标上报编码与剪贴板桥（裸 `readOutput` 仅处理终端查询回复）；
 - 终端会话不跨应用进程存活：应用被杀后会话结束；
-- 输入法组合键、部分 Ctrl 组合在软键盘上不可用，需使用按键条。
+- 输入法组合键、部分 Ctrl 组合在软键盘上不可用，需使用按键条；
+- 真机（尤其输入法、全屏 TUI、reflow）尚未在本次迁移中验收，见 `docs/VALIDATION.md`。

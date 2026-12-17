@@ -17,6 +17,8 @@
 
 | 组件 | 版本 | 固定值 | 依据 URL |
 | --- | --- | --- | --- |
+| libghostty-vt 源码包 | 1.1.0 | `e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570` | <https://release.files.ghostty.org/libghostty-vt/1.1.0/SHA256SUMS> |
+| libghostty-vt 离线 Zig 依赖包 | 1.1.0 | `a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8` | <https://release.files.ghostty.org/libghostty-vt/1.1.0/SHA256SUMS> |
 | Node.js 源码包 | v26.15.0（与随包 `libnode.so` 一致） | `8f9969be7f77b5814ac1981cd1f1c1b5bb1dce45f48f9d7632670f41611c648c` | <https://nodejs.org/dist/v26.15.0/SHASUMS256.txt> |
 | CPython 源码包 | 3.12.14 | `5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a` | <https://www.python.org/downloads/release/python-31214/> |
 | libxml2（Python `lxml` 依赖） | 2.13.6 | `f453480307524968f7a04ec65e64f2a83a825973bcd260a2e7691be82ae70c96` | <https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.sha256sum> |
@@ -94,6 +96,7 @@
 | `libarchive.so.13` | libarchive 3.7.7 | 同上脚本的 `--enable-shared` 产物（链 `fs/shim.c`，只依赖 `libc.so`）；`scripts/pack-native.sh` 复制进 `entry/libs`，供 `archive_extract.cpp` 在运行期 `dlopen` 解包引擎与 npm | BSD-2-Clause |
 | `libiec_server.so`、`libncploader.so` | `native/iec` 源码（Bettersh/Guncat，随仓库） | hvigor 的 `externalNativeOptions` 用 DevEco NDK 现场编译 | 见 `native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
 | `libc++_shared.so` | DevEco Studio SDK（华为官方） | hvigor 从 SDK 拷贝 | LLVM Apache-2.0-with-LLVM-exception |
+| `libdsh_terminal.so`（侧栏终端） | 本仓库 `native/terminal/terminal_napi.cpp`、`terminal_core.cpp`；静态链接 libghostty-vt 1.1.0（源码包 SHA-256 见上表） | `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Ubuntu 24.04 Docker 容器内用 Zig 0.17.1 编译 `libghostty-vt.a`（`aarch64-linux-musl` / `x86_64-linux-musl`，`ReleaseSmall` + baseline CPU，`-Dvt-features=-all,+render-state,+grid-introspection`），产物不入库；HAR CMake 用 DevEco NDK 编译 `terminal_napi.cpp`、`terminal_core.cpp` 并静态链接该库 | MIT（Ghostty）；随源码/依赖包的第三方代码见 `THIRD_PARTY_NOTICES.md` |
 | `require_builtin.node` | `github.com/deepseek-ai/dsh-node-addon-require-builtin`（DeepSeek 官方，master 分支源码） | `native/toolchain/build-addons.sh`，NAPI_VERSION=9 | MIT |
 | `system.node` | `@deepseek-ai/node-addon-system` 包内 `src/flock.c`（DeepSeek 官方） | 同上脚本编译 | BSD-3-Clause |
 | `pty.node` | node-pty 1.2.0-beta.15 源码里的 `src/unix/pty.cc`（微软，MIT） | `native/toolchain/build-addons.sh` 用 OHOS 工具链 + node-addon-api 编译成 NAPI 插件，加载路径为 `node-pty/build/Release/pty.node` | MIT |
@@ -145,6 +148,7 @@
 - OpenHarmony clang 15 工具链与 sysroot（华为官方，`repo.huaweicloud.com` 与 DevEco SDK）；
 - LLVM 22 驱动、libc++ 22 头文件（Ubuntu 26.04 的 `clang-22`、`libc++-22-dev` 等包）；
 - 宿主机 GCC 15、CMake、Ninja、Python、Node（只在 WSL 里跑脚本）。
+- WSL 中的 Docker 与全新 `ubuntu:24.04` 容器内由脚本下载、SHA-256 校验的 Zig `0.17.1`：仅用于构建 libghostty-vt 静态库，不随包分发（见 `native/terminal/libghostty-vt/README.md`）。
 
 关于 libc++：编译 `libnode.so` 与三个 `.node` 插件用的是 **libc++ 22 的头文件，并把 `_LIBCPP_ABI_NAMESPACE` 设为 `__n1`**（V8 需要 `<ranges>`；随包的 `libc++_shared.so` 只导出 `std::__n1` 符号）。头文件与运行库的命名空间必须一致：用默认 `__1` 头文件编出来的产物，在真机上 `dlopen` 会报 `_ZNSt3__119__shared_weak_count14__release_weakEv: symbol not found`。没有链接任何非官方 libc++ 库文件。
 
