@@ -131,20 +131,24 @@ test('unchanged CSS colors skip window writes, including the fallback color', as
 });
 
 test('web server stops updating the splash after resolving its URL but still logs output', async () => {
-  let emit;
+  let emit, argv, overlay;
   const display = [], log = [];
   const host = loadMethod('platform/NativeRuntime', 'private startWebAttempt(', {
     setTimeout, clearTimeout,
     redactLogText: text => text,
-    NativeProcess: class { constructor(cmd, args, cwd, env, stdout) { emit = stdout; } },
+    NativeProcess: class { constructor(cmd, args, cwd, env, stdout) { emit = stdout; argv = args; } },
   });
   host.root = '/runtime';
   host.context = { filesDir: '/files' };
+  host.writeFileAtomic = (path, text) => { overlay = { path, text }; };
   host.appendLog = (name, text) => log.push(text);
   const started = host.startWebAttempt(1234, {}, text => display.push(text));
   emit('dsh we');
   emit('b: http://127.0.0.1:1234/\n');
   assert.equal(await started, 'http://127.0.0.1:1234/');
+  assert.equal(overlay.path, '/files/pocket-loopback.patch.yml');
+  assert.deepEqual(Array.from(argv).slice(1), ['--profile', 'web', '--patch', overlay.path, '--port', '1234', '--no-open']);
+  assert.equal(overlay.text, '- id: connection\n  config:\n    trustedHosts: !!js ctx.webStartup.trustedHosts\n    recovery:\n      followBrowserNetwork: false\n');
   emit('another log line');
   assert.deepEqual(log, ['dsh we', 'b: http://127.0.0.1:1234/\n', 'another log line']);
   assert.deepEqual(display, log.slice(0, 2));

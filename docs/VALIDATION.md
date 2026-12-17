@@ -2,6 +2,15 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-17 · ArkWeb 离线误报导致冷启动连接异常（真机已验证）
+
+真机每次冷启动 `0.2.2.1` 都在启动页停留较久，进入主界面后左下角显示「连接异常，刷新重试」，手动刷新即可恢复会话。启动页的 60 秒与 120 秒超时兜底只是让主界面延迟出现，并非根因。
+
+- **真机定位**：只读抓取一次失败的冷启动，约 6 秒时 WebSocket 握手已返回 101，设置、模型、账号等本地接口返回 200，但前端仍显示连接异常且未发起会话初始化。刷新前核查到 `WebSocket.readyState === 1`、`navigator.onLine === false`，会话标记为 `false`；点击内置「刷新重试」后 `navigator.onLine` 仍为 `false`，但恢复流程完成会话同步、异常提示消失，说明并不是本地服务或实际网络不可用。
+- **新旧包对比与根因**：下载并校验 `v0.2.2.0` HAP，与本次 `v0.2.2.1` 修复包对比。两个包内的 `dsh-client-connection`（`client.node.js`、`client.browser.js`、`index.js`）、`dsh-web-app/cordis.patch.yml` 和前端资源 `index-DhwETCdw.js` 均逐字节相同，连接代码的默认 `followBrowserNetwork: true` 并非新版改动。真正相关的差异在应用权限：旧包的 `module.json` 声明 `ohos.permission.GET_NETWORK_INFO`，新版编译产物不再声明，只有这一项权限不同；`git diff v0.2.2.0 HEAD -- entry/src/main/module.json5` 定位到 `e2db88a` 删除了该权限。ArkWeb 缺少网络状态权限后报告 `navigator.onLine === false`，而旧包具备该权限时不会触发这一离线分支。连接控制器的自动尝试因离线暂停，与抓到的「首次不初始化、手动重试成功」现象一致；旧版正常是因为具备权限，而不是旧版连接逻辑不同。
+- **修复**：`entry/src/main/ets/platform/NativeRuntime.ets` 启动内置 Web 服务时生成 `pocket-loopback.patch.yml` 并通过全局 `--patch` 参数传入，仅为本机 Web 连接设置 `recovery.followBrowserNetwork: false`，保留官方认证、主机校验与原有配置；不修改引擎源码、不伪造联网状态、不自动刷新页面。`tests/runtime-allocations.cjs` 补充启动参数顺序与补丁内容的回归断言。
+- **验证**：Linux 宿主全量测试、Fetch 与重定向测试、启动流程回归、严格运行时清单校验、敏感信息扫描、clean 构建和发布资产审计（0 issues）通过；实际引擎配置差异确认只新增该恢复策略，启动测试可输出本地 Web 地址。签名 HAP（302,214,961 B）通过 `hdc install -r` 覆盖安装到真机，包管理器确认版本 `0.2.2.1`（versionCode 21）。**用户实测新版首次冷启动无需点击刷新即可进入主界面、会话正常恢复，随后连续多次冷启动也全部正常。** 本版冷启动恢复已验证；切换网络及全部功能回归未逐项复测，不据此宣称所有真机场景通过。GitHub `v0.2.2.1` 草稿及附件尚未替换为本次修复构建。
+
 ## 2026-12-16 · Agent 浏览器全部 21 个工具真机完整回归（用户报告，已验证）
 
 用户提供的真机报告：在 `danger-full-access` 预设、`browserAllowIntranet` 与 `browserAllowAllPrivate` 均关闭、未修改任何 DSH 设置的条件下，使用 Selenium 官方测试页、example.com 和一张测试后已删除的临时测试页完成全部 21 个 `browser_*` 工具测试，**未发现阻断性故障**；结束时浏览器停在 `https://example.com/`。

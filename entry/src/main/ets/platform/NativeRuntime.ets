@@ -789,6 +789,12 @@ export class NativeRuntime {
   private startWebAttempt(port: number, env: Record<string, string>,
     onLog: (text: string) => void): Promise<string> {
     return new Promise<string>((resolve, reject) => {
+      // ArkWeb 可能在回环可用时仍报告离线，导致 connection 暂停首次会话同步。
+      // 只覆盖内置 web 进程。overlay 替换整个 config，保留上游 webStartup 的主机校验。
+      const overlay = this.context.filesDir + '/pocket-loopback.patch.yml';
+      this.writeFileAtomic(overlay, '- id: connection\n  config:\n' +
+        '    trustedHosts: !!js ctx.webStartup.trustedHosts\n' +
+        '    recovery:\n      followBrowserNetwork: false\n');
       let seen = '';
       let settled = false;
       let proc: NativeProcess | undefined = undefined;
@@ -799,9 +805,9 @@ export class NativeRuntime {
         reject(new Error('官方 Web 服务 180 秒内没有就绪：' + redactLogText(seen.slice(-600))));
       }, 180000);
       const binary = this.root + '/engine/node_modules/@deepseek-ai/dsh/lib/bin.js';
-      // 鸿蒙适配插件以 profile bundle 的形式登记（见 installHarmonyPlugin），
-      // 不再用 --patch：通过 --patch 插入的行在设置表单里是只读的，开关点不动。
-      const args: string[] = [binary, '--profile', 'web', '--port', port.toString(), '--no-open'];
+      // 用户可调的鸿蒙适配插件仍通过 profile 登记，不放进只读 overlay。
+      // --patch 是全局参数，必须在 Web 专属的 --port 之前。
+      const args: string[] = [binary, '--profile', 'web', '--patch', overlay, '--port', port.toString(), '--no-open'];
       proc = new NativeProcess(this.root + '/bin/node',
         args, this.context.filesDir, env,
         (text: string) => {
