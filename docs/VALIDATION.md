@@ -8,7 +8,8 @@
 - **构建**：按用户确认可在 Windows 端构建 HAP，执行 `node scripts/build.mjs --clean --deveco-home "D:\D Program Files\DevEco Studio"`；运行时清单保持 `0.3.0-rc.2-5bd0ceddb0b3`，hvigor `assembleHap` 成功（`BUILD SUCCESSFUL in 35 s 600 ms`）。终端依赖 `libghostty-vt.a` 仍来自 WSL 全新 Docker 容器构建（`native/terminal/libghostty-vt/prebuilt/`，不入库），HAR CMake 在干净构建中重新编译并链接 `libdsh_terminal.so`。
 - **产物**：`entry/build/default/outputs/default/entry-default-unsigned.hap`（`301,916,942` B，SHA-256 `5077c93edaf835181321163eb309650d4de7cef2e9fcc9557aa85d57584f1a01`）；`entry-default-signed.hap`（`302,640,940` B，SHA-256 `f703f71539a985118787e7d5716f7436516d436f77f62d22dff56bb5e3fb1e3e`）。
 - **HAP 内核对**：`module.json` 为 `versionName: 0.2.2.2`、`versionCode: 22`；`libs/arm64-v8a/libdsh_terminal.so` 为 `1,121,736` B（SHA-256 `90f002261845edf3f866275de7388d22f6401a94435fa75d78199383b427b7a3`），导出 `ghostty_terminal_new` 与 `RegisterDshTerminalModule`，`NEEDED` 为 `libace_napi.z.so`、`libc++_shared.so`、`libc.so`，HAP 内无 libvterm 文件/符号；`resources/rawfile/notices/LICENSES/libghostty-vt.txt` 已随包。
-- **未验收**：未连接设备安装；新 HAP 的终端界面/输入法/全屏 TUI/回滚 reflow 等真机行为未验证。
+- **真机覆盖安装（已验证）**：`hdc install -r entry-default-signed.hap` 返回 `install bundle successfully.`；`bm dump -n com.snoworwind.phoh` 显示 `versionName: 0.2.2.2`、`versionCode: 22`。
+- **未验收**：新 HAP 的终端界面/输入法/全屏 TUI/回滚 reflow 等真机行为未逐项复测。
 
 ## 2026-12-17 · 侧栏终端从 libvterm 迁移到 libghostty-vt（Docker 交叉构建已验证，真机未验收）
 
