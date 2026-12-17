@@ -189,3 +189,36 @@ iec_prefix_map_flags() {
 	done
 	printf '%s\n' "${flags[*]}"
 }
+
+# 净化 configure/编译阶段写入文本文件（生成的头文件、sysconfigdata 等）的主机路径。
+# 替换来自 IEC_PREFIX_MAP_FLAGS，与编译器 -ffile-prefix-map 的目标占位符一致。
+# 用法：iec_sanitize_build_paths <file> [...]
+iec_sanitize_build_paths() {
+	[ "$#" -gt 0 ] || return 0
+	IEC_PREFIX_MAP_FLAGS="${IEC_PREFIX_MAP_FLAGS:-$(iec_prefix_map_flags)}" \
+		python3 - "$@" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+maps = []
+for token in os.environ.get("IEC_PREFIX_MAP_FLAGS", "").split():
+    if not token.startswith("-ffile-prefix-map="):
+        continue
+    pair = token.split("=", 1)[1]
+    if "=" not in pair:
+        continue
+    src, dst = pair.rsplit("=", 1)
+    if src:
+        maps.append((src, dst))
+maps.sort(key=lambda pair: len(pair[0]), reverse=True)
+for name in sys.argv[1:]:
+    path = Path(name)
+    before = path.read_bytes()
+    after = before
+    for src, dst in maps:
+        after = after.replace(src.encode(), dst.encode())
+    if after != before:
+        path.write_bytes(after)
+PY
+}

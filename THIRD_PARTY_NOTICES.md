@@ -19,7 +19,8 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含下述两项补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.0，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
 | OpenSSL（静态链接进 `libpython.so`、`libsftpcmd.so` 与 `libopensslcmd.so`；不再链接进 Git） | 3.0.22，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
-| GnuTLS（静态链接进 `libgit-remote-http.so` 与 `libcurlcmd.so`，含 Nettle 3.10.2、GMP 6.3.0 与内置 leancrypto） | 3.8.14，<https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz> | LGPL-2.1-or-later（Nettle/GMP 选用 GPL-2.0-or-later；leancrypto 为 GPL-2.0 OR BSD-3-Clause） | `LICENSES/gnutls.txt` |
+| GnuTLS（静态链接进 `libgit-remote-http.so` 与 `libcurlcmd.so`，含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1） | 3.8.14，<https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz> | GnuTLS/libtasn1 为 LGPL-2.1-or-later；Nettle/GMP 选用 GPL-2.0-or-later；leancrypto 项目整体为 GPL-2.0 OR BSD-3-Clause，逐文件条款见聚合许可证 | [gnutls.txt](LICENSES/gnutls.txt)、[LGPL-2.1.txt](LICENSES/LGPL-2.1.txt)、[leancrypto.txt](LICENSES/leancrypto.txt)、[leancrypto-BSD.txt](LICENSES/leancrypto-BSD.txt)、[leancrypto-GPL-2.0.txt](LICENSES/leancrypto-GPL-2.0.txt) |
+| GnuTLS 内嵌的 unistring/gnulib 辅助代码（启用 `--with-included-unistring` 时静态编入） | 随 GnuTLS 3.8.14 源码分发，逐文件头部标注 | LGPL-3.0-or-later OR GPL-2.0-or-later | [LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)、[GPL-2.0.txt](LICENSES/GPL-2.0.txt) |
 | mbedTLS（可选回退 TLS 后端，默认构建不链接） | 3.6.6 LTS，<https://github.com/Mbed-TLS/mbedtls> | Apache-2.0 OR GPL-2.0-or-later | `LICENSES/mbedtls.txt` |
 | libcurl（静态链接进 `libgit-remote-http.so`） | 8.22.0，<https://curl.se/download/curl-8.22.0.tar.gz> | curl | `LICENSES/curl.txt` |
 | PCRE2（静态链接进 `libgit.so`） | 10.49，<https://github.com/PCRE2Project/pcre2> | BSD-3-Clause | `LICENSES/pcre2.txt` |
@@ -123,7 +124,7 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 
 - 源码包：<https://github.com/git/git/archive/refs/tags/v2.56.0.tar.gz>；
 - 编译脚本：`native/iec/scripts/optional/build_git.sh`（把 Git 编成导出 `iec_git_main` 的共享库，`libgit.so` 启用 `NO_OPENSSL=YesPlease`，`libgit-remote-http.so` 默认采用 `GIT_TLS_BACKEND=gnutls`，完全不链接 OpenSSL）；
-- 同时静态链接的依赖源码：PCRE2 10.49、zlib 1.3.1（`libgit.so`）以及 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0 与内置 leancrypto，支持后量子混合 TLS 1.3，`libgit-remote-http.so`），
+- 同时静态链接的依赖源码：PCRE2 10.49、zlib 1.3.1（`libgit.so`）以及 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，`libgit-remote-http.so`），
   下载地址见上表；许可证原文在 `LICENSES/`；
 - 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。

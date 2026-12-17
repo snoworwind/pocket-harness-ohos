@@ -37,7 +37,7 @@ GNUTLS_DIR="${IEC_GNUTLS_DIR:-$IEC_ROOT/build/gnutls}"
 MBEDTLS_DIR="${IEC_MBEDTLS_DIR:-$IEC_ROOT/build/mbedtls}"
 CURL_TLS_BACKEND="${CURL_TLS_BACKEND:-gnutls}"
 # 确保 libcurl.a 使用与当前 CURL_TLS_BACKEND 一致的 TLS 后端构建。
-CURL_TLS_BACKEND="$CURL_TLS_BACKEND" "$IEC_ROOT/scripts/optional/build_curl.sh"
+CURL_TLS_BACKEND="$CURL_TLS_BACKEND" bash "$IEC_ROOT/scripts/optional/build_curl.sh"
 if [ ! -f "$SRC/curl-tool_main.o" ]; then
 	make -C "$BLD" -j"${JOBS:-8}" > "$BLD/make.log" 2>&1 \
 		|| { tail -30 "$BLD/make.log" >&2; iec_err "curl tool build failed"; }
@@ -46,7 +46,7 @@ fi
 mkdir -p "$WORK" "$OUT_DIR"
 TLS_STATIC_LIBS=()
 if [ "$CURL_TLS_BACKEND" = "gnutls" ]; then
-	TLS_STATIC_LIBS=("$GNUTLS_DIR/lib/libgnutls.a" "$GNUTLS_DIR/lib/libhogweed.a" "$GNUTLS_DIR/lib/libnettle.a" "$GNUTLS_DIR/lib/libgmp.a")
+	TLS_STATIC_LIBS=("$GNUTLS_DIR/lib/libgnutls.a" "$GNUTLS_DIR/lib/libtasn1.a" "$GNUTLS_DIR/lib/libleancrypto.a" "$GNUTLS_DIR/lib/libhogweed.a" "$GNUTLS_DIR/lib/libnettle.a" "$GNUTLS_DIR/lib/libgmp.a")
 elif [ "$CURL_TLS_BACKEND" = "mbedtls" ]; then
 	TLS_STATIC_LIBS=("$MBEDTLS_DIR/lib/libmbedtls.a" "$MBEDTLS_DIR/lib/libmbedx509.a" "$MBEDTLS_DIR/lib/libmbedcrypto.a")
 elif [ "$CURL_TLS_BACKEND" = "openssl" ]; then

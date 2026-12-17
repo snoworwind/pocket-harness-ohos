@@ -124,7 +124,7 @@
 | `libghcmd.so` | GitHub CLI 源码 | `native/iec/scripts/optional/build_gh.sh`，Go c-shared，入口 `iec_gh_main`；必须用 OpenHarmony Go 工具链（`GOOS=openharmony`，见 `fetch_go_ohos.sh`）产出 TLSDESC，stock Go 的 initial-exec TLS 会被鸿蒙 musl 拒绝 dlopen | MIT / Go BSD-3-Clause |
 | `libgitlfscmd.so` | Git LFS 源码 | `native/iec/scripts/optional/build_gitlfs.sh`，Go c-shared，入口 `iec_gitlfs_main`；同样要求 OpenHarmony Go 工具链（TLSDESC） | MIT / Go BSD-3-Clause |
 
-> `libgit.so` 静态链接了 zlib 1.3.1 与 PCRE2 10.49（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；`libgit-remote-http.so` 额外静态链接了 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0 与内置 leancrypto，支持后量子混合 TLS 1.3，不再链接 OpenSSL）。它们不单独随包分发，许可证原文分别在 `LICENSES/zlib.txt`、`LICENSES/pcre2.txt`、`LICENSES/curl.txt`、`LICENSES/gnutls.txt`。
+> `libgit.so` 静态链接了 zlib 1.3.1 与 PCRE2 10.49（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；`libgit-remote-http.so` 额外静态链接了 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，不再链接 OpenSSL）。构建 leancrypto 需在宿主上安装 Meson 和 Ninja。它们不单独随包分发；组件来源及许可见 `LICENSES/gnutls.txt`，LGPL、leancrypto 聚合/BSD/GPLv2 及其他引用的许可证全文均已随包提供在 `LICENSES/`。
 
 ## 数据归档
 

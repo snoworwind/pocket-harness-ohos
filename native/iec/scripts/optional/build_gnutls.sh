@@ -5,9 +5,9 @@
 #   - GnuTLS 3.8.14: LGPL-2.1-or-later (compatible with GPL-2.0)
 #   - Nettle 3.10.2: LGPL-3.0-or-later OR GPL-2.0-or-later (elected GPL-2.0-or-later)
 #   - GMP 6.3.0:     LGPL-3.0-or-later OR GPL-2.0-or-later (elected GPL-2.0-or-later)
-#   - bundled leancrypto (PQC hybrid TLS 1.3): GPL-2.0 OR BSD-3-Clause
+#   - leancrypto 1.9.1 (PQC hybrid TLS 1.3): GPL-2.0 OR BSD-3-Clause
 #
-# Installs libgnutls.a, libhogweed.a, libnettle.a, libgmp.a and headers under
+# Installs libgnutls.a, libtasn1.a, libleancrypto.a, libhogweed.a, libnettle.a, libgmp.a and headers under
 # IEC_GNUTLS_DIR. Source tarballs are downloaded into IEC_THIRDPARTY and ignored by git.
 set -euo pipefail
 
@@ -35,7 +35,7 @@ OUT="${IEC_GNUTLS_DIR:-$IEC_ROOT/build/gnutls}"
 BLD_ROOT="$IEC_ROOT/build/gnutls-build"
 CA_DEFAULT="${IEC_GNUTLS_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}"
 
-if [ -f "$OUT/lib/libgnutls.a" ] && [ -f "$OUT/lib/libhogweed.a" ] && [ -f "$OUT/lib/libnettle.a" ] && [ -f "$OUT/lib/libgmp.a" ] && [ -f "$OUT/include/gnutls/gnutls.h" ]; then
+if [ -f "$OUT/lib/libgnutls.a" ] && [ -f "$OUT/lib/libhogweed.a" ] && [ -f "$OUT/lib/libnettle.a" ] && [ -f "$OUT/lib/libgmp.a" ] && [ -f "$OUT/lib/libtasn1.a" ] && [ -f "$OUT/lib/libleancrypto.a" ] && [ -f "$OUT/include/gnutls/gnutls.h" ]; then
 	iec_log "gnutls already built: $OUT"
 	exit 0
 fi
@@ -55,7 +55,7 @@ case "$NATIVE_ARCH" in
 	*) iec_err "unsupported NATIVE_ARCH=$NATIVE_ARCH" ;;
 esac
 
-CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld $NO_FORTIFY"
+CC_TARGET="$CLANG $IEC_PREFIX_MAP_FLAGS --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld $NO_FORTIFY"
 LD_TARGET="-fuse-ld=lld --target=$TARGET --sysroot=$SYSROOT"
 AR_TARGET="$CLANG_DIR/llvm-ar"
 RANLIB_TARGET="$CLANG_DIR/llvm-ranlib"
@@ -118,7 +118,50 @@ if [ ! -f "$OUT/lib/libnettle.a" ] || [ ! -f "$OUT/lib/libhogweed.a" ]; then
 		|| { tail -30 "$NETTLE_BLD/install.log" >&2; iec_err "nettle install failed"; }
 fi
 
-# 3) GnuTLS 3.8.14 (static, -fPIC, included libtasn1 & libunistring, no p11-kit)
+# libtasn1 is external since GnuTLS 3.8.x. Only the library is needed.
+if [ ! -f "$OUT/lib/libtasn1.a" ]; then
+	TASN1=libtasn1-4.21.0
+	iec_fetch_verified "https://ftp.gnu.org/gnu/libtasn1/$TASN1.tar.gz" "$IEC_THIRDPARTY/$TASN1.tar.gz" \
+		1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87 "$TASN1"
+	tar xzf "$IEC_THIRDPARTY/$TASN1.tar.gz" -C "$IEC_THIRDPARTY"
+	mkdir -p "$BLD_ROOT/libtasn1"
+	( cd "$BLD_ROOT/libtasn1"
+	  "$IEC_THIRDPARTY/$TASN1/configure" --host="$HOST_TRIPLET" --build=x86_64-pc-linux-gnu \
+		--prefix="$OUT" --libdir="$OUT/lib" --disable-shared --enable-static --with-pic --disable-doc \
+		CC="$CC_TARGET" AR="$AR_TARGET" RANLIB="$RANLIB_TARGET" CFLAGS="-O2 -fPIC" LDFLAGS="$LD_TARGET"
+	  make -C lib -j"$JOBS"
+	  make -C lib install )
+fi
+
+# GnuTLS uses external leancrypto for hybrid TLS 1.3 (X25519MLKEM768).
+if [ ! -f "$OUT/lib/libleancrypto.a" ]; then
+	LC_COMMIT=65eb4e7e84e3a5499460a66b1623ccf6c59628b1
+	LC_TAR="$IEC_THIRDPARTY/leancrypto-1.9.1.tar.gz"
+	iec_fetch_verified "https://codeload.github.com/smuellerDD/leancrypto/tar.gz/$LC_COMMIT" "$LC_TAR" \
+		1b1d8af38dbcaac35b839773a25202990b93378568c31dab8799d8f10310d64b "leancrypto 1.9.1"
+	tar xzf "$LC_TAR" -C "$IEC_THIRDPARTY"
+	cat > "$BLD_ROOT/leancrypto.ini" <<EOF
+[binaries]
+c = '$CLANG'
+ar = '$AR_TARGET'
+strip = '$CLANG_DIR/llvm-strip'
+[host_machine]
+system = 'linux'
+cpu_family = '${HOST_TRIPLET%%-*}'
+cpu = '${HOST_TRIPLET%%-*}'
+endian = 'little'
+[properties]
+needs_exe_wrapper = true
+EOF
+	CFLAGS="--target=$TARGET --sysroot=$SYSROOT $IEC_PREFIX_MAP_FLAGS $NO_FORTIFY" LDFLAGS="$LD_TARGET" \
+		meson setup "$BLD_ROOT/leancrypto" "$IEC_THIRDPARTY/leancrypto-$LC_COMMIT" \
+		--cross-file "$BLD_ROOT/leancrypto.ini" --prefix "$OUT" --libdir lib \
+		--buildtype release --default-library static -Db_staticpic=true -Dapps=disabled -Dtests=disabled -Ddisable-asm=true
+	meson compile -C "$BLD_ROOT/leancrypto" -j "$JOBS"
+	meson install -C "$BLD_ROOT/leancrypto" --no-rebuild
+fi
+
+# GnuTLS (static, -fPIC, included libunistring, no p11-kit)
 GNUTLS_TAR="$IEC_THIRDPARTY/gnutls-$GNUTLS_VER.tar.xz"
 GNUTLS_SRC="$IEC_THIRDPARTY/gnutls-$GNUTLS_VER"
 GNUTLS_BLD="$BLD_ROOT/gnutls"
@@ -128,7 +171,7 @@ if [ ! -f "$GNUTLS_SRC/configure" ]; then
 fi
 rm -rf "$GNUTLS_BLD" && mkdir -p "$GNUTLS_BLD"
 
-iec_log "configure gnutls $GNUTLS_VER (static, -fPIC, PQC hybrid TLS 1.3 via bundled leancrypto)"
+iec_log "configure gnutls $GNUTLS_VER (static, -fPIC, PQC hybrid TLS 1.3 via leancrypto 1.9.1)"
 ( cd "$GNUTLS_BLD" && \
   PKG_CONFIG_LIBDIR="$OUT/lib/pkgconfig" \
   PKG_CONFIG_PATH="$OUT/lib/pkgconfig" \
@@ -136,7 +179,7 @@ iec_log "configure gnutls $GNUTLS_VER (static, -fPIC, PQC hybrid TLS 1.3 via bun
 	--host="$HOST_TRIPLET" --build=x86_64-pc-linux-gnu \
 	--prefix="$OUT" --libdir="$OUT/lib" \
 	--disable-shared --enable-static --with-pic \
-	--with-included-libtasn1 \
+	--with-leancrypto --with-system-priority-file= \
 	--with-included-unistring \
 	--without-p11-kit \
 	--without-tpm --without-tpm2 --without-idn \
@@ -163,7 +206,7 @@ make -C "$GNUTLS_BLD" -j"$JOBS" > "$GNUTLS_BLD/make.log" 2>&1 \
 make -C "$GNUTLS_BLD" install > "$GNUTLS_BLD/install.log" 2>&1 \
 	|| { tail -30 "$GNUTLS_BLD/install.log" >&2; iec_err "gnutls install failed"; }
 
-for f in lib/libgnutls.a lib/libhogweed.a lib/libnettle.a lib/libgmp.a include/gnutls/gnutls.h; do
+for f in lib/libgnutls.a lib/libtasn1.a lib/libleancrypto.a lib/libhogweed.a lib/libnettle.a lib/libgmp.a include/gnutls/gnutls.h; do
 	[ -e "$OUT/$f" ] || iec_err "missing $OUT/$f"
 done
 

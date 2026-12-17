@@ -3,7 +3,7 @@
 #
 # Defaults to GnuTLS 3.8.14 (LGPL-2.1-or-later; Nettle/GMP elected as
 # GPL-2.0-or-later for full GPL-2.0 Git compatibility, plus PQC hybrid
-# TLS 1.3 via bundled leancrypto). Supports CURL_TLS_BACKEND=gnutls|mbedtls|openssl.
+# TLS 1.3 via leancrypto). Supports CURL_TLS_BACKEND=gnutls|mbedtls|openssl.
 #
 # Installs libcurl.a and a curl-config stub under IEC_CURL_DIR; the source
 # tarball lives in IEC_THIRDPARTY and is ignored by git.
@@ -32,9 +32,10 @@ CURL_TLS_BACKEND="${CURL_TLS_BACKEND:-gnutls}"
 case "$CURL_TLS_BACKEND" in
 	gnutls)
 		TLS_CONFIGURE_FLAG="--with-gnutls=$GNUTLS_DIR"
-		TLS_LIBS_STR="-L$GNUTLS_DIR/lib -lgnutls -lhogweed -lnettle -lgmp"
+		TLS_LIBS_STR="-L$GNUTLS_DIR/lib -lgnutls -ltasn1 -lleancrypto -lhogweed -lnettle -lgmp"
 		TLS_BACKEND_NAME="GnuTLS"
 		TLS_EXTRA_ENV="PKG_CONFIG_LIBDIR=$GNUTLS_DIR/lib/pkgconfig"
+		TLS_CONFIG_LIBS="$TLS_LIBS_STR"
 		;;
 	mbedtls)
 		TLS_CONFIGURE_FLAG="--with-mbedtls=$MBEDTLS_DIR"
@@ -75,10 +76,10 @@ fi
 
 [ -f "$IEC_DEPS_LIB/libz.a" ] || iec_err "zlib is missing (run build_zlib.sh first)"
 if [ "$CURL_TLS_BACKEND" = "gnutls" ]; then
-	if [ ! -f "$GNUTLS_DIR/lib/libgnutls.a" ] || [ ! -f "$GNUTLS_DIR/lib/libhogweed.a" ] || [ ! -f "$GNUTLS_DIR/lib/libnettle.a" ] || [ ! -f "$GNUTLS_DIR/lib/libgmp.a" ]; then
-		"$IEC_ROOT/scripts/optional/build_gnutls.sh"
+	if [ ! -f "$GNUTLS_DIR/lib/libgnutls.a" ] || [ ! -f "$GNUTLS_DIR/lib/libtasn1.a" ] || [ ! -f "$GNUTLS_DIR/lib/libleancrypto.a" ] || [ ! -f "$GNUTLS_DIR/lib/libhogweed.a" ] || [ ! -f "$GNUTLS_DIR/lib/libnettle.a" ] || [ ! -f "$GNUTLS_DIR/lib/libgmp.a" ]; then
+		bash "$IEC_ROOT/scripts/optional/build_gnutls.sh"
 	fi
-	for f in libgnutls.a libhogweed.a libnettle.a libgmp.a; do
+	for f in libgnutls.a libtasn1.a libleancrypto.a libhogweed.a libnettle.a libgmp.a; do
 		[ -f "$GNUTLS_DIR/lib/$f" ] || iec_err "gnutls is missing $GNUTLS_DIR/lib/$f (run build_gnutls.sh first)"
 	done
 elif [ "$CURL_TLS_BACKEND" = "mbedtls" ]; then
@@ -112,7 +113,7 @@ mkdir -p "$BLD"
 
 iec_log "configure curl (static, $TLS_BACKEND_NAME + zlib)"
 ( cd "$BLD" && \
-  env ${TLS_EXTRA_ENV:+"$TLS_EXTRA_ENV"} \
+  env ${TLS_EXTRA_ENV:+"$TLS_EXTRA_ENV"} ${TLS_CONFIG_LIBS:+"LIBS=$TLS_CONFIG_LIBS"} ac_cv_func_memset_explicit=no \
   "$SRC/configure" \
 	--host=aarch64-unknown-linux-musl --build=x86_64-pc-linux-gnu \
 	--prefix="$PREFIX" --libdir="$PREFIX/lib" \
@@ -128,7 +129,7 @@ iec_log "configure curl (static, $TLS_BACKEND_NAME + zlib)"
 	--disable-manual --disable-libcurl-option --disable-versioned-symbols \
 	CC="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld $NO_FORTIFY" \
 	AR="$CLANG_DIR/llvm-ar" RANLIB="$CLANG_DIR/llvm-ranlib" \
-	CFLAGS="-O2 -fPIC" \
+	CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" \
 	LDFLAGS="-fuse-ld=lld --target=$TARGET --sysroot=$SYSROOT" \
 	> "$BLD/configure.log" 2>&1 ) \
 	|| { tail -30 "$BLD/configure.log" >&2; iec_err "curl configure failed"; }

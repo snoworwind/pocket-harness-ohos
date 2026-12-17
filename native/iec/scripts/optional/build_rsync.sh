@@ -40,7 +40,7 @@ if [ ! -f "$BLD/Makefile" ]; then
 		--host=aarch64-linux-gnu --build=x86_64-pc-linux-gnu \
 		--prefix="$IEC_ROOT/build/rsync-prefix" --with-included-popt \
 		--disable-openssl --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man \
-		CC="$CC_TARGET" CFLAGS="-O2 -fPIC" LDFLAGS="-fuse-ld=lld" \
+		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" LDFLAGS="-fuse-ld=lld" \
 		> "$IEC_ROOT/build/rsync-configure.log" 2>&1 ) \
 		|| { tail -30 "$IEC_ROOT/build/rsync-configure.log" >&2; iec_err "rsync configure failed"; }
 fi

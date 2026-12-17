@@ -114,11 +114,11 @@ command -v python3 >/dev/null 2>&1 || iec_err "python3 is required by node's bui
 make_wrappers() {
 	cat > "$WRAPPERS/cc" <<EOF
 #!/bin/sh
-exec "$CLANG_DIR/clang" --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld -L"$EXTRA_LIB_DIR" "\$@"
+	exec "$CLANG_DIR/clang" $IEC_PREFIX_MAP_FLAGS --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld -L"$EXTRA_LIB_DIR" "\$@"
 EOF
 	cat > "$WRAPPERS/cxx" <<EOF
 #!/bin/sh
-exec "$CLANG_DIR/clang++" --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld -L"$EXTRA_LIB_DIR" "\$@"
+	exec "$CLANG_DIR/clang++" $IEC_PREFIX_MAP_FLAGS --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld -L"$EXTRA_LIB_DIR" "\$@"
 EOF
 	cat > "$WRAPPERS/ar" <<EOF
 #!/bin/sh
@@ -197,13 +197,32 @@ do_configure() {
 	NM_host="${HOST_NM:-$CLANG_DIR/llvm-nm}" \
 	READELF_host="${HOST_READELF:-$CLANG_DIR/llvm-readelf}" \
 		./configure \
-			--prefix="$BUILD/install" \
+			--prefix=/usr \
 			--dest-cpu=arm64 --dest-os=linux --cross-compiling \
 			--shared --ninja \
 			--with-intl=full-icu --openssl-no-asm \
 			--without-npm \
 			> "$BUILD/configure.log" 2>&1 \
 		|| { tail -30 "$BUILD/configure.log" >&2; iec_err "configure failed"; }
+	# Node's gyp files use PRODUCT_DIR_ABS in openssl.gyp. Under this out-of-tree
+	# build that expands to a non-existent .../out/out/Release directory, which
+	# would bake the build-host path into OpenSSL's MODULESDIR. Point it at the
+	# standard runtime directory before ninja records object command lines.
+	python3 - "$SRC/out/Release/obj/deps/openssl/openssl.ninja" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text()
+updated, count = re.subn(
+    r"'-DMODULESDIR=\"[^\"]*\"'", """'-DMODULESDIR="/usr/lib/ossl-modules"'""", text
+)
+if count != 1:
+    raise SystemExit(f"expected one MODULESDIR definition in {path}, found {count}")
+if updated != text:
+    path.write_text(updated)
+PY
 	grep -E "^(INFO|WARNING)" "$BUILD/configure.log" | tail -8 >&2 || true
 	iec_log "configure complete"
 }
@@ -230,9 +249,9 @@ do_build() {
 	[ -n "$so" ] && [ -f "$so" ] || iec_err "libnode.so was not produced"
 
 	iec_log "build the entry wrapper and IEC shims"
-	$CXX_TARGET -O2 -fPIC -c "$ENTRY_SRC" -o "$BUILD/iec_node_entry.o"
+	$CXX_TARGET -O2 -fPIC $IEC_PREFIX_MAP_FLAGS -c "$ENTRY_SRC" -o "$BUILD/iec_node_entry.o"
 
-	local SHIM_CFLAGS=(-O2 -fPIC -Wno-implicit-function-declaration -DINT_WARP -D_GNU_SOURCE
+	local SHIM_CFLAGS=(-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -Wno-implicit-function-declaration -DINT_WARP -D_GNU_SOURCE
 		-I "$IEC_ROOT" -I "$IEC_ROOT/common")
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN \
@@ -244,7 +263,7 @@ do_build() {
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/misc/uname.c" -o "$BUILD/iec_uname.o"
 
 	iec_log "build the in-memory dlopen fallback"
-	local LOADER_CXXFLAGS=(-O2 -fPIC -fno-exceptions -fno-rtti
+	local LOADER_CXXFLAGS=(-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -fno-exceptions -fno-rtti
 		-fno-threadsafe-statics -I "$IEC_ROOT" -I "$IEC_ROOT/loader")
 	$CXX_TARGET "${LOADER_CXXFLAGS[@]}" -c "$IEC_ROOT/loader/elf_dl.cpp" -o "$BUILD/iec_elf_dl.o"
 	$CXX_TARGET "${LOADER_CXXFLAGS[@]}" -c "$IEC_ROOT/loader/loader.cpp" -o "$BUILD/iec_loader.o"
@@ -254,7 +273,7 @@ do_build() {
 		-c "$IEC_ROOT/loader/wrap.c" -o "$BUILD/iec_dlopen_wrap.o"
 
 	# 补随包 libc++_shared 缺失的符号（std::__n1::__hash_memory）。
-	$CXX_TARGET -O2 -fPIC -std=c++17 \
+	$CXX_TARGET -O2 -fPIC $IEC_PREFIX_MAP_FLAGS -std=c++17 \
 		-c "$IEC_ROOT/scripts/optional/node-ohos/libcxx_abi_compat.cc" \
 		-o "$BUILD/iec_libcxx_compat.o"
 

@@ -49,13 +49,13 @@ iec_fetch_verified "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh
 cd "$SRC"
 if [ ! -f Makefile ]; then
 	./configure --host=aarch64-linux-gnu --build=x86_64-pc-linux-gnu \
-		--prefix="$WORK/prefix" \
+		--prefix=/usr \
 		--with-ssl-dir="$IEC_OPENSSL_DIR" --with-zlib="$IEC_DEPS_DIR/usr" \
 		--without-openssl-header-check --without-hardening \
 		--without-pam --without-shadow --without-selinux --without-audit \
 		--disable-etc-default-login --disable-strip \
 		CC="$CC_TARGET" \
-		CFLAGS="-O2 -fPIC -I$IEC_OPENSSL_DIR/include -I$IEC_DEPS_INC" \
+		CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -I$IEC_OPENSSL_DIR/include -I$IEC_DEPS_INC" \
 		LDFLAGS="-fuse-ld=lld -L$IEC_OPENSSL_DIR/lib -L$IEC_DEPS_LIB" \
 		> "$WORK/configure.log" 2>&1 \
 		|| { tail -30 "$WORK/configure.log" >&2; iec_err "openssh configure failed"; }

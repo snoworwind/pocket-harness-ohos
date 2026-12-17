@@ -1171,13 +1171,15 @@ export class NativeRuntime {
     const dest = this.context.filesDir + '/notices';
     const fallbackLicenses: string[] = [
       'Apache-2.0-LLVM.txt', 'Apache-2.0-OpenSSL.txt', 'Artistic-2.0.txt',
-      'DSH-MIT.txt', 'GPL-2.0.txt', 'GPL-3.0.txt',
+      'CC0-1.0.txt', 'DSH-MIT.txt', 'GPL-2.0.txt', 'GPL-3.0.txt',
+      'ISC.txt', 'LGPL-2.1.txt', 'LGPL-3.0.txt',
       'Go-BSD.txt', 'MPL-2.0.txt', 'Node-MIT.txt',
       'Python-PSF.txt', 'agent-browser-Apache-2.0.txt', 'bat-Apache-2.0.txt',
       'bat-MIT.txt', 'browser-use-MIT.txt', 'bzip2.txt',
       'curl.txt', 'dropbear.txt', 'et_xmlfile.txt',
       'freetype.txt', 'gh.txt', 'git-lfs.txt', 'gnutls.txt',
-      'jq.txt', 'less.txt', 'libarchive.txt',
+      'jq.txt', 'leancrypto.txt', 'leancrypto-BSD.txt',
+      'leancrypto-GPL-2.0.txt', 'less.txt', 'libarchive.txt',
       'libjpeg-turbo.txt', 'libpng.txt', 'libtomcrypt.txt',
       'libtommath.txt', 'libvterm.txt', 'libwebp.txt',
       'libxml2.txt', 'libxslt.txt', 'lxml.txt', 'mbedtls.txt',

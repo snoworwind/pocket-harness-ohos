@@ -59,7 +59,7 @@ OPENSSL="${OPENSSL:-$IEC_OPENSSL_DIR}"
 CURL_PREFIX="${CURL_PREFIX:-$IEC_CURL_DIR}"
 # TLS 后端选择（供 libgit-remote-http.so 经 libcurl 使用）：gnutls（默认，完全合规且支持后量子 TLS 1.3）| mbedtls | openssl。
 # libgit.so 启用 NO_OPENSSL=YesPlease，不再直接静态链接 OpenSSL（-lssl -lcrypto）。
-# 默认使用 GnuTLS 3.8.14（LGPL-2.1-or-later，Nettle/GMP 选用 GPL-2.0-or-later，内置 leancrypto 支持混合后量子 TLS 1.3），
+# 默认使用 GnuTLS 3.8.14（LGPL-2.1-or-later，Nettle/GMP 选用 GPL-2.0-or-later，通过 leancrypto 支持混合后量子 TLS 1.3），
 # 彻底消除 GPL-2.0（Git）与 Apache-2.0（OpenSSL 3.x）的静态链接许可证冲突。
 GNUTLS_DIR="${IEC_GNUTLS_DIR:-$IEC_ROOT/build/gnutls}"
 MBEDTLS_DIR="${IEC_MBEDTLS_DIR:-$IEC_ROOT/build/mbedtls}"
@@ -69,7 +69,7 @@ GIT_TLS_LIBS="${GIT_TLS_LIBS:-}"
 case "$GIT_TLS_BACKEND" in
 	gnutls)
 		[ -n "$GIT_TLS_LIBDIR" ] || GIT_TLS_LIBDIR="$GNUTLS_DIR/lib"
-		[ -n "$GIT_TLS_LIBS" ] || GIT_TLS_LIBS="-lgnutls -lhogweed -lnettle -lgmp"
+		[ -n "$GIT_TLS_LIBS" ] || GIT_TLS_LIBS="-lgnutls -ltasn1 -lleancrypto -lhogweed -lnettle -lgmp"
 		TLS_LIBDIR_FLAG="${GIT_TLS_LIBDIR:+-L$GIT_TLS_LIBDIR}"
 		TLS_LDFLAGS_ARR=()
 		[ -n "$GIT_TLS_LIBDIR" ] && TLS_LDFLAGS_ARR+=(-L"$GIT_TLS_LIBDIR")
@@ -98,7 +98,7 @@ case "$GIT_TLS_BACKEND" in
 		;;
 esac
 
-CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT"
+CC_TARGET="$CLANG $IEC_PREFIX_MAP_FLAGS --target=$TARGET --sysroot=$SYSROOT"
 TRIPLE_FLAGS="--target=$TARGET --sysroot=$SYSROOT"
 LD_MUSL="-Wl,--dynamic-linker=/lib/ld-musl-aarch64.so.1"
 # OHOS sysroot 的 musl + clang 支持 _FORTIFY_SOURCE=2，默认打开；只有确实不支持
@@ -117,8 +117,8 @@ err() { echo "ERROR: $*" >&2; exit 1; }
 [ -f "$DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
 [ -f "$DEPS_LIB/libpcre2-8.a" ] || "$IEC_ROOT/scripts/optional/build_pcre2.sh"
 if [ "$GIT_TLS_BACKEND" = "gnutls" ]; then
-	if [ ! -f "$GIT_TLS_LIBDIR/libgnutls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libhogweed.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libnettle.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libgmp.a" ]; then
-		"$IEC_ROOT/scripts/optional/build_gnutls.sh"
+	if [ ! -f "$GIT_TLS_LIBDIR/libgnutls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libtasn1.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libleancrypto.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libhogweed.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libnettle.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libgmp.a" ]; then
+		bash "$IEC_ROOT/scripts/optional/build_gnutls.sh"
 	fi
 elif [ "$GIT_TLS_BACKEND" = "mbedtls" ]; then
 	if [ ! -f "$GIT_TLS_LIBDIR/libmbedtls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libmbedx509.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libmbedcrypto.a" ]; then
@@ -127,7 +127,7 @@ elif [ "$GIT_TLS_BACKEND" = "mbedtls" ]; then
 elif [ "$GIT_TLS_BACKEND" = "openssl" ]; then
 	[ -f "$OPENSSL/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
 fi
-CURL_TLS_BACKEND="$GIT_TLS_BACKEND" "$IEC_ROOT/scripts/optional/build_curl.sh"
+CURL_TLS_BACKEND="$GIT_TLS_BACKEND" bash "$IEC_ROOT/scripts/optional/build_curl.sh"
 
 REQUIRED_DEPS=(
 	"$DEPS_LIB/libz.a"
@@ -135,7 +135,7 @@ REQUIRED_DEPS=(
 	"$CURL_PREFIX/lib/libcurl.a"
 )
 if [ "$GIT_TLS_BACKEND" = "gnutls" ]; then
-	REQUIRED_DEPS+=("$GIT_TLS_LIBDIR/libgnutls.a" "$GIT_TLS_LIBDIR/libhogweed.a" "$GIT_TLS_LIBDIR/libnettle.a" "$GIT_TLS_LIBDIR/libgmp.a")
+	REQUIRED_DEPS+=("$GIT_TLS_LIBDIR/libgnutls.a" "$GIT_TLS_LIBDIR/libtasn1.a" "$GIT_TLS_LIBDIR/libleancrypto.a" "$GIT_TLS_LIBDIR/libhogweed.a" "$GIT_TLS_LIBDIR/libnettle.a" "$GIT_TLS_LIBDIR/libgmp.a")
 elif [ "$GIT_TLS_BACKEND" = "mbedtls" ]; then
 	REQUIRED_DEPS+=("$GIT_TLS_LIBDIR/libmbedtls.a" "$GIT_TLS_LIBDIR/libmbedx509.a" "$GIT_TLS_LIBDIR/libmbedcrypto.a")
 elif [ "$GIT_TLS_BACKEND" = "openssl" ]; then
@@ -162,7 +162,7 @@ $CC_TARGET -O2 -fPIC -c "$IEC_ROOT/compat/exit_wrap.c" \
 log "build git objects (-fPIC)"
 # uname_S=Linux：交叉编译时不能让 git 按构建机（macOS）选 config.mak.uname，
 # 否则会打开 HAVE_BSD_SYSCTL 等只适用于 Darwin 的开关。
-make -C "$GIT_SRC" -j"$JOBS" uname_S=Linux \
+make -C "$GIT_SRC" -j"$JOBS" uname_S=Linux HOST_CPU="${TARGET%%-*}" \
 	prefix=/usr \
 	gitexecdir=/usr/libexec/git-core \
 	template_dir=/usr/share/git-core/templates \

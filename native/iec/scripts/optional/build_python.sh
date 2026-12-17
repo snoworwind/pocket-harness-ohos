@@ -238,9 +238,11 @@ if [ ! -f "$PY_DEPS/lib/libncursesw.a" ]; then
 	if [ ! -f "$NC_BUILD/config.status" ]; then
 		mkdir -p "$NC_BUILD"
 		( cd "$NC_BUILD" && PATH="/usr/bin:$PATH" CC="$CC_TARGET" AR="$AR" RANLIB="$RANLIB" \
-			CFLAGS="-O2 -fPIC" CPPFLAGS="-P" "$NC_SRC/configure" \
+			CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" CPPFLAGS="-P" "$NC_SRC/configure" \
 			--host="$AT_HOST" --build=x86_64-pc-linux-gnu \
 			--prefix="$PY_DEPS" --with-build-cc=/usr/bin/gcc \
+			--with-default-terminfo-dir=/usr/share/terminfo \
+			--with-terminfo-dirs=/usr/share/terminfo:/lib/terminfo:/etc/terminfo \
 			--without-shared --with-normal --without-debug \
 			--without-cxx --without-cxx-binding --without-ada \
 			--without-manpages --without-progs --without-tests \
@@ -251,7 +253,8 @@ if [ ! -f "$PY_DEPS/lib/libncursesw.a" ]; then
 	fi
 	PATH="/usr/bin:$PATH" make -C "$NC_BUILD" -j"$JOBS" > "$BUILD/ncurses-make.log" 2>&1 \
 		|| iec_err "ncurses make failed"
-	make -C "$NC_BUILD" install > "$BUILD/ncurses-install.log" 2>&1 \
+	# 编译期默认数据库用设备标准路径 /usr/share/terminfo；仅安装时写回构建暂存目录。
+	make -C "$NC_BUILD" install ticdir="$PY_DEPS/share/terminfo" > "$BUILD/ncurses-install.log" 2>&1 \
 		|| iec_err "ncurses install failed"
 	ln -sf ncursesw "$PY_DEPS/include/ncurses" 2>/dev/null || true
 	for h in curses.h ncurses.h term.h termcap.h unctrl.h; do
@@ -277,7 +280,7 @@ if [ ! -f "$PY_DEPS/lib/libreadline.a" ]; then
 		--host="$AT_HOST" --build=x86_64-pc-linux-gnu --prefix="$PY_DEPS" \
 		--disable-shared --enable-static --with-curses \
 		CC="$CC_TARGET" AR="$AR" RANLIB="$RANLIB" \
-		CFLAGS="-O2 -fPIC -I$PY_DEPS/include" LDFLAGS="-L$PY_DEPS/lib" \
+		CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -I$PY_DEPS/include" LDFLAGS="-L$PY_DEPS/lib" \
 		bash_cv_wcwidth_broken=no bash_cv_func_sigsetjmp=present \
 		> configure.log 2>&1 ) || iec_err "readline configure failed"
 	make -C "$RL_BUILD" -j1 > "$BUILD/readline-make.log" 2>&1 || true
@@ -303,7 +306,7 @@ if [ -f "$BLD/Makefile" ]; then
 	configured_prefix="$(sed -n 's/^prefix[[:space:]]*=[[:space:]]*//p' "$BLD/Makefile" | head -1)"
 	[ -n "$configured_prefix" ] && PREFIX="$configured_prefix"
 fi
-PY_CFLAGS="-fPIC -D__MUSL__=1 -O2 -ffile-prefix-map=$IEC_ROOT=. -Wno-unknown-warning-option \
+PY_CFLAGS="-fPIC -D__MUSL__=1 -O2 $IEC_PREFIX_MAP_FLAGS -Wno-unknown-warning-option \
 -Wno-unused-result -Wno-deprecated-declarations -Wno-sign-compare \
 -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-unreachable-code \
 -Wno-implicit-function-declaration -Wno-error=implicit-function-declaration"
@@ -366,6 +369,27 @@ if [ ! -f "$BLD/Makefile" ]; then
 			iec_log "  warning: $m was not detected"
 		fi
 	done
+fi
+
+# CPython 把 configure 时的 VPATH 绝对路径写成 Modules/getpath.o 的字符串常量。
+# 改成从构建目录出发的相对路径；abs_srcdir 等其他 Makefile 变量仍可用于构建。
+if [ -f "$BLD/Makefile" ]; then
+	"$HOST_PY" - "$BLD/Makefile" "$PY_SRC" "$BLD" <<'PY'
+import os
+import re
+import sys
+from pathlib import Path
+
+makefile, src, build = sys.argv[1:]
+path = Path(makefile)
+text = path.read_text()
+relative_src = os.path.relpath(os.path.abspath(src), os.path.abspath(build))
+updated, count = re.subn(r"^VPATH\s*=.*$", "VPATH=\t\t" + relative_src, text, count=1, flags=re.M)
+if count != 1:
+    raise SystemExit("cannot locate VPATH in " + makefile)
+if updated != text:
+    path.write_text(updated)
+PY
 fi
 
 # _bz2 is a tested runtime requirement (`import bz2`); a configure/build that drops
@@ -608,6 +632,13 @@ SETUPTOOLS_VER="${SETUPTOOLS_VER:-75.6.0}"
 WHEEL_VER="${WHEEL_VER:-0.45.1}"
 mkdir -p "$RT_ROOT/python/lib"
 cp -a "$SLIB" "$RT_ROOT/python/lib/"
+# sysconfigdata 保存的是构建时的配置字符串，含 SDK/构建目录的绝对路径。
+# 应用不运行构建期编译器；替换为与 -ffile-prefix-map 一致的占位目录。
+shopt -s nullglob
+sysconfig_files=("$RT_ROOT/python/lib/python$PY_SERIES"/_sysconfigdata*.py)
+shopt -u nullglob
+[ "${#sysconfig_files[@]}" -gt 0 ] || iec_err "installed stdlib has no _sysconfigdata"
+iec_sanitize_build_paths "${sysconfig_files[@]}"
 # CPython's venv subprocess deliberately removes PYTHONHOME. With our stdlib
 # rooted at <sysroot>/python/lib, a fresh venv then looks for the base stdlib at
 # <sysroot>/lib/pythonX.Y and fails before ensurepip can run. Mirror the stdlib

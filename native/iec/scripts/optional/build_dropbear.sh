@@ -103,19 +103,19 @@ fi
 
 cd "$BUILD"
 log "configure"
-LTM_CFLAGS="-O3 -funroll-loops -fPIC" \
+LTM_CFLAGS="-O3 -funroll-loops -fPIC $IEC_PREFIX_MAP_FLAGS" \
 "$SRC/configure" \
 	--enable-bundled-libtom \
 	--disable-harden --disable-zlib --disable-syslog --disable-shadow \
 	--disable-lastlog --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx \
 	--disable-loginfunc --disable-pututline --disable-pututxline \
-	CC="$CC" CFLAGS="-fPIC -O2" \
+	CC="$CC" CFLAGS="-fPIC -O2 $IEC_PREFIX_MAP_FLAGS" \
 	--host="$CONFIG_HOST" \
 	> "$BUILD/configure.log" 2>&1 \
 	|| { tail -25 "$BUILD/configure.log" >&2; err "configure failed (see $BUILD/configure.log)"; }
 
 log "build IEC shims and sandbox shims"
-SHIM_CFLAGS=(-O2 -fPIC -DINT_WARP -D_GNU_SOURCE -I "$IEC_ROOT" -I "$IEC_ROOT/common")
+SHIM_CFLAGS=(-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -DINT_WARP -D_GNU_SOURCE -I "$IEC_ROOT" -I "$IEC_ROOT/common")
 $CC "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
 $CC "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN -c "$IEC_ROOT/fs/shim.c" -o "$BUILD/iec_fs_shim.o"
 $CC "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/exec/shim.c" -o "$BUILD/iec_exec_shim.o"
