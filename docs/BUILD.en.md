@@ -48,10 +48,14 @@ For x86_64 emulators, see [docs/X86_64-BUILD.md](X86_64-BUILD.md).
 **Building from source?** Install Node 18+ and DevEco Studio on Windows, macOS or Linux, then run from the repository root:
 
 ```bash
+# First build the terminal core libghostty-vt static library in WSL (fresh Docker container; artifacts are not committed)
+wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
+# Then build the HAP
 node scripts/build.mjs --deveco-home "<DevEco install dir>"
 node scripts/build.mjs --clean               # after changing native libs or archives
 ```
 
+- `libdsh_terminal.so` is now built from `terminal_napi.cpp` + `terminal_core.cpp` and statically links `libghostty-vt.a`; if `native/terminal/libghostty-vt/prebuilt/` is missing, hvigor/CMake fails and prompts you to run the Docker script above first (see [Terminal docs](TERMINAL.md)).
 - `build-profile.json5` is gitignored and generated from `build-profile.example.json5` on first build; configure local debug signing (including device UDID).
 - **Release-signed HAPs cannot be installed with `hdc install`** (`9568322`); GitHub Releases ship an unsigned ARM64 HAP for self-signing with a debug certificate.
 
