@@ -7,14 +7,13 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createMailbox } from './mailbox.js';
 import { createBrowserCore, registerBrowserTools } from './index.js';
+import browserContext from '../../tests/helpers/browser-context.cjs';
 
 test('tool invocation reaches an explicitly approved simulated peer', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-flow-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const mailbox = createMailbox(root, { pollMs: 2 });
-  const session = { id: 'session-test' };
-  const ctx = { agents: { get: id => id === session.id ? session : undefined }, tools: { register: tool => definitions.push(tool) } };
-  const definitions = [];
+  const { ctx, agent: session, defs: definitions } = browserContext('session-test');
   const core = createBrowserCore({
     authorize: async (request, options) => options.agent === session && request.operation === 'observe',
     execute: (request, options) => mailbox.request(request, { timeoutMs: 2000, signal: options.signal }),

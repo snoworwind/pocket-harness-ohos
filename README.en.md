@@ -9,7 +9,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 ## At a Glance
 
 - **Official Harness, running on the phone**: Keep the official Web GUI, agent loop, tool calls, approvals, sessions and workspaces, backed by a bundled Node.js runtime and common native ARM64 tools. No Termux, adb or remote server required.
-- **A ready-to-use toolchain**: Bash, Git, Git LFS, Python 3.12, ripgrep, jq, gh, LibreOffice and more ship with the app for code, file and document tasks directly on the device.
+- **A ready-to-use toolchain**: Bash, Git, Git LFS, Python 3.12, a [standalone Wasm interpreter](docs/USAGE.en.md#wasm), ripgrep, jq, gh, LibreOffice and more ship with the app for code, file and document tasks directly on the device.
 - **A native terminal**: The sidebar includes a PTY rendered with libghostty-vt, supporting job control including `Ctrl-Z`, `fg` and `bg`, with its working directory following the workspace.
 - **Agent tools for documents and the web**: Convert, recalculate and render documents with the bundled LibreOffice tools, and use the isolated ArkWeb browser for forms, keyboard input, scrolling, screenshots, uploads, downloads, iframes and Shadow DOM.
 - **Tuned for HarmonyOS**: Back gestures, keyboard insets, system bars, selection quoting and native image handling are integrated so the official interface feels natural on a phone.
@@ -17,7 +17,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 
 | Version | Minimum / target API | Engine |
 | --- | --- | --- |
-| `0.2.2.3` (versionCode 23) | HarmonyOS 5.1.0 (API 18) / API 24 | `@deepseek-ai/dsh` 0.3.0-rc.2 |
+| `0.2.2.4` (versionCode 24) | HarmonyOS 5.1.0 (API 18) / API 24 | `@deepseek-ai/dsh` 0.3.0-rc.2 |
 
 ## Building & Signing
 

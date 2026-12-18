@@ -39,7 +39,8 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 - 运行时目录名、版本自动化和 `.installed` 校验见下文「启动页与阶段提示」「运行时版本自动化」两节。
 - 目录被改坏时的恢复分三层：三项存在性探测失败 → 整棵重解；引擎启动报 `Cannot find module` / `failed to import` → 自动重解一次（`NativeRuntime.repair()`）；仍失败 → 界面提供「重新解包运行时」按钮。`repair()` 只删 `runtime-*`，不碰 `harness-home`。
 - `harness-home` 永不被应用删除：覆盖升级保留会话与设置，卸载才清空。
-- 启动时会往 `harness-home/AGENTS.md` 写入一份内置全局说明，并把 Pocket Harness 内置技能同步到 `harness-home/skills/pocket-harness-*/SKILL.md`（源文件是 `rawfile/agents/AGENTS.md` 与 `rawfile/agents/skills/`，启动时校验并覆盖，内容相同则不重写）。DSH 官方 `dsh-skill-filesystem` 默认发现 `$DSH_HOME/skills`，由 YAML frontmatter 的 `name`/`description` 告知模型何时加载，正文只在相关任务调用 `skill` 时读取。技能子目录有 Pocket Harness 归属标记；同名目录若已存在但不是本应用创建则跳过，不覆盖用户技能。DSH 把 `AGENTS.md` 作为用户级指令加载进每个会话，用户规则应写在工作区的 `AGENTS.md`。
+- 启动时会往 `harness-home/AGENTS.md` 写入一份内置全局说明，并把 Pocket Harness 内置技能同步到 `harness-home/skills/pocket-harness-*/SKILL.md`（源文件是 `rawfile/agents/AGENTS.md` 与 `rawfile/agents/skills/`，启动时校验并覆盖，内容相同则不重写）。DSH 官方 `dsh-skill-filesystem` 默认发现 `$DSH_HOME/skills`，由 YAML frontmatter 的 `name`/`description` 告知模型何时加载，正文只在相关任务调用 `skill` 时读取。技能子目录有 Pocket Harness 归属标记；同名目录若已存在但不是本应用创建则跳过，不覆盖用户技能。用户规则应写在工作区的 `AGENTS.md`。
+- **按会话分隔能力**：标准预设加载 `AGENTS.md`、本地技能和 Shell；随包 `chat` 预设不加载这三项，因此不会获得 `pocket-harness-wasm`、`pocket-harness-browser` 或运行 `wasm` 的 Shell。`wasm` 不是全局 DSH 工具。浏览器插件通过 `tools.include` 按调用 Agent 的实际预设提供工具，详见[浏览器权限](BROWSER.md)。
 
 - 解包用的是 HAR 里的 `unpackResource()`：先把 rawfile 读进内存，再用 libarchive 的 write-disk 解到目标目录。它是异步的（返回 `Promise<number>`）：rawfile 读取与解包都在 NAPI 工作线程，首解包约 11 秒也不会阻塞 UI 线程——同步做过一次，`THREAD_BLOCK_6S` 看门狗会在解包结束时把进程杀掉。`libarchive.so.13` 是运行期 `dlopen` 的共享库，必须随 HAP 打进 `libs/arm64-v8a/`。
 - 解包失败会留下半棵树，所以失败时清掉 `engine/` 再抛出；`fs.mkdirSync` 在目录已存在时会抛 `13900015 File exists`（即使 `recursion=true`），所以所有建目录都先 `accessSync` 判断。
@@ -153,6 +154,10 @@ Windows 版的 DSH 退出时会停引擎；这里反过来——`aboutToDisappea
 - `@deepseek-ai/dsh-harmony-compat`（`plugins/harmony-compat`）：鸿蒙平台适配——用 `MutationObserver` 采样左抽屉（`aria-modal`）、设置对话框（`role=dialog`）、菜单（`role=menu`）、右栏（`收起右侧边栏` 是否可见），变化时立即用 `DSH_TERM:<nonce>:{op:'ui'}` 推给壳层；同时把选区「引用文本」浮层按 `offsetParent` 移到选区下方。两个插件的桥消息都只从主框架发出，并带文档起点注入的 nonce。
 
 `Index.onBackPress()` 按浮层优先级消费返回：菜单 → 设置对话框 → 右侧栏/终端 → 左侧抽屉 → 系统。状态来自插件的 `ui` 推送，另有一个 500ms 轮询兜底，避免动画窗口期内误判。
+
+## 独立 Wasm 命令（ARM64）
+
+`wasm` 与 `python` 一样由 IEC 的 `#IECSOv2` 启动器加载，入口为 `libwasmcmd.so` 的 `iec_wasm_main(argc, argv)`。`native/wasm/` 直接编入 WAMR 快速解释器与 WASI Preview 1，不启用 JIT/AOT，不依赖 Node、V8 或 ArkWeb。命令沿用 IEC 设置的工作目录和标准流；WASI 只预打开用户指定的真实目录，不经 IEC 仿真符号链接改写 `openat`。资源限制和授权示例见[使用说明](USAGE.md#wasm)。
 
 ## 运行时补丁
 

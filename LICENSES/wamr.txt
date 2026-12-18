@@ -1,0 +1,51 @@
+WebAssembly Micro Runtime (WAMR) 2.4.6 -- libwasmcmd.so
+https://github.com/wasm-micro-runtime/wasm-micro-runtime/tree/0fa421193212b3fb45c7f59ec53662cc2851fcc7
+
+WAMR runtime, fast interpreter and WASI support
+Apache-2.0 WITH LLVM-exception (see Apache-2.0-LLVM.txt).
+
+Copyright (C) 2019, 2021, 2023, 2026 Intel Corporation. All rights reserved.
+Copyright (C) 2022 Tencent Corporation. All rights reserved.
+Copyright (C) 2023 Midokura Japan KK. All rights reserved.
+Copyright (C) 2023, 2024 Amazon Inc. All rights reserved.
+Copyright (C) 2023, 2024 Amazon.com, Inc. or its affiliates. All rights reserved.
+
+Third-party code identified in WAMR's ATTRIBUTIONS.md:
+
+- WebAssembly/wasm-c-api headers: Apache-2.0 (the Apache License text in
+  Apache-2.0-LLVM.txt, without the LLVM exceptions).
+- core/iwasm/libraries/libc-wasi/sandboxed-system-primitives: Wasmtime
+  contributions are under Apache-2.0 WITH LLVM-exception. The include/
+  directory also carries the CC0-1.0 dedication (see CC0-1.0.txt).
+  Portions of src/ are derived from Nuxi's cloudabi-utils (BSD-2-Clause).
+
+Copyright notices in the cloudabi-utils source files:
+Copyright (c) 2016 Nuxi, https://nuxi.nl/
+Copyright (c) 2016-2018 Nuxi, https://nuxi.nl/
+
+sandboxed-system-primitives/src/LICENSE:
+
+All code is distributed under the following license:
+
+  Copyright (c) 2015 Nuxi, https://nuxi.nl/
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+  1. Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+  ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+  ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+  FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+  DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+  OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+  HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+  SUCH DAMAGE.

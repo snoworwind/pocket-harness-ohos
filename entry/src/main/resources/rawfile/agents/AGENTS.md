@@ -18,3 +18,4 @@
 - `pocket-harness-browser` — Agent 浏览器（权限、流程、坐标、等待、下载、恢复与已知限制）
 - `pocket-harness-documents` — LibreOffice 文档工具
 - `pocket-harness-python-docs` — Python 文档与图像处理库
+- `pocket-harness-wasm` — 用内置 `wasm` 命令运行 WebAssembly / WASI 程序或调用导出函数（ARM64）

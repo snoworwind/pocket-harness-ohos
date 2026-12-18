@@ -28,8 +28,8 @@ DSH 引擎 + 原生运行时（同 UID）
   UUID（文档起点注入 `window.__dshNonce`），`DSH_TERM:` 与 `dshNative.put` 的 id
   都校验这个 nonce；`javaScriptProxy.permission` 与 `scriptRules` 只覆盖本地
   origin。下载分片有单分片、单任务总字节、并发任务与超时上限。
-- **Agent 浏览器只在 auto / danger-full-access 预设开放**。`browser_*` 工具先读调用
-  会话的实时预设，其它预设（read-only、workspace-write、custom、读不到权限服务）
+- **聊天模式不提供 Agent 浏览器或本地 Wasm 执行能力**。浏览器插件在工具列表、按名查询和执行入口检查会话模式，聊天或无法确定模式时拒绝。其它模式再检查
+  会话的实时权限预设，仅允许 `auto` / `danger-full-access`；其它预设（read-only、workspace-write、custom、读不到权限服务）
   直接拒绝，既不取凭据也不连中继；开放后每次操作仍由原生桥校验页面/会话绑定。
 - **执行服务校验调用者**。`SO_PEERCRED` 不可用时拒绝请求；TTY 绑定创建者身份，
   非归属者不能改终端属性；延迟 `SIGKILL` 前比对 `/proc/<pid>/stat` 的 `starttime`，
@@ -51,6 +51,9 @@ DSH 引擎 + 原生运行时（同 UID）
   的意外损坏或部分篡改，但**不能抵御同 UID 的主动攻击**。
 - **安装插件 = 完全信任**。`PluginGuard` 只做启动失败隔离、清单与 `.node` ABI 检查，
   不是权限沙箱。只安装来源可信的插件。
+- **Wasm 目录授权**：独立 `wasm` 命令不默认传递目录、宿主环境或网络能力。标准流和通过
+  `--env` 指定的内容对模块可见，`--dir` 允许读写和删除目录中的文件。不要授权包含密钥或
+  运行时的目录。解释器的线性内存上限不限制整个进程的内存或 CPU，不是运行陌生代码的系统沙箱。
 - **HAP 未签名分发**：GitHub Release 提供的是未签名 HAP，安装前应自行核对发布页的
   SHA-256 并完成签名。已签名的 release HAP 不能 `hdc install`。
 - **模型与工具能力**：官方引擎的 permission preset / 审批策略是主要的能力闸门；

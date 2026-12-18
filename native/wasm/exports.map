@@ -1,0 +1,4 @@
+{
+    global: iec_wasm_main;
+    local: *;
+};

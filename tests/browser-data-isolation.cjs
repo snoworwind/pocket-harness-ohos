@@ -18,6 +18,7 @@ const agents = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile
 const browserSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-browser/SKILL.md'), 'utf8');
 const documentsSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-documents/SKILL.md'), 'utf8');
 const pythonSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-python-docs/SKILL.md'), 'utf8');
+const wasmSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-wasm/SKILL.md'), 'utf8');
 
 assert.match(browser, /@Watch\('sessionChanged'\) @Prop sessionId: string = ''/);
 assert.match(browser, /Web\(\{ src: 'about:blank', controller: this\.controller, incognitoMode: true \}\)/);
@@ -52,19 +53,19 @@ assert.doesNotMatch(data, /clearAllCookies\(/);
 assert.doesNotMatch(index, /incognitoMode/);
 assert.match(index, /sessionId: this\.browserSessionId/);
 
-// 每次对话读到的是短说明；详细说明通过官方的用户级 skill 发现机制按需加载。
+// 支持本地技能的预设读到短说明；详细用法只按需加载。
 assert.ok(Buffer.byteLength(agents, 'utf8') < 3000, 'AGENTS.md must stay a short index');
-for (const skill of ['pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs']) {
-  assert.ok(agents.includes(skill), 'AGENTS.md must name ' + skill);
-}
 assert.match(agents, /只在相关任务时用 `skill` 工具按名称加载/);
 assert.ok(agents.includes('$DSH_HOME/skills/pocket-harness-*'));
-assert.doesNotMatch(agents, /browser_open|browser_observe|document_convert/);
-for (const [name, text] of [
+assert.doesNotMatch(agents, /browser_open|browser_observe|document_convert|--invoke|--dir=/);
+const builtinSkills = new Map([
   ['pocket-harness-browser', browserSkill],
   ['pocket-harness-documents', documentsSkill],
   ['pocket-harness-python-docs', pythonSkill],
-]) {
+  ['pocket-harness-wasm', wasmSkill],
+]);
+for (const [name, text] of builtinSkills) {
+  assert.ok(agents.includes(name), 'AGENTS.md must name ' + name);
   const frontmatter = text.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---\n/);
   assert.ok(frontmatter, name + ' must start with YAML frontmatter');
   assert.match(frontmatter[1], new RegExp('^name: ' + name + '$', 'm'));
@@ -99,9 +100,14 @@ assert.match(documentsSkill, /document_convert/);
 assert.match(documentsSkill, /原生图表不可用/);
 assert.match(pythonSkill, /python-docx/);
 assert.match(pythonSkill, /Pillow/);
+assert.match(wasmSkill, /WASI Preview 1/);
+assert.match(wasmSkill, /wasm --invoke add math\.wasm 10 20/);
+assert.match(wasmSkill, /wasm --dir=data --env=LANG=zh_CN app\.wasm data\/input\.txt/);
+assert.match(wasmSkill, /允许读写和删除/);
 
 // 技能写入 DSH 官方 user-level skills 目录；只管理带归属标记的 pocket-harness-* 子目录。
-assert.match(runtime, /const skills = \['pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs'\];/);
+const installed = runtime.match(/const skills = \[([^\]]+)\];/)[1];
+assert.deepEqual([...installed.matchAll(/'([^']+)'/g)].map(match => match[1]), [...builtinSkills.keys()]);
 assert.match(runtime, /this\.installBuiltinSkills\(home\);/);
 assert.match(runtime, /const root = home \+ '\/skills';/);
 assert.match(runtime, /const marker = dir \+ '\/\.pocket-harness-builtin';/);

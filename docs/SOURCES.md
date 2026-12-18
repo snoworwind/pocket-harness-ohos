@@ -62,6 +62,7 @@
 | SQLite | 3.50.4（autoconf） | `a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18` | <https://sqlite.org/2025/sqlite-autoconf-3500400.tar.gz> |
 | jq | 1.7.1（tag 归档） | `fc75b1824aba7a954ef0886371d951c3bf4b6e0a921d1aefc553f309702d6ed1` | <https://github.com/jqlang/jq/releases/tag/jq-1.7.1> |
 | oniguruma | 6.9.9（tag 归档） | `001aa1202e78448f4c0bf1a48c76e556876b36f16d92ce3207eccfd61d99f2a0` | <https://github.com/kkos/oniguruma/releases/tag/v6.9.9> |
+| WAMR | 2.4.6（commit 归档） | `b88e781ec4b27fc568de0f758a87dd1be13e8b275efaa32bcf9d5046493dc9e7` | <https://codeload.github.com/wasm-micro-runtime/wasm-micro-runtime/tar.gz/0fa421193212b3fb45c7f59ec53662cc2851fcc7> |
 | less | 668 | `2819f55564d86d542abbecafd82ff61e819a3eec967faa36cd3e68f1596a44b8` | <https://www.greenwoodsoftware.com/less/> |
 | Vim 源码包 | 9.1.1000（commit 归档） | `9eac83abda00a15712e67ebb2073a0b74bd37a431ed93ebba510c1b6896c0793` | <https://github.com/vim/vim/tree/ebea31e454b9a1731cde845226f2c28ca5c097b1> |
 | rsync | 3.4.1 | `2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52` | <https://download.samba.org/pub/rsync/src/> |
@@ -108,6 +109,7 @@
 | `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl + GnuTLS 3.8.14 静态库 | curl / LGPL-2.1-or-later |
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |
+| `libwasmcmd.so`（`wasm`，仅 `arm64-v8a`） | WAMR 2.4.6 | `native/iec/scripts/optional/build_wasm.sh` 静态编入快速解释器和 `libc-wasi`（WASI Preview 1），入口 `iec_wasm_main`；关闭 JIT、AOT、`libc-builtin`、SIMD 和网络扩展 | Apache-2.0 WITH LLVM-exception；内嵌组件见 `LICENSES/wamr.txt` |
 | `libbccmd.so` | GNU bc 1.07.1 | `native/iec/scripts/optional/build_bc.sh` | GPL-3.0 |
 | `libgrepcmd.so` | GNU grep 3.12（静态链 PCRE2 10.49） | `native/iec/scripts/optional/build_grep.sh`，入口 `iec_grep_main` / `iec_egrep_main` / `iec_fgrep_main` | GPL-3.0；静态依赖见 `LICENSES/pcre2.txt` |
 | `libnc.so`、`libhexdump.so`、`libdiff.so` | 本仓库 `native/iec/scripts/optional/cmd_*.c` | `native/iec/scripts/build_extra_commands.sh` | MIT |

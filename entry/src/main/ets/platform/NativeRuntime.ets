@@ -1196,7 +1196,7 @@ export class NativeRuntime {
       'ripgrep-MIT.txt', 'ripgrep-UNLICENSE.txt', 'rsync.txt',
       'setuptools.txt', 'shfmt.txt', 'sqlite.txt',
       'stb.txt', 'toybox.txt', 'tree.txt',
-      'typing_extensions.txt', 'vim.txt', 'wheel.txt',
+      'typing_extensions.txt', 'vim.txt', 'wamr.txt', 'wheel.txt',
       'xlsxwriter.txt', 'xz.txt', 'yq.txt',
       'zlib.txt', 'zstd.txt'
     ];
@@ -1271,8 +1271,8 @@ export class NativeRuntime {
       if (!fs.accessSync(ca + '/serial')) { writeTxtFile(ca + '/serial', '1000\n'); }
     } catch (error) { /* 配置缺失只影响 req/ca；其它 openssl 子命令仍可用 */ }
   }
-  // DSH 会把 $DSH_HOME/AGENTS.md 当作用户级全局指令读进每个会话，并自动发现
-  // $DSH_HOME/skills/<name>/SKILL.md。这里写入常驻短说明和 Pocket Harness 内置技能：
+  // DSH 的标准等预设读取 $DSH_HOME/AGENTS.md 并自动发现 $DSH_HOME/skills/<name>/SKILL.md。
+  // 聊天预设不加载这些文件。这里写入常驻短说明和 Pocket Harness 内置技能：
   // 每次启动校验，内容不同就覆盖，避免内置规则变成持久记忆；用户自己的规则应
   // 写到工作区的 AGENTS.md（优先级更高）。
   private installBuiltinAgents(): void {
@@ -1285,7 +1285,9 @@ export class NativeRuntime {
   private installBuiltinSkills(home: string): void {
     const root = home + '/skills';
     const markerText = 'pocket-harness builtin skill v1\n';
-    const skills = ['pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs'];
+    const skills = [
+      'pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs', 'pocket-harness-wasm'
+    ];
     try {
       if (fs.accessSync(root)) {
         const rootStat = fs.lstatSync(root);

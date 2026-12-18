@@ -1,0 +1,46 @@
+--- a/core/iwasm/interpreter/wasm_loader.c
++++ b/core/iwasm/interpreter/wasm_loader.c
+@@ -2973,3 +2973,10 @@
++    /* Pocket Harness: enforce the initial limit before the loader can
++       merge fixed-size memories into one large page. */
++    if (init_size > IEC_WASM_MAX_PAGES) {
++        set_error_buf(error_buf, error_buf_size,
++                      "initial memory exceeds the wasm command limit");
++        return false;
++    }
+     if (!is_memory64 && init_size > default_max_size) {
+         set_error_buf(error_buf, error_buf_size,
+                       "memory size must be at most 65536 pages (4GiB)");
+@@ -7062,5 +7069,6 @@
+     memory = wasm_loader_find_export(module, "", "memory", EXPORT_KIND_MEMORY,
+                                      error_buf, error_buf_size);
+-    if (!memory
++    /* Pocket Harness: a plain Wasm _start need not export WASI memory. */
++    if (module->import_wasi_api && !memory
+ #if WASM_ENABLE_LIB_WASI_THREADS != 0
+         /*
+--- a/core/iwasm/libraries/libc-wasi/libc_wasi_wrapper.c
++++ b/core/iwasm/libraries/libc-wasi/libc_wasi_wrapper.c
+@@ -1168,3 +1168,5 @@
++/* Pocket Harness: exclude WASI socket and name resolution wrappers. */
++#if 0
+ static wasi_errno_t
+ wasi_sock_accept(wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_fdflags_t flags,
+                  wasi_fd_t *fd_new)
+@@ -2385,2 +2387,3 @@
++#endif
+ static wasi_errno_t
+ wasi_sched_yield(wasm_exec_env_t exec_env)
+@@ -2438,4 +2441,6 @@
+     REG_NATIVE_FUNC(proc_raise, "(i)i"),
+     REG_NATIVE_FUNC(random_get, "(*~)i"),
++    /* Pocket Harness: do not register sockets or DNS, even under aliases. */
++#if 0
+     REG_NATIVE_FUNC(sock_accept, "(ii*)i"),
+     REG_NATIVE_FUNC(sock_addr_local, "(i*)i"),
+@@ -2490,4 +2495,5 @@
+     REG_NATIVE_FUNC(sock_set_ipv6_only, "(ii)i"),
+     REG_NATIVE_FUNC(sock_shutdown, "(ii)i"),
++#endif
+     REG_NATIVE_FUNC(sched_yield, "()i"),
+ };

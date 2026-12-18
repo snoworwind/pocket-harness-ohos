@@ -5,6 +5,7 @@
 ## 启用与权限控制
 
 - **默认启用**：工具默认注册到 DSH web profile；如需禁用，可在 `$DSH_HOME/harmony-native.json` 中设置 `"browserAgent": false`。
+- **会话模式**：`tools.include` 按 `agentPresets.composedPreset(agent.ctx)` 提供工具。聊天模式或无法确定模式时，21 个工具均不可见、不可查询、不可调用。模式与下面的权限预设是两个独立条件。
 - **内网/私有地址开关**：由 `@deepseek-ai/dsh-harmony-compat` 镜像到 `harmony-native.json` 的 `browserAllowIntranet` / `browserAllowAllPrivate`（均默认 `false`）控制。
 - **权限预设闸门**：仅在当前会话权限预设为 `auto` 或 `danger-full-access` 时可用；其它预设（含 `workspace-write`、`read-only`、`custom`、服务缺失或异常）在读取凭据与连接中继之前直接拒绝。预设只从 `permissionPresets.current(agent.session)` 读取，不接受工具参数、网页或 GUI 自报。
 - **按需拉起与凭据交付**：Agent 首次调用工具而中继尚未启动时，`launch.js` 在私有目录写入短期 `launch-request-<id>.json`（含会话标签、随机 ID 与 20 秒期限），由壳层复用隐藏 ArkWeb 实例并启动独立 Node 中继进程，再通过私有目录向插件交付随机 loopback 凭据。

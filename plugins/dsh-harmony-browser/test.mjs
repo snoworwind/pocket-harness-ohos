@@ -6,9 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { auditFile, encodedTextLength, recordAudit, urlAuditFields } from './audit.js';
+import browserContext from '../../tests/helpers/browser-context.cjs';
 
 test('plugin is inert and URL validation fails closed', () => {
-  apply({ tools: { register() { throw Error('unexpected registration'); } } });
+  apply({ tools: { include() { throw Error('unexpected registration'); } } });
   for (const url of ['file:///tmp/x', 'javascript:alert(1)', 'http://a:b@example.com/', 'https://example.com/\n']) assert.throws(() => validateUrl(url));
   assert.equal(validateUrl('https://example.com'), 'https://example.com/');
 });
@@ -40,9 +41,10 @@ test('active cancellation closes bridge, queued request never executes', async (
   await assert.rejects(core.request('observe'), /closed/); assert.equal(executed, 1);
 });
 test('registration adapter registers twenty-one definitions', async () => {
-  const defs = []; const session = { id: 'session-a' }; const seen = [];
+  const { ctx, agent: session, defs } = browserContext('session-a');
+  const seen = [];
   const core = createBrowserCore({ authorize: async (r, options) => { seen.push(options.agent); return true; }, execute: async (r, options) => { seen.push(options.agent); return r.operation; } });
-  registerBrowserTools({ tools: { register: d => defs.push(d) }, agents: { get: id => id === session.id ? session : undefined } }, d => d, core);
+  registerBrowserTools(ctx, d => d, core);
   assert.deepEqual(defs.map(d => d.name), ['browser_open', 'browser_observe', 'browser_scroll', 'browser_scroll_element', 'browser_click', 'browser_dblclick', 'browser_hover', 'browser_check', 'browser_drag', 'browser_text', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_navigate', 'browser_wait', 'browser_click_at', 'browser_set_value', 'browser_upload', 'browser_screenshot', 'browser_downloads']);
   // dsh-tools 的隐式参数 schema 只接受省略 required 或 required: true；一旦写出
   // required: false，defineTool 就抛错，整批浏览器工具随之注册失败（真机事故）。
