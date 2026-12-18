@@ -20,7 +20,7 @@ Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14,
 
 In Standard mode, ask the agent to run a `.wasm` file in the workspace using the `pocket-harness-wasm` skill. Chat mode offers neither local Wasm execution nor the agent browser. You can still use the terminal yourself.
 
-To run the file manually, change to its directory in the terminal. `wasm` is a standalone WAMR interpreter. It neither starts Node nor adds a `WebAssembly` global to Node.
+To run the file manually, change to its directory in the terminal. `wasm` is a standalone WAMR interpreter. It neither starts Node nor adds a `WebAssembly` global to Node. If you don't have a `.wasm` file, the [on-device example](VALIDATION.md#wasm-smoke-test) shows how to create and run a small addition module without a compiler.
 
 ```bash
 wasm --version

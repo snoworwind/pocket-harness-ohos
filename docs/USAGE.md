@@ -20,7 +20,7 @@
 
 在标准模式下，可以让 Agent 用 `pocket-harness-wasm` 技能运行工作区中的 `.wasm` 文件。聊天模式不提供本地 Wasm 执行或 Agent 浏览器，不影响手动使用终端。
 
-手动运行时，在终端切到文件所在目录。`wasm` 是独立的 WAMR 解释器，不需要启动 Node，也不会给 Node 增加 `WebAssembly` 全局对象。
+手动运行时，在终端切到文件所在目录。`wasm` 是独立的 WAMR 解释器，不需要启动 Node，也不会给 Node 增加 `WebAssembly` 全局对象。没有现成的 `.wasm` 文件时，可按[设备复测示例](VALIDATION.md#wasm-smoke-test)生成并运行一个加法模块，无需编译器。
 
 ```bash
 wasm --version

@@ -12,7 +12,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 ## 实验性 Agent 控制
 
-**聊天模式不提供 Agent 浏览器**，即使权限预设为完全权限。插件根据 `agentPresets.composedPreset(agent.ctx)` 按会话过滤工具列表和按名查询，执行前再次检查；模式无法确定时也不提供。此限制不影响用户手动浏览或聊天预设自带的网页搜索、抓取。
+**聊天模式不提供 Agent 浏览器**，即使权限预设为完全权限。插件根据 `agentPresets.composedPreset(agent.ctx)` 按会话过滤工具列表和按名查询，执行前再次检查；模式无法确定时也不提供。此限制不影响用户手动浏览或聊天预设自带的网页搜索、抓取。用户已在 `0.2.2.4` 真机上确认聊天模式隔离修复生效，详见[验证记录](VALIDATION.md#v0-2-2-4)。
 
 代码提供 21 个浏览器工具（`open`/`observe`/`text`/`scroll`/`scroll_element`/`click`/`click_at`/`dblclick`/`hover`/`check`/`drag`/`fill`/`type`/`set_value`/`upload`/`press`/`select`/`navigate`/`wait`/`screenshot`/`downloads`）。工具默认注册，可在 `harmony-native.json` 中设置 `browserAgent: false` 禁用。Agent 首次使用时直接复用预挂载的后台浏览器实例并启动中继，不展开侧栏也不切换当前标签；用户主动打开“共享浏览器”tab 时看到同一个正在运行的实例。`browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会在取凭据、连中继之前直接拒绝，不再回退到原生逐次确认。`about:blank` 不可用于观察页面，仅允许请求打开网页或读取浏览器下载记录。切换会话时控制会停止；收起侧栏、关闭标签、进入后台都不会销毁页面或清空数据，只有状态条「停止」会停止中继并清除浏览器数据。后台下已打开的实例可自动重连，中继异常关闭后不再必须切回前台。**已在真机验证收起侧栏时自动打开网页、等待、观察、截图，以及中继空闲五分钟过期后的自动重连（见 [VALIDATION.md](VALIDATION.md)）；其余边界仍待继续验收。**
 
