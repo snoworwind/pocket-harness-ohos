@@ -256,7 +256,8 @@ static int64_t memory(uint64_t id, uint32_t offset, uint32_t len, void *data, in
     if (!p || !p->exports_memory) return -1;
     wasm_memory_inst_t m = wasm_runtime_lookup_memory(p->inst, "memory");
     if (!m) return -1;
-    uint64_t size = wasm_memory_get_bytes_per_page(m) * wasm_memory_get_cur_page_count(m);
+    uint64_t size = (uint64_t)wasm_memory_get_bytes_per_page(m)
+                    * wasm_memory_get_cur_page_count(m);
     if (offset > size || len > size - offset) return -2;
     if (len) {
         uint8_t *ptr = wasm_memory_get_base_address(m);
