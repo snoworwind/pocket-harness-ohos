@@ -3,7 +3,7 @@
 //
 // 哈希不在清单里落盘（由 build.mjs / pack-native.sh 在构建时算），所以这里用合成
 // 的归档摘要直接测纯函数：同一批输入版本稳定，任一归档或命令表变化必须换版本，
-// 且摘要域只包含四个会被解包的归档。
+// 且摘要域只包含会被解包的归档。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
@@ -71,7 +71,21 @@ test('missing archive hash is rejected', async () => {
   assert.throws(() => runtimeVersion(manifest(), incomplete), /缺少归档 npm\.tar\.gz/);
 });
 
-test('digest domain is only the four unpacked archives', async () => {
+test('Wasm commands require both toolchain archives; builds without Wasm ignore them', async () => {
+  const { runtimeVersion } = await api();
+  const arm = manifest();
+  arm.commands.push({ name: 'wasm', library: 'libwasmcmd.so', entry: 'iec_wasm_main' });
+  const all = artifacts({ 'wasm-cc.tar.zst': '1'.repeat(64), 'wasm-bridge.tar.zst': '2'.repeat(64) });
+  assert.equal(runtimeVersion(manifest(), artifacts()), runtimeVersion(manifest(), all));
+  for (const name of ['wasm-cc.tar.zst', 'wasm-bridge.tar.zst']) {
+    const changed = { ...all, [name]: '3'.repeat(64) };
+    assert.notEqual(runtimeVersion(arm, all), runtimeVersion(arm, changed));
+    delete changed[name];
+    assert.throws(() => runtimeVersion(arm, changed), /缺少归档 wasm-/);
+  }
+});
+
+test('base digest domain is the four common archives', async () => {
   const { ARTIFACTS } = await api();
   // 原生库与壳层插件都不在摘要域里：改它们不应换运行时目录。
   assert.deepEqual([...ARTIFACTS].sort(), [

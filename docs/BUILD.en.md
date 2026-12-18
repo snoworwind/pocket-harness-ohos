@@ -34,11 +34,16 @@ bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
 bash native/iec/scripts/optional/build_git.sh # Git (with HTTPS)
 bash native/iec/scripts/optional/build_wasm.sh # wasm (ARM64, WAMR interpreter)
+bash native/wasm-node/build.sh                # jitless bridge, requires matching Node sources
+bash native/iec/scripts/optional/build_wasm_tools.sh # WABT + Binaryen, requires LLVM 22 from the node step
+bash native/iec/scripts/optional/build_wasm_cc.sh    # Wasm-target Clang/LLD and sysroot
 # Additional tools: native/iec/scripts/optional/ ; ARM64 LibreOffice: docs/LIBREOFFICE-OHOS-BUILD.md
 bash scripts/pack-native.sh                  # stage native libs + engine archive into entry/
 ```
 
-**Updating just `wasm`:** In a fresh, isolated Ubuntu 24.04 Docker container under WSL, run `bash native/iec/scripts/optional/build_wasm.sh --host-test` for Linux tests (C compiler, CMake, patch, curl, Python 3 and wabt required). Set `OHOS_SDK` to the Linux SDK and omit `--host-test` to cross-compile. Copy `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` to an otherwise complete `entry/libs/arm64-v8a/` and run `node scripts/runtime-manifest.mjs check`. Older native ZIPs lack this library and cannot be used alone with the new ARM64 manifest. The full build includes it in `cli-c-tools`.
+**Testing or updating the interpreter:** In a fresh, isolated Ubuntu 24.04 Docker container under WSL, run `bash native/iec/scripts/optional/build_wasm.sh --host-test` for Linux tests (C compiler, CMake, patch, curl, Python 3 and wabt required). Set `OHOS_SDK` to the Linux SDK and omit `--host-test` to cross-compile. Copy `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` to `entry/libs/arm64-v8a/` on its own only if the rest of the Wasm runtime already matches. `node scripts/runtime-manifest.mjs check` checks archives and the manifest, not the native ABI.
+
+For the first upgrade from an older version, also update the Python archive from `build_python.sh` (including `pocket_wasm.py`), `libwasmtools.so`, `wasm-cc.tar.zst` and `wasm-bridge.tar.zst`. Make sure the `node` step is ready and rebuild the Python and `cli-c-tools` steps before `pack`, rather than reusing old completion markers. For a bridge-only update run `bash scripts/pack-wasm-bridge.sh` after building it. Run `node scripts/runtime-manifest.mjs sync` whenever archives change. See [Node](WASM-NODE.md), [Python](WASM-PYTHON.md), [components](WASM-COMPONENT.md), [tools](WASM-TOOLS.md) and [C/C++](WASM-CC.md) for host checks.
 
 For x86_64 emulators, see [docs/X86_64-BUILD.md](X86_64-BUILD.md).
 

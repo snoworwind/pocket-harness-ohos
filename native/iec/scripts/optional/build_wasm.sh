@@ -36,15 +36,25 @@ iec_fetch_verified "https://codeload.github.com/wasm-micro-runtime/wasm-micro-ru
 tar -xzf "$ARCHIVE" -C "$BUILD/src" --strip-components=1 \
     "wasm-micro-runtime-$WAMR_COMMIT/core" "wasm-micro-runtime-$WAMR_COMMIT/build-scripts"
 patch --batch --fuzz=0 -p1 -d "$BUILD/src" < "$SRC/wamr.patch"
+patch --batch --fuzz=0 -p1 -d "$BUILD/src" < "$SRC/budget.patch"
+patch --batch --fuzz=0 -p1 -d "$BUILD/src" < "$SRC/grants.patch"
+patch --batch --fuzz=0 -p1 -d "$BUILD/src" < "$SRC/features.patch"
+source "$SRC/proposals/prepare.sh"
 cmake -S "$SRC" -B "$BUILD" -DWAMR_ROOT_DIR="$BUILD/src" -DCMAKE_BUILD_TYPE=Release "${FLAGS[@]}"
 cmake --build "$BUILD" -j "$JOBS"
 
 if [[ ${1:-} == --host-test ]]; then
     python3 "$SRC/test_cli.py" "$BUILD/wasm"
+    python3 "$SRC/proposals/test_proposals.py" "$BUILD/wasm"
+    python3 "$SRC/test_grants.py" "$BUILD/wasm"
+    python3 "$SRC/network/test_network.py" "$BUILD/wasm" "$BUILD/src"
+    python3 "$SRC/python/test_python.py" "$BUILD/libwasmcmd.so"
 else
     SO="$BUILD/libwasmcmd.so"
     "$CLANG_DIR/llvm-nm" -D --defined-only "$SO" | grep ' T iec_wasm_main$' >/dev/null \
         || iec_err "wasm: missing iec_wasm_main"
+    "$CLANG_DIR/llvm-nm" -D --defined-only "$SO" | grep ' T iec_wasm_python_v1$' >/dev/null \
+        || iec_err "wasm: missing Python bridge"
     iec_check_no_undefined_wraps "$CLANG_DIR/llvm-nm" "$SO"
     OUT="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
     mkdir -p "$OUT"

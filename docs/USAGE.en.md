@@ -16,23 +16,50 @@ Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14,
 
 <a id="wasm"></a>
 
-## Run WebAssembly in the terminal (ARM64)
+## Build and run WebAssembly in the terminal (ARM64)
 
 In Standard mode, ask the agent to run a `.wasm` file in the workspace using the `pocket-harness-wasm` skill. Chat mode offers neither local Wasm execution nor the agent browser. You can still use the terminal yourself.
 
-To run the file manually, change to its directory in the terminal. `wasm` is a standalone WAMR interpreter. It neither starts Node nor adds a `WebAssembly` global to Node. If you don't have a `.wasm` file, the [on-device example](VALIDATION.md#wasm-smoke-test) shows how to create and run a small addition module without a compiler.
+`wasm` is a standalone WAMR interpreter for wasm32 core modules and WASI Preview 1 programs (e.g. Rust `wasm32-wasip1`). It does not need Node. Try this addition example in an empty directory, or use the [binary example](VALIDATION.md#wasm-smoke-test):
 
 ```bash
 wasm --version
-wasm app.wasm --help                         # Pass --help to the program
-wasm filter.wasm < input.txt > output.txt    # No directory grant needed for pipes
-wasm --dir=data --env=LANG=en_US app.wasm data/input.txt
-wasm --invoke add math.wasm 10 20            # Prints 30 for an exported i32 addition
+echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > math.wat
+wat2wasm math.wat -o math.wasm
+wasm --inspect math.wasm
+wasm --invoke add math.wasm 10 20            # 30
 ```
 
-- The default entry is `_start`. WASI Preview 1 programs (e.g. Rust `wasm32-wasip1`) receive all arguments after the module name. Check the exit status with `echo $?`. For a library without `_start`, use `--invoke` with numeric exports (`i32`, `i64`, `f32`, `f64`).
-- The guest gets stdin, stdout and stderr, but no host environment, directories or network by default. Repeat `--env=KEY=VALUE` and `--dir=PATH` **before** the module name as needed. **Directory grants allow changes and deletions.** Prefer a dedicated subdirectory; `--dir=.` grants the whole current directory. Only run trusted modules.
-- The interpreter accepts wasm32 core modules up to 64 MiB with up to 256 MiB of linear memory. JavaScript glue, WASI Preview 2 components, SIMD and threads are not supported. No compiler is included on the device.
+Choose one of `--inspect`, `--features`, `--imports`, `--exports` or `--validate` to load a module with WAMR without instantiating or executing it. `--features` reports memory pages, the start section and SIMD, atomic or bulk memory instructions observed by the loader. Success does not guarantee all imports are available. Execution defaults to `_start`; `--invoke` calls a numeric export (`i32`, `i64`, `f32`, `f64`). **Put interpreter options before the module name.** Anything after it goes to the program.
+
+```bash
+wasm --timeout=30s app.wasm --help           # Pass --help to the program
+wasm filter.wasm < input.txt > output.txt    # Redirection needs no directory grant
+wasm --dir-ro=data --env=LANG=en_US app.wasm data/input.txt
+wasm --mapdir-ro=/in::data --mapdir=/out::results app.wasm /in/a.txt /out/b.txt
+```
+
+The guest gets standard streams but no host environment, directories or network by default. Repeat `--env=KEY=VALUE` to pass specific values. Use `--dir-ro` for read-only access to an existing directory or `--mapdir-ro=/guest::host` to give it another name. **`--dir`, `--dir-rw` and `--mapdir` allow writes and deletions.** Read-only and writable host directories cannot overlap. Only run trusted modules. See [security boundaries](SECURITY.md).
+
+### Execution limits and diagnostics
+
+| Example | Meaning |
+| --- | --- |
+| `--timeout=30s` or `--timeout=300ms` | Wall-clock limit for the command. A timeout exits with status 124; check with `echo $?`. |
+| `--fuel=1000000` | Counts interpreter dispatches including initialization, not CPU time. Use a timeout for blocking operations. |
+| `--max-memory=128M` | Linear memory in multiples of 64 KiB. Default and maximum: 256 MiB. Not a process-wide limit. |
+| `--max-module=80M` | Main module file size limit. Default: 64 MiB, maximum: 80 MiB. |
+| `--stack-size=2M` | Wasm stack. Default: 512 KiB. Range: 64 KiB to 16 MiB, aligned to 16 bytes. |
+| `--max-output=1M` | Total bytes requested via WASI `fd_write` / `fd_pwrite` across all descriptors. Not a disk quota. |
+| `--trace`, `--stats` | `--trace` shows a call stack on traps when available; incompatible with `--threads` or `--link`. `--stats` reports elapsed time and memory usage. Diagnostics go to stderr. |
+
+### Choosing a tool or runtime
+
+- [Development tools](WASM-TOOLS.md): Convert formats with `wat2wasm` / `wasm2wat`, validate with WABT's `wasm-validate`, disassemble with `wasm-objdump`, and reduce size or optimize with `wasm-strip` and `wasm-opt`. Without `-o`, `wasm-strip` overwrites the input.
+- [Offline C/C++ compilation](WASM-CC.md): `wasm-cc hello.c -o hello.wasm && wasm hello.wasm`. Use `wasm-c++` for C++. These target Wasm only. Keep secrets out of source and include directories.
+- [SIMD, threads and libraries](WASM-PROPOSALS.md): Fixed-width SIMD works by default. `--threads=2` allows up to two WASI workers; `--link=math=math.wasm` links a self-contained numeric library. These modes and [outbound TCP](WASM-NET.md) via `--allow-net=HOST:PORT` are mutually exclusive and off by default. TCP requires the `pocket_net_v1` interface and does not provide TLS.
+- [Python](WASM-PYTHON.md): `import pocket_wasm` to reuse instances. [Node.js](WASM-NODE.md): `IEC_WASM_NODE=1 node app.js` enables a subset of the `WebAssembly` API for that command. V8 remains `--jitless`. Neither bridge is a general WASI command runner.
+- [Experimental components](WASM-COMPONENT.md): Inspect interfaces with `wasm-component --list hello.wasm`, then run with `wasm-component hello.wasm`. This uses the Node bridge for synchronous components and a subset of WASI 0.2, without stdin, filesystem or network access.
 
 ## Known Limitations
 

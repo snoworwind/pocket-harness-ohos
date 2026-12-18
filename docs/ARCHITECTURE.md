@@ -40,6 +40,7 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 - 目录被改坏时的恢复分三层：三项存在性探测失败 → 整棵重解；引擎启动报 `Cannot find module` / `failed to import` → 自动重解一次（`NativeRuntime.repair()`）；仍失败 → 界面提供「重新解包运行时」按钮。`repair()` 只删 `runtime-*`，不碰 `harness-home`。
 - `harness-home` 永不被应用删除：覆盖升级保留会话与设置，卸载才清空。
 - 启动时会往 `harness-home/AGENTS.md` 写入一份内置全局说明，并把 Pocket Harness 内置技能同步到 `harness-home/skills/pocket-harness-*/SKILL.md`（源文件是 `rawfile/agents/AGENTS.md` 与 `rawfile/agents/skills/`，启动时校验并覆盖，内容相同则不重写）。DSH 官方 `dsh-skill-filesystem` 默认发现 `$DSH_HOME/skills`，由 YAML frontmatter 的 `name`/`description` 告知模型何时加载，正文只在相关任务调用 `skill` 时读取。技能子目录有 Pocket Harness 归属标记；同名目录若已存在但不是本应用创建则跳过，不覆盖用户技能。用户规则应写在工作区的 `AGENTS.md`。
+- `pocket-harness-wasm` 先同步 `references/` 内白名单中的参考页，再更新主技能。安装到磁盘不等于加入模型上下文：主技能保留快速用法、权限边界与相对路径索引，Agent 仅在需要时读取相关页。新增主题须同时更新索引、参考文件和 `NativeRuntime.installWasmReferences` 的清单。
 - **按会话分隔能力**：标准预设加载 `AGENTS.md`、本地技能和 Shell；随包 `chat` 预设不加载这三项，因此不会获得 `pocket-harness-wasm`、`pocket-harness-browser` 或运行 `wasm` 的 Shell。`wasm` 不是全局 DSH 工具。浏览器插件通过 `tools.include` 按调用 Agent 的实际预设提供工具，详见[浏览器权限](BROWSER.md)。
 
 - 解包用的是 HAR 里的 `unpackResource()`：先把 rawfile 读进内存，再用 libarchive 的 write-disk 解到目标目录。它是异步的（返回 `Promise<number>`）：rawfile 读取与解包都在 NAPI 工作线程，首解包约 11 秒也不会阻塞 UI 线程——同步做过一次，`THREAD_BLOCK_6S` 看门狗会在解包结束时把进程杀掉。`libarchive.so.13` 是运行期 `dlopen` 的共享库，必须随 HAP 打进 `libs/arm64-v8a/`。
@@ -155,9 +156,12 @@ Windows 版的 DSH 退出时会停引擎；这里反过来——`aboutToDisappea
 
 `Index.onBackPress()` 按浮层优先级消费返回：菜单 → 设置对话框 → 右侧栏/终端 → 左侧抽屉 → 系统。状态来自插件的 `ui` 推送，另有一个 500ms 轮询兜底，避免动画窗口期内误判。
 
-## 独立 Wasm 命令（ARM64）
+## Wasm 运行时与工具链（ARM64）
 
-`wasm` 与 `python` 一样由 IEC 的 `#IECSOv2` 启动器加载，入口为 `libwasmcmd.so` 的 `iec_wasm_main(argc, argv)`。`native/wasm/` 直接编入 WAMR 快速解释器与 WASI Preview 1，不启用 JIT/AOT，不依赖 Node、V8 或 ArkWeb。命令沿用 IEC 设置的工作目录和标准流；WASI 只预打开用户指定的真实目录，不经 IEC 仿真符号链接改写 `openat`。资源限制和授权示例见[使用说明](USAGE.md#wasm)。
+IEC 通过 `#IECSOv2` 启动器调用 `libwasmcmd.so` 的 `iec_wasm_main(argc, argv)`。独立的 [`wasm` 命令](USAGE.md#wasm) 使用 WAMR 快速解释器与 WASI Preview 1，不启用 JIT/AOT，不依赖 Node 或 ArkWeb。检查模式只加载核心模块，不实例化。执行时沿用 IEC 的工作目录和标准流，实例化前固定授权目录的文件描述符并设置访问权限；不经 IEC 仿真符号链接改写 `openat`。支持[固定宽度 SIMD、可选线程和显式库链接](WASM-PROPOSALS.md)；[受控 TCP](WASM-NET.md) 使用单独的 `pocket_net_v1` 导入，不开放通用 WASI Socket。
+
+- **编译与检查**：[WABT 和 Binaryen 的六个命令](WASM-TOOLS.md)共用 `libwasmtools.so`。[`wasm-cc` / `wasm-c++`](WASM-CC.md) 由 Python 包装器分步调用 `wasm` 解释执行 Clang 和 wasm-ld，生成 `wasm32-wasip1` 目标，不生成鸿蒙 ELF。已有原生工具（如 LibreOffice）不再打包 Wasm 副本。
+- **进程内调用**：[Python `pocket_wasm`](WASM-PYTHON.md) 通过 `libwasmcmd.so` 的 `iec_wasm_python_v1` 复用解释器。[Node 兼容层](WASM-NODE.md) 则由 `harmony_wasm.node` 独立链接 WAMR，`IEC_WASM_NODE=1` 时按需提供部分 JS `WebAssembly` API，不改变 V8 的 `--jitless` 或内置模块。实验性 [`wasm-component`](WASM-COMPONENT.md) 使用该桥处理同步组件与部分 WASI 0.2 接口，不走独立命令的 WASI Preview 1 路径。
 
 ## 运行时补丁
 

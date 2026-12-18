@@ -1,0 +1,79 @@
+--- a/core/iwasm/interpreter/wasm_loader.c
++++ b/core/iwasm/interpreter/wasm_loader.c
+@@ -6513,2 +6513,4 @@
++    /* JS can grow even a memory never grown by the module itself. */
++    module->possible_memory_grow = true;
+     if (!module->possible_memory_grow) {
+ #if WASM_ENABLE_SHRUNK_MEMORY != 0
+--- a/core/iwasm/interpreter/wasm.h
++++ b/core/iwasm/interpreter/wasm.h
+@@ -592,2 +592,3 @@
+     WASMMemoryType mem_type;
++    void *node_memory; /* borrowed, owner retained by the N-API bridge */
+ #if WASM_ENABLE_MULTI_MODULE != 0
+--- a/core/iwasm/interpreter/wasm_runtime.c
++++ b/core/iwasm/interpreter/wasm_runtime.c
+@@ -243,2 +243,5 @@
+             if (memories[i]) {
++                if (i < module_inst->module->import_memory_count
++                    && module_inst->module->import_memories[i].u.memory.node_memory)
++                    continue;
+ #if WASM_ENABLE_MULTI_MODULE != 0
+@@ -531,1 +534,5 @@
+-        uint32 actual_heap_size = heap_size;
++        uint32 actual_heap_size = heap_size;
++        if (import->u.memory.node_memory) {
++            memories[mem_index++] = import->u.memory.node_memory;
++            continue;
++        }
+@@ -1622,13 +1629,5 @@
+-    WASMFunctionInstance *func;
+-    WASMFuncType *func_type;
+-
+-    if (!(func = wasm_lookup_function(module_inst, func_name)))
+-        /* Not found */
+-        return NULL;
+-
+-    func_type = func->u.func->func_type;
+-    if (!(func_type->param_count == 0 && func_type->result_count == 0))
+-        /* Not a valid function type, ignore it */
+-        return NULL;
+-
+-    return func;
++    /* JS owns these conventions. Never look up or inspect a re-exported
++       import as a local function. Only the Wasm start section runs. */
++    (void)module_inst;
++    (void)func_name;
++    return NULL;
+@@ -2019,2 +2018,3 @@
+-        if (!wasm_runtime_is_built_in_module(memory->module_name)
++        if (!memory->node_memory &&
++            !wasm_runtime_is_built_in_module(memory->module_name)
+ #if WASM_ENABLE_MULTI_MODULE != 0
+@@ -5103,2 +5103,7 @@
++    /* C-string binding names must not alias a different JS property. */
++    if (len && memchr(str, 0, len)) {
++        set_error_buf(error_buf, error_buf_size, "embedded NUL in Wasm name");
++        return NULL;
++    }
+     if (!wasm_check_utf8_str(str, len)) {
+         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
+--- a/core/iwasm/common/wasm_memory.c
++++ b/core/iwasm/common/wasm_memory.c
+@@ -1520,2 +1520,3 @@
+-    if (os_mprotect(new_mem, commit_size, MMAP_PROT_READ | MMAP_PROT_WRITE)
++    if (commit_size > 0 &&
++        os_mprotect(new_mem, commit_size, MMAP_PROT_READ | MMAP_PROT_WRITE)
+         != 0) {
+@@ -1559,2 +1559,3 @@
+-    full_size_mmaped = false;
++    /* JS ArrayBuffers must never point into a relocated mapping. */
++    full_size_mmaped = true;
+ #endif
+@@ -1917,1 +1919,1 @@
+-                   * memory_inst->cur_page_count;
++                   * memory_inst->max_page_count;
+@@ -1958,2 +1959,2 @@
+-        map_size = init_page_count * num_bytes_per_page;
++        map_size = max_page_count * num_bytes_per_page;
+     }

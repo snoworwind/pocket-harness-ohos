@@ -117,6 +117,6 @@ assert.match(runtime, /if \(dirStat\.isSymbolicLink\(\) \|\| !dirStat\.isDirecto
 assert.match(runtime, /if \(targetStat\.isSymbolicLink\(\) \|\| !targetStat\.isFile\(\)\) \{ continue; \}/);
 assert.doesNotMatch(runtime, /installBuiltinManuals|\.pocket-harness\/manuals|_manuals/);
 assert.match(runtime, /installBuiltinText\(resource: string, target: string\)/);
-assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return; \}/);
+assert.match(runtime, /fs\.readTextSync\(target\) === text\) \{ return true; \}/);
 
 console.log('agent browser incognito isolation static contract passed');

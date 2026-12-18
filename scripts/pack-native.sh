@@ -131,7 +131,13 @@ bat|libbatcmd.so|iec_bat_main
 grep|libgrepcmd.so|iec_grep_main
 egrep|libgrepcmd.so|iec_egrep_main
 fgrep|libgrepcmd.so|iec_fgrep_main
-wasm|libwasmcmd.so|iec_wasm_main'
+wasm|libwasmcmd.so|iec_wasm_main
+wat2wasm|libwasmtools.so|iec_wat2wasm_main
+wasm2wat|libwasmtools.so|iec_wasm2wat_main
+wasm-objdump|libwasmtools.so|iec_wasm_objdump_main
+wasm-validate|libwasmtools.so|iec_wasm_validate_main
+wasm-strip|libwasmtools.so|iec_wasm_strip_main
+wasm-opt|libwasmtools.so|iec_wasm_opt_main'
 
 # libarchive.so.13 不是命令行工具，而是 archive_extract.cpp 用 dlopen 加载的共享库：
 # 设备上的 unpackResource()（首次启动解官方引擎和 npm）少了它就会返回非 0。
@@ -139,7 +145,7 @@ wasm|libwasmcmd.so|iec_wasm_main'
 LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
 if [ "$LIB_ARCH" = arm64-v8a ]; then
   COMMANDS="$COMMANDS"$'\n'"$ARM64_COMMANDS"
-  LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so"
+  LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so"
 fi
 
 ENGINE_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/dsh/package.json"
@@ -178,8 +184,28 @@ for lib in $LIBS; do
 done
 
 # 解包目录名由归档字节和命令清单决定，在归档生成后计算。
-MANIFEST="$PROJECT/entry/src/main/resources/rawfile/tools/runtime-manifest.json"
+TOOLS="$PROJECT/entry/src/main/resources/rawfile/tools"
+MANIFEST="$TOOLS/runtime-manifest.json"
 SHIP_LIST="${ENGINE_SHIP_LIST:-$PROJECT/scripts/engine-ship-files.txt}"
+
+# 与下方写清单时的命令判据保持一致。--partial 可复用 entry/libs 里已有的库，
+# 但只要清单包含 wasm，就必须同时提供两个本次构建的归档，不复用旧 rawfile。
+if [ "$LIB_ARCH" = arm64-v8a ] && [ -f "$PROJECT/entry/libs/$LIB_ARCH/libwasmcmd.so" ]; then
+  WASM_CC_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/wasm-cc.tar.zst"
+  [ -s "$WASM_CC_SRC" ] || fail "缺少 $WASM_CC_SRC（先运行 native/iec/scripts/optional/build_wasm_cc.sh）"
+  if [ "${#READELF[@]}" -gt 0 ]; then
+    "${READELF[@]}" -W --dyn-syms "$PROJECT/entry/libs/$LIB_ARCH/libwasmcmd.so" | \
+      grep -E 'GLOBAL +DEFAULT +[0-9]+ +iec_wasm_python_v1$' >/dev/null || fail "libwasmcmd.so 缺少 Python 桥，请重新运行 build_wasm.sh"
+  fi
+  zstd -qt < "$WASM_CC_SRC" || fail "wasm-cc.tar.zst zstd 校验失败"
+  PROJECT="$PROJECT" bash "$PROJECT/scripts/pack-wasm-bridge.sh" "$TOOLS/wasm-bridge.tar.zst" || fail "Wasm 桥打包失败"
+  # 工具链已由 package.py 规范化元数据，按原字节复制，不二次转码。
+  cp -f "$WASM_CC_SRC" "$TOOLS/wasm-cc.tar.zst"
+  note "wasm-cc.tar.zst $(file_size "$WASM_CC_SRC") 字节"
+else
+  # 不让同一检出中上次 ARM64 的 .node 和编译器被 hvigor 带进 x86_64 包。
+  rm -f -- "$TOOLS/wasm-bridge.tar.zst" "$TOOLS/wasm-cc.tar.zst"
+fi
 
 # 引擎：精简后的 sdk 闭包 + harmony 宿主脚本。
 ENGINE_TAR="$PROJECT/entry/src/main/resources/rawfile/tools/official-engine.tar.gz"
@@ -381,6 +407,11 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
       || fail "libpython.so 缺少 _bz2 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
     grep -Fq 'PyInit__sqlite3' "$WORK/libpython.strings" \
       || fail "libpython.so 缺少 _sqlite3 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
+    if [ "$LIB_ARCH" = arm64-v8a ] && [ -f "$PROJECT/entry/libs/$LIB_ARCH/libwasmcmd.so" ]; then
+      grep -Fq 'python/lib/python3.12/pocket_wasm.py' "$WORK/python-stdlib.list" && \
+        grep -Fq 'PyInit__ctypes' "$WORK/libpython.strings" \
+        || fail "缺少 pocket_wasm.py 或 _ctypes 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
+    fi
     if grep -Fq 'site-packages/lxml/etree.py' "$WORK/python-stdlib.list"; then
       grep -Eq 'PyInit_etree|lxml\.etree' "$WORK/libpython.strings" \
         || fail "libpython.so 与 python-stdlib.tar 不匹配：stdlib 含 lxml 垫片但 libpython.so 缺少 lxml 静态扩展"
@@ -465,8 +496,8 @@ PROJECT_NPM="$PROJECT/entry/src/main/resources/rawfile/tools/npm.tar.gz"
   || fail "缺少本次 Node 构建产出的 npm.tar.gz：$REBUILT_NPM（先跑 scripts/optional/build_node.sh；不要复用旧副本）"
 repack_zstd "$REBUILT_NPM" "$PROJECT_NPM" "npm.tar.gz"
 
-# 运行时清单。version 不在这里手算：交给 scripts/runtime-manifest.mjs 按四个
-# 运行时归档（engine/npm/python-stdlib/vim）的字节 + commands 列表计算，并把
+# 运行时清单。version 不在这里手算：交给 scripts/runtime-manifest.mjs 按
+# 运行时归档（含 ARM64 的 Wasm 归档）的字节 + commands 列表计算，并把
 # 哈希只在此时临时计算，不写进清单，没有任何需要人跟的数据。entry/libs 的 .so
 # 不计入：它们直接从 HAP 加载、启动器每次启动重写，原生库变化不需要换运行时目录。
 # 归档变了版本一定变，不会出现「产物变了但清单没变」。

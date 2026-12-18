@@ -34,11 +34,16 @@ bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
 bash native/iec/scripts/optional/build_git.sh # Git（含 HTTPS）
 bash native/iec/scripts/optional/build_wasm.sh # wasm（ARM64，WAMR 解释器）
+bash native/wasm-node/build.sh                # 无 JIT Node 桥，使用匹配的 Node 源码
+bash native/iec/scripts/optional/build_wasm_tools.sh # WABT + Binaryen，需 node 阶段准备 LLVM 22
+bash native/iec/scripts/optional/build_wasm_cc.sh    # 仅面向 Wasm 目标的 Clang/LLD 和 sysroot
 # 其它可选工具见 native/iec/scripts/optional/；ARM64 LibreOffice 见 docs/LIBREOFFICE-OHOS-BUILD.md
 bash scripts/pack-native.sh                  # 打包原生库与引擎归档到 entry/
 ```
 
-**单独更新 `wasm`**：在 WSL 全新隔离的 Ubuntu 24.04 Docker 容器内，用 `bash native/iec/scripts/optional/build_wasm.sh --host-test` 编译并运行宿主测试（需 C 编译器、CMake、patch、curl、Python 3 和 wabt）。指定 Linux 版 `OHOS_SDK` 后，不加 `--host-test` 交叉编译。只补这一个库时，将 `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` 复制到已有完整运行时的 `entry/libs/arm64-v8a/`，用 `node scripts/runtime-manifest.mjs check` 核对版本。旧原生 ZIP 缺少该库，不能单独搭配新 ARM64 清单使用。全量构建已在 `cli-c-tools` 阶段包含它。
+**测试或更新解释器**：在 WSL 全新隔离的 Ubuntu 24.04 Docker 容器内，用 `bash native/iec/scripts/optional/build_wasm.sh --host-test` 编译并运行宿主测试（需 C 编译器、CMake、patch、curl、Python 3 和 wabt）。指定 Linux 版 `OHOS_SDK` 后，不加 `--host-test` 交叉编译。仅在其余 Wasm 产物已匹配时，才可单独复制 `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` 到 `entry/libs/arm64-v8a/`；`node scripts/runtime-manifest.mjs check` 只校验清单与归档，不能检查原生 ABI。
+
+从旧版首次升级不能只替换解释器：须更新 `build_python.sh` 生成的 Python 归档（含 `pocket_wasm.py`）、`libwasmcmd.so`、`libwasmtools.so`、`wasm-cc.tar.zst` 和 `wasm-bridge.tar.zst`。全量构建请确认 `node` 阶段可用，更新 `python-and-editors` 和 `cli-c-tools`，再执行 `pack`，不要复用旧完成标记。仅桥更新时可在构建后运行 `bash scripts/pack-wasm-bridge.sh`；任何归档变更都必须 `node scripts/runtime-manifest.mjs sync`。宿主回归另见 [Node](WASM-NODE.md)、[Python](WASM-PYTHON.md)、[组件](WASM-COMPONENT.md)、[开发工具](WASM-TOOLS.md) 和 [C/C++](WASM-CC.md)。
 
 x86_64 模拟器运行时构建见 [docs/X86_64-BUILD.md](X86_64-BUILD.md)。
 

@@ -751,7 +751,12 @@ step_cli_c_tools() {
   run_logged build-curlcmd    bash "$PROJECT/native/iec/scripts/optional/build_curlcmd.sh" || die "build_curlcmd 失败"
   run_logged build-opensslcmd bash "$PROJECT/native/iec/scripts/optional/build_opensslcmd.sh" || die "build_opensslcmd 失败"
   run_logged build-jq         bash "$PROJECT/native/iec/scripts/optional/build_jq.sh" || die "build_jq 失败"
+  # 串行：Node 桥复用独立解释器已校验的 WAMR 归档。node 阶段还准备了指定
+  # 版本的 Node 源码、LLVM 22 和 libcxx22-n1（WABT/Binaryen 的前置依赖）。
   run_logged build-wasm       bash "$PROJECT/native/iec/scripts/optional/build_wasm.sh" || die "build_wasm 失败"
+  run_logged build-wasm-node  bash "$PROJECT/native/wasm-node/build.sh" || die "wasm-node 构建失败，请确认已完成 node 阶段"
+  run_logged build-wasm-tools bash "$PROJECT/native/iec/scripts/optional/build_wasm_tools.sh" || die "build_wasm_tools 失败"
+  run_logged build-wasm-cc    bash "$PROJECT/native/iec/scripts/optional/build_wasm_cc.sh" || die "build_wasm_cc 失败"
   run_logged build-bc         bash "$PROJECT/native/iec/scripts/optional/build_bc.sh" || die "build_bc 失败"
   run_logged build-grep       bash "$PROJECT/native/iec/scripts/optional/build_grep.sh" || die "build_grep 失败"
   run_logged build-dropbear   bash "$PROJECT/native/iec/scripts/optional/build_dropbear.sh" || die "build_dropbear 失败"
@@ -827,7 +832,7 @@ step_sync_libs() {
     libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so
     libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so
     libxzcmd.so libzstdcmd.so
-    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so
+    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so
   )
   local missing=()
   for lib in "${expected_libs[@]}"; do

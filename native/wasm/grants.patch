@@ -1,0 +1,307 @@
+--- a/core/iwasm/include/wasm_export.h
++++ b/core/iwasm/include/wasm_export.h
+@@ -691,4 +691,15 @@
+                            uint32_t env_count, char *argv[], int argc);
+
++/* Pocket Harness, POSIX: borrow the pinned directories until unload.
++ * Each instance duplicates the fds before running any guest code. */
++struct iec_wasi_preopen {
++    char *guest;
++    int fd;
++    bool read_only;
++};
++void
++iec_wasi_set_preopens(wasm_module_t module, const struct iec_wasi_preopen *items,
++                      uint32_t count);
++
+ WASM_RUNTIME_API_EXTERN void
+ wasm_runtime_set_wasi_addr_pool(wasm_module_t module, const char *addr_pool[],
+--- a/core/iwasm/interpreter/wasm.h
++++ b/core/iwasm/interpreter/wasm.h
+@@ -814,4 +814,6 @@
+ #if WASM_ENABLE_LIBC_WASI != 0
+ typedef struct WASIArguments {
++    const struct iec_wasi_preopen *preopens;
++    uint32 preopen_count;
+     const char **dir_list;
+     uint32 dir_count;
+--- a/core/iwasm/common/wasm_runtime_common.c
++++ b/core/iwasm/common/wasm_runtime_common.c
+@@ -3587,4 +3587,13 @@
+
+ void
++iec_wasi_set_preopens(wasm_module_t module, const struct iec_wasi_preopen *items,
++                      uint32 count)
++{
++    WASIArguments *args = get_wasi_args_from_module(module);
++    args->preopens = items;
++    args->preopen_count = count;
++}
++
++void
+ wasm_runtime_set_wasi_addr_pool(wasm_module_t module, const char *addr_pool[],
+                                 uint32 addr_pool_size)
+@@ -3769,4 +3778,20 @@
+
+     wasm_fd = 3;
++    /* Pocket Harness: one ordered list for mapped and identity preopens.
++       Never resolve a guest label in the host namespace. */
++    WASIArguments *args =
++        get_wasi_args_from_module(wasm_runtime_get_module(module_inst));
++    for (i = 0; i < args->preopen_count; i++, wasm_fd++) {
++        const struct iec_wasi_preopen *item = &args->preopens[i];
++        int fd = fcntl(item->fd, F_DUPFD_CLOEXEC, 3);
++        if (fd < 0
++            || !iec_fd_table_insert_preopen(curfds, wasm_fd, fd, item->read_only)
++            || !fd_prestats_insert(prestats, item->guest, wasm_fd)) {
++            set_error_buf(error_buf, error_buf_size,
++                          "cannot install WASI directory grant");
++            goto fail;
++        }
++    }
++
+     for (i = 0; i < dir_count; i++, wasm_fd++) {
+         path = os_realpath(dir_list[i], resolved_path);
+--- a/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/posix.h
++++ b/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/posix.h
+@@ -64,4 +64,7 @@
+                          bool is_stdio);
+ bool
++iec_fd_table_insert_preopen(struct fd_table *, __wasi_fd_t, os_file_handle,
++                            bool read_only);
++bool
+ fd_prestats_init(struct fd_prestats *);
+ bool
+--- a/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/posix.c
++++ b/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/posix.c
+@@ -588,7 +588,17 @@
+ // Inserts an already existing file descriptor into the file descriptor
+ // table.
+-bool
+-fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
+-                         os_file_handle out, bool is_stdio)
++/* Positive list: neither this fd nor any descendant may modify
++ * data or metadata. In particular LINK_SOURCE must not let a
++ * writable sibling create a writable alias to a read-only file. */
++static const __wasi_rights_t readonly_rights =
++    __WASI_RIGHT_FD_READ | __WASI_RIGHT_FD_SEEK | __WASI_RIGHT_FD_TELL
++    | __WASI_RIGHT_FD_ADVISE | __WASI_RIGHT_FD_FDSTAT_SET_FLAGS
++    | __WASI_RIGHT_PATH_OPEN | __WASI_RIGHT_FD_READDIR
++    | __WASI_RIGHT_PATH_READLINK | __WASI_RIGHT_PATH_FILESTAT_GET
++    | __WASI_RIGHT_FD_FILESTAT_GET | __WASI_RIGHT_POLL_FD_READWRITE;
++
++static bool
++insert_existing(struct fd_table *ft, __wasi_fd_t in, os_file_handle out,
++                bool is_stdio, bool read_only)
+ {
+     __wasi_filetype_t type = __WASI_FILETYPE_UNKNOWN;
+@@ -608,11 +618,18 @@
+             return false;
+ #else
++        os_close(out, is_stdio);
+         return false;
+ #endif
+     }
+
++    if (read_only) {
++        rights_base &= readonly_rights;
++        rights_inheriting &= readonly_rights;
++    }
+     error = fd_object_new(type, is_stdio, &fo);
+-    if (error != 0)
++    if (error != 0) {
++        os_close(out, is_stdio);
+         return false;
++    }
+     fo->file_handle = out;
+     if (type == __WASI_FILETYPE_DIRECTORY) {
+@@ -634,4 +651,18 @@
+     rwlock_unlock(&ft->lock);
+     return true;
++}
++
++bool
++fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
++                         os_file_handle out, bool is_stdio)
++{
++    return insert_existing(ft, in, out, is_stdio, false);
++}
++
++bool
++iec_fd_table_insert_preopen(struct fd_table *ft, __wasi_fd_t in,
++                            os_file_handle out, bool read_only)
++{
++    return insert_existing(ft, in, out, false, read_only);
+ }
+
+@@ -1230,28 +1261,14 @@
+ {
+     __wasi_errno_t error;
+-    struct __wasi_filestat_t stat = { 0 };
+-    size_t buf_len;
+-
+-    /*
+-     * use fstatat to get a better estimation
+-     * If path is a symbolic link, do not dereference it:
+-     * instead return information about the link itself,
+-     * like lstat().
+-     */
+-    error = os_fstatat(handle, path, &stat, 0);
+-    if (error != __WASI_ESUCCESS) {
+-        stat.st_size = 0;
+-    }
+-
+-    /*
+-     * Some magic symlinks report `st_size` as zero. In that case, take
+-     * 32 as the initial buffer size. Otherwise, use `st_size + 1`.
+-     */
+-    buf_len = stat.st_size ? stat.st_size + 1 : 32;
++    /* Only size the link itself, not the potentially very large regular
++     * file being checked. Keep a spare byte for a trailing slash. */
++    size_t buf_len = 128;
+     for (;;) {
+         size_t bytes_read = 0;
+         char *buf;
+
+-        buf = wasm_runtime_malloc((uint32)buf_len);
++        if (buf_len > 2 * PATH_MAX)
++            return __WASI_ENAMETOOLONG;
++        buf = wasm_runtime_malloc((uint32)buf_len + 1);
+         if (buf == NULL) {
+             *out_buf = NULL;
+@@ -1270,5 +1287,5 @@
+         if (bytes_read < buf_len) {
+             buf[bytes_read] = '\0';
+-            *p_len = bytes_read + 1;
++            *p_len = buf_len + 1;
+             *out_buf = buf;
+             return __WASI_ESUCCESS;
+@@ -1580,29 +1597,20 @@
+ }
+
++/* A guest path is not a host path. Reject symlink targets that could
++ * directly address an absolute or parent path. Every traversal, including
++ * through a pre-existing link, is separately confined by path_get(). */
+ static bool
+-validate_path(const char *path, struct fd_prestats *pt)
+-{
+-    size_t i;
+-    char path_resolved[PATH_MAX], prestat_dir_resolved[PATH_MAX];
+-    char *path_real, *prestat_dir_real;
+-
+-    if (!(path_real = os_realpath(path, path_resolved)))
+-        /* path doesn't exist, creating a link to this file
+-           is allowed: if this file is to be created in
+-           the future, WASI will strictly check whether it
+-           can be created or not. */
+-        return true;
+-
+-    for (i = 0; i < pt->size; i++) {
+-        if (pt->prestats[i].dir) {
+-            if (!(prestat_dir_real =
+-                      os_realpath(pt->prestats[i].dir, prestat_dir_resolved)))
+-                return false;
+-            if (!strncmp(path_real, prestat_dir_real, strlen(prestat_dir_real)))
+-                return true;
+-        }
+-    }
+-
+-    return false;
++safe_link_target(const char *target)
++{
++    if (!*target || *target == '/')
++        return false;
++    while (*target) {
++        size_t len = strcspn(target, "/");
++        if (len == 2 && !memcmp(target, "..", 2))
++            return false;
++        target += len;
++        target += strspn(target, "/");
++    }
++    return true;
+ }
+
+@@ -1630,12 +1638,7 @@
+     }
+
+-    rwlock_rdlock(&prestats->lock);
+-    if (!validate_path(old_pa.path, prestats)
+-        || !validate_path(new_pa.path, prestats)) {
+-        rwlock_unlock(&prestats->lock);
+-        return __WASI_EBADF;
+-    }
+-    rwlock_unlock(&prestats->lock);
+-
++    /* Both leases are already resolved relative to their granted fds.
++     * Never probe host cwd with either basename or a guest preopen name. */
++    (void)prestats;
+     error = os_linkat(old_pa.fd, old_pa.path, new_pa.fd, new_pa.path,
+                       old_pa.follow ? __WASI_LOOKUP_SYMLINK_FOLLOW : 0);
+@@ -1651,11 +1654,10 @@
+             bh_assert(target != NULL);
+             bh_assert(target[target_len] == '\0');
+-            rwlock_rdlock(&prestats->lock);
+-            if (!validate_path(target, prestats)) {
+-                rwlock_unlock(&prestats->lock);
++            if (!safe_link_target(target)) {
+                 wasm_runtime_free(target);
+-                return __WASI_EBADF;
++                path_put(&old_pa);
++                path_put(&new_pa);
++                return __WASI_ENOTCAPABLE;
+             }
+-            rwlock_unlock(&prestats->lock);
+             error = os_symlinkat(target, new_pa.fd, new_pa.path);
+             wasm_runtime_free(target);
+@@ -1728,10 +1730,32 @@
+         needed_inheriting, (oflags & __WASI_O_CREAT) != 0);
+
++    /* Go wasip1 passes the complete inheriting mask even for O_RDONLY,
++     * with surplus metadata rights on the base fd. Only retry a pure
++     * read, requesting a strict subset from path_get, never a writable fd. */
++    if (error == __WASI_ENOTCAPABLE
++        && rights_inheriting == RIGHTS_DIRECTORY_INHERITING && read
++        && !(rights_base & (__WASI_RIGHT_FD_DATASYNC | __WASI_RIGHT_FD_WRITE
++                            | __WASI_RIGHT_FD_ALLOCATE
++                            | __WASI_RIGHT_PATH_FILESTAT_SET_SIZE))
++        && !(oflags & ~__WASI_O_DIRECTORY) && !fs_flags) {
++        rights_base &= readonly_rights;
++        rights_inheriting &= readonly_rights;
++        access_mode = WASI_LIBC_ACCESS_MODE_READ_ONLY;
++        error = path_get(exec_env, curfds, &pa, dirfd, dirflags, path, pathlen,
++                         needed_base, rights_base | rights_inheriting, false);
++    }
++
+     if (error != 0)
+         return error;
+
+     os_file_handle handle;
+-    error = blocking_op_openat(exec_env, pa.fd, pa.path, oflags, fs_flags,
+-                               dirflags, access_mode, &handle);
++    /* path_get already resolved requested links. A racing replacement
++     * must not be followed by openat (including a trailing slash). */
++    if (pa.path[strlen(pa.path) - 1] == '/')
++        error = __WASI_EISDIR;
++    else
++        error = blocking_op_openat(exec_env, pa.fd, pa.path, oflags, fs_flags,
++                                   pa.follow ? __WASI_LOOKUP_SYMLINK_FOLLOW : 0,
++                                   access_mode, &handle);
+
+     path_put(&pa);
+@@ -2044,11 +2068,10 @@
+     }
+
+-    rwlock_rdlock(&prestats->lock);
+-    if (!validate_path(target, prestats)) {
+-        rwlock_unlock(&prestats->lock);
++    (void)prestats;
++    if (!safe_link_target(target)) {
++        path_put(&pa);
+         wasm_runtime_free(target);
+-        return __WASI_EBADF;
+-    }
+-    rwlock_unlock(&prestats->lock);
++        return __WASI_ENOTCAPABLE;
++    }
+
+     error = os_symlinkat(target, pa.fd, pa.path);
