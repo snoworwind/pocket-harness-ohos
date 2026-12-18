@@ -41,7 +41,7 @@
 
 ## libghostty-vt 的构建（WSL 全新 Docker）
 
-终端依赖在 WSL 的全新 Docker 容器中编译，**不在 Windows 或 WSL 宿主上直接编译**：
+默认复用 `prebuilt/` 中目标 ABI 的静态库和头文件，普通升版或 HAP `--clean` 构建无需重编。仅当产物缺失或不可用，或终端原生源码、依赖版本、编译参数发生变化时，才运行以下脚本。重建必须在 WSL 全新隔离 Docker 容器中进行，**不在 Windows 或 WSL 宿主上直接编译**：
 
 ```bash
 # 仓库根目录；当前用户无 Docker 权限时用 wsl -u root

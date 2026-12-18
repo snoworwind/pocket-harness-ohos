@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { requestBrowserLaunch } from './launch.js';
 
-export const inject = ['tools', 'agents'];
+export const inject = ['tools', 'agents', 'agentPresets'];
 
 // Page text is hostile. Randomized, escaped boundaries are defense in depth,
 // not an authorization boundary or a guarantee against prompt injection.
@@ -35,11 +35,17 @@ export function renderUntrustedBrowserResult(value, maximum = 8000) {
     `\nEND_UNTRUSTED_BROWSER_${nonce}`;
 }
 
-// Live, trusted permission lookup for the calling Session. Only the Auto
-// reviewer preset or an explicit danger-full-access selection may skip the
-// native browser confirmation; read-only, workspace-write, custom, a missing
-// service or a thrown error all fail closed to manual approval. The value is
-// never taken from tool arguments, the page or the GUI.
+// Agent presets (chat vs. standard, etc.) and permission presets (auto, etc.)
+// are independent. Only the live composition can establish a non-chat caller.
+function browserModeAllowed(ctx, agent) {
+  if (!agent?.ctx) return false;
+  try {
+    const mode = ctx.agentPresets.composedPreset(agent.ctx);
+    return typeof mode === 'string' && mode.length > 0 && mode !== 'chat';
+  } catch { return false; }
+}
+
+// Read permissions from the calling Session, never from tool arguments or the GUI.
 export function browserSessionPreset(ctx, agent) {
   if (!agent || typeof agent.id !== 'string' || agent.session === null || typeof agent.session !== 'object') return '';
   const read = (scope) => {
@@ -61,7 +67,7 @@ export function browserAutoApprovalAllowed(preset) {
 export async function apply(ctx, config = {}) {
   if (config?.enabled !== true) return;
   const { defineTool } = await import('@deepseek-ai/dsh-tools');
-  // tools.register() attaches each registration to this Cordis context's lifecycle.
+  // tools.include() attaches the scoped inventory to this Cordis context's lifecycle.
   // An async apply must resolve to undefined (not the array of disposers).
   registerRelayTools(ctx, defineTool, connectRelay, createCredentialProvider(ctx), requestBrowserLaunch);
 }
@@ -525,12 +531,13 @@ export function createBrowserCore(binding, { timeoutMs = 30000, maxPending = 16 
   return Object.freeze({ request, close });
 }
 
-/** Explicit adapter for a future trusted host integration. Never called by apply(). */
+/** Shared by the live relay and the host integration tests. */
 export function registerBrowserTools(ctx, defineTool, core) {
-  if (!ctx?.tools?.register || typeof ctx?.agents?.get !== 'function' || typeof defineTool !== 'function' || typeof core?.request !== 'function') throw new TypeError('Tool context, live agent registry, defineTool and trusted core required');
+  if (typeof ctx?.tools?.include !== 'function' || typeof ctx?.agents?.get !== 'function' || typeof defineTool !== 'function' || typeof core?.request !== 'function') throw new TypeError('Tool context, live agent registry, defineTool and trusted core required');
   const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] };
   function execute(operation, args, exec) {
     if (!exec?.agent || ctx.agents.get(exec.agent.id) !== exec.agent) throw new Error('Browser tools require a live agent Session');
+    if (!browserModeAllowed(ctx, exec.agent)) throw new Error('Browser tools require a non-chat agent preset');
     return core.request(operation, args, { signal: exec.signal, agent: exec.agent });
   }
   // 可选参数只能整个省略 `required`，或写 `required: true`。dsh-tools 的隐式参数
@@ -558,5 +565,13 @@ export function registerBrowserTools(ctx, defineTool, core) {
     { name: 'browser_screenshot', description: 'Capture a compressed JPEG screenshot of the current browser viewport to a private sandbox file and return its path, imageWidth/imageHeight (scaled pixels), and viewportWidth/viewportHeight (CSS pixels). Map image coordinates to CSS pixels before calling browser_click_at.', parameters: {}, output, execute: (args, exec) => execute('screenshot', args, exec) },
     { name: 'browser_downloads', description: 'List recent browser downloads managed by ArkWeb WebDownloadDelegate (fileName, state, percent, path).', parameters: {}, output, execute: (args, exec) => execute('downloads', args, exec) },
   ];
-  return definitions.map(definition => ctx.tools.register(defineTool(definition)));
+  const tools = definitions.map(definition => defineTool(definition));
+  const byName = new Map(tools.map(tool => [tool.name, tool]));
+  // DSH asks without a scope for composition/conflict checks. For model steps
+  // and dispatch it passes the viewing Agent to both inventory and lookup.
+  const visible = scope => scope === undefined || browserModeAllowed(ctx, scope);
+  return ctx.tools.include({
+    get: (name, scope) => byName.has(name) && visible(scope) ? byName.get(name) : undefined,
+    getAll: scope => visible(scope) ? tools : [],
+  });
 }

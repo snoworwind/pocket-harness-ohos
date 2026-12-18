@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createCredentialProvider } from './credential-provider.js';
 import { registerRelayTools } from './index.js';
+import browserContext from '../../tests/helpers/browser-context.cjs';
 
 test('private ready validation, fresh reads, and sanitized failures', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'browser-provider-'));
@@ -44,8 +45,8 @@ test('private ready validation, fresh reads, and sanitized failures', async t =>
 });
 
 test('provider exceptions and credential content do not escape tools', async () => {
-  const agent = { id: 'agent' }, defs = [], secret = 'sensitive-output';
-  const ctx = { agents: { get: () => agent }, tools: { register: d => defs.push(d) } };
+  const { agent, defs, ctx } = browserContext('agent');
+  const secret = 'sensitive-output';
   registerRelayTools(ctx, d => d, async () => { throw Error(secret); }, { getCredentials: async () => { throw Error(secret); } });
-  await assert.rejects(defs[0].execute({ url: 'https://example.org' }, { agent, signal: new AbortController().signal }), e => !e.message.includes(secret));
+  await assert.rejects(defs[0].execute({ url: 'https://example.org' }, { agent, signal: new AbortController().signal }), e => e.code === 'credentials_failed' && !e.message.includes(secret));
 });

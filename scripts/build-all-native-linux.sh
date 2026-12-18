@@ -751,6 +751,7 @@ step_cli_c_tools() {
   run_logged build-curlcmd    bash "$PROJECT/native/iec/scripts/optional/build_curlcmd.sh" || die "build_curlcmd 失败"
   run_logged build-opensslcmd bash "$PROJECT/native/iec/scripts/optional/build_opensslcmd.sh" || die "build_opensslcmd 失败"
   run_logged build-jq         bash "$PROJECT/native/iec/scripts/optional/build_jq.sh" || die "build_jq 失败"
+  run_logged build-wasm       bash "$PROJECT/native/iec/scripts/optional/build_wasm.sh" || die "build_wasm 失败"
   run_logged build-bc         bash "$PROJECT/native/iec/scripts/optional/build_bc.sh" || die "build_bc 失败"
   run_logged build-grep       bash "$PROJECT/native/iec/scripts/optional/build_grep.sh" || die "build_grep 失败"
   run_logged build-dropbear   bash "$PROJECT/native/iec/scripts/optional/build_dropbear.sh" || die "build_dropbear 失败"
@@ -800,7 +801,7 @@ step_sync_libs() {
   local dest_libs="$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a"
   mkdir -p "$dest_libs"
 
-  # 同步 $proj_libs 中的 32 个库，同时排除直接产出到 $dest_libs 的 libnode/librg/libbatcmd，避免旧残留覆盖新产物
+  # 同步 $proj_libs 中的库，同时排除直接产出到 $dest_libs 的 libnode/librg/libbatcmd，避免旧残留覆盖新产物
   shopt -s nullglob
   local so_files=("$proj_libs"/*.so*)
   shopt -u nullglob
@@ -817,7 +818,7 @@ step_sync_libs() {
     warn "$proj_libs 中未找到 .so 文件"
   fi
 
-  # 核对 pack-native.sh 要求的全部 35 个 arm64-v8a 原生库
+  # 核对 pack-native.sh 要求的全部 arm64-v8a 原生库
   local expected_libs=(
     libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so
     libnode.so libpython.so librg.so libarchive.so.13
@@ -826,7 +827,7 @@ step_sync_libs() {
     libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so
     libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so
     libxzcmd.so libzstdcmd.so
-    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so
+    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so
   )
   local missing=()
   for lib in "${expected_libs[@]}"; do

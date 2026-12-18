@@ -9,7 +9,7 @@ description: Use when using the Pocket Harness Agent browser (browser_* tools) o
 
 ## 权限与基本流程
 
-- `browser_*` 只在 `auto`（自动审查）或 `danger-full-access`（完全权限）预设下可用；其它预设会被直接拒绝（不取凭据、不连中继），需要先切换预设。`auto` / `danger-full-access` 下由权限与策略层自动放行，不需要让用户逐次点「允许」；危险参数在 `auto` 下仍会被拒绝。
+- 聊天模式不提供 `browser_*`。其它模式下还要求当前会话的权限预设为 `auto`（自动审查）或 `danger-full-access`（完全权限）；其它权限直接拒绝（不取凭据、不连中继）。`auto` / `danger-full-access` 下由权限与策略层自动放行，不需要让用户逐次点「允许」；危险参数在 `auto` 下仍会被拒绝。
 - 常用流程：`browser_open` → 等页面完成（或 `browser_wait`）→ `browser_observe`（取 `e0…` 引用）→ 按引用操作（`browser_click`/`browser_dblclick`/`browser_hover`/`browser_check`/`browser_drag`/`browser_scroll_element`/`browser_fill`/`browser_type`/`browser_select`/`browser_set_value`/`browser_press`/`browser_upload`）→ 再 `browser_observe`。`browser_open`/`browser_navigate` 返回只表示已提交导航；加载完成前其它操作会被拒绝。
 - 每次 `browser_observe` 都会重新分配 `e0…` 引用，只对最近一次快照有效；`viewportOnly` 过滤后的编号也会变化，操作前要重新观察。
 - `browser_open` 只接受无凭据的 http(s) URL，并默认拒绝内网与回环地址。用户明确需要时，可在「通用设置」开启 `browserAllowIntranet`（允许内网地址，不含回环）或 `browserAllowAllPrivate`（允许全部内网地址及回环）；仍需当前会话处于 `auto` 或 `danger-full-access` 预设。DSH 自身和中继端口始终禁止访问。`about:blank` 只用于空白初始页，不能观察，也不能通过 `browser_open` 打开（会被当成非 HTTP(S) 地址拒绝）。

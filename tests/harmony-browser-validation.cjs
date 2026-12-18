@@ -11,6 +11,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const os = require('node:os');
+const browserContext = require('./helpers/browser-context.cjs');
 
 const plugin = path.join(__dirname, '..', 'plugins', 'dsh-harmony-browser');
 
@@ -18,16 +19,10 @@ async function setup() {
   const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
   // Browser tools only run under the Auto or full-access preset; the live
   // Session object is required for the preset lookup to fail closed.
-  const agent = { id: 'session-validation', session: { id: 'session-validation' } };
-  const defs = [];
+  const { agent, ctx, defs } = browserContext('session-validation');
   const calls = [];
-  const ctx = {
-    agents: { get: id => (id === agent.id ? agent : undefined) },
-    get: name => (name === 'permissionPresets' ? { current: () => 'auto' } : undefined),
-    tools: { register: definition => defs.push(definition) },
-    harmonyBrowserRelay: {
-      async getCredentials() { return { host: '127.0.0.1', port: 1, credential: 'a'.repeat(64) }; }
-    }
+  ctx.harmonyBrowserRelay = {
+    async getCredentials() { return { host: '127.0.0.1', port: 1, credential: 'a'.repeat(64) }; }
   };
   const connect = async options => {
     calls.push(['connect', options]);
@@ -175,15 +170,10 @@ test('valid arguments are normalised before they reach the relay', async () => {
 
 test('a rejected argument never reaches the credential provider either', async () => {
   const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
-  const agent = { id: 'session-no-credentials' };
-  const defs = [];
+  const { agent, ctx, defs } = browserContext('session-no-credentials');
   let credentialsRequested = 0;
-  const ctx = {
-    agents: { get: id => (id === agent.id ? agent : undefined) },
-    tools: { register: definition => defs.push(definition) },
-    harmonyBrowserRelay: {
-      async getCredentials() { credentialsRequested++; return { host: '127.0.0.1', port: 1, credential: 'x' }; }
-    }
+  ctx.harmonyBrowserRelay = {
+    async getCredentials() { credentialsRequested++; return { host: '127.0.0.1', port: 1, credential: 'x' }; }
   };
   let connects = 0;
   registerRelayTools(ctx, definition => definition, async () => { connects++; return { request: async () => ({ ok: true, value: '' }), close() {} }; });
@@ -197,13 +187,9 @@ test('a rejected argument never reaches the credential provider either', async (
 
 async function auditSetup(connect) {
   const { registerRelayTools } = await import(pathToFileURL(path.join(plugin, 'index.js')).href);
-  const agent = { id: 'session-audit', session: { id: 'session-audit' } };
-  const defs = [];
-  const ctx = {
-    agents: { get: id => (id === agent.id ? agent : undefined) },
-    get: name => (name === 'permissionPresets' ? { current: () => 'auto' } : undefined),
-    tools: { register: definition => defs.push(definition) },
-    harmonyBrowserRelay: { async getCredentials() { return { host: '127.0.0.1', port: 1, credential: 'a'.repeat(64) }; } }
+  const { agent, ctx, defs } = browserContext('session-audit');
+  ctx.harmonyBrowserRelay = {
+    async getCredentials() { return { host: '127.0.0.1', port: 1, credential: 'a'.repeat(64) }; }
   };
   registerRelayTools(ctx, definition => definition, connect);
   return { agent, defs, signal: new AbortController().signal };

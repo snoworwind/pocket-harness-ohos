@@ -14,6 +14,26 @@ Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14,
 - **HarmonyOS integration**: priority-based back gesture, immersive/system bar toggle, selection quote positioning, main-thread attachment upload hook, and native image processing (`harmony_image.node`).
 - **No-JIT & TLS trust**: pure-JS `fetch` polyfill for `--jitless` Node; full TLS verification with Mozilla roots plus optional `extra-ca.pem`.
 
+<a id="wasm"></a>
+
+## Run WebAssembly in the terminal (ARM64)
+
+In Standard mode, ask the agent to run a `.wasm` file in the workspace using the `pocket-harness-wasm` skill. Chat mode offers neither local Wasm execution nor the agent browser. You can still use the terminal yourself.
+
+To run the file manually, change to its directory in the terminal. `wasm` is a standalone WAMR interpreter. It neither starts Node nor adds a `WebAssembly` global to Node.
+
+```bash
+wasm --version
+wasm app.wasm --help                         # Pass --help to the program
+wasm filter.wasm < input.txt > output.txt    # No directory grant needed for pipes
+wasm --dir=data --env=LANG=en_US app.wasm data/input.txt
+wasm --invoke add math.wasm 10 20            # Prints 30 for an exported i32 addition
+```
+
+- The default entry is `_start`. WASI Preview 1 programs (e.g. Rust `wasm32-wasip1`) receive all arguments after the module name. Check the exit status with `echo $?`. For a library without `_start`, use `--invoke` with numeric exports (`i32`, `i64`, `f32`, `f64`).
+- The guest gets stdin, stdout and stderr, but no host environment, directories or network by default. Repeat `--env=KEY=VALUE` and `--dir=PATH` **before** the module name as needed. **Directory grants allow changes and deletions.** Prefer a dedicated subdirectory; `--dir=.` grants the whole current directory. Only run trusted modules.
+- The interpreter accepts wasm32 core modules up to 64 MiB with up to 256 MiB of linear memory. JavaScript glue, WASI Preview 2 components, SIMD and threads are not supported. No compiler is included on the device.
+
 ## Known Limitations
 
 - The app unpacks the runtime on first launch, when the runtime version changes, or if installation checks fail. Updates limited to native libraries (including the terminal) or shell plugins can reuse the existing runtime. Normal cold start (excluding unpacking) is about 6 s on Mate 80 Pro Max; see the [validation notes](VALIDATION.md) for test coverage.

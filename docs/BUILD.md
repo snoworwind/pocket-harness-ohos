@@ -33,9 +33,12 @@ bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
 bash native/iec/scripts/optional/build_git.sh # Git（含 HTTPS）
+bash native/iec/scripts/optional/build_wasm.sh # wasm（ARM64，WAMR 解释器）
 # 其它可选工具见 native/iec/scripts/optional/；ARM64 LibreOffice 见 docs/LIBREOFFICE-OHOS-BUILD.md
 bash scripts/pack-native.sh                  # 打包原生库与引擎归档到 entry/
 ```
+
+**单独更新 `wasm`**：在 WSL 全新隔离的 Ubuntu 24.04 Docker 容器内，用 `bash native/iec/scripts/optional/build_wasm.sh --host-test` 编译并运行宿主测试（需 C 编译器、CMake、patch、curl、Python 3 和 wabt）。指定 Linux 版 `OHOS_SDK` 后，不加 `--host-test` 交叉编译。只补这一个库时，将 `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` 复制到已有完整运行时的 `entry/libs/arm64-v8a/`，用 `node scripts/runtime-manifest.mjs check` 核对版本。旧原生 ZIP 缺少该库，不能单独搭配新 ARM64 清单使用。全量构建已在 `cli-c-tools` 阶段包含它。
 
 x86_64 模拟器运行时构建见 [docs/X86_64-BUILD.md](X86_64-BUILD.md)。
 
@@ -48,9 +51,9 @@ x86_64 模拟器运行时构建见 [docs/X86_64-BUILD.md](X86_64-BUILD.md)。
 **从源码构建**：在 Windows、macOS 或 Linux 上安装 Node 18+ 和 DevEco Studio，从仓库根目录执行：
 
 ```bash
-# 先在 WSL 中生成终端内核 libghostty-vt 静态库（全新 Docker 容器内编译，产物不入库）
+# 仅在终端预编译产物不可用或终端原生源码、依赖版本、编译参数变更时重建
 wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
-# 再构建 HAP
+# 通常直接从这里构建 HAP，复用已有的终端静态库和头文件
 node scripts/build.mjs --deveco-home "<DevEco 安装目录>"
 node scripts/build.mjs --clean               # 改动原生库或归档后使用
 ```

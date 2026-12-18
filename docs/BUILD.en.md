@@ -33,9 +33,12 @@ bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
 bash native/iec/scripts/optional/build_git.sh # Git (with HTTPS)
+bash native/iec/scripts/optional/build_wasm.sh # wasm (ARM64, WAMR interpreter)
 # Additional tools: native/iec/scripts/optional/ ; ARM64 LibreOffice: docs/LIBREOFFICE-OHOS-BUILD.md
 bash scripts/pack-native.sh                  # stage native libs + engine archive into entry/
 ```
+
+**Updating just `wasm`:** In a fresh, isolated Ubuntu 24.04 Docker container under WSL, run `bash native/iec/scripts/optional/build_wasm.sh --host-test` for Linux tests (C compiler, CMake, patch, curl, Python 3 and wabt required). Set `OHOS_SDK` to the Linux SDK and omit `--host-test` to cross-compile. Copy `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` to an otherwise complete `entry/libs/arm64-v8a/` and run `node scripts/runtime-manifest.mjs check`. Older native ZIPs lack this library and cannot be used alone with the new ARM64 manifest. The full build includes it in `cli-c-tools`.
 
 For x86_64 emulators, see [docs/X86_64-BUILD.md](X86_64-BUILD.md).
 
@@ -48,9 +51,9 @@ For x86_64 emulators, see [docs/X86_64-BUILD.md](X86_64-BUILD.md).
 **Building from source?** Install Node 18+ and DevEco Studio on Windows, macOS or Linux, then run from the repository root:
 
 ```bash
-# First build the terminal core libghostty-vt static library in WSL (fresh Docker container; artifacts are not committed)
+# Rebuild only if terminal artifacts are missing or unusable, or native terminal sources, dependency versions or build flags changed
 wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
-# Then build the HAP
+# Normally start here: the HAP build reuses the terminal static library and headers
 node scripts/build.mjs --deveco-home "<DevEco install dir>"
 node scripts/build.mjs --clean               # after changing native libs or archives
 ```

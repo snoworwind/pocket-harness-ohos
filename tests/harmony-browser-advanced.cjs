@@ -7,6 +7,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const ts = require('typescript');
 const { pathToFileURL } = require('node:url');
+const browserContext = require('./helpers/browser-context.cjs');
 
 const pluginRoot = path.resolve(__dirname, '../plugins/dsh-harmony-browser');
 const load = name => import(pathToFileURL(path.join(pluginRoot, name)).href);
@@ -848,13 +849,7 @@ test('dom_idle MutationObserver ignores no-op attribute writes and throttles rap
 test('registerRelayTools executes advanced actions and frames downloads as untrusted', async t => {
   const { registerRelayTools } = await load('index.js');
   {
-    const tools = new Map();
-    const agent = { id: 'sess-audit', session: {} };
-    const ctx = {
-      tools: { register: (def) => { tools.set(def.name, def); return () => {}; } },
-      agents: { get: (id) => (id === agent.id ? agent : undefined) },
-      get: (name) => (name === 'permissionPresets' ? { current: () => 'auto' } : undefined)
-    };
+    const { agent, ctx, defs } = browserContext('sess-audit');
     const seen = [];
     const fakeConnect = async () => ({
       request: async (operation, args) => {
@@ -873,6 +868,7 @@ test('registerRelayTools executes advanced actions and frames downloads as untru
     const capability = { getCredentials: async () => ({ host: '127.0.0.1', port: 1, credential: 'tok' }) };
 
     registerRelayTools(ctx, (def) => def, fakeConnect, capability);
+    const tools = new Map(defs.map(def => [def.name, def]));
     assert.equal(tools.size, 21, 'all 21 tools must be registered');
 
     const exec = { agent, signal: new AbortController().signal };

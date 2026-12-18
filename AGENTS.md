@@ -114,7 +114,8 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 ### 3.5 其它不可回退点
 
 - `node-pty` 的 `pty.node` 必须链接 tty+exec shim 并用 `--wrap` 接管 `forkpty/openpty/posix_openpt/execvp`，不能用 libc 直连。
-- 终端内核使用 libghostty-vt；其静态库与头文件由 `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Docker 容器内用 Zig 0.17.1 生成到 `native/terminal/libghostty-vt/prebuilt/`（不入库），HAP 构建前须先运行该脚本；不要改回把预编译 `.a` 提交入库或依赖 Windows 本机编译终端依赖。`terminal_core.*` 与 `terminal_napi.cpp` 的宿主自测也在该容器内执行。
+- HAP 构建默认复用 `native/terminal/libghostty-vt/prebuilt/` 下目标 ABI 的静态库和头文件。仅当预编译产物缺失或不可用、终端原生源码、依赖版本或编译参数发生变化时，才运行 `scripts/build-terminal-libghostty-vt-docker.sh` 重建。单纯升版、修改非终端功能或执行 `--clean` 不触发重建。
+  - 重建与自测必须在 WSL 全新隔离 Docker 容器内进行（Zig 0.17.1），不得在 Windows 或 WSL 宿主上直接编译终端依赖。预编译产物不入库。
 - 所有 C++ 产物（`libnode.so`、`pty.node`、`require_builtin.node`）必须用 libc++ 22 头文件 + `_LIBCPP_ABI_NAMESPACE __n1` 编译（SDK 的 `libc++_shared.so` 只导出 `__n1`）。
 - C++ 服务端逻辑保持“纯函数可测”：路由/解析的判据放 `exec_route.cpp`、`path_resolver.cpp`，宿主测试在 `native/iec/tools/*selftest*`。
 - ArkTS 中加新环境变量时放在 `NativeRuntime.buildEnv()`；设备端不存在的绝对路径不要写进二进制。

@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url);
 const ts = require(process.env.TYPESCRIPT_PATH || 'typescript');
 import { registerRelayTools } from './index.js';
 import { createCredentialProvider } from './credential-provider.js';
+import browserContext from '../../tests/helpers/browser-context.cjs';
 
 function load(file, modules) {
   const source = fs.readFileSync(file, 'utf8');
@@ -44,11 +45,8 @@ test('real relay dispatches scroll under the auto preset and preserves direction
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-native-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const agent = { id: 'session-native-test', session: { id: 'session-native-test' } };
-  const definitions = [], actions = [], notices = [];
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
-    get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined,
-    tools: { register: d => definitions.push(d) } };
+  const { ctx, agent, defs: definitions } = browserContext('session-native-test');
+  const actions = [], notices = [];
   const capability = createCredentialProvider(ctx);
   registerRelayTools(ctx, d => d, undefined, capability);
   let processHandle, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
@@ -82,11 +80,8 @@ test('real relay requires visible-page confirmation between open and observe', {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-open-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const agent = { id: 'session-open-test', session: { id: 'session-open-test' } }, definitions = [];
+  const { ctx, agent, defs: definitions } = browserContext('session-open-test');
   let confirmed = 0;
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
-    get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined,
-    tools: { register: d => definitions.push(d) } };
   registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
   let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
@@ -128,13 +123,8 @@ test('only Auto or full access reaches the relay; stricter presets are refused e
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-mode-'));
     const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
     const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-    const agent = { id: 'session-mode-test', session: { id: 'session-mode-test' } };
-    const definitions = [], dialogs = [], automaticNotices = [];
-    const ctx = {
-      agents: { get: id => id === agent.id ? agent : undefined },
-      get: name => name === 'permissionPresets' ? { current: () => preset } : undefined,
-      tools: { register: d => definitions.push(d) }
-    };
+    const { ctx, agent, defs: definitions } = browserContext('session-mode-test', () => preset);
+    const dialogs = [], automaticNotices = [];
     registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
     let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
     const runtime = { startBrowserRelay(output, exit) {
@@ -184,11 +174,8 @@ test('real relay carries fill/press/select/navigate without leaking text to host
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-actions-flow-'));
   const home = path.join(root, 'harness-home'); fs.mkdirSync(home, { mode: 0o700 });
   const prior = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  const agent = { id: 'session-actions-test', session: { id: 'session-actions-test' } };
-  const definitions = [], actions = [], notices = [];
-  const ctx = { agents: { get: id => id === agent.id ? agent : undefined },
-    get: name => name === 'permissionPresets' ? { current: () => 'auto' } : undefined,
-    tools: { register: d => definitions.push(d) } };
+  const { ctx, agent, defs: definitions } = browserContext('session-actions-test');
+  const actions = [], notices = [];
   registerRelayTools(ctx, d => d, undefined, createCredentialProvider(ctx));
   let child, readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
   const runtime = { startBrowserRelay(output, exit) {
