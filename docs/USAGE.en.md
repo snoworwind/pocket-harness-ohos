@@ -20,7 +20,7 @@ Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14,
 
 In Standard mode, ask the agent to run a `.wasm` file in the workspace using the `pocket-harness-wasm` skill. Chat mode offers neither local Wasm execution nor the agent browser. You can still use the terminal yourself.
 
-The [0.2.3.0 on-device tests](VALIDATION.md#v0-2-3-0) covered C17 and multi-file C++20 builds and execution, SIMD, threads, cross-module calls, Python and Node.js. Component testing covered basic calls only. TCP was not tested. If the compiler prints an [`<exec_prefix>` warning](WASM-CC.md#exec-prefix), check the exit status and run the newly built module to verify its output.
+The [0.2.3.0 on-device tests](VALIDATION.md#v0-2-3-0) covered C17 and multi-file C++20 builds and execution, SIMD, threads, cross-module calls, Python and Node.js. Component testing covered basic calls only. TCP was not tested. On-device retesting confirmed that runtime `aede25e5e44f` eliminated the [`<exec_prefix>` warning](WASM-CC.md#exec-prefix) during compilation.
 
 `wasm` is a standalone WAMR interpreter for wasm32 core modules and WASI Preview 1 programs (e.g. Rust `wasm32-wasip1`). It does not need Node. Try this addition example in an empty directory, or use the [binary example](VALIDATION.md#wasm-smoke-test):
 

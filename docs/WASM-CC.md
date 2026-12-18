@@ -39,9 +39,22 @@ wasm app.wasm
 
 <a id="exec-prefix"></a>
 
-## 真机编译时的 `<exec_prefix>` 警告
+## 真机编译时的 `<exec_prefix>` 警告（已修复）
 
-[0.2.3.0 真机报告](VALIDATION.md#v0-2-3-0)记录了 `Could not find platform dependent libraries <exec_prefix>`。本次 C17 和 C++20 多文件程序均完成编译、链接和运行，后者使用 `std::vector` 与 `std::accumulate`，输出 `cpp 42`。警告原因尚未确认。
+[0.2.3.0 真机报告](VALIDATION.md#v0-2-3-0)记录了 `Could not find platform dependent libraries <exec_prefix>`。这是启动编译器包装脚本的 CPython 发出的警告，不是 Clang 的编译错误。原包实测 C17 与 C++20 多文件程序均能编译、链接和运行，后者输出 `cpp 42`。
+
+`wasm-cc` 和 `wasm-c++` 使用 `python3 -I`，不读取 `PYTHONHOME`。CPython 会沿 `lib/python3.12` 兼容链接查找 `lib-dynload` 目录以定位平台库前缀。旧打包流程清理动态扩展时连同目录一起删除。修复后保留空目录，扩展仍静态链接，不关闭 `-I`，也不重定向标准错误。使用旧构建缓存时需更新 `python-stdlib.tar` 并重新生成运行时清单和 HAP。
+
+真机从运行时 `6d3526b466a9` 切换到 `aede25e5e44f` 后，Clang 仍为 `21.1.4-3`。版本查询、帮助、C17 与 C++20 编译及运行全程标准错误为空，程序分别输出 `C OK` 和 `C++ OK`。仅凭应用版本 `0.2.3.0` 无法区分这两个构建。
+
+如需排查，第一条命令可额外检查 Python 布局，预期输出 `1 True True`；其余三条应正常显示版本或帮助，不再出现上述警告：
+
+```sh
+python3 -I -c 'import os, sys; print(sys.flags.isolated, sys.prefix == sys.exec_prefix, os.path.isdir(os.path.join(sys.exec_prefix, "lib/python3.12/lib-dynload")))'
+wasm-cc --version
+wasm-c++ --version
+wasm-cc --help
+```
 
 复测时使用空目录或新输出名，用 `&&` 串联编译、验证与运行，例如 `wasm-cc hello.c -o check.wasm && wasm --validate check.wasm && wasm check.wasm`。核对程序输出，不要把上次留下的文件当作本次编译产物。若命令失败，保留退出码和完整标准错误，不要屏蔽警告。
 

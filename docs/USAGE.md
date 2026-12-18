@@ -20,7 +20,7 @@
 
 在标准模式下，可以让 Agent 用 `pocket-harness-wasm` 技能运行工作区中的 `.wasm` 文件。聊天模式不提供本地 Wasm 执行或 Agent 浏览器，不影响手动使用终端。
 
-[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)已跑通 C17、C++20 多文件编译和运行、SIMD、线程、跨模块调用、Python 与 Node.js。组件仅验证基本调用，TCP 未实测。编译时如看到 `<exec_prefix>` 警告，先[核对编译结果](WASM-CC.md#exec-prefix)。
+[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)已跑通 C17、C++20 多文件编译和运行、SIMD、线程、跨模块调用、Python 与 Node.js。组件仅验证基本调用，TCP 未实测。真机复测确认运行时 `aede25e5e44f` 已消除旧版编译时的 [`<exec_prefix>` 警告](WASM-CC.md#exec-prefix)。
 
 `wasm` 是独立的 WAMR 解释器，运行 wasm32 核心模块和 WASI Preview 1 程序（如 Rust `wasm32-wasip1`），不需要 Node。可在空目录中试运行以下加法示例，或用[已有的二进制示例](VALIDATION.md#wasm-smoke-test)：
 
