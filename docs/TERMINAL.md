@@ -62,4 +62,4 @@ wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
 - 暂未接入同步输出（DEC 2026）渲染保持、鼠标上报编码与剪贴板桥（裸 `readOutput` 仅处理终端查询回复）；
 - 终端会话不跨应用进程存活：应用被杀后会话结束；
 - 输入法组合键、部分 Ctrl 组合在软键盘上不可用，需使用按键条；
-- 真机（尤其输入法、全屏 TUI、reflow）尚未在本次迁移中验收，见 `docs/VALIDATION.md`。
+- 真机 `0.2.2.2` 已由用户实测终端正常（libghostty-vt 内核）；输入法、全屏 TUI、reflow 等细分场景未逐项记录，见 `docs/VALIDATION.md`。
