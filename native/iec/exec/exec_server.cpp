@@ -237,10 +237,29 @@ static pid_t ParentPidFor(const SpawnRequest& req) {
 pid_t SpawnExec(const SpawnRequest& req, char* const* prebuilt_argv,
                 char* const* prebuilt_envp) {
     // Runs in the child after fork() of a multithreaded server: argv and envp
-    // are pre-built in the parent so no malloc() occurs here.
+    // are pre-built in the parent on the direct kExec route so no malloc()
+    // occurs here. The shebang route calls StartByKind(kind, next) after
+    // rewriting argv in the child, so fall back to req.argv/req.env when
+    // prebuilt pointers are not supplied.
     if (!req.cwd.empty() && chdir(req.cwd.c_str()) != 0) {
         static const char msg[] = "[exec] chdir failed, started in default path.\n";
         if (write(STDERR_FILENO, msg, sizeof msg - 1)) {}
+    }
+
+    std::vector<char*> argv_buf;
+    if (!prebuilt_argv) {
+        argv_buf.reserve(req.argv.size() + 1);
+        for (const std::string& a : req.argv) argv_buf.push_back(const_cast<char*>(a.c_str()));
+        argv_buf.push_back(nullptr);
+        prebuilt_argv = argv_buf.data();
+    }
+
+    std::vector<char*> envp_buf;
+    if (!prebuilt_envp) {
+        envp_buf.reserve(req.env.size() + 1);
+        for (const std::string& e : req.env) envp_buf.push_back(const_cast<char*>(e.c_str()));
+        envp_buf.push_back(nullptr);
+        prebuilt_envp = envp_buf.data();
     }
 
     execve(req.path.c_str(), prebuilt_argv, prebuilt_envp);
@@ -1253,12 +1272,33 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
         Logger::GetInstance()->LogI("[exec] self path -> %s (caller %d)",
                                     file.c_str(), (int)sr.caller_pid);
 
+    for (uint32_t i = 0; i < argc; i++) {
+        std::string a;
+        if (!next("argv", a)) return false;
+        sr.argv.push_back(a);
+    }
+    for (uint32_t i = 0; i < envc; i++) {
+        std::string e;
+        if (!next("env", e)) return false;
+        sr.env.push_back(e);
+    }
+
+    // The job a request belongs to travels in the environment, not in a field of
+    // its own; see the note on SpawnRequest::job. Read before IEC_SYSROOT is
+    // appended so that the value recorded is the one the caller sent, not one
+    // this function invented.
+    sr.job = JobOfEnv(sr.env);
+
     // Every request passes through here, whatever member of the family sent it, which is
     // why the fake root is applied at this point rather than inside the path search. That
     // search is only reached by the three calls whose names end in p, and the calls that
     // name an absolute path -- the shell a terminal starts, for one -- never go near it.
-    // Logged after this, so what the log shows is what will be started.
-    if (!self_path) file = UnderFakeRoot(file);
+    // Use IEC_SYSROOT from the request environment (falling back to compile-time
+    // FAKE_SYSROOT) so versioned runtimes under files/runtime-<ver>/ resolve /bin/sh
+    // and other system-bin paths to the active runtime. Logged after this, so what the
+    // log shows is what will be started.
+    const std::string sysroot = SysrootForEnv(sr.env);
+    if (!self_path) file = UnderFakeRoot(file, sysroot);
     // The remaining fields keep their defaults: sync_wait is true (a foreground
     // command on a terminal always waits), and no process name is carried by the
     // request yet.
@@ -1274,26 +1314,12 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
         flags, (int)sr.call_method, (int)sr.caller_pid, argc, envc, req.fds.size(),
         fd_map.c_str());
 
-    for (uint32_t i = 0; i < argc; i++) {
-        std::string a;
-        if (!next("argv", a)) return false;
-        // Full argv/env is diagnostic material, not routine Info: a command line
-        // can carry a password or a token, so it is Debug and off by default.
-        Logger::GetInstance()->LogD("[exec]   argv[%u] = %s", i, a.c_str());
-        sr.argv.push_back(a);
-    }
-    for (uint32_t i = 0; i < envc; i++) {
-        std::string e;
-        if (!next("env", e)) return false;
-        Logger::GetInstance()->LogD("[exec]   env[%u] = %s", i, e.c_str());
-        sr.env.push_back(e);
-    }
-
-    // The job a request belongs to travels in the environment, not in a field of
-    // its own; see the note on SpawnRequest::job. Read before IEC_SYSROOT is
-    // appended so that the value recorded is the one the caller sent, not one
-    // this function invented.
-    sr.job = JobOfEnv(sr.env);
+    // Full argv/env is diagnostic material, not routine Info: a command line
+    // can carry a password or a token, so it is Debug and off by default.
+    for (size_t i = 0; i < sr.argv.size(); i++)
+        Logger::GetInstance()->LogD("[exec]   argv[%zu] = %s", i, sr.argv[i].c_str());
+    for (size_t i = 0; i < sr.env.size(); i++)
+        Logger::GetInstance()->LogD("[exec]   env[%zu] = %s", i, sr.env[i].c_str());
 
     // The client-side fs shim maps absolute paths (including the PATH entries a
     // shell stats before exec) relative to this root. A real execve() replaces
@@ -1301,11 +1327,18 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
     // in the child, so the root has to travel with the request rather than be
     // set only in the server's own process.
     bool has_iec_root = false;
-    const std::string iec_root = std::string("IEC_SYSROOT=") + FAKE_SYSROOT;
-    for (const std::string& e : sr.env) {
-        if (e.compare(0, 12, "IEC_SYSROOT=") == 0) { has_iec_root = true; break; }
+    for (std::string& e : sr.env) {
+        if (e.compare(0, 12, "IEC_SYSROOT=") == 0) {
+            if (e.size() == 12 || e[12] != '/') {
+                e = std::string("IEC_SYSROOT=") + sysroot;
+                Logger::GetInstance()->LogD("[exec]   env[] = %s (replaced)", e.c_str());
+            }
+            has_iec_root = true;
+            break;
+        }
     }
     if (!has_iec_root) {
+        const std::string iec_root = std::string("IEC_SYSROOT=") + sysroot;
         sr.env.push_back(iec_root);
         Logger::GetInstance()->LogD("[exec]   env[] = %s (added)", iec_root.c_str());
     }

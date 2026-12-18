@@ -1,16 +1,18 @@
 // exec/path_resolver.cpp — where a requested program is looked up.
 //
 // These two functions answer "what does this path mean on this host?":
-// UnderFakeRoot rewrites the system bin prefixes of an absolute path into the
-// fake root when the PATH capability says only the app sandbox is reachable;
+// UnderFakeRoot rewrites the system bin prefixes of an absolute path into
+// IEC_SYSROOT (or FAKE_SYSROOT) when exec is restricted or launchers exist there;
 // ResolveFilePath applies POSIX PATH search to a bare name. Both are declared
 // in exec_route.h.
 #include "exec_route.h"
 
 #include "caps.h"
 #include "constant.h"
+#include "exec_so.h"
 #include "fs/resolver.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -76,37 +78,77 @@ bool StartsWithSystemBin(const std::string& path) {
     return false;
 }
 
+std::string NormalizeSysroot(const std::string& raw) {
+    std::string s = (raw.empty() || raw[0] != '/') ? std::string(FAKE_SYSROOT) : raw;
+    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    return s;
+}
+
+std::string JoinSysroot(const std::string& sysroot, const std::string& path) {
+    if (sysroot.empty() || sysroot == "/") return path;
+    return sysroot + path;
+}
+
+bool SysrootHasLauncher(const std::string& sysroot) {
+    if (sysroot.empty() || sysroot == "/") return false;
+    const std::string bindir = JoinSysroot(sysroot, "/bin");
+    const std::string sh = ResolveLaunchPath(bindir + "/sh", "");
+    if (IsSoLauncher(sh) || HasSoSidecar(sh)) return true;
+
+    static const char kSymlinkSuffix[] = ".IEC_SYMLINK";
+    static constexpr size_t kSymlinkSuffixLen = sizeof(kSymlinkSuffix) - 1;
+    DIR* d = opendir(bindir.c_str());
+    if (!d) return false;
+    bool found = false;
+    while (struct dirent* ent = readdir(d)) {
+        if (ent->d_name[0] == '.') continue;
+        std::string name(ent->d_name);
+        if (name.size() > kSymlinkSuffixLen &&
+            name.compare(name.size() - kSymlinkSuffixLen, kSymlinkSuffixLen,
+                         kSymlinkSuffix) == 0) {
+            name.resize(name.size() - kSymlinkSuffixLen);
+        }
+        const std::string p = ResolveLaunchPath(bindir + "/" + name, "");
+        if (IsSoLauncher(p) || HasSoSidecar(p)) {
+            found = true;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
 struct MapSet {
     std::vector<std::string> to;
     std::vector<iec_map_t> maps;
 };
 
-// The fake-root mapping table: each system bin prefix maps to the same path
-// under FAKE_SYSROOT. The strings live in `to`, which is not modified after the
-// table is built, so the pointers in `maps` stay valid.
-const MapSet& FakeRootMaps() {
-    static const MapSet set = [] {
-        MapSet s;
-        const size_t n = sizeof(kSysBins) / sizeof(kSysBins[0]);
-        s.to.reserve(n);
-        s.maps.resize(n);
-        for (size_t i = 0; i < n; i++) {
-            s.to.emplace_back(std::string(FAKE_SYSROOT) + kSysBins[i]);
-            s.maps[i].from = kSysBins[i];
-            s.maps[i].to = s.to.back().c_str();
-        }
-        return s;
-    }();
-    return set;
+// Builds the fake-root mapping table for `sysroot`: each system bin prefix maps
+// to the same path under `sysroot`. The strings live in `to`, which is not
+// modified after the table is built, so the pointers in `maps` stay valid.
+MapSet BuildFakeRootMaps(const std::string& sysroot) {
+    MapSet s;
+    const size_t n = sizeof(kSysBins) / sizeof(kSysBins[0]);
+    s.to.reserve(n);
+    s.maps.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        s.to.emplace_back(JoinSysroot(sysroot, kSysBins[i]));
+        s.maps[i].from = kSysBins[i];
+        s.maps[i].to = s.to.back().c_str();
+    }
+    return s;
 }
 
 // Resolve simulated symlinks (.IEC_SYMLINK markers) and apply the fake-root
-// maps. A path that the resolver cannot resolve is returned unchanged so the
-// caller can report the original name.
-std::string ResolveSimulated(const std::string& path, const std::string& cwd) {
+// maps when `use_maps` is set. A path that the resolver cannot resolve is
+// returned unchanged so the caller can report the original name.
+bool TryResolveSimulated(const std::string& path, const std::string& cwd,
+                         const std::string& sysroot, bool use_maps,
+                         std::string* resolved) {
     iec_opts_t opts{};
-    if (Caps().path == 0) {
-        const MapSet& maps = FakeRootMaps();
+    MapSet maps;
+    if (use_maps && !sysroot.empty() && sysroot != "/") {
+        maps = BuildFakeRootMaps(sysroot);
         opts.maps = maps.maps.data();
         opts.nmaps = maps.maps.size();
     }
@@ -114,8 +156,17 @@ std::string ResolveSimulated(const std::string& path, const std::string& cwd) {
     opts.max_links = 40;
 
     char out[4096];
-    const int rc = iec_resolve_path(path.c_str(), &opts, out, sizeof out);
-    return rc == 0 ? std::string(out) : path;
+    if (iec_resolve_path(path.c_str(), &opts, out, sizeof out) == 0) {
+        *resolved = out;
+        return true;
+    }
+    return false;
+}
+
+std::string ResolveSimulated(const std::string& path, const std::string& cwd,
+                             const std::string& sysroot, bool use_maps) {
+    std::string out;
+    return TryResolveSimulated(path, cwd, sysroot, use_maps, &out) ? out : path;
 }
 
 // The fs shim cannot create symbolic links in this sandbox, so it stores them as
@@ -204,6 +255,24 @@ bool ResolveOneLink(const std::string& path, std::string* out) {
     return false;
 }
 
+std::string UnderFakeRootWithMode(const std::string& path, const std::string& sysroot,
+                                  bool restricted_exec, bool use_fake_root) {
+    if (path.empty() || path[0] != '/') return path;
+    if (!use_fake_root || sysroot.empty() || sysroot == "/") return path;
+
+    const std::string clean = NormalizePath(path);
+    if (StartsWithSystemBin(clean)) {
+        const std::string candidate = JoinSysroot(sysroot, clean);
+        std::string resolved;
+        if (TryResolveSimulated(candidate, "", sysroot, true, &resolved)) {
+            return resolved;
+        }
+        if (restricted_exec) return candidate;
+        return ResolveSimulated(clean, "", sysroot, false);
+    }
+    return ResolveSimulated(clean, "", sysroot, true);
+}
+
 }  // namespace
 
 std::string ResolveLaunchPath(const std::string& path, const std::string& cwd) {
@@ -234,19 +303,35 @@ std::string ResolveLaunchPath(const std::string& path, const std::string& cwd) {
     return work;
 }
 
-std::string UnderFakeRoot(const std::string& path) {
-    if (Caps().path != 0) return path;
+std::string SysrootForEnv(const std::vector<std::string>& env) {
+    for (const std::string& e : env) {
+        if (e.compare(0, 12, "IEC_SYSROOT=") == 0 && e.size() > 12) {
+            return NormalizeSysroot(e.substr(12));
+        }
+    }
+    return NormalizeSysroot(FAKE_SYSROOT);
+}
+
+std::string UnderFakeRoot(const std::string& path, const std::string& sysroot_arg) {
     if (path.empty() || path[0] != '/') return path;
 
-    const std::string mapped =
-        StartsWithSystemBin(path) ? std::string(FAKE_SYSROOT) + path : path;
-    return ResolveSimulated(mapped, "");
+    const std::string sysroot = NormalizeSysroot(sysroot_arg);
+    if (sysroot.empty() || sysroot == "/") return path;
+
+    const bool restricted_exec = Caps().exec < 2;
+    const bool use_fake_root = restricted_exec || SysrootHasLauncher(sysroot);
+    return UnderFakeRootWithMode(path, sysroot, restricted_exec, use_fake_root);
 }
 
 std::string ResolveFilePath(const std::string& path, const std::vector<std::string>& env,
                             const std::string& cwd) {
     if (path.find('/') != std::string::npos) return path;
 
+    const std::string sysroot = SysrootForEnv(env);
+    const bool restricted_exec = Caps().exec < 2;
+    const bool use_fake_root =
+        !sysroot.empty() && sysroot != "/" &&
+        (restricted_exec || SysrootHasLauncher(sysroot));
     const std::string dirs = PathForRequest(env);
     size_t start = 0;
 
@@ -254,14 +339,23 @@ std::string ResolveFilePath(const std::string& path, const std::vector<std::stri
         const size_t colon = dirs.find(':', start);
         const size_t end = colon == std::string::npos ? dirs.size() : colon;
         const std::string dir = dirs.substr(start, end - start);
-        // The search runs in the root the program will be started in, which is the fake
-        // one where only the sandbox is reachable, so an absolute entry means inside it.
-        const std::string in_root = UnderFakeRoot(dir);
+        // The search runs in the root the program will be started in: the active
+        // IEC_SYSROOT when exec is restricted or launchers exist under it, so an
+        // absolute PATH entry like "/bin" is checked inside that sysroot first.
+        const std::string in_root =
+            UnderFakeRootWithMode(dir, sysroot, restricted_exec, use_fake_root);
         const std::string candidate =
             in_root.empty() ? (cwd.empty() ? path : cwd + "/" + path) : in_root + "/" + path;
 
-        const std::string resolved = ResolveSimulated(candidate, cwd);
+        const std::string resolved = ResolveSimulated(candidate, cwd, sysroot, use_fake_root);
         if (IsExecutableFile(resolved)) return resolved;
+
+        if (Caps().exec >= 2 && in_root != dir && !dir.empty()) {
+            const std::string host_candidate = dir + "/" + path;
+            const std::string host_resolved =
+                ResolveSimulated(host_candidate, cwd, sysroot, false);
+            if (IsExecutableFile(host_resolved)) return host_resolved;
+        }
         if (colon == std::string::npos) break;
         start = colon + 1;
     }
