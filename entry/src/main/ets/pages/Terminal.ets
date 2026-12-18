@@ -1,11 +1,15 @@
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { window } from '@kit.ArkUI';
+import { pasteboard } from '@kit.BasicServicesKit';
+import { inputMethod } from '@kit.IMEKit';
+import { KeyCode } from '@kit.InputKit';
 import { KeyboardAvoidMode as UIKeyboardAvoidMode } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { execStart, execPoll, execRelease, execWrite, execResize, execTerminate } from 'iec';
 import { NativeRuntime } from '../platform/NativeRuntime';
 import terminal from 'libdsh_terminal.so';
+import { TerminalSelection } from './TerminalSelection';
 
 interface TerminalNative {
   create(cols: number, rows: number): number;
@@ -153,7 +157,7 @@ export struct TerminalView {
   @State private status: string = '正在启动终端';
   @State private ready: boolean = false;
   @State private exited: boolean = false;
-  @State private keyBar: boolean = true;
+  @State private reviewing: boolean = false;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private handle: number = 0;
@@ -168,10 +172,22 @@ export struct TerminalView {
   private fontStyle: number = -1;
   private dirty: boolean = true;
   private timer: number = -1;
-  private focusTimer: number = -1;
+  private inputFocused: boolean = false;
   private sbOffset: number = 0;
   private scrollbackCount: number = 0;
-  @State private input: string = '';
+  // 保留正在显示的网格；选取时即使 PTY 继续输出，也复制高亮的那一帧。
+  private viewport: ArrayBuffer = new ArrayBuffer(0);
+  @State private selecting: boolean = false;
+  private range: TerminalSelection = new TerminalSelection(this.viewport, 1, CELL_BYTES);
+  @State private adjustingStart: boolean = false;
+  private dragX: number = 0;
+  private dragY: number = 0;
+  private dragging: boolean = false;
+  private heldWord: boolean = false;
+  private downX: number = 0;
+  private downY: number = 0;
+  private moved: boolean = false;
+  private holdTimer: number = -1;
   private lastY: number = 0;
   private viewW: number = 0;
   private viewH: number = 0;
@@ -210,7 +226,7 @@ export struct TerminalView {
     this.win?.off('keyboardHeightChange', this.keyboardChanged);
     this.getUIContext().setKeyboardAvoidMode(this.previousKeyboardMode);
     if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
-    if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
+    this.clearSelection();
     this.session?.close();
     if (this.handle !== 0) { term.destroy(this.handle); this.handle = 0; }
   }
@@ -232,7 +248,7 @@ export struct TerminalView {
       }
       return;
     }
-    if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
+    this.clearSelection();
     if (this.active) {
       if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
       this.session?.setPollInterval(POLL_HIDDEN_MS);
@@ -383,6 +399,7 @@ export struct TerminalView {
     const visibleCols = Math.max(2, Math.floor(width / this.cellW));
 
     if (visibleCols !== this.cols || visibleRows !== this.rows) {
+      this.clearSelection();
       this.cols = visibleCols;
       this.rows = visibleRows;
       hilog.info(0, 'DSH_TERM', 'resize view %{public}s x %{public}s -> %{public}d x %{public}d',
@@ -397,10 +414,20 @@ export struct TerminalView {
     if (!this.visible) return;
     this.ctx.fillStyle = DEFAULT_BG;
     this.ctx.fillRect(0, 0, width, height);
+    if (this.selecting) {
+      this.drawSelection();
+      return;
+    }
     const cells = term.copyScreen(this.handle, this.screenBuf) as number;
     if (cells <= 0) return;
+    if (this.viewport.byteLength !== this.screenBuf.byteLength) {
+      this.viewport = new ArrayBuffer(this.screenBuf.byteLength);
+    }
+    const frame = new Uint8Array(this.viewport);
+    const stride = this.cols * CELL_BYTES;
     this.scrollbackCount = term.scrollbackCount(this.handle) as number;
     if (this.sbOffset > this.scrollbackCount) this.sbOffset = this.scrollbackCount;
+    this.reviewing = this.sbOffset > 0;
 
     if (this.cellBuf.byteLength < this.cols * CELL_BYTES) {
       this.cellBuf = new ArrayBuffer(this.cols * CELL_BYTES);
@@ -412,6 +439,7 @@ export struct TerminalView {
     for (let i = 0; i < sbRows; i++) {
       const index = this.scrollbackCount - this.sbOffset + i;
       if ((term.copyScrollback(this.handle, index, this.cellBuf) as number) < 0) break;
+      frame.set(new Uint8Array(this.cellBuf, 0, stride), i * stride);
       for (let col = 0; col < this.cols; col++) {
         const cell = this.decodeCell(scrollback, col);
         this.drawCell(col * this.cellW, y, cell.ch, cell.fg, cell.bg, cell.attrs, cell.width);
@@ -419,6 +447,7 @@ export struct TerminalView {
       y += this.cellH;
     }
     const screenRows = Math.min(this.rows, visibleRows - sbRows);
+    frame.set(new Uint8Array(this.screenBuf, 0, screenRows * stride), sbRows * stride);
     const screen = new DataView(this.screenBuf);
     for (let row = 0; row < screenRows; row++) {
       for (let col = 0; col < Math.min(this.cols, visibleCols); col++) {
@@ -436,47 +465,240 @@ export struct TerminalView {
       if (visible && row < screenRows && col < visibleCols) {
         const cy = sbRows * this.cellH + row * this.cellH;
         this.ctx.fillStyle = '#8ab4f8';
-        this.ctx.fillRect(col * this.cellW, cy, this.cellW, this.cellH - 2);
+        // 插入点留在字符左侧，不遮住正在编辑的字符。
+        this.ctx.fillRect(col * this.cellW, cy, 2, this.cellH - 2);
       }
     }
   }
 
   private send(text: string): void {
+    if (!this.visible || !this.active || this.exited || !text) return;
+    this.clearSelection();
     this.sbOffset = 0;
     this.session?.write(text);
     this.dirty = true;
   }
 
-  // 回车提交后保持输入焦点与软键盘：终端要能连续敲命令，而不是每条都重新
-  // 点输入框。部分输入法/版本在 onSubmit 返回的同一帧会忽略聚焦请求，
-  // 下一帧再补一次。
-  private keepInputFocus(): void {
-    const focus = this.getUIContext().getFocusController();
-    try { focus.requestFocus('term-input'); } catch (error) { /* 未挂载 */ }
-    if (this.focusTimer >= 0) { clearTimeout(this.focusTimer); }
-    this.focusTimer = setTimeout(() => {
-      this.focusTimer = -1;
-      if (!this.active || !this.visible) { return; }
-      try { focus.requestFocus('term-input'); } catch (error) { /* 已离开页面 */ }
-    }, 50);
+  private openKeyboard(): void {
+    if (this.exited || !this.visible) return;
+    if (!this.inputFocused) {
+      this.getUIContext().getFocusController().requestFocus('term-input');
+    } else if (this.keyboardHeight === 0) {
+      inputMethod.getController().showTextInput().catch(() => {});
+    }
   }
 
-  private onTextChange(value: string): void {
-    const prevChars = Array.from(this.input);
-    const nextChars = Array.from(value);
-    let common = 0;
-    while (common < nextChars.length && common < prevChars.length && nextChars[common] === prevChars[common]) common++;
-    const removed = prevChars.length - common;
-    if (removed > 0) this.send('\u007f'.repeat(removed));
-    const added = nextChars.slice(common).join('');
-    this.input = value;
-    if (added.length > 0) this.send(added);
+  private clearSelection(): void {
+    this.dragging = false;
+    this.heldWord = false;
+    if (this.holdTimer >= 0) { clearTimeout(this.holdTimer); this.holdTimer = -1; }
+    if (this.selecting) { this.selecting = false; this.dirty = true; }
+  }
+
+  private cellAt(x: number, y: number): number {
+    const col = Math.max(0, Math.min(this.cols - 1, Math.floor(x / this.cellW)));
+    const row = Math.max(0, Math.min(this.rows - 1, Math.floor(y / this.cellH)));
+    return this.range.lead(row * this.cols + col);
+  }
+
+  private handleX(left: boolean): number {
+    const col = left ? this.range.start % this.cols : this.range.end % this.cols + this.range.width(this.range.end);
+    return Math.max(2, Math.min(this.viewW - 2, col * this.cellW));
+  }
+
+  private handleY(left: boolean): number {
+    const row = Math.floor((left ? this.range.start : this.range.end) / this.cols);
+    return Math.max(7, Math.min(this.viewH - 7, (row + (left ? 0 : 1)) * this.cellH));
+  }
+
+  private paintHandle(left: boolean): void {
+    const x = this.handleX(left);
+    const y = Math.floor((left ? this.range.start : this.range.end) / this.cols) * this.cellH;
+    this.ctx.fillStyle = left === this.range.left ? '#77e5fc' : '#8ab4ff';
+    this.ctx.fillRect(x - 1, y, 2, this.cellH);
+    this.ctx.beginPath();
+    this.ctx.arc(Math.max(7, Math.min(this.viewW - 7, x)), this.handleY(left), 6, 0, Math.PI * 2);
+    this.ctx.fill();
+  }
+
+  private magnify(): void {
+    const index = this.range.active();
+    const col = index % this.cols;
+    const row = Math.floor(index / this.cols);
+    const y = row * this.cellH;
+    const w = Math.min(166, this.viewW);
+    const x = Math.max(0, Math.min(this.viewW - w, col * this.cellW - w / 2));
+    const top = y > 82 ? y - 76 : Math.min(this.viewH - 40, y + 56);
+    this.ctx.save();
+    this.ctx.fillStyle = '#263445';
+    this.ctx.fillRect(x, top, w, 40);
+    this.ctx.beginPath();
+    this.ctx.rect(x, top, w, 40);
+    this.ctx.clip();
+    this.ctx.font = this.getUIContext().vp2px(20).toString() + 'px monospace';
+    const unit = this.ctx.measureText('M').width;
+    for (let c = Math.max(0, col - 7); c < Math.min(this.cols, col + 8); c++) {
+      const i = row * this.cols + c;
+      if (this.range.lead(i) !== i) continue;
+      const px = x + w / 2 + (c - col - this.range.width(index) / 2) * unit;
+      if (i === index) {
+        this.ctx.fillStyle = '#77e5fc';
+        this.ctx.fillRect(px, top + 5, unit * this.range.width(i), 30);
+      }
+      this.ctx.fillStyle = i === index ? '#101113' : '#ffffff';
+      this.ctx.fillText(this.range.charAt(i), px, top + 27);
+    }
+    this.ctx.restore();
+  }
+
+  private drawSelection(): void {
+    const frame = new DataView(this.viewport);
+    const start = this.range.start;
+    const end = this.range.end;
+    for (let i = 0; i < this.rows * this.cols; i++) {
+      const c = this.decodeCell(frame, i);
+      const selected = i >= start && i <= end;
+      this.drawCell((i % this.cols) * this.cellW, Math.floor(i / this.cols) * this.cellH, c.ch,
+        selected ? 0xffffff : c.fg, selected ? 0x305995 : c.bg, selected ? c.attrs & ~8 : c.attrs, c.width);
+      if (c.width === 2 && (i + 1) % this.cols !== 0) i++;
+    }
+    this.paintHandle(true);
+    this.paintHandle(false);
+    if (this.dragging && this.viewH > 108) this.magnify();
+  }
+
+  private updateRange(): void {
+    this.adjustingStart = this.range.left;
+    this.dirty = true;
+  }
+
+  private grab(x: number, y: number): void {
+    const a = Math.hypot(x - this.handleX(true), y - this.handleY(true));
+    const b = Math.hypot(x - this.handleX(false), y - this.handleY(false));
+    const hit = Math.min(a, b) <= 22;
+    const i = this.cellAt(x, y);
+    this.range.left = hit ? a < b : i - this.range.start < this.range.end - i;
+    // Keep the finger-to-character offset so touching the knob never shifts a row.
+    const active = this.range.active();
+    this.dragX = hit ? (active % this.cols + 0.5) * this.cellW - x : 0;
+    this.dragY = hit ? (Math.floor(active / this.cols) + 0.5) * this.cellH - y : 0;
+    if (!hit) this.range.move(i);
+    this.dragging = true;
+    this.updateRange();
+  }
+
+  private async copySelection(): Promise<void> {
+    const text = this.range.text();
+    if (!text) {
+      this.getUIContext().getPromptAction().showToast({ message: '选区为空，请调整手柄' });
+      return;
+    }
+    try {
+      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text));
+      this.clearSelection();
+      this.getUIContext().getPromptAction().showToast({ message: '已复制' });
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
+    }
+  }
+
+  private surfaceTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Cancel || event.touches.length > 1 || event.type === TouchType.Up) {
+      if (this.holdTimer >= 0) { clearTimeout(this.holdTimer); this.holdTimer = -1; }
+      if (event.type === TouchType.Up && !this.moved && !this.selecting) this.openKeyboard();
+      this.moved = true;
+      this.dragging = false;
+      this.heldWord = false;
+      this.dirty = true;
+      return;
+    }
+    if (event.touches.length !== 1 || !this.viewport.byteLength) return;
+    const x = event.touches[0].x;
+    const y = event.touches[0].y;
+    if (event.type === TouchType.Down) {
+      this.downX = x;
+      this.downY = this.lastY = y;
+      this.moved = false;
+      if (this.selecting) {
+        this.grab(x, y);
+        return;
+      }
+      this.holdTimer = setTimeout(() => {
+        this.holdTimer = -1;
+        this.range = new TerminalSelection(this.viewport, this.cols, CELL_BYTES);
+        this.range.word(this.cellAt(x, y));
+        this.heldWord = true;
+        this.dragX = this.dragY = 0;
+        this.selecting = true;
+        this.updateRange();
+      }, 420);
+    } else if (event.type === TouchType.Move) {
+      if (this.selecting) {
+        if (this.heldWord) {
+          if (Math.hypot(x - this.downX, y - this.downY) < 6) return;
+          this.range.left = this.cellAt(x, y) < this.cellAt(this.downX, this.downY);
+          this.heldWord = false;
+          this.dragging = true;
+        }
+        if (!this.dragging) return;
+        this.range.move(this.cellAt(x + this.dragX, y + this.dragY));
+        this.updateRange();
+        return;
+      }
+      if (Math.abs(y - this.downY) > 8 || Math.abs(x - this.downX) > 8) {
+        this.moved = true;
+        this.clearSelection();
+      }
+      const delta = Math.trunc((y - this.lastY) / 9);
+      if (delta !== 0) {
+        this.sbOffset = Math.max(0, Math.min(this.scrollbackCount, this.sbOffset + delta));
+        this.lastY += delta * 9;
+        this.dirty = true;
+      }
+    }
+  }
+
+  private arrowKey(event: KeyEvent): boolean {
+    let seq = '';
+    switch (event.keyCode) {
+      case KeyCode.KEYCODE_DPAD_LEFT: seq = '\u001b[D'; break;
+      case KeyCode.KEYCODE_DPAD_RIGHT: seq = '\u001b[C'; break;
+      case KeyCode.KEYCODE_DPAD_UP: seq = '\u001b[A'; break;
+      case KeyCode.KEYCODE_DPAD_DOWN: seq = '\u001b[B'; break;
+      default: return false;
+    }
+    if (event.type === KeyType.Down) this.send(seq);
+    return true;
   }
 
   build() {
     Stack() {
       Column() {
         Stack() {
+          // 仅用空格作为退格锚点，拦截编辑操作，不保存命令或密码。
+          TextInput({ text: ' ' })
+            .id('term-input')
+            .width(1).height(1).opacity(0)
+            .hitTestBehavior(HitTestMode.None)
+            .focusable(this.visible && !this.exited)
+            .enablePreviewText(false)
+            .enableAutoFill(false)
+            .onFocus(() => { this.inputFocused = true; })
+            .onBlur(() => { this.inputFocused = false; })
+            .onKeyPreIme((event: KeyEvent) => this.arrowKey(event))
+            .onWillInsert((value: InsertValue) => {
+              this.send(value.insertValue);
+              return false;
+            })
+            .onWillDelete((value: DeleteValue) => {
+              this.send(value.direction === TextDeleteDirection.BACKWARD ? '\u007f' : '\u001b[3~');
+              return false;
+            })
+            .enterKeyType(EnterKeyType.Send)
+            .onSubmit((_key: EnterKeyType, event: SubmitEvent) => {
+              event.keepEditableState();
+              this.send('\r');
+            })
           Canvas(this.ctx)
             .width('100%')
             .height('100%')
@@ -490,18 +712,7 @@ export struct TerminalView {
               this.viewH = Number(area.height);
               this.dirty = true;
             })
-            .onTouch((event: TouchEvent) => {
-              if (event.touches.length === 1 && event.type === TouchType.Move) {
-                const dy = event.touches[0].y - this.lastY;
-                if (Math.abs(dy) > 8) {
-                  this.sbOffset = Math.max(0, Math.min(this.scrollbackCount, this.sbOffset + (dy > 0 ? 1 : -1)));
-                  this.lastY = event.touches[0].y;
-                  this.dirty = true;
-                }
-              } else if (event.type === TouchType.Down) {
-                this.lastY = event.touches[0].y;
-              }
-            })
+            .onTouch((event: TouchEvent) => this.surfaceTouch(event))
         }
         .width('100%')
         .layoutWeight(1)
@@ -521,46 +732,60 @@ export struct TerminalView {
         }
         .width('100%')
         .padding({ left: 8, right: 8 })
-        if (this.keyBar) {
+        if (this.selecting) {
+          Row({ space: 4 }) {
+            Button('复制').height(34).fontSize(13).focusOnTouch(false)
+              .onClick(() => { this.copySelection(); })
+            Scroll() {
+              Row({ space: 4 }) {
+                this.selectionButton(this.adjustingStart ? '调起点' : '调终点', () => {
+                  this.range.left = !this.range.left;
+                })
+                this.selectionButton('←', () => { this.range.step(-1); })
+                this.selectionButton('→', () => { this.range.step(1); })
+                this.selectionButton('整行', () => { this.range.expand(false); })
+                this.selectionButton('整屏', () => { this.range.expand(true); })
+              }
+            }.scrollable(ScrollDirection.Horizontal).layoutWeight(1).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
+            Button('取消').height(34).fontSize(13).focusOnTouch(false)
+              .backgroundColor('#363940').onClick(() => this.clearSelection())
+          }.height(42).width('100%').padding({ left: 4, right: 4 }).backgroundColor('#17181b')
+        } else {
           Scroll() {
             Row({ space: 6 }) {
+              if (this.reviewing) {
+                Button('↓ 底部').height(32).fontSize(12).focusOnTouch(false)
+                  .onClick(() => { this.sbOffset = 0; this.dirty = true; })
+              }
               this.keyButton('Esc', '\u001b')
               this.keyButton('Tab', '\t')
               this.keyButton('Ctrl-C', '\u0003')
-              this.keyButton('Ctrl-D', '\u0004')
-              this.keyButton('Ctrl-Z', '\u001a')
               this.keyButton('←', '\u001b[D')
               this.keyButton('↑', '\u001b[A')
               this.keyButton('↓', '\u001b[B')
               this.keyButton('→', '\u001b[C')
-              this.keyButton('Enter', '\n')
-              Button('输入')
+              this.keyButton('Enter', '\r')
+              this.keyButton('行首', '\u0001')
+              this.keyButton('行尾', '\u0005')
+              this.keyButton('Ctrl-L', '\u000c')
+              this.keyButton('Ctrl-D', '\u0004')
+              this.keyButton('Ctrl-Z', '\u001a')
+              Button('键盘')
+                .focusOnTouch(false)
                 .fontSize(12)
                 .height(30)
                 .backgroundColor('#26282c')
                 .fontColor('#d6d6d6')
-                .onClick(() => { this.getUIContext().getFocusController().requestFocus('term-input'); })
+                .onClick(() => this.openKeyboard())
             }.padding({ left: 8, right: 8, top: 6, bottom: 6 })
           }
           .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.None)
+          .height(42)
           .width('100%')
           .backgroundColor('#17181b')
         }
-        TextInput({ text: this.input, placeholder: '输入命令，回车执行' })
-          .width('100%').height(40)
-          .fontSize(14)
-          .fontColor(DEFAULT_FG)
-          .backgroundColor('#17181b')
-          .id('term-input')
-          // 默认的 Done 动作会在回车后收起软键盘。终端要连续敲命令，改成
-          // Send：输入法只提交、不主动收起；onSubmit 里再补一次聚焦兜底。
-          .enterKeyType(EnterKeyType.Send)
-          .onChange((value: string) => this.onTextChange(value))
-          .onSubmit(() => {
-            this.send('\n');
-            this.input = '';
-            this.keepInputFocus();
-          })
       }
       .width('100%')
       .height('100%')
@@ -602,8 +827,16 @@ export struct TerminalView {
   }
 
   @Builder
+  selectionButton(label: string, action: () => void) {
+    Button(label).height(34).fontSize(13).padding({ left: 10, right: 10 })
+      .focusOnTouch(false).backgroundColor('#263445').fontColor('#a4eaff')
+      .onClick(() => { action(); this.updateRange(); })
+  }
+
+  @Builder
   keyButton(label: string, seq: string) {
     Button(label)
+      .focusOnTouch(false)
       .fontSize(12)
       .height(30)
       .backgroundColor('#26282c')

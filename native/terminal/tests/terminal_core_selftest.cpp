@@ -50,6 +50,20 @@ int CopyScreen(DshTerminalCore* t, std::vector<unsigned char>& buf, int cols, in
     return dsh_terminal_core_copy_screen(t, buf.data(), buf.size());
 }
 
+void TestWrapBoundaries() {
+    DshTerminalCore* t = dsh_terminal_core_create(5, 3);
+    CHECK(t != nullptr);
+    Write(t, "1234567890\r\nx");
+    std::vector<unsigned char> buf;
+    CHECK(CopyScreen(t, buf, 5, 3) == 15);
+    CHECK(buf[14] == 1);
+    CHECK(buf[5 * 16 + 14] == 0);
+    Write(t, "\r\ny");
+    CHECK(dsh_terminal_core_copy_scrollback(t, 0, buf.data(), buf.size()) == 5);
+    CHECK(buf[14] == 1);
+    dsh_terminal_core_destroy(t);
+}
+
 void TestPlainScreenAndCursor() {
     const int cols = 10, rows = 4;
     DshTerminalCore* t = dsh_terminal_core_create(cols, rows);
@@ -236,6 +250,7 @@ void TestInvalidState() {
 }  // namespace
 
 int main() {
+    TestWrapBoundaries();
     TestPlainScreenAndCursor();
     TestAttributesAndColors();
     TestWideCharacters();
