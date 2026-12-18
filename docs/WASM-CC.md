@@ -37,6 +37,14 @@ wasm app.wasm
 - 支持 `-std=`、`-O0` 至 `-O3`、`-Os`、`-Oz`、`-I`、`-D`、`-U`、`-Wall`、`-Wextra`、`-Werror`、`-pedantic`，也接受 `-lm`（数学函数已在 WASI libc 中）。这不是完整的 Clang 命令行；不透传自定义目标、插件、响应文件或任意链接器参数。
 - 固定 `wasm32-wasip1`，使用 WASI libc、libc++、libc++abi 和 compiler-rt builtins。无 C++ 异常、原生线程、进程创建及动态链接支持；不能用来编译 Python/Node 原生扩展或鸿蒙应用。需要标准 WASI 命令入口 `main`。
 
+<a id="exec-prefix"></a>
+
+## 真机编译时的 `<exec_prefix>` 警告
+
+[0.2.3.0 真机报告](VALIDATION.md#v0-2-3-0)记录了 `Could not find platform dependent libraries <exec_prefix>`。本次 C17 和 C++20 多文件程序均完成编译、链接和运行，后者使用 `std::vector` 与 `std::accumulate`，输出 `cpp 42`。警告原因尚未确认。
+
+复测时使用空目录或新输出名，用 `&&` 串联编译、验证与运行，例如 `wasm-cc hello.c -o check.wasm && wasm --validate check.wasm && wasm check.wasm`。核对程序输出，不要把上次留下的文件当作本次编译产物。若命令失败，保留退出码和完整标准错误，不要屏蔽警告。
+
 ## 资源与权限
 
 脚本用 IEC 的 `/bin/python3` 启动，逐个源文件调用 `wasm ... llvm.wasm clang -c` 或 `clang++ -c`，最后单独调用 `wasm ... llvm.wasm wasm-ld`。WASI 不需要也没有被赋予派生子进程的能力。

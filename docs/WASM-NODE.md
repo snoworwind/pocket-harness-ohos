@@ -45,4 +45,6 @@ IEC_WASM_NODE=1 "${HOST_NODE:-node}" --jitless --disallow-code-generation-from-s
   -r "$repo/native/iec/build/wasm-node/host/wasm-node.cjs" "$repo/tests/wasm-node/npm.cjs"
 ```
 
-2026-12-18：Linux x86_64 Node 26.15.0 的宿主套件通过，覆盖开关、数值与多返回值、JS 回调及异常、跨实例内存、增长与视图失效、GC、表读取、流式 API。三包实测通过：`xxhash-wasm` 的 64 位哈希、`hash-wasm` 的 SHA-256、`sql.js` 的建表、插入、导出、重开与聚合查询；同时加载原有 fetch 和 TypeScript 补丁也通过。`sql.js` 的 `create_function` 依赖动态表扩容，目前不可用。OHOS ARM64 交叉编译通过，动态依赖仅 `libc.so`，N-API 符号与现有 `libnode.so` 核对通过；未在真机上验收此兼容层。
+[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)：以 `IEC_WASM_NODE=1 node app.js` 按命令启用兼容层，验证同步实例化、异步编译与实例化、JS 回调、内存扩容和 BigInt。未在真机上测试下列 npm 包。
+
+2026-12-18：Linux x86_64 Node 26.15.0 的宿主套件通过，覆盖开关、数值与多返回值、JS 回调及异常、跨实例内存、增长与视图失效、GC、表读取、流式 API。三包实测通过：`xxhash-wasm` 的 64 位哈希、`hash-wasm` 的 SHA-256、`sql.js` 的建表、插入、导出、重开与聚合查询；同时加载原有 fetch 和 TypeScript 补丁也通过。`sql.js` 的 `create_function` 依赖动态表扩容，目前不可用。OHOS ARM64 交叉编译通过，动态依赖仅 `libc.so`，N-API 符号与现有 `libnode.so` 核对通过。

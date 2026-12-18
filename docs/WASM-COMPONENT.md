@@ -60,6 +60,8 @@ for name in add echo hello; do
 done
 ```
 
-2026-12-18 Linux x86_64 隔离容器：Node 26.15.0 `--jitless --disallow-code-generation-from-strings` + WAMR 2.4.6 原生桥，`wasm-tools` 1.245.1 生成并校验组件，12 组测试通过。包括 WIT 加法、版本化接口方法与 UTF-8 字符串、0.2.0 随机数与 CLI 成败、参数和环境隔离、0.2.3 标准输出及错误流、拒绝网络/文件系统和内存导入、实例限制、列表不触发客体 start、非法内嵌模块处理。`hello.wasm` 输出 `hello, WASI 0.2!`。**本记录不代表 OHOS 真机验收。**
+[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)已验证 `wasm-component` 能识别、加载并调用测试组件。以下 12 组是宿主测试，不代表已在真机逐项验收 WASI 0.2。
+
+2026-12-18 Linux x86_64 隔离容器：Node 26.15.0 `--jitless --disallow-code-generation-from-strings` + WAMR 2.4.6 原生桥，`wasm-tools` 1.245.1 生成并校验组件，12 组测试通过。包括 WIT 加法、版本化接口方法与 UTF-8 字符串、0.2.0 随机数与 CLI 成败、参数和环境隔离、0.2.3 标准输出及错误流、拒绝网络/文件系统和内存导入、实例限制、列表不触发客体 start、非法内嵌模块处理。`hello.wasm` 输出 `hello, WASI 0.2!`。
 
 另以 [wasi-preview1-component-adapter-provider 38.0.0](https://crates.io/crates/wasi-preview1-component-adapter-provider/38.0.0) 的 command 适配器包装只调用 `fd_write` 的核心程序：`--list` 确认生成了 `wasi:cli/run@0.2.6`，但适配器也要求 `wasi:cli/stdin`、`wasi:filesystem/types`、`wasi:filesystem/preopens`，运行时按策略拒绝第一个未支持的 `stdin` 导入。此类程序应直接交给 `wasm` 运行包装前的 Preview 1 核心文件，不应通过扩展目录权限强行兼容。

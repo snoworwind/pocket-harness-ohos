@@ -36,7 +36,7 @@ wasm --invoke answer opt.wasm
 JOBS=3 bash native/iec/scripts/optional/build_wasm_tools.sh --host-test
 ```
 
-测试在单独子进程中逐个加载同一宿主 DSO 的六个 IEC 入口，核对版本、管道和二进制往返、段删除、反汇编、常量折叠及错误退出。它不替代真机验收。
+宿主测试在单独子进程中逐个加载同一 DSO 的六个 IEC 入口，核对版本、管道和二进制往返、段删除、反汇编、常量折叠及错误退出。[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)另行验证了六个工具的基本操作：WAT 双向转换、验证、反汇编、精简和优化。
 
 交叉编译在全量构建的 `node` 阶段之后进行，复用 `NATIVE_ROOT` 下的 LLVM 22、目标 compiler-rt 和 `libcxx22-n1`（`__n1` ABI），以及 SDK 自带的 `libc++_shared.so`。`__hash_memory` 复用项目内已有的兼容实现，不另发 C++ 运行库。
 

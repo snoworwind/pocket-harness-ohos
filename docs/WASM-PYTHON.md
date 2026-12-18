@@ -56,4 +56,4 @@ Linux 宿主构建出 `libwasmcmd.so` 后，可用 CPython 和 `wat2wasm` 执行
 python3 native/wasm/python/test_python.py /path/to/libwasmcmd.so -v
 ```
 
-宿主测试显式指定共享库，不能替代鸿蒙设备端自动定位、正常启动及 venv 验证。在应用终端与新建 venv 中分别执行上面的字节传递示例，检查输出为 `66 256`。
+[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)已验证文件与字节加载、连续调用 1000 次、内存读写、回调和越界异常。报告未单独覆盖 venv。宿主测试显式指定共享库；复测设备端自动定位时，在应用终端与新建 venv 中分别执行上面的字节传递示例，检查输出为 `66 256`。

@@ -65,4 +65,6 @@ wasm --link=math=math.wasm --invoke run app.wasm  # 42
 python3 native/wasm/proposals/test_proposals.py /path/to/host/wasm
 ```
 
-用例覆盖 SIMD 运算与越界、线程传参及原子等待/唤醒、并发上限、初始化保护、授权拒绝、双库调用、签名检查与异常传播。宿主或 QEMU ARM64 Linux 的通过不等于鸿蒙真机验证。
+宿主用例覆盖 SIMD 运算与越界、线程传参及原子等待/唤醒、并发上限、初始化保护、授权拒绝、双库调用、签名检查与异常传播。
+
+[0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)中，128 位 SIMD 运算返回 `42`，跨模块函数调用成功。工作线程与主线程通过共享内存传值，原子读写及等待/唤醒正常，线程用例连续运行 10 次通过。此次没有测试并发上限或长时间负载。
