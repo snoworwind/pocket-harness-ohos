@@ -52,6 +52,14 @@ inline void WriteEmptyCell(unsigned char* out) {
     WriteCell(out, 0, kDefaultColor, kDefaultColor, 0, 1);
 }
 
+// Byte 14 of the first cell describes the boundary after this physical row.
+inline void WriteWrap(unsigned char* first, GhosttyRow row) {
+    bool wrap = false;
+    if (ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrap) == GHOSTTY_SUCCESS) {
+        first[14] = wrap ? 1 : 0;
+    }
+}
+
 inline uint32_t ResolveStyleColor(const GhosttyStyleColor& color,
                                   const GhosttyColorRgb* palette) {
     switch (color.tag) {
@@ -244,6 +252,11 @@ int dsh_terminal_core_copy_screen(DshTerminalCore* core, unsigned char* out, siz
             WriteCell(dst, has_text ? codepoint : 0u, fg, bg, AttrBits(style.flags),
                       CellWidth(wide));
         }
+        GhosttyRow row{};
+        if (ghostty_render_state_row_get(core->render_rows, GHOSTTY_RENDER_STATE_ROW_DATA_RAW,
+                                         &row) == GHOSTTY_SUCCESS) {
+            WriteWrap(out + static_cast<size_t>(viewport_y) * core->cols * DSH_TERMINAL_CELL_BYTES, row);
+        }
     }
     return static_cast<int>(count);
 }
@@ -297,6 +310,10 @@ int dsh_terminal_core_copy_scrollback(DshTerminalCore* core, int index,
         const uint32_t fg = ResolveStyleColor(style.fg_color, palette);
         const uint32_t bg = ResolveStyleColor(style.bg_color, palette);
         WriteCell(dst, has_text ? codepoint : 0u, fg, bg, AttrBits(style.flags), CellWidth(wide));
+        if (col == 0) {
+            GhosttyRow row{};
+            if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS) WriteWrap(dst, row);
+        }
     }
     return core->cols;
 }

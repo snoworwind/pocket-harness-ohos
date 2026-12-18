@@ -226,6 +226,104 @@ void TestSymlinkLauncher(const std::string& dir) {
           "/proc 路径不跟随（magic link）");
 }
 
+// UnderFakeRoot / SysrootForEnv / ResolveFilePath 回归（Issue #54）：
+// 运行时位于 files/runtime-<ver>/ 并经 IEC_SYSROOT 传入，不能写死 FAKE_SYSROOT，
+// 也不能因 Caps().path != 0 就放行不可执行的宿主 /bin/sh。
+void TestUnderFakeRoot(const std::string& dir) {
+    const std::string sysroot = dir + "/runtime-0.3.0";
+    const std::string bindir = sysroot + "/bin";
+    Check(mkdir(sysroot.c_str(), 0755) == 0 && mkdir(bindir.c_str(), 0755) == 0,
+          "创建临时 runtime sysroot/bin");
+
+    const std::string sh_launcher = bindir + "/sh";
+    Check(WriteFile(sh_launcher, "#IECSOv2\n/tmp/libmksh.so\nmksh_main\n2\n2\n"),
+          "构造 runtime/bin/sh 启动器");
+    Check(chmod(sh_launcher.c_str(), 0755) == 0, "给 runtime/bin/sh 设置可执行位");
+
+    // 1. SysrootForEnv 从环境提取 IEC_SYSROOT 并去掉尾部斜杠，缺省/空值/相对路径回退 FAKE_SYSROOT。
+    Check(SysrootForEnv({"PATH=/bin", "IEC_SYSROOT=" + sysroot + "/"}) == sysroot,
+          "SysrootForEnv 读取 IEC_SYSROOT 并去掉尾部斜杠");
+    Check(SysrootForEnv({"PATH=/bin", "IEC_SYSROOT="}) == std::string(FAKE_SYSROOT),
+          "SysrootForEnv 在 IEC_SYSROOT 为空时回退 FAKE_SYSROOT");
+    Check(SysrootForEnv({"PATH=/bin", "IEC_SYSROOT=relative/root"}) == std::string(FAKE_SYSROOT),
+          "SysrootForEnv 在 IEC_SYSROOT 为相对路径时回退 FAKE_SYSROOT");
+    Check(SysrootForEnv({"PATH=/bin"}) == std::string(FAKE_SYSROOT),
+          "SysrootForEnv 在缺少 IEC_SYSROOT 时回退 FAKE_SYSROOT");
+
+    // 2. Caps().path != 0 但 Caps().exec < 2（如真机可 stat /bin/sh 但无法 execve）：
+    //    不能短路放行宿主 /bin/sh，必须改写到 IEC_SYSROOT（含非规范路径）。
+    HostCapabilities restricted{};
+    restricted.chmod = 1;
+    restricted.fork = 1;
+    restricted.exec = 0;
+    restricted.path = 2;
+    setCaps(PackCaps(restricted));
+
+    Check(UnderFakeRoot("/bin/sh", sysroot) == sh_launcher,
+          "exec=0 且 path=2 时 /bin/sh 必须改写到 IEC_SYSROOT/bin/sh");
+    Check(UnderFakeRoot("//bin/./sh", sysroot) == sh_launcher,
+          "exec=0 时非规范路径 //bin/./sh 也改写到 IEC_SYSROOT/bin/sh");
+    Check(UnderFakeRoot("/usr/../bin/sh", sysroot) == sh_launcher,
+          "exec=0 时含 .. 的系统路径也改写到 IEC_SYSROOT/bin/sh");
+    Check(UnderFakeRoot("/usr/bin/env", sysroot) == sysroot + "/usr/bin/env",
+          "exec=0 且 path=2 时 /usr/bin/env 也改写到 IEC_SYSROOT");
+    Check(UnderFakeRoot(sh_launcher, sysroot) == sh_launcher,
+          "已在 IEC_SYSROOT 下的路径不重复加前缀");
+
+    HostCapabilities restricted_exec1{};
+    restricted_exec1.chmod = 1;
+    restricted_exec1.fork = 1;
+    restricted_exec1.exec = 1;
+    restricted_exec1.path = 1;
+    setCaps(PackCaps(restricted_exec1));
+    Check(UnderFakeRoot("/bin/sh", sysroot) == sh_launcher,
+          "exec=1 且 path=1 时 /bin/sh 同样改写到 IEC_SYSROOT/bin/sh");
+
+    // 3. Caps().exec == 2 且 <sysroot>/bin 存在启动器时优先改写到 <sysroot>，
+    //    支持中间目录 .IEC_SYMLINK 跳转，sysroot 中不存在的系统二进制仍回退宿主路径。
+    setCaps(kCapsWithFork);
+    Check(mkdir((sysroot + "/usr").c_str(), 0755) == 0 &&
+              WriteFile(sysroot + "/usr/bin.IEC_SYMLINK", "/bin"),
+          "构造中间目录标记 runtime/usr/bin.IEC_SYMLINK -> /bin");
+    Check(UnderFakeRoot("/bin/sh", sysroot) == sh_launcher,
+          "exec=2 且 sysroot/bin 有启动器时 /bin/sh 优先改写到 IEC_SYSROOT/bin/sh");
+    Check(UnderFakeRoot("/usr/bin/sh", sysroot) == sh_launcher,
+          "exec=2 时经中间 .IEC_SYMLINK 目录 /usr/bin/sh 解析到 IEC_SYSROOT/bin/sh");
+    Check(UnderFakeRoot("/bin/iec_nonexistent_bin_54", sysroot) == "/bin/iec_nonexistent_bin_54",
+          "exec=2 时 sysroot 中不存在的系统路径回退宿主路径");
+
+    // 4. ResolveFilePath 使用请求 env 中的 IEC_SYSROOT 搜索 PATH=/bin，
+    //    exec=2 时若 sysroot 缺失该命令仍可回退宿主 PATH。
+    const std::vector<std::string> env_with_root = {
+        "PATH=/bin:/usr/bin",
+        "IEC_SYSROOT=" + sysroot,
+    };
+    Check(ResolveFilePath("sh", env_with_root, dir) == sh_launcher,
+          "ResolveFilePath 按请求 IEC_SYSROOT 命中 runtime/bin/sh");
+    Check(ResolveFilePath("true", env_with_root, dir) == "/bin/true" ||
+              ResolveFilePath("true", env_with_root, dir) == "/usr/bin/true",
+          "ResolveFilePath 在 exec=2 且 sysroot 缺失命令时回退宿主 PATH");
+
+    // 5. SysrootHasLauncher 识别非 sh 的 .IEC_SYMLINK 启动器与 .iecso 伴随文件。
+    const std::string alt_root = dir + "/alt-sysroot";
+    Check(mkdir(alt_root.c_str(), 0755) == 0 &&
+              mkdir((alt_root + "/bin").c_str(), 0755) == 0 &&
+              mkdir((alt_root + "/libexec").c_str(), 0755) == 0 &&
+              WriteFile(alt_root + "/libexec/real_tool", "#IECSOv2\n/tmp/libtool.so\ntool_main\n2\n2\n") &&
+              WriteFile(alt_root + "/bin/tool.IEC_SYMLINK", "../libexec/real_tool"),
+          "构造仅含 .IEC_SYMLINK 启动器的 sysroot");
+    Check(UnderFakeRoot("/bin/tool", alt_root) == alt_root + "/libexec/real_tool",
+          "exec=2 时通过 .IEC_SYMLINK 识别启动器并改写 /bin/tool");
+
+    // 6. Caps().exec == 2 且空 sysroot（无启动器）时不改写宿主路径。
+    const std::string empty_root = dir + "/empty-sysroot";
+    Check(mkdir(empty_root.c_str(), 0755) == 0 &&
+              mkdir((empty_root + "/bin").c_str(), 0755) == 0,
+          "创建不含启动器的空 sysroot");
+    Check(UnderFakeRoot("/bin/sh", empty_root) == "/bin/sh",
+          "exec=2 且 sysroot/bin 无启动器时不改写 /bin/sh");
+}
+
 /* ------------------------------------------------------------------ */
 /* 2. NCP 拒绝分类                                                     */
 /* ------------------------------------------------------------------ */
@@ -765,6 +863,89 @@ void TestExtraFds() {
     }
 }
 
+void TestExecSysroot(const std::string& dir) {
+    auto run_script_with_env = [&](const std::string& script,
+                                   const std::vector<std::string>& argv,
+                                   const std::vector<std::string>& env,
+                                   std::string* out_text) -> bool {
+        int out_pipe[2] = {-1, -1};
+        if (pipe(out_pipe) != 0) return false;
+
+        std::vector<uint8_t> buf;
+        auto put32_be = [&](uint32_t v) {
+            uint8_t b[4];
+            iec_put32(b, v);
+            buf.insert(buf.end(), b, b + 4);
+        };
+        auto put_cstr = [&](const std::string& s) {
+            buf.insert(buf.end(), s.begin(), s.end());
+            buf.push_back('\0');
+        };
+        put32_be(1u | 2u);  // WAIT | STDIO
+        put32_be(static_cast<uint32_t>(CALL_EXECVE));
+        put32_be(static_cast<uint32_t>(argv.size()));
+        put32_be(static_cast<uint32_t>(env.size()));
+        put32_be(1u);       // target fd 1 (stdout)
+        put32_be(1u);
+        put_cstr(script);
+        put_cstr(dir);
+        for (const std::string& a : argv) put_cstr(a);
+        for (const std::string& e : env) put_cstr(e);
+
+        int fds[1] = {out_pipe[1]};
+        uint8_t ans[8] = {};
+        uint32_t ans_len = 0;
+        int rc = iec_rpc_call_fds(EXEC_SOCK_PATH, OP_EXECUTE,
+                                  buf.data(), static_cast<uint32_t>(buf.size()),
+                                  fds, 1, ans, sizeof ans, &ans_len);
+        close(out_pipe[1]);
+        if (rc != 0 || ans_len != 4) {
+            close(out_pipe[0]);
+            return false;
+        }
+        uint32_t rpid = iec_get32(ans);
+        uint8_t wreq[4];
+        iec_put32(wreq, rpid);
+        for (int tries = 0; tries < 200; tries++) {
+            uint8_t wans[8] = {};
+            uint32_t wlen = 0;
+            if (iec_rpc_call(EXEC_SOCK_PATH, OP_WAIT, wreq, 4,
+                             wans, sizeof wans, &wlen) == 0 &&
+                wlen >= 8 && iec_get32(wans) == 1) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        char rbuf[512] = {};
+        ssize_t got = read(out_pipe[0], rbuf, sizeof rbuf - 1);
+        close(out_pipe[0]);
+        *out_text = got > 0 ? std::string(rbuf, static_cast<size_t>(got)) : "";
+        return true;
+    };
+
+    const std::string hook = dir + "/hook_54.sh";
+    Check(WriteFile(hook, "#!/bin/sh\nprintf '%s|%s\n' \"$1\" \"$IEC_SYSROOT\"\n") &&
+              chmod(hook.c_str(), 0755) == 0,
+          "创建端到端 #!/bin/sh 钩子脚本");
+
+    const std::string e2e_root = dir + "/e2e-runtime-0.3.0";
+    Check(mkdir(e2e_root.c_str(), 0755) == 0, "创建端到端 IEC_SYSROOT 目录");
+
+    std::string out1;
+    const bool ok1 = run_script_with_env(
+        hook, {hook, "hello-54"},
+        {"PATH=/bin:/usr/bin", "IEC_SYSROOT=" + e2e_root}, &out1);
+    Check(ok1 && out1 == "hello-54|" + e2e_root + "\n",
+          "端到端 #!/bin/sh 经 exec 服务正确传递参数与 IEC_SYSROOT（实际: " + out1 + "）");
+
+    std::string out2;
+    const bool ok2 = run_script_with_env(
+        hook, {hook, "empty-54"},
+        {"PATH=/bin:/usr/bin", "IEC_SYSROOT="}, &out2);
+    Check(ok2 && out2 == "empty-54|" + std::string(FAKE_SYSROOT) + "\n",
+          "端到端空 IEC_SYSROOT= 被服务端原地替换为 FAKE_SYSROOT（实际: " + out2 + "）");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -781,6 +962,7 @@ int main(int argc, char** argv) {
     TestResolveKind(dir);
     TestSidecarLauncher(dir);
     TestSymlinkLauncher(dir);
+    TestUnderFakeRoot(dir);
     TestNcpRefusal();
     TestSafeArchivePaths();
     TestRedaction();
@@ -811,6 +993,7 @@ int main(int argc, char** argv) {
 
     TestCwdValidation();
     TestExtraFds();
+    TestExecSysroot(dir);
 
     // The tty ownership check needs the real service too, and it runs after the
     // cwd cases so a failure there cannot leave pty descriptors behind.

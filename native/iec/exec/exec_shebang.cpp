@@ -92,7 +92,7 @@ pid_t SpawnShebang(const SpawnRequest& req) {
     // the caller named it -- so that the interpreter can open it -- and then the caller's
     // arguments, whose own argv[0] is what the interpreter takes the place of.
     next = req;
-    next.path = UnderFakeRoot(interp);
+    next.path = UnderFakeRoot(interp, SysrootForEnv(req.env));
     if (next.path.find('/') == std::string::npos) {
         // A shebang names a path, and the kernel takes it as one; a bare name turns up
         // often enough in the wild that searching PATH beats refusing a program the kernel

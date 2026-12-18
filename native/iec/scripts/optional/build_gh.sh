@@ -65,8 +65,12 @@ import sys
 
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-if 'internal/ghohos' in text:
+has_import = '"github.com/cli/cli/v2/internal/ghohos"' in text
+has_call = 'ghohos.Executable(executableName)' in text
+if has_import and has_call:
     raise SystemExit(0)
+if has_import != has_call:
+    raise SystemExit("partial ghohos patch detected in internal/ghcmd/cmd.go")
 
 text = text.replace(
     '\t"github.com/cli/cli/v2/utils"\n',
@@ -76,6 +80,31 @@ text = text.replace("return c.Cmd.Run()", "return ghohos.Run(c.Cmd)", 1)
 text = text.replace("err := c.Cmd.Run()", "err := ghohos.Run(c.Cmd)", 1)
 if 'ghohos.Output' not in text or 'ghohos.Run' not in text:
     raise SystemExit("cannot patch internal/run/run.go")
+open(path, "w", encoding="utf-8").write(text)
+PY
+
+# libghcmd.so runs inside appspawn via dlopen, so os.Executable() reads
+# /proc/self/exe -> /system/bin/appspawn. Route gh's self-path lookup through
+# internal/ghohos.Executable so `gh auth setup-git` records the gh launcher.
+"${HOST_PY:-python3}" - "$SRC/internal/ghcmd/cmd.go" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+if 'internal/ghohos' in text:
+    raise SystemExit(0)
+
+old_import = '\t"github.com/cli/cli/v2/internal/gh"\n'
+new_import = '\t"github.com/cli/cli/v2/internal/gh"\n\t"github.com/cli/cli/v2/internal/ghohos"\n'
+if old_import not in text:
+    raise SystemExit("cannot patch imports in internal/ghcmd/cmd.go")
+text = text.replace(old_import, new_import, 1)
+
+old_call = 'return executable(executableName)'
+new_call = 'return ghohos.Executable(executableName)'
+if old_call not in text:
+    raise SystemExit("cannot patch executablePath in internal/ghcmd/cmd.go")
+text = text.replace(old_call, new_call, 1)
 open(path, "w", encoding="utf-8").write(text)
 PY
 

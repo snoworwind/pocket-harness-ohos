@@ -15,10 +15,16 @@
 
 #include "exec_types.h"
 
-// An absolute path as this host really has it: inside the fake root when the capabilities
-// say the app sandbox is all there is, unchanged otherwise. Relative paths are left alone --
-// they are relative to a working directory -- and so is the empty string.
-std::string UnderFakeRoot(const std::string& path);
+// Extracts IEC_SYSROOT from a request environment vector (stripping trailing slashes
+// except for "/"), falling back to compile-time FAKE_SYSROOT when absent or empty.
+std::string SysrootForEnv(const std::vector<std::string>& env);
+
+// An absolute path as this host really has it: rewritten under `sysroot` (or FAKE_SYSROOT
+// when empty) when the host restricts exec (Caps().exec < 2) or `<sysroot>/bin` contains
+// an IEC launcher, unchanged otherwise. Relative paths are left alone -- they are relative
+// to a working directory -- and so is the empty string.
+std::string UnderFakeRoot(const std::string& path,
+                          const std::string& sysroot = std::string());
 
 // The path a name is started from: searched in PATH when it has no slash of its own, or
 // empty when nothing matches. Runs in the parent, before the fork.

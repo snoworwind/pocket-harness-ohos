@@ -81,6 +81,8 @@ test('hidden terminal keeps PTY size current and repaints the latest screen on r
     ctx: { width: 16, height: 20, measureText: () => ({ width: 8 }), fillRect() {} },
     session: { resize(cols, rows) { events.push([cols, rows]); } },
     cellBuf: new ArrayBuffer(0),
+    viewport: new ArrayBuffer(0), selecting: true, holdTimer: -1,
+    clearSelection: loadMethod(file, 'private clearSelection()', {}).clearSelection,
     tick: loadMethod(file, 'private tick()', {}).tick,
     decodeCell: loadMethod(file, 'private decodeCell(', { CELL_BYTES: 16 }).decodeCell,
     onVisibilityChange: loadMethod(file, 'onVisibilityChange()', {}).onVisibilityChange,
@@ -93,6 +95,8 @@ test('hidden terminal keeps PTY size current and repaints the latest screen on r
   host.tick();
   host.tick();
   assert.deepEqual(events, [[2, 1], 'screen', 'A', '']);
+  assert.equal(host.selecting, false);
+  assert.equal(new DataView(host.viewport).getUint32(0, true), 65);
 });
 
 test('unchanged CSS colors skip window writes, including the fallback color', async () => {

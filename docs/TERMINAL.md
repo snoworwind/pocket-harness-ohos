@@ -2,6 +2,12 @@
 
 终端是右侧栏里的一个可关闭 tab：tab 由 DSH 客户端插件注册，画面由 ArkTS 原生绘制，PTY 走 IEC 的执行/终端服务，VT 状态机使用 **libghostty-vt 1.1.0**（Neovim 替换 libvterm 时采用的同款终端内核）。
 
+## 输入与复制
+
+- 轻触终端打开键盘。命令只在终端里编辑，方向键移动后直接在光标处输入，回车保持编辑状态。横滑按键条可使用行首、行尾及 Ctrl 组合；回看历史时点「↓ 底部」返回。
+- 长按选词，拖动任一手柄调整范围。手柄交叉时会自动切换起止端；也可以切换「调起点 / 调终点」，用左右箭头逐字微调。「整行」扩展至选中的逻辑行，「整屏」仅选择当前可见区域，不包含屏外历史。
+- 选取期间固定可见画面，后台输出继续。复制时合并终端自动折行，保留程序实际输出的换行、行内空格和缩进，去掉行尾空白和末尾空行。复制或取消后恢复实时画面。窗口尺寸改变导致网格重排时会取消选区。
+
 ## 分工
 
 - `plugins/dsh-harmony-terminal/`
@@ -25,6 +31,7 @@
   - `input`：`ghostty_terminal_vt_write()`；`resize`：`ghostty_terminal_resize()`（带 reflow）；
   - `copyScreen`：每帧 `ghostty_render_state_update()` 后遍历 dirty render state，按既有 16 字节 cell 格式（chars / fg / bg / attrs / width）写入，颜色 `0xFFFFFFFF` 仍表示默认色由 ArkTS 主题决定；
   - `scrollbackCount` 取 `GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS`，`copyScrollback(index)` 通过 `GHOSTTY_POINT_TAG_HISTORY` 网格引用读取历史物理行；
+  - 屏幕和回滚区每行首个 cell 的偏移 14 保存 `GHOSTTY_ROW_DATA_WRAP`。`TerminalSelection.ts` 根据它判断下一行是否为续行，不以是否写满一行推测；
   - `cursor` 取终端光标 `visible/x/y` 并沿用 bit0 可见、bit1..15 列、bit16..31 行的打包格式。
 - `native/terminal/terminal_napi.cpp`
   - 保留原有 NAPI 导出：`create` / `destroy` / `input` / `resize` / `copyScreen` / `scrollbackCount` / `copyScrollback` / `cursor` / `cellBytes` / `readOutput`；
@@ -59,7 +66,7 @@ wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
 
 - 仅支持 arm64 与 x86_64 两种 OHOS ABI（HAP 默认只打包 arm64-v8a；x86_64 需按 `docs/X86_64-BUILD.md` 构建）；
 - cell 仍沿用 libvterm 时代的单 `u32` 码点布局，组合字符/emoji grapheme 只绘制首个码点；属性位也暂未暴露 faint/invisible/overline/彩色下划线等新能力；
-- 暂未接入同步输出（DEC 2026）渲染保持、鼠标上报编码与剪贴板桥（裸 `readOutput` 仅处理终端查询回复）；
+- 支持用户手动复制选区，未开放终端程序直接操作系统剪贴板；暂未接入同步输出（DEC 2026）渲染保持与鼠标上报编码；
 - 终端会话不跨应用进程存活：应用被杀后会话结束；
 - 输入法组合键、部分 Ctrl 组合在软键盘上不可用，需使用按键条；
-- 真机 `0.2.2.2` 已由用户实测终端正常（libghostty-vt 内核）；输入法、全屏 TUI、reflow 等细分场景未逐项记录，见 `docs/VALIDATION.md`。
+- 真机 `0.2.2.3` 用户反馈终端复制修复通过，详见 [验证记录](VALIDATION.md)。

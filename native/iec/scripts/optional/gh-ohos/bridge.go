@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"unsafe"
@@ -32,8 +33,75 @@ import (
 
 // IsLauncher reports whether path is one of the runtime's command entry points.
 func IsLauncher(path string) bool {
-	root := os.Getenv("IEC_SYSROOT")
-	return root != "" && strings.HasPrefix(path, root+"/bin/")
+	root := strings.TrimRight(os.Getenv("IEC_SYSROOT"), "/")
+	if root == "" {
+		return false
+	}
+	clean := filepath.Clean(path)
+	if strings.HasPrefix(clean, root+"/bin/") {
+		return true
+	}
+	if strings.HasPrefix(clean, "/bin/") {
+		if fi, err := os.Stat(filepath.Join(root, clean)); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// Executable returns the runtime launcher path for gh instead of os.Executable().
+// libghcmd.so is dlopen'd inside the host appspawn process without execve, so
+// /proc/self/exe resolves to /system/bin/appspawn and `gh auth setup-git` would
+// otherwise write appspawn into ~/.gitconfig.
+//
+// When running under an IEC runtime (IEC_SYSROOT set and <IEC_SYSROOT>/bin/<fallback>
+// exists), return the stable virtual path "/bin/<fallback>" rather than the versioned
+// files/runtime-<ver>/bin/<fallback> path so ~/.gitconfig survives runtime upgrades;
+// the exec service maps /bin/<fallback> to the active IEC_SYSROOT on each launch.
+func Executable(fallback string) string {
+	if fallback == "" {
+		fallback = "gh"
+	}
+	root := strings.TrimRight(os.Getenv("IEC_SYSROOT"), "/")
+	hasSysrootBin := false
+	sysrootBin := ""
+	if root != "" {
+		sysrootBin = filepath.Join(root, "bin", fallback)
+		if fi, err := os.Stat(sysrootBin); err == nil && !fi.IsDir() {
+			hasSysrootBin = true
+		}
+	}
+	virtualBin := "/bin/" + fallback
+
+	if len(os.Args) > 0 && os.Args[0] != "" {
+		arg0 := os.Args[0]
+		if filepath.IsAbs(arg0) || strings.ContainsRune(arg0, os.PathSeparator) {
+			candidate := filepath.Clean(arg0)
+			if !filepath.IsAbs(candidate) {
+				if abs, err := filepath.Abs(candidate); err == nil {
+					candidate = abs
+				}
+			}
+			if filepath.Base(candidate) == fallback {
+				if hasSysrootBin && (candidate == sysrootBin || candidate == virtualBin) {
+					return virtualBin
+				}
+				if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+					return candidate
+				}
+			}
+		}
+	}
+	if hasSysrootBin {
+		return virtualBin
+	}
+	if p, err := exec.LookPath(fallback); err == nil {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return p
+	}
+	return fallback
 }
 
 type state struct {
