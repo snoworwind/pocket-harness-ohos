@@ -1,0 +1,83 @@
+--- a/core/iwasm/interpreter/wasm_loader.c
++++ b/core/iwasm/interpreter/wasm_loader.c
+@@ -2975,2 +2975,3 @@
+-    if (init_size > IEC_WASM_MAX_PAGES) {
++    extern uint32 pocket_max_pages;
++    if (init_size > pocket_max_pages) {
+         set_error_buf(error_buf, error_buf_size,
+@@ -3157,1 +3158,3 @@
++    extern uint32 pocket_max_pages;
++    if (declare_max_page_count > pocket_max_pages) declare_max_page_count = pocket_max_pages;
+     memory->mem_type.max_page_count = declare_max_page_count;
+@@ -3501,1 +3504,3 @@
++    extern uint32 pocket_max_pages;
++    if (memory->max_page_count > pocket_max_pages) memory->max_page_count = pocket_max_pages;
+     memory->num_bytes_per_page = DEFAULT_NUM_BYTES_PER_PAGE;
+--- a/core/iwasm/interpreter/wasm_interp_fast.c
++++ b/core/iwasm/interpreter/wasm_interp_fast.c
+@@ -92,4 +92,6 @@
+ #if WASM_ENABLE_INSTRUCTION_METERING != 0
++extern bool pocket_metering;
++extern bool pocket_step(void);
+ #define CHECK_INSTRUCTION_LIMIT()                                 \
+-    if (instructions_left == 0) {                                 \
++    if (instructions_left == 0 || (pocket_metering && !pocket_step())) { \
+         wasm_set_exception(module, "instruction limit exceeded"); \
+@@ -7986,5 +7988,3 @@
+ #if WASM_ENABLE_DUMP_CALL_STACK != 0
+-        if (wasm_interp_create_call_stack(exec_env)) {
+-            wasm_interp_dump_call_stack(exec_env, true, NULL, 0);
+-        }
++        (void)wasm_interp_create_call_stack(exec_env);
+ #endif
+--- a/core/iwasm/interpreter/wasm_runtime.c
++++ b/core/iwasm/interpreter/wasm_runtime.c
+@@ -1625,2 +1625,2 @@
+-    if (!(func = wasm_lookup_function(module_inst, func_name)))
++    if (!(func = wasm_lookup_function(module_inst, func_name)) || func->is_import_func)
+         /* Not found */
+@@ -3645,5 +3645,3 @@
+ #if WASM_ENABLE_DUMP_CALL_STACK != 0
+-        if (wasm_interp_create_call_stack(exec_env)) {
+-            wasm_interp_dump_call_stack(exec_env, true, NULL, 0);
+-        }
++        (void)wasm_interp_create_call_stack(exec_env);
+ #endif
+@@ -4342,2 +4340,6 @@
++    /* WAMR 2.4.6 assumes all frames belong to this module. Never walk
++       linked or concurrent frames; the CLI only enables this for --trace. */
++    extern bool pocket_trace;
++    if (!pocket_trace) return false;
+     WASMModuleInstance *module_inst =
+         (WASMModuleInstance *)wasm_exec_env_get_module_inst(exec_env);
+@@ -5103,2 +5105,6 @@
++    if (len && memchr(str, 0, len)) {
++        set_error_buf(error_buf, error_buf_size, "embedded NUL in name");
++        return NULL;
++    }
+     if (!wasm_check_utf8_str(str, len)) {
+         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
+--- a/core/iwasm/libraries/libc-wasi/libc_wasi_wrapper.c
++++ b/core/iwasm/libraries/libc-wasi/libc_wasi_wrapper.c
+@@ -461,2 +461,10 @@
++    extern bool pocket_charge_write(uint64_t);
++    for (i = 0; i < iovs_len; i++) {
++        if (!pocket_charge_write(ciovec_begin[i].buf_len)) {
++            wasm_runtime_set_exception(module_inst, "output limit exceeded");
++            err = (wasi_errno_t)-1;
++            goto fail;
++        }
++    }
+     err = wasmtime_ssp_fd_pwrite(exec_env, curfds, fd, ciovec_begin, iovs_len,
+                                  offset, &nwritten);
+@@ -697,2 +705,10 @@
++    extern bool pocket_charge_write(uint64_t);
++    for (i = 0; i < iovs_len; i++) {
++        if (!pocket_charge_write(ciovec_begin[i].buf_len)) {
++            wasm_runtime_set_exception(module_inst, "output limit exceeded");
++            err = (wasi_errno_t)-1;
++            goto fail;
++        }
++    }
+     err = wasmtime_ssp_fd_write(exec_env, curfds, fd, ciovec_begin, iovs_len,
+                                 &nwritten);

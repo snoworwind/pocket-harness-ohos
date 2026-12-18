@@ -32,7 +32,7 @@ find "$WA/libs" -name '*.so*' -printf '%f %s\n' 2>/dev/null | sort
 
 echo
 echo '=== 2. 预期集合核对 ==='
-EXPECTED='libnode.so libpython.so libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so libgrepcmd.so libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libwasmcmd.so libdshoffice.so libsofficeapp.so libpdfiumlo.so libiec_server.so libncploader.so libdsh_terminal.so libc++_shared.so'
+EXPECTED='libnode.so libpython.so libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so libgrepcmd.so libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libwasmcmd.so libwasmtools.so libdshoffice.so libsofficeapp.so libpdfiumlo.so libiec_server.so libncploader.so libdsh_terminal.so libc++_shared.so'
 for name in $EXPECTED; do
   if [ -f "$WA/libs/arm64-v8a/$name" ]; then echo "ok   $name"; else echo "MISS $name"; FAILED=1; fi
 done
@@ -46,6 +46,27 @@ if [ -n "$MISSING" ]; then echo "缺少：$MISSING"; FAILED=1; fi
 echo
 echo '=== 3. 引擎归档内的原生插件 ==='
 tar -tf "$WA/resources/rawfile/tools/official-engine.tar.gz" | grep -E '\.node$|node-addon-system-linux-arm64/package.json' | sed 's/^/  /'
+
+echo
+echo '=== 3a. ARM64 Wasm 归档与原生桥 ==='
+tools="$WA/resources/rawfile/tools"
+for archive in wasm-bridge.tar.zst wasm-cc.tar.zst; do
+  tar -tf "$tools/$archive" > "$WA/$archive.list"
+  sha256sum "$tools/$archive"
+  if [ -f "$ROOT/entry/src/main/resources/rawfile/tools/$archive" ]; then
+    cmp "$tools/$archive" "$ROOT/entry/src/main/resources/rawfile/tools/$archive" || FAILED=1
+  fi
+done
+for member in bin/wasm-cc bin/wasm-c++ wasm-cc/llvm.wasm wasm-cc/sysroot/lib/wasm32-wasip1/{libc.a,libc++.a,crt1.o}; do
+  grep -Fxq "$member" "$WA/wasm-cc.tar.zst.list" || { echo "MISS $member"; FAILED=1; }
+done
+for member in bin/wasm-component harmony/{harmony_wasm.node,wasm-node.cjs,component/{component.mjs,jsco.mjs,LICENSE,THIRD-PARTY-NOTICES.TXT}}; do
+  grep -Fxq "$member" "$WA/wasm-bridge.tar.zst.list" || { echo "MISS $member"; FAILED=1; }
+done
+tar -xOf "$tools/wasm-bridge.tar.zst" harmony/harmony_wasm.node > "$WA/harmony_wasm.node"
+if [ -n "$READELF" ]; then
+  "$READELF" -h "$WA/harmony_wasm.node" | grep -F AArch64 || FAILED=1
+fi
 
 echo
 echo '=== 4. npm 归档比对（应为 Node 源码构建产物）==='
@@ -85,7 +106,7 @@ fi
 echo
 echo '=== 6. ELF 架构抽查 ==='
 if [ -n "$READELF" ]; then
-  for so in libnode.so libbash.so libtoybox.so librg.so; do
+  for so in libnode.so libbash.so libtoybox.so librg.so libwasmcmd.so libwasmtools.so; do
     printf '  %-14s ' "$so"
     "$READELF" -h "$WA/libs/arm64-v8a/$so" 2>/dev/null | awk '/Machine:/{print $2, $3}'
   done
@@ -101,7 +122,7 @@ grep -c '"name"' "$WA/resources/rawfile/tools/runtime-manifest.json" | sed 's/^/
 echo
 echo '=== 8. libc++ ABI（必须只引用 std::__n1）==='
 if [ -n "$READELF" ]; then
-  for so in libnode.so libarchive.so.13; do
+  for so in libnode.so libarchive.so.13 libwasmtools.so; do
     old=$("$READELF" --dyn-syms -W "$WA/libs/arm64-v8a/$so" 2>/dev/null | grep -c 'UND.*_ZNSt3__1' || true)
     new=$("$READELF" --dyn-syms -W "$WA/libs/arm64-v8a/$so" 2>/dev/null | grep -c 'UND.*_ZNSt4__n1' || true)
     printf '  %-18s std::__1=%s std::__n1=%s\n' "$so" "${old:-0}" "${new:-0}"

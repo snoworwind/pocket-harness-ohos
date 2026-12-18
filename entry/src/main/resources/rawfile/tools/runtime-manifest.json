@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0-rc.2-da7e7407ba3b",
+  "version": "0.3.0-rc.2-6d3526b466a9",
   "engineVersion": "0.3.0-rc.2",
   "nodeVersion": "26.15.0",
   "commands": [
@@ -64,6 +64,12 @@
     { "name": "egrep", "library": "libgrepcmd.so", "entry": "iec_egrep_main" },
     { "name": "fgrep", "library": "libgrepcmd.so", "entry": "iec_fgrep_main" },
     { "name": "wasm", "library": "libwasmcmd.so", "entry": "iec_wasm_main" },
+    { "name": "wat2wasm", "library": "libwasmtools.so", "entry": "iec_wat2wasm_main" },
+    { "name": "wasm2wat", "library": "libwasmtools.so", "entry": "iec_wasm2wat_main" },
+    { "name": "wasm-objdump", "library": "libwasmtools.so", "entry": "iec_wasm_objdump_main" },
+    { "name": "wasm-validate", "library": "libwasmtools.so", "entry": "iec_wasm_validate_main" },
+    { "name": "wasm-strip", "library": "libwasmtools.so", "entry": "iec_wasm_strip_main" },
+    { "name": "wasm-opt", "library": "libwasmtools.so", "entry": "iec_wasm_opt_main" },
     { "name": "dsh-office-worker", "library": "libdshoffice.so", "entry": "iec_libreoffice_main" }
   ]
 }

@@ -1,0 +1,40 @@
+--- a/core/iwasm/interpreter/wasm_runtime.c
++++ b/core/iwasm/interpreter/wasm_runtime.c
+@@ -1637,3 +1637,7 @@
++/* Pocket Harness: a start function may initialize shared data. Never let
++   a guest recursively spawn threads while constructing a thread instance. */
++__thread bool iec_wasm_initializing;
++
+ static bool
+ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
+                                    bool is_sub_inst, WASMExecEnv *exec_env_main)
+@@ -3322,4 +3326,13 @@
+-    if (!execute_post_instantiate_functions(module_inst, is_sub_inst,
+-                                            exec_env_main)) {
++    /* Worker start runs before lib-wasi-threads inherits the contexts.
++       Lend it the parent's WASI context now, including pinned preopens. */
++    if (is_sub_inst)
++        wasm_runtime_set_wasi_ctx((WASMModuleInstanceCommon *)module_inst,
++            wasm_runtime_get_wasi_ctx((WASMModuleInstanceCommon *)parent));
++    bool previous = iec_wasm_initializing;
++    iec_wasm_initializing = true;
++    bool initialized = execute_post_instantiate_functions(
++        module_inst, is_sub_inst, exec_env_main);
++    iec_wasm_initializing = previous;
++    if (!initialized) {
+         set_error_buf(error_buf, error_buf_size, module_inst->cur_exception);
+         goto fail;
+@@ -3336,3 +3349,3 @@
+ fail:
+-    wasm_deinstantiate(module_inst, false);
++    wasm_deinstantiate(module_inst, is_sub_inst);
+     return NULL;
+--- a/core/iwasm/libraries/lib-wasi-threads/lib_wasi_threads_wrapper.c
++++ b/core/iwasm/libraries/lib-wasi-threads/lib_wasi_threads_wrapper.c
+@@ -104,2 +104,6 @@
++    extern __thread bool iec_wasm_initializing;
++    if (iec_wasm_initializing)
++        return -1;
++
+     bh_assert(module);
+     bh_assert(module_inst);

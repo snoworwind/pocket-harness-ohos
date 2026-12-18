@@ -35,6 +35,11 @@ const INTEGRITY_FILES: string[] = [
   'npm/bin/npm-cli.js',
   'python/lib/python3.12/os.py'
 ];
+const WASM_INTEGRITY_FILES: string[] = [
+  'bin/wasm-cc', 'bin/wasm-c++', 'bin/wasm-component', 'python/lib/python3.12/pocket_wasm.py',
+  'harmony/wasm-node.cjs', 'harmony/harmony_wasm.node', 'harmony/component/component.mjs',
+  'harmony/component/jsco.mjs'
+];
 // .installed 结构版本；格式变更时必须递增，旧记录会因 schema 不符触发一次重解。
 const INSTALLED_SCHEMA = 2;
 const LOG_ROTATE_BYTES = 4 * 1024 * 1024;
@@ -163,6 +168,8 @@ export class NativeRuntime {
   private root: string = '';
   private libraries: string = '';
   private ready: boolean = false;
+  private hasWasm: boolean = false;
+  private integrityFiles: string[] = INTEGRITY_FILES;
   private ensurePromise?: Promise<void>;
   private rpc?: OfficialRpc;
   private process?: NativeProcess;
@@ -216,6 +223,8 @@ export class NativeRuntime {
     const libraries = this.nativeLibraryDirectory();
     this.libraries = libraries;
     const checkedLibraries = new Set<string>();
+    this.hasWasm = manifest.commands.some((command: NativeCommand): boolean => command.name === 'wasm');
+    this.integrityFiles = this.hasWasm ? INTEGRITY_FILES.concat(WASM_INTEGRITY_FILES) : INTEGRITY_FILES;
     for (const command of manifest.commands) {
       if (!/^[a-z0-9+_.-]+$/.test(command.name) || !/^lib[a-zA-Z0-9+_.-]+\.so$/.test(command.library)) {
         throw new Error('缺少原生工具：' + command.name);
@@ -286,7 +295,7 @@ export class NativeRuntime {
           await pause(50);
         }
         // 标记与解包结果对不上：先把旧目录原子改名移出（后台切片清理，不阻塞 UI），
-        // 再在工作线程并行重解四个互不重叠的运行时归档；同时主线程提前准备启动器、
+        // 再在工作线程并行重解文件互不重叠的运行时归档；同时主线程提前准备启动器、
         // 证书、预加载脚本与 toybox 列表，把这些步骤隐藏在解包窗口内。
         this.retireRuntimeTree(this.root);
         this.ensureDir(this.root);
@@ -295,12 +304,18 @@ export class NativeRuntime {
         this.ensureDir(this.root + '/tmp');
         this.ensureDir(this.root + '/engine');
         this.ensureDir(this.root + '/vim');
-        unpackPromise = Promise.all([
+        this.ensureDir(this.root + '/harmony');
+        const unpackTasks: Promise<number>[] = [
           unpackResource('tools/official-engine.tar.gz', this.root + '/engine'),
           unpackResource('tools/npm.tar.gz', this.root),
           unpackResource('tools/python-stdlib.tar', this.root),
           unpackResource('tools/vim-runtime.tar.gz', this.root + '/vim')
-        ]);
+        ];
+        if (this.hasWasm) {
+          unpackTasks.push(unpackResource('tools/wasm-cc.tar.zst', this.root));
+          unpackTasks.push(unpackResource('tools/wasm-bridge.tar.zst', this.root));
+        }
+        unpackPromise = Promise.all(unpackTasks);
       }
       // git 的 init 模板目录：缺省会去找 /usr/share/git-core/templates（假根里不存在），
       // 每次 `git init` 都打印 "templates not found"。必须放在 retireRuntimeTree 之后建，
@@ -363,6 +378,9 @@ export class NativeRuntime {
         if (codes[1] !== 0) { throw new Error('npm 解包失败（unpackResource=' + codes[1].toString() + '）'); }
         if (codes[2] !== 0) { throw new Error('Python 标准库解包失败（unpackResource=' + codes[2].toString() + '）'); }
         if (codes[3] !== 0) { throw new Error('Vim 运行时解包失败（unpackResource=' + codes[3].toString() + '）'); }
+        if (this.hasWasm && (codes[4] !== 0 || codes[5] !== 0)) {
+          throw new Error(`Wasm 工具链解包失败（cc=${codes[4]}，bridge=${codes[5]}）`);
+        }
         // 安装/重解成功后才写标记：清单里的哈希对应最终字节，写标记前任何一步失败
         // 都会让下次启动重新解包。已通过校验的启动不重写，避免每次开机重复哈希。
         await this.writeInstalled(manifest, manifestBytes);
@@ -414,7 +432,7 @@ export class NativeRuntime {
     try {
       if (record.schema !== INSTALLED_SCHEMA || record.files === undefined ||
         typeof record.manifestSha256 !== 'string') { return false; }
-      const checks: Promise<boolean>[] = INTEGRITY_FILES.map(async (relative: string): Promise<boolean> => {
+      const checks: Promise<boolean>[] = this.integrityFiles.map(async (relative: string): Promise<boolean> => {
         const expected = record.files[relative];
         if (typeof expected !== 'string' || expected.length === 0) { return false; }
         const actual = await hash.hash(this.root + '/' + relative, 'sha256');
@@ -431,13 +449,13 @@ export class NativeRuntime {
   // INTEGRITY_FILES 的取舍说明）；未列入的文件仍由整包重解恢复。
   private async writeInstalled(manifest: RuntimeManifest, manifestBytes: Uint8Array): Promise<void> {
     const hashes: string[] = await Promise.all(
-      INTEGRITY_FILES.map(async (relative: string): Promise<string> => {
+      this.integrityFiles.map(async (relative: string): Promise<string> => {
         return (await hash.hash(this.root + '/' + relative, 'sha256')).toLowerCase();
       })
     );
     const files: Record<string, string> = {};
-    for (let index = 0; index < INTEGRITY_FILES.length; index++) {
-      files[INTEGRITY_FILES[index]] = hashes[index];
+    for (let index = 0; index < this.integrityFiles.length; index++) {
+      files[this.integrityFiles[index]] = hashes[index];
     }
     const record: InstalledRecord = {
       version: manifest.version, schema: INSTALLED_SCHEMA,
@@ -594,7 +612,8 @@ export class NativeRuntime {
       // Node 在鸿蒙上跑在 --jitless 下，没有 WebAssembly；undici 的 fetch 需要它。
       // 预加载纯 JS 补丁，宿主与终端里的 node 都会用上。
       'NODE_OPTIONS': '--require ' + this.root + '/harmony/runtime-preload.cjs' +
-        ' --require ' + this.root + '/harmony/fetch-polyfill.cjs'
+        ' --require ' + this.root + '/harmony/fetch-polyfill.cjs' +
+        (this.hasWasm ? ' --require ' + this.root + '/harmony/wasm-node.cjs' : '')
     };
 
     return env;
@@ -1181,7 +1200,8 @@ export class NativeRuntime {
       'ISC.txt', 'LGPL-2.1.txt', 'LGPL-3.0.txt',
       'Go-BSD.txt', 'MPL-2.0.txt', 'Node-MIT.txt',
       'Python-PSF.txt', 'agent-browser-Apache-2.0.txt', 'bat-Apache-2.0.txt',
-      'bat-MIT.txt', 'browser-use-MIT.txt', 'bzip2.txt',
+      'bat-MIT.txt', 'binaryen-FP16.txt', 'binaryen.txt',
+      'browser-use-MIT.txt', 'bzip2.txt',
       'curl.txt', 'dropbear.txt', 'et_xmlfile.txt',
       'freetype.txt', 'gh.txt', 'git-lfs.txt', 'gnutls.txt',
       'jq.txt', 'leancrypto.txt', 'leancrypto-BSD.txt',
@@ -1194,9 +1214,10 @@ export class NativeRuntime {
       'pip.txt', 'playwright-Apache-2.0.txt', 'popt.txt',
       'pypdf.txt', 'python-docx.txt', 'python-pptx.txt',
       'ripgrep-MIT.txt', 'ripgrep-UNLICENSE.txt', 'rsync.txt',
-      'setuptools.txt', 'shfmt.txt', 'sqlite.txt',
+      'setuptools.txt', 'shfmt.txt', 'simde.txt', 'sqlite.txt',
       'stb.txt', 'toybox.txt', 'tree.txt',
-      'typing_extensions.txt', 'vim.txt', 'wamr.txt', 'wheel.txt',
+      'typing_extensions.txt', 'vim.txt', 'wabt.txt',
+      'wamr.txt', 'wasm-cc.txt', 'wheel.txt',
       'xlsxwriter.txt', 'xz.txt', 'yq.txt',
       'zlib.txt', 'zstd.txt'
     ];
@@ -1314,23 +1335,57 @@ export class NativeRuntime {
           if (writeTxtFile(marker, markerText) !== 0) { continue; }
         }
         const target = dir + '/SKILL.md';
-        if (fs.accessSync(target)) {
+        // accessSync 会把断链当成不存在；按目录项检查，避免向链接目标写入。
+        if (fs.listFileSync(dir).includes('SKILL.md')) {
           const targetStat = fs.lstatSync(target);
           if (targetStat.isSymbolicLink() || !targetStat.isFile()) { continue; }
         }
+        // 先同步参考页再更新索引，旧版只有 SKILL.md 的内置目录也能直接升级。
+        if (name === 'pocket-harness-wasm' && !this.installWasmReferences(dir)) { continue; }
         this.installBuiltinText('agents/skills/' + name + '/SKILL.md', target);
       } catch (_error) { /* 单个技能不可写不应阻止其它技能或运行时启动 */ }
     }
   }
-  private installBuiltinText(resource: string, target: string): void {
+  private installWasmReferences(dir: string): boolean {
+    const pages = ['runtime.md', 'tools.md', 'cc.md', 'python.md', 'node.md', 'proposals.md', 'network.md', 'component.md'];
+    const refs = dir + '/references';
+    if (!fs.listFileSync(dir).includes('references')) { fs.mkdirSync(refs); }
+    const stat = fs.lstatSync(refs);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) { return false; }
+    const entries = fs.listFileSync(refs);
+    // 仅更新随包同名页，不递归、不删除其它文件。检查完整份清单后再写入。
+    for (const page of pages) {
+      if (!entries.includes(page)) { continue; }
+      const file = fs.lstatSync(refs + '/' + page);
+      if (file.isSymbolicLink() || !file.isFile()) { return false; }
+    }
+    for (const page of pages) {
+      if (!this.installBuiltinText('agents/skills/pocket-harness-wasm/references/' + page, refs + '/' + page)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  private installBuiltinText(resource: string, target: string): boolean {
     try {
       const content = this.context.resourceManager.getRawFileContentSync(resource);
       const text = util.TextDecoder.create('utf-8').decodeToString(content);
-      if (fs.accessSync(target) && fs.readTextSync(target) === text) { return; }
+      if (fs.accessSync(target) && fs.readTextSync(target) === text) { return true; }
     } catch (error) { /* 读不到就交给原生安装路径重写 */ }
-    const code = installRawfileFile(resource, target);
-    if (code !== 0) {
-      console.warn('[agents] 内置说明写入失败：' + resource + ' (' + code.toString() + ')');
+    // 原生写入会截断目标。用独占目录暂存后原子替换，不改写其它硬链接的内容。
+    const stage = target + '.install-' + Date.now().toString();
+    const file = stage + '/content';
+    try { fs.mkdirSync(stage); } catch (_error) { return false; }
+    try {
+      if (installRawfileFile(resource, file) !== 0) { return false; }
+      fs.renameSync(file, target);
+      return true;
+    } catch (_error) {
+      console.warn('[agents] 内置说明写入失败：' + resource);
+      return false;
+    } finally {
+      try { if (fs.accessSync(file)) { fs.unlinkSync(file); } } catch (_error) { /* 保留残留 */ }
+      try { if (fs.listFileSync(stage).length === 0) { fs.rmdirSync(stage); } } catch (_error) { /* 仅清空目录 */ }
     }
   }
   private installFetchPolyfill(): void {

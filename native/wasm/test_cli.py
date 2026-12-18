@@ -38,6 +38,20 @@ MODULES = {
                  (memory (export "memory") 1) (func (export "_start")))''',
     'js': '''(module (import "env" "alert" (func)) (func (export "_start")))''',
     'trap': '(module (func (export "_start") unreachable))',
+    'loop': '(module (func (export "_start") (loop br 0)))',
+    'init': '(module (func $init (loop br 0)) (start $init) (func (export "_start")))',
+    'nul': r'(module (func (export "_start\00x")))',
+    'imported_start': '''(module (import "env" "initialize" (func $init))
+                         (start $init) (func (export "_start")))''',
+    'labels': r'''(module (memory (export "buf") 1)
+                  (global (export "flag") (mut i32) (i32.const 0))
+                  (table (export "t") 1 funcref)
+                  (func (export "escape\1b[0m")))''',
+    'fixed': '(module (memory 2 2) (func (export "_start")))',
+    'bulk': r'''(module (memory 1) (data (i32.const 0) "\fd\fe")
+             (func (export "_start") i32.const 0 i32.const 1 i32.const 2 memory.fill))''',
+    'smallgrow': '''(module (memory 1 16) (func (export "_start")
+                 (if (i32.ne (memory.grow (i32.const 1)) (i32.const -1)) (then unreachable))))''',
     'bounds': '''(module (memory 1)
                  (func (export "_start") (drop (i32.load (i32.const 65535)))))''',
     'exit': '''(module
@@ -141,6 +155,57 @@ class WasmCLI(unittest.TestCase):
         self.assertEqual(self.cli('plain.wasm').stdout, b'')
         (self.work / '-plain.wasm').write_bytes((self.work / 'plain.wasm').read_bytes())
         self.cli('--', '-plain.wasm')
+
+    def test_no_execution(self):
+        self.cli('--validate', 'init.wasm')
+        self.cli('--inspect', 'init.wasm')
+        info = self.cli('--features', 'bulk.wasm').stdout
+        self.assertIn(b'simd128=no atomics=no bulk-memory=yes', info)
+        self.assertIn(b'initial=1 effective-max=4096', info)
+        names = self.cli('--exports', 'math.wasm').stdout
+        self.assertIn(b'add func (i32, i32) -> (i32)', names)
+        self.assertNotIn(b'Imports', names)
+        imports = self.cli('--imports', 'js.wasm').stdout
+        self.assertIn(b'env.alert', imports)
+        self.assertNotIn(b'Exports', imports)
+        labels = self.cli('--inspect', 'labels.wasm').stdout
+        for label in (b'buf memory', b't table funcref', b'flag global mut i32', b'escape\\x1b'):
+            self.assertIn(label, labels)
+        self.assertNotIn(b'\x1b', labels)
+        self.cli('--inspect', '--invoke', 'add', 'math.wasm', status=2)
+        self.cli('--validate', 'nul.wasm', status=None)
+        self.cli('imported_start.wasm', status=None)
+
+    def test_execution_budgets(self):
+        for target in ('loop.wasm', 'init.wasm'):
+            self.cli('--timeout=50ms', target, status=124)
+            failure = self.cli('--fuel=1000', target, status=1)
+            self.assertIn(b'instruction limit exceeded', failure.stderr)
+        self.cli('--max-memory=64K', 'fixed.wasm', status=1)
+        self.cli('--max-memory=128K', 'fixed.wasm')
+        self.cli('--max-memory=64K', 'smallgrow.wasm')
+        self.cli('--max-module=8', 'math.wasm', status=1)
+        stats = self.cli('--stats', '--fuel=10000', '--timeout=5s', '--max-module=80M',
+                         '--stack-size=1M', '--invoke', 'add', 'math.wasm', '10', '20')
+        self.assertEqual(stats.stdout, b'30\n')
+        self.assertRegex(stats.stderr, rb'fuel-used=[1-9]')
+        self.assertIn(b'linear-memory=', stats.stderr)
+        for invalid in ('--stack-size=1024', '--max-memory=257M', '--max-memory=65K',
+                        '--max-output=0', '--timeout=-1', '--timeout=3hours', '--fuel=123x',
+                        '--fuel=18446744073709551616', '--max-module=81M'):
+            self.cli(invalid, 'plain.wasm', status=2)
+
+    def test_diagnostics_and_write_budget(self):
+        trap = self.cli('--trace', 'trap.wasm', status=1)
+        self.assertEqual(trap.stdout, b'')
+        self.assertIn(b'#00', trap.stderr)
+        self.assertEqual(self.cli('--trace', 'exit.wasm', status=7).stdout, b'')
+        self.cli('--threads=1', '--trace', 'plain.wasm', status=2)
+        failure = self.cli('--max-output=3', 'stdio.wasm', stdin=b'1234', status=1)
+        self.assertEqual(failure.stdout, b'')
+        self.assertIn(b'output limit exceeded', failure.stderr)
+        self.cli('--max-output=9', 'stdio.wasm', stdin=b'123')
+        self.cli('--max-output=8', 'stdio.wasm', stdin=b'123', status=1)
 
     def test_proc_exit(self):
         self.assertEqual(self.cli('exit.wasm', status=7).stderr, b'')

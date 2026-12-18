@@ -1,0 +1,10 @@
+{
+    global:
+        iec_wat2wasm_main;
+        iec_wasm2wat_main;
+        iec_wasm_validate_main;
+        iec_wasm_objdump_main;
+        iec_wasm_strip_main;
+        iec_wasm_opt_main;
+    local: *;
+};

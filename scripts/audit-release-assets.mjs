@@ -88,6 +88,8 @@ const TAR_ARCHIVE_NAMES = new Set([
   'npm.tar.gz',
   'python-stdlib.tar',
   'vim-runtime.tar.gz',
+  'wasm-cc.tar.zst',
+  'wasm-bridge.tar.zst',
 ]);
 
 const RUNTIME_CONFIG_SCAN_EXTS = new Set([
@@ -430,9 +432,11 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
         fileHashes.set(normalizedKey, createHash('sha256').update(content).digest('hex'));
       }
 
-      const isBinaryMember = isSharedLibraryName(lower) || lower.endsWith('.node');
+      const isBinaryMember = isSharedLibraryName(lower) || lower.endsWith('.node') ||
+        (archiveBase === 'wasm-cc.tar.zst' && /\.(wasm|a|o)$/.test(lower));
       const isScriptMember = lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs') ||
-        lower.endsWith('.py') || lower.endsWith('.sh') || lower.endsWith('.ets');
+        lower.endsWith('.py') || lower.endsWith('.sh') || lower.endsWith('.ets') ||
+        /^bin\/wasm-(?:cc|c\+\+|component)$/.test(cleanMember.replace(/^\.\//, ''));
       const isConfigMember =
         RUNTIME_CONFIG_SCAN_BASENAMES.has(base.toLowerCase()) ||
         (lower.includes('libreoffice/') && [...RUNTIME_CONFIG_SCAN_EXTS].some((ext) => lower.endsWith(ext)));

@@ -1,19 +1,28 @@
 ---
 name: pocket-harness-wasm
-description: Use when running or troubleshooting .wasm files, WASI Preview 1 programs, or numeric WebAssembly exports with the built-in wasm command on Pocket Harness ARM64.
+description: Use when building, inspecting or running WebAssembly on Pocket Harness ARM64, including WAT, C/C++ to Wasm, WASI programs, components and Python or Node.js bindings.
 ---
 
-# 运行 WebAssembly
+# 编译和运行 WebAssembly
 
-在工作区用 Shell 调用独立的 `wasm` 命令，不用 Node 的 `WebAssembly`。`wasm --version` 检查可用性，`wasm --help` 查看解释器选项。只运行用户要求且来源可信的模块；解释器不是系统沙箱，执行时设置合理的超时。
+优先用已有原生工具（如 LibreOffice），不要另装 Wasm 副本。在工作区用 Shell 操作，只运行用户要求且来源可信的代码，设置外层超时。解释器不是系统沙箱。
 
-## 选择入口
+- 先用 `wasm --inspect app.wasm` 看导入、导出和签名，不执行模块。组件改用 `wasm-component --list app.wasm`。遇到不支持的导入先核对 ABI，不扩大权限。
+- wasm32 / WASI Preview 1：`wasm --timeout=30s app.wasm --help` 调用 `_start`。选项写在模块名前，其后是程序参数。调用数值导出：`wasm --invoke add math.wasm 10 20`，预期 `30`。
+- 默认只提供标准流，不继承环境、目录或网络。优先 `--dir-ro=data`。`--dir`、`--dir-rw`、`--mapdir` **允许读写和删除**，仅明确需要时给专用目录，如 `wasm --dir=data --env=LANG=zh_CN app.wasm data/input.txt`。不传密钥。
+- Python 和 Node 回调具有宿主权限。Node 保持无 JIT，仅对需要的命令用 `IEC_WASM_NODE=1 node app.js`，不要全局设置。`--threads`、`--link`、`--allow-net` 互斥；联网须用户明确授权目标。
 
-- 运行程序：`wasm app.wasm --help` 调用 `_start`，文件名之后的参数原样交给程序。模块名以 `-` 开头时用 `wasm -- -app.wasm`。
-- 调用库函数：若模块导出 `add(i32, i32) → i32`，执行 `wasm --invoke add math.wasm 10 20`，预期输出 `30`。按已知签名传入数值（`i32`、`i64`、`f32`、`f64`），多个返回值以空格分隔。
+## 按任务查阅
 
-## 传入数据与排错
+简单调用直接用上面的命令。需要细节时，用文件读取工具相对本技能基目录读取下表对应文件，**不要一次读完全部**。路径不相对工作区；若工具未给出基目录，使用 `$DSH_HOME/skills/pocket-harness-wasm/`。资料缺失时查命令的 `--help`，不要猜测支持范围。
 
-- 默认提供标准流，不继承宿主环境或目录，不支持网络。优先用管道或重定向，例如 `wasm filter.wasm < input.txt > output.txt`，先确认输出不会覆盖已有文件。检查退出码和标准错误，不把二进制输出直接打印到对话。
-- 确需文件访问时，按任务授权最小的专用子目录，例如 `wasm --dir=data --env=LANG=zh_CN app.wasm data/input.txt`。`--dir` 允许读写和删除，不要默认开放整个工作区。`--env` 只传必要的非敏感值。两者均可重复，必须放在模块名前。
-- 缺少 `_start` 时核对导出函数；遇到 `unsupported import` 时先核对编译目标，不要扩大目录权限。支持 wasm32 核心模块和 WASI Preview 1（如 Rust `wasm32-wasip1`、Go `wasip1/wasm`），不支持依赖 JS 胶水的模块、Preview 2 组件、SIMD 或线程。单文件上限 64 MiB，线性内存上限 256 MiB。
+| 任务 | 读取 |
+| --- | --- |
+| WASI 参数、只读映射、超时、资源上限、trap 排查 | `references/runtime.md` |
+| WAT 汇编、反汇编、验证、精简与优化 | `references/tools.md` |
+| `wasm-cc` / `wasm-c++` 离线编译、多文件链接 | `references/cc.md` |
+| Python `pocket_wasm` 复用实例、读写内存与回调 | `references/python.md` |
+| Node `WebAssembly` 导入、扩容和 npm 兼容性 | `references/node.md` |
+| SIMD、WASI 线程、显式链接数值库 | `references/proposals.md` |
+| `pocket_net_v1` 出站 TCP 授权、ABI 和错误码 | `references/network.md` |
+| 同步组件、WIT 参数、实验性 WASI 0.2 子集 | `references/component.md` |

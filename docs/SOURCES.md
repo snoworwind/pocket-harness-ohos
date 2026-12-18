@@ -1,6 +1,8 @@
 # 随包组件的来源
 
-规则：**HAP 里的二进制要么来自华为官方 SDK，要么来自 DeepSeek 官方发布物，要么在本机从源码编译。** 没有第三种来源，也没有把第三方预编译二进制塞进包里。
+规则：**HAP 里的鸿蒙原生二进制（含 `.so`、`.node`）要么来自华为官方 SDK，要么来自 DeepSeek 官方发布物，要么在本机从源码编译。** 不引入其它第三方预编译原生库。
+
+ARM64 的 [Wasm 编译工具链](WASM-CC.md) 使用上游预编译的 **Wasm 字节码及 wasm32 目标库**，不是本机从源码构建。该例外仅限下表固定摘要的 YoWASP Clang 包中选取的编译器和 sysroot；编译器由本机编译的 WAMR 解释执行，不含鸿蒙原生可执行文件。
 
 核对方式：`bash scripts/audit-sources.sh`。它解包 HAP，列出全部二进制，和预期集合比对，检查引擎归档里的原生插件与 `official-engine.sha256`，并把 `npm.tar.gz` 与本次 Node 构建的产物做逐字节比较；同时检查随包 ELF 的 RELRO / BIND_NOW / NX / stack canary 标志。`bash scripts/audit-binaries.sh` 独立审计引擎/npm 归档与 HAP 内的 ELF。
 
@@ -63,6 +65,11 @@
 | jq | 1.7.1（tag 归档） | `fc75b1824aba7a954ef0886371d951c3bf4b6e0a921d1aefc553f309702d6ed1` | <https://github.com/jqlang/jq/releases/tag/jq-1.7.1> |
 | oniguruma | 6.9.9（tag 归档） | `001aa1202e78448f4c0bf1a48c76e556876b36f16d92ce3207eccfd61d99f2a0` | <https://github.com/kkos/oniguruma/releases/tag/v6.9.9> |
 | WAMR | 2.4.6（commit 归档） | `b88e781ec4b27fc568de0f758a87dd1be13e8b275efaa32bcf9d5046493dc9e7` | <https://codeload.github.com/wasm-micro-runtime/wasm-micro-runtime/tar.gz/0fa421193212b3fb45c7f59ec53662cc2851fcc7> |
+| SIMDe | 0.8.2（tag 归档） | `ed2a3268658f2f2a9b5367628a85ccd4cf9516460ed8604eed369653d49b25fb` | <https://codeload.github.com/simd-everywhere/simde/tar.gz/refs/tags/v0.8.2> |
+| WABT | 1.0.42（commit 归档） | `08d1fe7f64b7eb1473dfcb4b312afabdaafaa8753b5176d95682bea674396e1e` | <https://codeload.github.com/WebAssembly/wabt/tar.gz/ff0ef7e0009402740c805a9744c09b05be063e48> |
+| Binaryen（含 FP16） | version_134.a（commit 归档） | `edd6a6357608db31ab2f001e742acfa041b2482fa1ecd4461b808e38295f60c7` | <https://codeload.github.com/WebAssembly/binaryen/tar.gz/96cb28d3fa8d8a3cb2165579b1543f8f19eeea5f> |
+| YoWASP Clang | `@yowasp/clang` 21.1.4-3（npm 归档） | `9c082ea5cac9489966adbe381529bf13bde18646126e98b8b089d83f57fe5e27` | <https://registry.npmjs.org/@yowasp/clang/-/clang-21.1.4-3.tgz> |
+| jsco | `@pavelsavara/jsco` 0.2.0-preview.0（npm 归档） | `bd1fb9e22a0fd6119cffc190a331c12242ad1077b31fca46250df041cb9132de` | <https://registry.npmjs.org/@pavelsavara/jsco/-/jsco-0.2.0-preview.0.tgz> |
 | less | 668 | `2819f55564d86d542abbecafd82ff61e819a3eec967faa36cd3e68f1596a44b8` | <https://www.greenwoodsoftware.com/less/> |
 | Vim 源码包 | 9.1.1000（commit 归档） | `9eac83abda00a15712e67ebb2073a0b74bd37a431ed93ebba510c1b6896c0793` | <https://github.com/vim/vim/tree/ebea31e454b9a1731cde845226f2c28ca5c097b1> |
 | rsync | 3.4.1 | `2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52` | <https://download.samba.org/pub/rsync/src/> |
@@ -79,7 +86,7 @@
 引擎与 npm 归档的完整性：
 
 - `pack-native.sh` 打包 `official-engine.tar.gz` 时生成归档内 `ENGINE-MANIFEST.sha256`（逐文件 SHA-256；若 `official-engine/package-lock.json` 存在也一并归档），并在 `rawfile/tools/official-engine.sha256` 写入归档自身的 SHA-256。
-- `scripts/runtime-manifest.mjs` 在归档存在时核对 `official-engine.sha256` 与归档字节一致，用四个运行时归档的摘要计算 `runtime-manifest.json` 的 `version`；哈希不写进清单，构建/打包时自动计算，不一致直接失败。干净 checkout 没有归档时跳过校验。
+- `scripts/runtime-manifest.mjs` 在归档存在时核对 `official-engine.sha256` 与归档字节一致，用随包运行时归档的摘要计算 `runtime-manifest.json` 的 `version`；哈希不写进清单，构建/打包时自动计算，不一致直接失败。干净 checkout 没有归档时跳过校验。
 - `npm.tar.gz` 改为构建产物：`.gitignore` 已忽略 `native/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`；`pack-native.sh` 只接受本次 Node 构建产出的归档，缺失即失败，不再回退到旧副本（`--partial` 只对缺失的原生库生效）。
 - 旧的跟踪项已在本次改动中从索引移除（`git rm --cached native/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`，工作区文件保留并被忽略）；提交时需带上这条删除记录。
 
@@ -109,7 +116,9 @@
 | `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl + GnuTLS 3.8.14 静态库 | curl / LGPL-2.1-or-later |
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |
-| `libwasmcmd.so`（`wasm`，仅 `arm64-v8a`） | WAMR 2.4.6 | `native/iec/scripts/optional/build_wasm.sh` 静态编入快速解释器和 `libc-wasi`（WASI Preview 1），入口 `iec_wasm_main`；关闭 JIT、AOT、`libc-builtin`、SIMD 和网络扩展 | Apache-2.0 WITH LLVM-exception；内嵌组件见 `LICENSES/wamr.txt` |
+| `libwasmcmd.so`（`wasm`，仅 `arm64-v8a`） | WAMR 2.4.6、SIMDe 0.8.2 | `native/iec/scripts/optional/build_wasm.sh` 静态编入快速解释器、`libc-wasi`（WASI Preview 1）、SIMDe 头文件和本项目 Python 桥；补丁见 `native/wasm/`。启用定宽 SIMD、WASI 线程与多模块支持，不启用 JIT、AOT、`libc-builtin` 或 WAMR Socket 扩展；受控 TCP 由本项目单独实现 | Apache-2.0 WITH LLVM-exception、MIT、CC0-1.0 等，见 `LICENSES/wamr.txt`、`LICENSES/simde.txt` |
+| `harmony_wasm.node`（仅 `arm64-v8a`） | WAMR 2.4.6 与 `native/wasm-node/` | `native/wasm-node/build.sh` 复用并校验同一 WAMR 源码包，单独应用 `wasm-node.patch`，用匹配的 Node 头文件编译 C N-API v9 插件；仅用解释器，不链接 `libc-wasi`，不使用 V8 的 Wasm 引擎 | MIT / Apache-2.0 WITH LLVM-exception，见 `LICENSES/wamr.txt` |
+| `libwasmtools.so`（仅 `arm64-v8a`） | WABT 1.0.42、Binaryen version_134.a（含 FP16） | `native/iec/scripts/optional/build_wasm_tools.sh` 从源码编译，`native/wasm-tools/` 提供 IEC 入口和裁剪脚本；`wat2wasm`、`wasm2wat`、`wasm-validate`、`wasm-objdump`、`wasm-strip` 和 `wasm-opt` 共用一份库，详见 [WASM-TOOLS.md](WASM-TOOLS.md) | Apache-2.0 / MIT，见 `LICENSES/wabt.txt`、`LICENSES/binaryen.txt`、`LICENSES/binaryen-FP16.txt` |
 | `libbccmd.so` | GNU bc 1.07.1 | `native/iec/scripts/optional/build_bc.sh` | GPL-3.0 |
 | `libgrepcmd.so` | GNU grep 3.12（静态链 PCRE2 10.49） | `native/iec/scripts/optional/build_grep.sh`，入口 `iec_grep_main` / `iec_egrep_main` / `iec_fgrep_main` | GPL-3.0；静态依赖见 `LICENSES/pcre2.txt` |
 | `libnc.so`、`libhexdump.so`、`libdiff.so` | 本仓库 `native/iec/scripts/optional/cmd_*.c` | `native/iec/scripts/build_extra_commands.sh` | MIT |
@@ -137,6 +146,9 @@
 | --- | --- | --- |
 | `official-engine.tar.gz` | `npm install --ignore-scripts --save-exact @deepseek-ai/dsh@0.3.0-rc.2`（DeepSeek 官方发布物） | 按 `scripts/engine-ship-files.txt` 打包，叠加鸿蒙原生插件。在宿主 Node 26.15.0 的 `--jitless` 模式下，打包后的 SDK / Web profile 分别解析出 126 / 341 项。 |
 | `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计脚本校验与构建产物一致 |
+| `python-stdlib.tar` 内的 `pocket_wasm.py`（ARM64） | 本仓库 `native/wasm/python/`（MIT） | `build_python.sh` 安装纯 Python 绑定，以 `ctypes` 调用 `libwasmcmd.so`，没有另附原生扩展或 WAMR 副本，见 [WASM-PYTHON.md](WASM-PYTHON.md) |
+| `wasm-bridge.tar.zst`（ARM64） | 上述 `harmony_wasm.node`、本仓库的 `wasm-node.cjs`、组件命令与 jsco 0.2.0-preview.0（Apache-2.0 WITH LLVM-exception） | `native/wasm-component/stage.py` 校验 npm 归档，裁剪出仅接受字节的 `jsco.mjs`，移除 CLI、外部读取和动态宿主加载，修正 `wasmInstantiate`；上游 `LICENSE` 与 `THIRD-PARTY-NOTICES.TXT` 原样保留在 `harmony/component/`。见 [Node 兼容层](WASM-NODE.md) 和 [组件运行器](WASM-COMPONENT.md) |
+| `wasm-cc.tar.zst`（ARM64） | YoWASP Clang 21.1.4-3；LLVM、wasi-libc 对应提交及许可见 [WASM-CC.md](WASM-CC.md) 和 [wasm-cc.txt](../LICENSES/wasm-cc.txt) | `native/iec/scripts/optional/build_wasm_cc.sh` 校验 npm 归档，`native/wasm-cc/package.py` 只取 `llvm.core.wasm`（改名 `llvm.wasm`）、头文件、`crt1.o`、libc、libc++、libc++abi 和 compiler-rt builtins，等长重映射上游构建路径，配本仓库的 Python 驱动 `wasm-cc` / `wasm-c++`；不打包上游 JS 或运行 npm 脚本 |
 | `node_modules/@vscode/ripgrep` | 本工程自写的兼容包（MIT） | 上游包只做「找到 rg 路径」这一件事，且会 require 平台预编译包；这里换成把 `rgPath` 指向 `<sysroot>/bin/rg` 的 8 行模块 |
 | `assets/cacert.pem` | Mozilla CA 根证书集 | 纯数据，编译进 `libiec_server.so` |
 | `node_modules/@deepseek-ai/dsh-harmony-compat` | 本仓库 `plugins/harmony-compat`（MIT） | 内容与 `entry/src/main/resources/rawfile/tools/harmony-compat/` 一致：随 HAP rawfile 分发、启动时优先同步进 profile（旧引擎归档里的副本只当兜底，仅用于兼容旧包）。`scripts/pack-native.sh` 已不再把插件复制进引擎归档，避免插件改动改变归档字节、进而换运行时版本 |

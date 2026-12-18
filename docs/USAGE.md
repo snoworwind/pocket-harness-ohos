@@ -16,23 +16,50 @@
 
 <a id="wasm"></a>
 
-## 在终端运行 WebAssembly（ARM64）
+## 在终端编译和运行 WebAssembly（ARM64）
 
 在标准模式下，可以让 Agent 用 `pocket-harness-wasm` 技能运行工作区中的 `.wasm` 文件。聊天模式不提供本地 Wasm 执行或 Agent 浏览器，不影响手动使用终端。
 
-手动运行时，在终端切到文件所在目录。`wasm` 是独立的 WAMR 解释器，不需要启动 Node，也不会给 Node 增加 `WebAssembly` 全局对象。没有现成的 `.wasm` 文件时，可按[设备复测示例](VALIDATION.md#wasm-smoke-test)生成并运行一个加法模块，无需编译器。
+`wasm` 是独立的 WAMR 解释器，运行 wasm32 核心模块和 WASI Preview 1 程序（如 Rust `wasm32-wasip1`），不需要 Node。可在空目录中试运行以下加法示例，或用[已有的二进制示例](VALIDATION.md#wasm-smoke-test)：
 
 ```bash
 wasm --version
-wasm app.wasm --help                         # --help 传给程序
-wasm filter.wasm < input.txt > output.txt    # 流式读写不需要授权目录
-wasm --dir=data --env=LANG=zh_CN app.wasm data/input.txt
-wasm --invoke add math.wasm 10 20            # 若导出 add(i32,i32) → i32，输出 30
+echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > math.wat
+wat2wasm math.wat -o math.wasm
+wasm --inspect math.wasm
+wasm --invoke add math.wasm 10 20            # 30
 ```
 
-- 程序默认调用 `_start`，支持 WASI Preview 1（如 Rust `wasm32-wasip1`）。模块名之后的参数原样传入程序，退出码可用 `echo $?` 查看。没有 `_start` 的库可用 `--invoke` 调用数值函数（`i32`、`i64`、`f32`、`f64`）。
-- 默认只提供标准输入、输出和错误流，不传宿主环境变量，不开放目录或网络。`--env=键=值` 和 `--dir=路径` 均可重复，须放在模块名前。**目录授权允许修改和删除文件**；尽量只给专用子目录，`--dir=.` 会开放整个当前目录。只运行可信模块。
-- 支持 wasm32 核心模块，单文件最多 64 MiB，线性内存最多 256 MiB。不支持需要 JS 胶水代码的网页模块、WASI Preview 2 组件、SIMD 或线程。设备端不提供编译器。
+`--inspect`、`--features`、`--imports`、`--exports`、`--validate` 五选一，只由 WAMR 加载模块，不实例化或执行。`--features` 可看内存页数、启动段以及加载器识别到的 SIMD、原子和批量内存指令。通过检查不代表所有导入都可用。运行时默认调用 `_start`；`--invoke` 调用数值导出（`i32`、`i64`、`f32`、`f64`）。**解释器选项写在模块名前**，之后的参数交给程序。
+
+```bash
+wasm --timeout=30s app.wasm --help           # --help 传给程序
+wasm filter.wasm < input.txt > output.txt    # 重定向不需要授权目录
+wasm --dir-ro=data --env=LANG=zh_CN app.wasm data/input.txt
+wasm --mapdir-ro=/in::data --mapdir=/out::results app.wasm /in/a.txt /out/b.txt
+```
+
+默认提供标准流，不继承宿主环境、目录或网络。用 `--env=键=值` 逐项传值。目录须已存在，优先用 `--dir-ro` 只读授权，或用 `--mapdir-ro=/模块路径::宿主目录` 改名。**`--dir`、`--dir-rw` 和 `--mapdir` 允许读写和删除文件**。只读与可写宿主目录不能重叠。只运行可信模块，详见[安全边界](SECURITY.md)。
+
+### 执行限制与排错
+
+| 选项示例 | 含义 |
+| --- | --- |
+| `--timeout=30s` 或 `--timeout=300ms` | 限制整个命令耗时，超时退出码为 124；用 `echo $?` 查看。 |
+| `--fuel=1000000` | 限制解释器调度次数（含初始化），不是 CPU 时间，不能替代超时。 |
+| `--max-memory=128M` | 线性内存上限，须为 64 KiB 的倍数，默认及最大值 256 MiB；不是进程总内存。 |
+| `--max-module=80M` | 主模块文件大小上限，默认 64 MiB，最高 80 MiB。 |
+| `--stack-size=2M` | Wasm 栈默认 512 KiB，可设 64 KiB 至 16 MiB，按 16 字节对齐。 |
+| `--max-output=1M` | 合计所有 WASI 文件描述符的 `fd_write` / `fd_pwrite` 请求字节数，不是磁盘配额。 |
+| `--trace`、`--stats` | `--trace` 在调用触发 trap 时尝试显示调用栈，不能与 `--threads` 或 `--link` 同用。`--stats` 报告耗时、内存等。诊断写到标准错误。 |
+
+### 选择工具和运行方式
+
+- [开发工具](WASM-TOOLS.md)：`wat2wasm` / `wasm2wat` 转换格式，`wasm-validate` 用 WABT 验证，`wasm-objdump` 查看反汇编，`wasm-strip` 和 `wasm-opt` 精简或优化。`wasm-strip` 不指定 `-o` 会覆盖原文件。
+- [离线编译 C/C++](WASM-CC.md)：`wasm-cc hello.c -o hello.wasm && wasm hello.wasm`；C++ 用 `wasm-c++`。仅生成 Wasm 目标，编译时不要把密钥放在源码或头文件目录。
+- [SIMD、线程和库](WASM-PROPOSALS.md)：固定宽度 SIMD 直接可用。`--threads=2` 允许最多两个 WASI 工作线程，`--link=math=math.wasm` 显式链接独立数值库。两者和[受控出站 TCP](WASM-NET.md) `--allow-net=主机:端口` 三选一，默认均关闭。网络要求模块适配 `pocket_net_v1`，不自动提供 TLS。
+- [Python](WASM-PYTHON.md) 用 `import pocket_wasm` 复用实例；[Node.js](WASM-NODE.md) 用 `IEC_WASM_NODE=1 node app.js` 为该命令启用部分 `WebAssembly` API，不改变 V8 的 `--jitless`。两者都不是通用 WASI 命令运行器。
+- [实验性组件运行器](WASM-COMPONENT.md)：`wasm-component --list hello.wasm` 先看接口，`wasm-component hello.wasm` 运行。使用 Node 桥，仅支持同步组件和部分 WASI 0.2 接口，不提供标准输入、文件系统或网络。
 
 ## 已知边界
 

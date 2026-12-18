@@ -2,6 +2,33 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-18 · 0.2.3.0（25）覆盖安装通过，启动与功能待验收
+
+- 使用严格运行时清单干净构建，核对调试签名 HAP 的应用版本、两项 Wasm 原生库、两份 Wasm 归档以及主技能与 8 份参考页。
+- 真机通过 `hdc install -r` 从 `0.2.2.4` 覆盖安装，包管理器回读顶层版本为 `0.2.3.0`（25），首次安装时间未变。锁屏阻止 `aa start`（10106102），未验收启动、会话数据及新增功能。
+
+## 2026-12-18 · ARM64 Wasm 扩展（开发构建，未真机验收）
+
+本次为下方 0.2.2.4 真机记录之后的增量改动，**旧版反馈不覆盖这些能力**。复用原有 Node、Python、LibreOffice 原生库和引擎，未重做整套原生工具链。未连接鸿蒙设备，未安装、未发布。
+
+- **解释器**：在独立 Ubuntu 24.04 容器中运行 `bash native/iec/scripts/optional/build_wasm.sh --host-test`。12 项 CLI、10 项 SIMD / 线程 / 显式链接、9 项目录授权、7 项受控网络、9 项 Python 均通过。其中前四组也用 QEMU 运行 Linux ARM64 版通过。覆盖不执行启动段的检查、超时和指令预算、工作线程初始化时的 WASI、跨模块 trap 与读写授权限制。网络测试使用回环服务与可控解析结果，不代表设备公网连通。
+- **调用桥和组件**：Linux Node 26.15.0 使用 `--jitless --disallow-code-generation-from-strings`。验证按需启用、实例隔离、导入回调、扩容后旧视图失效、Worker 和 `xxhash-wasm`、`hash-wasm`、`sql.js` 基本读写；不代表任意 npm 包可用。同步组件运行器通过 12 项测试，仅覆盖[列出的子集](WASM-COMPONENT.md)。
+- **工具链**：WABT / Binaryen 的六个入口通过 4 组宿主测试；使用归档中的 Clang / LLD 和合并版解释器通过 3 组测试，包括多文件 C、C++20 和错误处理。设备端首次解包耗时、内存峰值、编译速度与 IEC 子进程路径均待实测。
+- **集成**：交叉编译 OHOS ARM64，运行 `node scripts/build.mjs --clean --strict-runtime-manifest` 和 `bash scripts/audit-sources.sh` 通过。核对 HAP 内两份新归档、Python 模块和兼容链接、原生库代码段及 Node 桥所需的 32 个 N-API 符号。WSL 项目回归 457 通过、4 跳过、0 失败，两个 fetch 套件、IEC 宿主测试及敏感扫描通过；发布资产审计 268 件、0 问题。Windows 直接跑项目回归时浏览器上传测试创建符号链接遇到 `EPERM`，未放宽测试。
+
+**真机复测**：在应用终端的空目录中执行以下命令，核对普通 Node 仍无 `WebAssembly`，三个入口均输出 `42`，最后检查组件入口是否可启动。另按 [C/C++](WASM-CC.md)、[线程](WASM-PROPOSALS.md) 和 [Python 回调](WASM-PYTHON.md) 示例复测。
+
+```sh
+echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > math.wat
+wat2wasm math.wat -o math.wasm && wasm-validate math.wasm
+wasm --inspect math.wasm
+wasm --timeout=5s --invoke add math.wasm 19 23
+python3 -c 'import pocket_wasm as w; m=w.load("math.wasm"); print(m.exports.add(19,23)); m.close()'
+node -p 'typeof WebAssembly'
+IEC_WASM_NODE=1 node -p 'new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync("math.wasm"))).exports.add(19,23)'
+wasm-component --help
+```
+
 <a id="v0-2-2-4"></a>
 
 ## 2026-12-18 · 0.2.2.4（24）Wasm 与聊天模式浏览器隔离（用户真机验证通过）

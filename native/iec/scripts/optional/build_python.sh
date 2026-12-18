@@ -632,6 +632,12 @@ SETUPTOOLS_VER="${SETUPTOOLS_VER:-75.6.0}"
 WHEEL_VER="${WHEEL_VER:-0.45.1}"
 mkdir -p "$RT_ROOT/python/lib"
 cp -a "$SLIB" "$RT_ROOT/python/lib/"
+# Keep the pure Python binding visible inside venv as well. WAMR itself is
+# already in the ARM64 command library, never in the stdlib archive.
+if [ "$NATIVE_ARCH" = arm64-v8a ]; then
+	grep -qE '^_ctypes ' "$BLD/Modules/Setup.stdlib" || iec_err "pocket_wasm requires static _ctypes"
+	install -m 0644 "$IEC_ROOT/../wasm/python/pocket_wasm.py" "$RT_ROOT/python/lib/python$PY_SERIES/"
+fi
 # sysconfigdata 保存的是构建时的配置字符串，含 SDK/构建目录的绝对路径。
 # 应用不运行构建期编译器；替换为与 -ffile-prefix-map 一致的占位目录。
 shopt -s nullglob

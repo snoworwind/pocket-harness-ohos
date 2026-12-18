@@ -203,8 +203,8 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 
 ## 7. 已知限制（不要误当 bug 修）
 
-- 鸿蒙上 Node 以 `--jitless` 运行：没有 WebAssembly，fetch 由 `harmony/fetch-polyfill.cjs` 提供。
-- 设备端没有 GNU Make（已移除），也没有 C/C++ 编译器；带原生扩展的 pip/npm 包仍需在构建机预编译。
+- 鸿蒙上 Node 以 `--jitless` 运行，V8 不提供 WebAssembly，fetch 仍由 `harmony/fetch-polyfill.cjs` 提供。ARM64 按需用 `IEC_WASM_NODE=1 node …` 启用 [WAMR 兼容层](docs/WASM-NODE.md)，不要全局开启。WASI Preview 1 程序用[独立 `wasm` 命令](docs/USAGE.md#wasm)，不引入已有原生工具（如 LibreOffice）的 Wasm 副本。
+- 设备端没有 GNU Make 或面向鸿蒙的 C/C++ 编译器；ARM64 的 [`wasm-cc` / `wasm-c++`](docs/WASM-CC.md) 只生成 Wasm 目标，带原生扩展的 pip/npm 包仍需在构建机预编译。
 - Python `_uuid`、`_tkinter` 未编入；`uuid` 有纯 Python 回退，无 Tk。
 - `gh` 少数非 git 的直接 `exec.Command` 路径（`gh cs ssh`、内置 pager、扩展安装等）尚未接入执行桥；git 子命令已验证可用。
 - 应用市场分发暂不计划；release 签名 HAP 不能 `hdc install`。

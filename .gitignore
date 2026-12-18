@@ -65,10 +65,12 @@ native/iec/platform/ohos/har/build/
 # 发布流程需要 `git rm --cached` 移除旧的跟踪项（见 docs/SOURCES.md）。
 native/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz
 native/iec/platform/ohos/har/src/main/resources/rawfile/tools/*.tar.gz
+native/iec/platform/ohos/har/src/main/resources/rawfile/tools/*.tar.zst
 entry/libs/
 entry/src/main/resources/rawfile/tools/*.tar
 entry/src/main/resources/rawfile/tools/*.tar.gz
 entry/src/main/resources/rawfile/tools/*.tar.xz
+entry/src/main/resources/rawfile/tools/*.tar.zst
 entry/src/main/resources/rawfile/tools/*.zip
 entry/src/main/resources/rawfile/tools/*.sha256
 

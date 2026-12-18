@@ -1,4 +1,4 @@
 {
-    global: iec_wasm_main;
+    global: iec_wasm_main; iec_wasm_python_v1;
     local: *;
 };

@@ -8,7 +8,7 @@
 // 哈希不用任何人手算：pack-native.sh 和 build.mjs 都会自动调用 sync。
 // 摘要输入只有两样：
 //   - manifest 自身的 engineVersion / nodeVersion / commands；
-//   - 四个运行时归档（engine/npm/python-stdlib/vim，外加可选的 ELF 启动桩）的字节。
+//   - 实际解包的基础归档，以及带 wasm 命令时必需的编译器和桥接归档。
 //
 // 摘要域刻意只覆盖会被解包进 runtime-<version>/ 的东西：
 //   * entry/libs/<abi>/*.so 不计入——它们直接从 HAP 的 libs 加载，启动器每次
@@ -16,7 +16,7 @@
 //     本来就不是设备字节；
 //   * 壳层插件（harmony-compat / 终端）不计入——随 rawfile 分发、每次启动重新
 //     同步，pack-native.sh 也不再把它们打进引擎归档。
-// 所以只有换 engine/npm/python-stdlib/vim 才需要重算版本，而且是在构建/打包时
+// 所以只有换归档或清单元数据才需要重算版本，而且是在构建/打包时
 // 自动完成；改原生库、改插件、只改 UI 都不需要碰这个文件。
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -29,6 +29,10 @@ const toolsDir = dirname(manifestPath);
 
 /** 解包进 runtime-<version>/ 的归档；它们的字节决定版本。 */
 export const ARTIFACTS = ['official-engine.tar.gz', 'npm.tar.gz', 'python-stdlib.tar', 'vim-runtime.tar.gz'];
+export function runtimeArtifacts(manifest) {
+  return manifest.commands.some((command) => command.name === 'wasm')
+    ? [...ARTIFACTS, 'wasm-cc.tar.zst', 'wasm-bridge.tar.zst'] : ARTIFACTS;
+}
 /** 可选 ELF 启动桩，只在部分构建树里存在。 */
 export const STUBS = ['iec-exec-stub-arm64', 'iec-exec-stub-x86_64'];
 
@@ -78,17 +82,15 @@ export function runtimeVersion(manifest, artifacts) {
     throw new Error('manifest.commands 为空');
   }
   const normalized = {};
-  for (const name of [...ARTIFACTS, ...STUBS].sort(compareBytes)) {
+  const required = runtimeArtifacts(manifest);
+  for (const name of [...required, ...STUBS].sort(compareBytes)) {
     const value = artifacts[name];
     if (value === undefined) continue;
     if (!/^[0-9a-f]{64}$/i.test(value)) throw new Error(`归档 ${name} 的 sha256 不合法`);
     normalized[name] = value.toLowerCase();
   }
-  for (const name of ARTIFACTS) {
+  for (const name of required) {
     if (normalized[name] === undefined) throw new Error(`缺少归档 ${name} 的 sha256`);
-  }
-  if (Object.keys(normalized).some((name) => !ARTIFACTS.includes(name) && !STUBS.includes(name))) {
-    throw new Error('归档摘要里出现未知条目');
   }
   const commands = manifest.commands
     .map((command) => ({
@@ -126,9 +128,10 @@ function verifyEngineChecksum(actual) {
 
 function verifyArtifactChecksums(artifacts) {
   verifyEngineChecksum(artifacts['official-engine.tar.gz']);
-  for (const name of ARTIFACTS) {
+  for (const name of Object.keys(artifacts)) {
+    if (STUBS.includes(name)) continue;
     if (name === 'official-engine.tar.gz') continue;
-    const sums = resolve(toolsDir, `${name.replace(/\.tar(\.gz)?$/, '')}.sha256`);
+    const sums = resolve(toolsDir, `${name.replace(/\.tar(\.(gz|zst))?$/, '')}.sha256`);
     if (!existsSync(sums)) continue;
     const text = readFileSync(sums, 'utf8').trim();
     const expected = /^([0-9a-f]{64})\s+(\S+)$/i.exec(text);
@@ -165,9 +168,10 @@ async function main() {
     fail(`未知模式 ${JSON.stringify(mode)}（可用：sync / check / print）`);
   }
   const manifest = readManifest();
-  const present = ARTIFACTS.filter((name) => existsSync(resolve(toolsDir, name)));
-  if (present.length > 0 && present.length < ARTIFACTS.length) {
-    const missing = ARTIFACTS.filter((name) => !present.includes(name));
+  const required = runtimeArtifacts(manifest);
+  const present = required.filter((name) => existsSync(resolve(toolsDir, name)));
+  if (present.length > 0 && present.length < required.length) {
+    const missing = required.filter((name) => !present.includes(name));
     fail(`运行时归档不完整：缺少 ${missing.join(', ')}；请先跑 scripts/pack-native.sh 或补齐归档`);
   }
   if (present.length === 0) {
@@ -180,7 +184,7 @@ async function main() {
   }
 
   const artifacts = {};
-  for (const name of ARTIFACTS) artifacts[name] = await fileSha256(resolve(toolsDir, name));
+  for (const name of required) artifacts[name] = await fileSha256(resolve(toolsDir, name));
   for (const name of STUBS) {
     const path = resolve(toolsDir, name);
     if (existsSync(path)) artifacts[name] = await fileSha256(path);

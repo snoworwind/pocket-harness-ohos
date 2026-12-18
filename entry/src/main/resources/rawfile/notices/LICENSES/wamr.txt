@@ -1,8 +1,13 @@
-WebAssembly Micro Runtime (WAMR) 2.4.6 -- libwasmcmd.so
+WebAssembly Micro Runtime (WAMR) 2.4.6 -- libwasmcmd.so and harmony_wasm.node
 https://github.com/wasm-micro-runtime/wasm-micro-runtime/tree/0fa421193212b3fb45c7f59ec53662cc2851fcc7
 
 WAMR runtime, fast interpreter and WASI support
 Apache-2.0 WITH LLVM-exception (see Apache-2.0-LLVM.txt).
+
+Pocket Harness uses modified builds of the interpreter. The command library
+also provides the Python bridge and includes WASI and SIMDe (see simde.txt).
+The Node.js addon is built separately without WASI. Project modifications
+are maintained under native/wasm/ and native/wasm-node/.
 
 Copyright (C) 2019, 2021, 2023, 2026 Intel Corporation. All rights reserved.
 Copyright (C) 2022 Tencent Corporation. All rights reserved.
