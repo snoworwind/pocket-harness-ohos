@@ -719,6 +719,10 @@ DYN_OTHER="$(find "$RT_ROOT/python/lib/python$PY_SERIES/lib-dynload" \
 [ "$DYN_OTHER" = "0" ] \
 	|| iec_err "lib-dynload contains $DYN_OTHER non-xxlimited modules"
 rm -rf "$RT_ROOT/python/lib/python$PY_SERIES/lib-dynload"
+# Keep the empty exec_prefix landmark. In isolated mode (wasm-cc, wasm-c++)
+# CPython ignores PYTHONHOME and probes lib/pythonX.Y/lib-dynload via the
+# compatibility link above. Extensions themselves remain statically linked.
+mkdir -m 0755 "$RT_ROOT/python/lib/python$PY_SERIES/lib-dynload"
 mkdir -p "$RT_ROOT/python/lib/python$PY_SERIES/site-packages"
 
 # Bundle pip, setuptools and wheel into site-packages so `python -m pip` works

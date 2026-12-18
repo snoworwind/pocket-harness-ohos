@@ -30,7 +30,8 @@ function buildTarEntry(name, contentBuf, opts = {}) {
   header.write(contentBuf.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii');
   header.write(mtime.toString(8).padStart(11, '0') + '\0', 136, 12, 'ascii');
   header.fill(0x20, 148, 156);
-  header.write('0', 156, 1, 'ascii');
+  header.write(opts.type ?? '0', 156, 1, 'ascii');
+  if (opts.link) header.write(opts.link, 157, 100, 'utf8');
   header.write('ustar\0', 257, 6, 'ascii');
   header.write('00', 263, 2, 'ascii');
   header.write(uname, 265, Math.min(uname.length, 32), 'utf8');
@@ -167,6 +168,21 @@ test('auditTarBuffer enforces normalized TAR ownership and ENGINE-MANIFEST.sha25
   ]);
   const badRes = auditTarBuffer(badTar, 'official-engine.tar.gz', { denyUsers: [] });
   assert.ok(badRes.findings.some((f) => f.includes('ENGINE-MANIFEST.sha256 mismatch')));
+});
+
+test('isolated Python needs a stdlib link and an empty lib-dynload directory even in a packaged HAP', async () => {
+  const { auditTarBuffer } = await loadAuditModule();
+  const audit = (...entries) => auditTarBuffer(buildTarArchive(entries),
+    'test.hap!resources/rawfile/tools/python-stdlib.tar', { denyUsers: [] }).findings;
+  const dir = 'python/lib/python3.12/lib-dynload';
+  const empty = Buffer.alloc(0);
+  const link = buildTarEntry('lib/python3.12', empty, { type: '2', link: '../python/lib/python3.12' });
+  const landmark = buildTarEntry(`${dir}/`, empty, { type: '5', mode: 0o755 });
+  assert.deepEqual(audit(link, landmark), []);
+  assert.match(audit(link).join('\n'), /missing .*lib-dynload directory/);
+  assert.match(audit(link, buildTarEntry(dir, empty)).join('\n'), /missing .*lib-dynload directory/);
+  assert.match(audit(landmark).join('\n'), /compatibility link/);
+  assert.match(audit(link, landmark, buildTarEntry(`${dir}/demo.so`, empty)).join('\n'), /must be empty/);
 });
 
 test('release audit rejects a source-only checkout and empty release archives', async () => {

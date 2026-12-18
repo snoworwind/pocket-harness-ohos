@@ -325,6 +325,10 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
   let nextLongName = null;
   let memberCount = 0;
   let ownerViolations = 0;
+  const archiveBase = basename(label.includes('!') ? label.split('!').pop() : label);
+  const pythonLib = 'python/lib/python3.12';
+  let hasPythonLink = false;
+  let hasDynloadDir = false;
 
   const verifyManifest = options.verifyEngineManifest !== false;
   let manifestText = null;
@@ -418,7 +422,17 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
       }
     }
 
-    const archiveBase = basename(label.includes('!') ? label.split('!').pop() : label);
+    // Isolated CPython ignores PYTHONHOME and needs both landmarks in the final TAR.
+    if (archiveBase === 'python-stdlib.tar') {
+      const name = cleanMember.replace(/^\.\//, '').replace(/\/$/, '');
+      if (name === 'lib/python3.12') {
+        hasPythonLink = typeFlag === '2' && (pax.linkpath || readTarString(header, 157, 100)) === `../${pythonLib}`;
+      } else if (name === `${pythonLib}/lib-dynload`) {
+        hasDynloadDir = typeFlag === '5';
+      } else if (name.startsWith(`${pythonLib}/lib-dynload/`)) {
+        findings.push(`${label}:${memberName}: lib-dynload must be empty; Python extensions are built in`);
+      }
+    }
     const isRegularFile = typeFlag === '0' || typeFlag === '\0';
     if (isRegularFile && dataEnd <= tarBuf.length) {
       const content = tarBuf.subarray(dataStart, dataEnd);
@@ -460,7 +474,10 @@ export function auditTarBuffer(rawOrCompressedBuf, label, options = {}) {
     findings.push(`${label}: ... and ${ownerViolations - 5} more TAR entries with non-normalized ownership`);
   }
 
-  const archiveBase = basename(label.includes('!') ? label.split('!').pop() : label);
+  if (archiveBase === 'python-stdlib.tar') {
+    if (!hasPythonLink) findings.push(`${label}: missing lib/python3.12 -> ../${pythonLib} compatibility link`);
+    if (!hasDynloadDir) findings.push(`${label}: missing ${pythonLib}/lib-dynload directory for isolated Python exec_prefix`);
+  }
   if (verifyManifest && archiveBase === 'official-engine.tar.gz' && manifestText === null) {
     findings.push(`${label}: missing required ENGINE-MANIFEST.sha256`);
   }

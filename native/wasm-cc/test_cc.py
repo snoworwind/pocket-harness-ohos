@@ -28,6 +28,7 @@ class Compiler(unittest.TestCase):
 
     def command(self, *cmd, ok=True):
         p = subprocess.run(cmd, cwd=self.work, env=self.env, timeout=240, capture_output=True)
+        self.assertNotIn(b'Could not find platform dependent libraries <exec_prefix>', p.stderr)
         if ok:
             self.assertEqual(p.returncode, 0, p)
         else:
