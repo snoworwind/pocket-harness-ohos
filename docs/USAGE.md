@@ -49,6 +49,16 @@ Matplotlib 默认使用 Agg，调用 `plt.savefig("chart.png")` 保存图像。t
 
 从运行时 `a4e2a91c8196` 起，内置 setuptools 84.2.1 不再提供顶层 `pkg_resources`。查询包版本可用 `importlib.metadata.version("numpy")`，读取包资源可用 `importlib.resources.files()`。依赖旧接口的第三方脚本需要更新。
 
+<a id="linux-user"></a>
+
+## 运行 ARM64 Linux 程序
+
+在标准模式下，可以让 Agent “用 `pocket-harness-linux` 检查能否运行工作区里的 ARM64 Linux 程序 `./hello`”。技能会提示 Agent 先检查当前安装是否包含 `linux` 命令。聊天模式不加载本地技能。
+
+ARM64 版默认内置 QEMU。静态非 PIE 程序用 `linux ./hello`，文件可读即可。动态程序需另备同一发行版的 ARM64 加载器和依赖库，例如 `linux --root ./alpine ./alpine/bin/busybox echo hello`。只运行可信程序，`--root` 指定库目录，不限制文件和网络访问。
+
+[真机测试](VALIDATION.md#linux-user-device)已通过显式调用、musl、glibc、BusyBox Shell 和 pigz。带执行权限的程序也可直接写成 `./hello` 或 `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`。旧包的直接执行有误，修复后待真机复测。详见[用法和限制](LINUX-USER-MVP.md)。
+
 <a id="wasm"></a>
 
 ## 在终端编译和运行 WebAssembly（ARM64）

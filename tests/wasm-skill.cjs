@@ -16,17 +16,19 @@ const text = file => fs.readFileSync(file, 'utf8');
 const index = text(path.join(source, 'SKILL.md'));
 const pages = fs.readdirSync(path.join(source, 'references')).sort();
 const runtime = text(path.join(main, 'ets/platform/NativeRuntime.ets'));
-const methods = runtime.slice(runtime.indexOf('  private installBuiltinSkills('), runtime.indexOf('  private installFetchPolyfill('));
+const methods = runtime.slice(runtime.indexOf('  private installBuiltinAgents('), runtime.indexOf('  private installFetchPolyfill('));
 const js = ts.transpileModule('class Installer {\n' + methods + '\n}', {
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText;
 
 // Run the actual installer against temporary files, substituting the OHOS APIs.
-function fixture(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-skills-'));
-  const dir = path.join(home, 'skills', skill);
+function fixture(t, name = skill) {
+  const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-skills-'));
+  const home = path.join(filesDir, 'harness-home');
+  fs.mkdirSync(home);
+  const dir = path.join(home, 'skills', name);
   const refs = path.join(dir, 'references');
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(filesDir, { recursive: true, force: true }));
   const writes = [];
   const host = vm.runInNewContext(js + '\nnew Installer()', {
     fs: { accessSync: fs.existsSync, readTextSync: text, listFileSync: fs.readdirSync,
@@ -41,9 +43,29 @@ function fixture(t) {
     },
   });
   host.ensureDir = file => fs.mkdirSync(file, { recursive: true });
-  host.context = { resourceManager: { getRawFileContentSync: name => fs.readFileSync(path.join(raw, name)) } };
-  return { dir, refs, host, writes, install: () => host.installBuiltinSkills(home) };
+  host.context = { filesDir, resourceManager: { getRawFileContentSync: name => fs.readFileSync(path.join(raw, name)) } };
+  return { home, dir, refs, host, writes, install: () => host.installBuiltinAgents() };
 }
+
+test('startup adds the Linux skill to an existing home and refreshes only stale built-in files', t => {
+  const name = 'pocket-harness-linux';
+  const { home, dir, writes, install } = fixture(t, name);
+  const nav = path.join(home, 'AGENTS.md');
+  const target = path.join(dir, 'SKILL.md');
+  const expected = text(path.join(raw, 'agents/skills', name, 'SKILL.md'));
+  fs.writeFileSync(nav, 'previous built-in index');
+  install();
+  assert.ok(text(nav).includes(name));
+  assert.equal(text(target), expected);
+  fs.writeFileSync(target, 'old built-in skill');
+  writes.length = 0;
+  install();
+  assert.deepEqual(writes, [target]);
+  assert.equal(text(target), expected);
+  writes.length = 0;
+  install();
+  assert.deepEqual(writes, []);
+});
 
 test('Wasm skill indexes each packaged reference once and installs it before the index', t => {
   assert.deepEqual(Array.from(index.matchAll(/`references\/([a-z-]+\.md)`/g), m => m[1]).sort(), pages);
@@ -84,14 +106,16 @@ test('upgrade preserves the previous index on page failure and retries only miss
   assert.equal(text(path.join(refs, 'custom.md')), 'mine');
 });
 
-test('a user-owned skill with the same name is not modified', t => {
-  const { dir, install } = fixture(t);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'SKILL.md'), 'mine');
-  install();
-  assert.deepEqual(fs.readdirSync(dir), ['SKILL.md']);
-  assert.equal(text(path.join(dir, 'SKILL.md')), 'mine');
-});
+for (const name of [skill, 'pocket-harness-linux']) {
+  test('a user-owned ' + name + ' skill is not modified', t => {
+    const { dir, install } = fixture(t, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), 'mine');
+    install();
+    assert.deepEqual(fs.readdirSync(dir), ['SKILL.md']);
+    assert.equal(text(path.join(dir, 'SKILL.md')), 'mine');
+  });
+}
 
 posix('reference directory links, dangling page links and hard links never redirect writes', t => {
   const { dir, refs, install } = fixture(t);

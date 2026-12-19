@@ -20,7 +20,7 @@ class InventoryTests(unittest.TestCase):
         doc = sbom.Inventory().document()
         self.assertEqual(doc, sbom.Inventory().document())
         items = {x["name"]: x for x in doc["components"]}
-        for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2"):
+        for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2", "qemu"):
             self.assertIn("cpe", items[name])
         self.assertRegex(items["sqlite"]["version"], r"^\d+\.\d+\.\d+")
         for name in ("tar", "@modelcontextprotocol/server", "fflate", "glob"):

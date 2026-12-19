@@ -5,6 +5,7 @@
 // child. Dynamic images are entered through their PT_INTERP; static images
 // are entered at their own entry.
 #include "exec_loader.h"
+#include "exec_sigsys.h"
 
 #include "../loader/loader.h"
 
@@ -103,6 +104,7 @@ pid_t SpawnLoader(const SpawnRequest& req) {
     for (const std::string& s : req.env) envp.push_back(const_cast<char*>(s.c_str()));
     envp.push_back(nullptr);
     environ = envp.data();
+    InstallSigSysDowngrade();
 
     const int argc = (int)req.argv.size();
 

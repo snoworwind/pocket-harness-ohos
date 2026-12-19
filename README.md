@@ -11,6 +11,7 @@
 - **官方 Harness，在手机上本地运行**：保留官方 Web GUI、Agent Loop、工具调用、审批与会话工作区；内置 Node.js 和常用 ARM64 原生工具，无需 Termux、adb 或远程服务器。
 - **内置工具链**：随应用提供 Bash、Git、Git LFS、Python 3.12、ripgrep、jq、gh、LibreOffice 等工具，代码、文件和文档任务直接在设备上完成。
 - **[在设备上开发 Wasm](docs/USAGE.md#wasm)**（ARM64）：把 C/C++ 或 WAT 编译成 Wasm，在终端检查、优化和运行模块，也可从 Python 或 Node.js 调用导出函数。
+- **[运行 ARM64 Linux 程序](docs/USAGE.md#linux-user)**　ARM64 版内置 QEMU，可用 `linux ./hello` 运行可信的静态程序。动态程序需另备匹配的 musl 或 glibc 运行库。
 - **原生终端体验**：右侧栏内置基于 libghostty-vt 的 PTY 终端，支持作业控制和 `Ctrl-Z` / `fg` / `bg`，工作目录跟随工作区。
 - **Agent 可处理文档与网页**：通过 LibreOffice 工具转换、重算和渲染文档；隔离的 ArkWeb 浏览器支持表单、键盘、滚动、截图、上传下载、iframe 和 Shadow DOM 等操作。
 - **为鸿蒙操作习惯适配**：处理返回手势、输入法、系统栏、选区引用和原生图片，让官方界面在手机上更自然。
@@ -18,7 +19,7 @@
 
 | 版本 | 最低 / 目标系统 API | 引擎 |
 | --- | --- | --- |
-| `0.2.3.1`（versionCode 26） | HarmonyOS 5.1.0（API 18）/ API 24 | `@deepseek-ai/dsh` 0.3.0-rc.2 |
+| `0.2.3.2`（versionCode 27） | HarmonyOS 5.1.0（API 18）/ API 24 | `@deepseek-ai/dsh` 0.3.0-rc.2 |
 
 ## 构建与签名
 

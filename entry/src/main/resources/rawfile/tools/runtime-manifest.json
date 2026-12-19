@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0-rc.2-ef060d1eaedc",
+  "version": "0.3.0-rc.2-aab5644921e1",
   "engineVersion": "0.3.0-rc.2",
   "nodeVersion": "26.15.0",
   "commands": [
@@ -72,6 +72,7 @@
     { "name": "wasm-validate", "library": "libwasmtools.so", "entry": "iec_wasm_validate_main" },
     { "name": "wasm-strip", "library": "libwasmtools.so", "entry": "iec_wasm_strip_main" },
     { "name": "wasm-opt", "library": "libwasmtools.so", "entry": "iec_wasm_opt_main" },
+    { "name": "linux", "library": "libqemu-aarch64.so", "entry": "iec_linux_main" },
     { "name": "dsh-office-worker", "library": "libdshoffice.so", "entry": "iec_libreoffice_main" }
   ]
 }

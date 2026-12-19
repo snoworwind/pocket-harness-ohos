@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,14 @@ bool EmulatedExecutable(const std::string& path);
 
 // How a program of this host is started; see exec_types.h for what the kinds mean.
 LaunchKind ResolveKind(const std::string& path);
+
+// Keep the target explicit so a Linux/x86_64 test can exercise same-ISA
+// dispatch on an ARM64 phone, including the normal launcher precedence.
+struct ExecHost {
+    uint16_t machine;
+    bool ohos;
+};
+LaunchKind ResolveKindForHost(const std::string& path, ExecHost host);
 
 // Apply per-entry defaults before the request is sent to either fork or NCP.
 void ApplyLauncherDefaults(const std::string& entry, std::vector<std::string>& env);

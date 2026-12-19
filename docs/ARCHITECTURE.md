@@ -156,6 +156,12 @@ Windows 版的 DSH 退出时会停引擎；这里反过来——`aboutToDisappea
 
 `Index.onBackPress()` 按浮层优先级消费返回：菜单 → 设置对话框 → 右侧栏/终端 → 左侧抽屉 → 系统。状态来自插件的 `ui` 推送，另有一个 500ms 轮询兜底，避免动画窗口期内误判。
 
+## Linux User（ARM64）
+
+`linux` 是 `#IECSOv2` 启动器，通过 `iec_linux_main` 解释可信的 AArch64 Linux ELF。直接执行时，[ResolveKind](../native/iec/exec/exec_route.cpp) 先检查脚本、启动器和 sidecar，再把 ARM64 鸿蒙上的普通 AArch64 ELF 交给 `SpawnQemu`。JIT 探测结果不改变这条路由。后者用 `qemu_entry` 保留原始 argv[0]。两个入口共用随包的 `libqemu-aarch64.so` 和相同的 ELF 校验，客户程序在 IEC 命令子进程内运行。
+
+TCI 解释执行无需 JIT。动态程序的加载器和依赖库由调用者提供，目录前缀不提供文件隔离。嵌套执行经 IEC 转交给内置 `linux` 命令。详见[兼容范围](LINUX-USER-MVP.md)。
+
 ## Wasm 运行时与工具链（ARM64）
 
 IEC 通过 `#IECSOv2` 启动器调用 `libwasmcmd.so` 的 `iec_wasm_main(argc, argv)`。独立的 [`wasm` 命令](USAGE.md#wasm) 使用 WAMR 快速解释器与 WASI Preview 1，不启用 JIT/AOT，不依赖 Node 或 ArkWeb。检查模式只加载核心模块，不实例化。执行时沿用 IEC 的工作目录和标准流，实例化前固定授权目录的文件描述符并设置访问权限；不经 IEC 仿真符号链接改写 `openat`。支持[固定宽度 SIMD、可选线程和显式库链接](WASM-PROPOSALS.md)；[受控 TCP](WASM-NET.md) 使用单独的 `pocket_net_v1` 导入，不开放通用 WASI Socket。

@@ -12,6 +12,7 @@
 
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -337,6 +338,116 @@ int main(int argc, char** argv) {
         std::string error;
         const int id = iec::Start(options, &state, &error);
         Check(id < 0 && !error.empty(), "a missing program is refused with a message");
+    }
+
+    // Optional integration fixture supplied by the Linux User Docker build.
+    if (const char* fixture = std::getenv("IEC_TEST_LINUXUSER_DIR")) {
+        iec::ExecOptions options;
+        options.cwd = fixture;
+        options.cmd = options.cwd + "/bin/linux";
+        options.env = {"IEC_SYSROOT=" + options.cwd};
+        options.args = {"./missing"};
+        const Result bad = Run(options, 5000);
+        Check(bad.exited && bad.code == 1 && !bad.err.empty() && bad.out.empty(),
+              "linux rejects missing guest on stderr");
+        options.args = {"./hello", "--version"};
+        int passed = 0;
+        for (int i = 0; i < 31; ++i) {
+            const Result r = Run(options, 5000);
+            if (!r.exited || r.code != 37 || r.out != "hello\n" || !r.err.empty()) {
+                std::fprintf(stderr, "linux code=%d error=%s stderr=%s\n",
+                             r.code, r.error.c_str(), r.err.c_str());
+                break;
+            }
+            ++passed;
+        }
+        Check(passed == 31, "linux preserves cwd, stdout and exit 37 across 31 calls");
+        // No launcher or kind hint. The server must resolve the ELF itself and
+        // use SpawnQemu's canonical object name and qemu_entry ABI.
+        iec::ExecOptions direct;
+        direct.cwd = fixture;
+        direct.env = options.env;
+        direct.cmd = "./hello";
+        direct.args = {"--version"};
+        const Result hello = Run(direct, 5000);
+        Check(hello.exited && hello.code == 37 && hello.out == "hello\n" && hello.err.empty(),
+              "SpawnQemu runs a static ELF with guest arguments");
+        direct.cmd = "./musl-pie";
+        const Result missing_root = Run(direct, 5000);
+        Check(missing_root.exited && missing_root.code == 1 &&
+              missing_root.err.find("IEC_LINUX_ROOT") != std::string::npos,
+              "SpawnQemu rejects a dynamic ELF without a guest root");
+        for (const std::string abi : {"musl", "glibc"}) {
+            options.args = {"--root", "./" + abi + "-root", "./" + abi + "-pie", "a b"};
+            const Result dynamic = Run(options, 5000);
+            Check(dynamic.exited && dynamic.code == 37 && dynamic.out == "hello a b\n" &&
+                  dynamic.err.empty(), "linux resolves " + abi + " dependencies and dlopen");
+            options.timeout_ms = 15000;
+            options.args = {"--root", "./" + abi + "-root", "./" + abi + "-workers", "exec"};
+            const Result workers = Run(options, 17000);
+            Check(workers.exited && workers.code == 0 &&
+                  workers.out == "hello\nthreads=4 count=4000 fork=23 exec=42\n" && workers.err.empty(),
+                  abi + " pthread, fork, pipe, IEC execve and waitpid (code " +
+                  std::to_string(workers.code) + ", stderr " + workers.err + ")");
+            direct.cmd = "./" + abi + "-pie";
+            direct.env = {"IEC_SYSROOT=" + direct.cwd, "IEC_LINUX_ROOT=./" + abi + "-root",
+                          "EXPECT_ARGV0=" + direct.cmd, "QEMU_VERSION=1"};
+            direct.args = {"a b"};
+            const Result pie = Run(direct, 5000);
+            Check(pie.exited && pie.code == 37 && pie.out == "hello a b\n" && pie.err.empty(),
+                  "SpawnQemu preserves -0, arguments and " + abi + " root (code " +
+                  std::to_string(pie.code) + ", stderr " + pie.err + ")");
+            direct.cmd = "./" + abi + "-workers";
+            direct.env = {"IEC_SYSROOT=" + direct.cwd, "IEC_LINUX_ROOT=./" + abi + "-root"};
+            direct.args = {"exec"};
+            direct.timeout_ms = 15000;
+            const Result tree = Run(direct, 17000);
+            Check(tree.exited && tree.code == 0 && tree.out == workers.out && tree.err.empty(),
+                  "SpawnQemu " + abi + " threads, fork and nested exec via linux (code " +
+                  std::to_string(tree.code) + ", stderr " + tree.err + ")");
+        }
+        iec::ExecOptions probe;
+        probe.cwd = fixture;
+        probe.cmd = "./bin/sigsys-probe";
+        probe.env = {"IEC_SYSROOT=" + probe.cwd, "IEC_LINUX_ROOT=./musl-root"};
+        const Result quiet = Run(probe, 5000);
+        Check(quiet.exited && quiet.code == 0 && quiet.out == "SIGSYS OK\n" && quiet.err.empty(),
+              "SIGSYS in constructor and guest returns ENOSYS, guest raise delivered (code " +
+              std::to_string(quiet.code) + ", stderr " + quiet.err + ")");
+        probe.env.push_back("IEC_SIGSYS_TRACE=1");
+        const Result traced = Run(probe, 5000);
+        const std::string trace = "[exec] SIGSYS syscall=" + std::to_string(SYS_getpgid) + "\n";
+        Check(traced.exited && traced.code == 0 && traced.out == "SIGSYS OK\n" &&
+              traced.err == trace + trace + trace + trace,
+              "SIGSYS trace only for the four denied calls (code " +
+              std::to_string(traced.code) + ", stderr " + traced.err + ")");
+
+        iec::ExecOptions shell;
+        shell.cwd = fixture;
+        shell.cmd = "/bin/sh";
+        shell.env = {"IEC_SYSROOT=" + shell.cwd, "LD_PRELOAD=" + shell.cwd + "/exec-shim.so",
+                     "PATH=" + shell.cwd + "/bin:/usr/bin:/bin"};
+        shell.args = {"./smoke.sh"};
+        shell.timeout_ms = 30000;
+        const Result smoke = Run(shell, 32000);
+        Check(smoke.exited && smoke.code == 0 && smoke.err.empty() &&
+              smoke.out.find("PASS missing guest root") != std::string::npos &&
+              smoke.out.find("PASS ./musl-no-pie a b (exit 37)") != std::string::npos &&
+              smoke.out.find("PASS ./glibc-pie a b (exit 37)") != std::string::npos &&
+              smoke.out.find("PASS ./glibc-no-pie a b (exit 37)") != std::string::npos,
+              "shell via IEC exec shim runs both launch paths after SIGSYS test (code " +
+              std::to_string(smoke.code) + ", stderr " + smoke.err + ")");
+        options.args = {"--root", "./musl-root", "./musl-workers", "cancel"};
+        options.timeout_ms = 1500;
+        const Result cancelled = Run(options, 6000);
+        int remote = -1;
+        Check(std::sscanf(cancelled.out.c_str(), "ready %d", &remote) == 1 &&
+              remote > 1 && cancelled.exited && cancelled.timed_out,
+              "deadline terminates a guest waiting for an IEC exec child");
+        for (int i = 0; remote > 1 && i < 100 && kill(remote, 0) == 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        Check(remote > 1 && kill(remote, 0) < 0 && errno == ESRCH,
+              "nested guest also exited after the deadline");
     }
 
     // The server blocks SIGTERM/SIGINT in its event loop on purpose (a second

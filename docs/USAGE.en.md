@@ -49,6 +49,16 @@ Read a spreadsheet with `pd.read_excel("data.xlsx", engine="openpyxl")`. If file
 
 Starting with runtime `a4e2a91c8196`, bundled setuptools 84.2.1 no longer provides the top-level `pkg_resources` module. Update scripts that depend on it to use `importlib.metadata.version("numpy")` for package versions and `importlib.resources.files()` for package resources.
 
+<a id="linux-user"></a>
+
+## Run ARM64 Linux programs
+
+In Standard mode, ask the agent to use `pocket-harness-linux` to check whether the installed build can run the ARM64 Linux program `./hello` in your workspace. The skill tells the agent to check for the bundled `linux` launcher first. Chat mode does not load local skills.
+
+ARM64 builds include QEMU. Use `linux ./hello` for a readable, static non-PIE executable. Supply the matching ARM64 loader and libraries for dynamic programs, for example `linux --root ./alpine ./alpine/bin/busybox echo hello`. Only run trusted programs. The library prefix `--root` leaves file and network access unrestricted by QEMU.
+
+[On-device tests](VALIDATION.md#linux-user-device) passed with the explicit launcher for musl, glibc, BusyBox shell and pigz. Executable files also support `./hello` or `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`. Direct execution failed on the earlier build. The fix awaits device verification. See [examples and limitations](LINUX-USER-MVP.md) (Chinese).
+
 <a id="wasm"></a>
 
 ## Build and run WebAssembly in the terminal (ARM64)

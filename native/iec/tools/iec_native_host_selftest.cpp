@@ -87,7 +87,7 @@ std::string TempDir() {
 
 // 一个“看起来像可执行 ELF”的 64 字节文件头：magic 正确、e_machine 是本机架构。
 // ResolveKind() 只读头部，所以不需要拼出能真正加载的完整 ELF。
-std::string ElfHeaderBytes() {
+std::string ElfHeaderBytes(uint16_t machine = HOST_ARCH) {
     std::string bytes(64, '\0');
     bytes[0] = '\x7f';
     bytes[1] = 'E';
@@ -96,8 +96,8 @@ std::string ElfHeaderBytes() {
     bytes[4] = 2;   // ELFCLASS64
     bytes[5] = 1;   // ELFDATA2LSB
     bytes[6] = 1;   // EV_CURRENT
-    bytes[18] = static_cast<char>(HOST_ARCH & 0xff);
-    bytes[19] = static_cast<char>((HOST_ARCH >> 8) & 0xff);
+    bytes[18] = static_cast<char>(machine & 0xff);
+    bytes[19] = static_cast<char>((machine >> 8) & 0xff);
     return bytes;
 }
 
@@ -143,6 +143,28 @@ void TestResolveKind(const std::string& dir) {
 
     // 普通 ELF 不能因为“文件开头可读”被误判成启动器；fork=1、exec=2 时应走 kExec。
     Check(ResolveKind(elf) == LaunchKind::kExec, "普通 ELF 判为 kExec，而不是 kSo");
+
+    constexpr ExecHost phone{EM_AARCH64, true};
+    const std::string guest = dir + "/aarch64";
+    Check(WriteFile(guest, ElfHeaderBytes(EM_AARCH64)), "构造 ARM64 ELF 头");
+    setCaps(0x11032);  // fork=1, exec=0, jit=3: used to enter kLoader on device.
+    Check(ResolveKindForHost(guest, phone) == LaunchKind::kQemu_aarch64,
+          "ARM64 鸿蒙允许可执行映射时，直接执行 ELF 仍走 QEMU");
+    Check(ResolveKindForHost(guest, {EM_AARCH64, false}) == LaunchKind::kLoader,
+          "相同能力字下保留 Linux 宿主的 loader 路由");
+    Check(ResolveKindForHost(launcher, phone) == LaunchKind::kSo &&
+          ResolveKindForHost(script, phone) == LaunchKind::kShebang,
+          "ARM64 鸿蒙优先解析启动器和脚本");
+    setCaps(0x11112);
+    Check(ResolveKindForHost(guest, phone) == LaunchKind::kQemu_aarch64,
+          "ARM64 鸿蒙仅系统路径可执行时仍走 QEMU");
+    setCaps(kCapsWithFork);
+    Check(ResolveKindForHost(guest, phone) == LaunchKind::kQemu_aarch64 &&
+          ResolveKindForHost(guest, {EM_AARCH64, false}) == LaunchKind::kExec,
+          "exec 探测值不改变 ARM64 鸿蒙路由，Linux 宿主仍可直接执行");
+    Check(WriteFile(guest + ".iecso", "invalid\n") &&
+          ResolveKindForHost(guest, phone) == LaunchKind::kUnexecutable,
+          "错误 sidecar 不回退到 QEMU");
 
     // 无 fork 时普通 ELF 会落到 qemu 路线（现有行为）；这里只钉住“不是 kSo”。
     setCaps(kCapsNoFork);

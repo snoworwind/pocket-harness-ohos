@@ -19,6 +19,7 @@
 #   ./build-all-native-linux.sh --list-steps          # 列出全部阶段名称
 #   ./build-all-native-linux.sh --from-step node      # 从指定阶段起继续/重跑（配合 --force 可强制重跑）
 #   ./build-all-native-linux.sh --only-step rust-tools # 仅运行单个阶段（自动忽略该阶段 .done）
+#   LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so   # 容器内无 Docker 时传入外部隔离构建的库
 #   ./build-all-native-linux.sh --force               # 忽略已完成标记强制重跑
 # ==============================================================================
 set -euo pipefail
@@ -77,6 +78,7 @@ ALL_STEPS=(
   cli-c-tools
   go-tools
   rust-tools
+  linuxuser
   sync-libs
   libreoffice
   pack
@@ -248,7 +250,7 @@ run_step() {
   # 重跑失败时不能沿用旧的成功标记；打包依赖所有编译结果。
   rm -f -- "$stamp" "$STATE_DIR/pack.done"
   case "$name" in
-    node|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools)
+    node|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser)
       rm -f -- "$STATE_DIR/sync-libs.done" ;;
   esac
   log "开始阶段: $name"
@@ -807,13 +809,28 @@ step_rust_tools() {
     bash "$PROJECT/native/iec/scripts/optional/build_bat.sh" || die "build_bat 失败"
 }
 
+step_linuxuser() {
+  export_build_env
+  local dest="$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/libqemu-aarch64.so"
+  local lib="${LINUXUSER_PREBUILT:-}" out
+  if [[ -z "$lib" ]]; then
+    command -v docker >/dev/null || die "请在外层运行 build_linuxuser.sh 并通过 LINUXUSER_PREBUILT 传入 libqemu-aarch64.so，详见 docs/BUILD.md"
+    out=$(mktemp -d "$NATIVE_ROOT/linuxuser.XXXXXXXX")
+    run_logged build-linuxuser env LINUXUSER_OUT="$out" \
+      bash "$PROJECT/native/iec/scripts/optional/build_linuxuser.sh" || die "QEMU 隔离构建失败"
+    lib="$out/libqemu-aarch64.so"
+  fi
+  bash "$PROJECT/scripts/check-linuxuser.sh" "$lib" readelf
+  install -Dm644 "$lib" "$dest"
+}
+
 step_sync_libs() {
   export_build_env
   local proj_libs="$PROJECT/native/iec/platform/ohos/har/libs/arm64-v8a"
   local dest_libs="$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a"
   mkdir -p "$dest_libs"
 
-  # 同步 $proj_libs 中的库，同时排除直接产出到 $dest_libs 的 libnode/librg/libbatcmd，避免旧残留覆盖新产物
+  # 直接产出到 $dest_libs 的库不从 HAR 同步，避免旧残留覆盖新产物。
   shopt -s nullglob
   local so_files=("$proj_libs"/*.so*)
   shopt -u nullglob
@@ -822,7 +839,7 @@ step_sync_libs() {
     for f in "${so_files[@]}"; do
       base="$(basename "$f")"
       case "$base" in
-        libnode.so|librg.so|libbatcmd.so) continue ;;
+        libnode.so|librg.so|libbatcmd.so|libqemu-aarch64.so) continue ;;
       esac
       cp -af "$f" "$dest_libs/$base"
     done
@@ -839,7 +856,7 @@ step_sync_libs() {
     libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so
     libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so
     libxzcmd.so libzstdcmd.so
-    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so
+    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so
   )
   local missing=()
   for lib in "${expected_libs[@]}"; do
