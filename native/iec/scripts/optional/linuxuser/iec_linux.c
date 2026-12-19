@@ -1,4 +1,5 @@
 /* One invocation in a disposable IEC command process. Trusted guests only. */
+#include "iec_guest.h"
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -19,7 +20,8 @@ int qemu_entry(int argc, char **argv);
 int iec_linux_interp_fd = -1;
 const char *iec_guest_argv0;
 static char launcher[PATH_MAX];
-static char guest_root[PATH_MAX];
+char iec_guest_root[PATH_MAX];
+int iec_map_root_owner;
 extern int iec_private_execve(const char *, char *const [], char *const []);
 int iec_guest_exec(const char *, char **, char **);
 
@@ -123,7 +125,7 @@ static int open_loader(const char *prefix, const char *interp)
     char path[PATH_MAX], resolved[PATH_MAX];
     size_t n = strlen(prefix);
     if (snprintf(path, sizeof(path), "%s%s", prefix, interp) >= (int)sizeof(path) ||
-        !realpath(path, resolved) || strncmp(resolved, prefix, n) || resolved[n] != '/') {
+        !iec_fs_realpath(path, resolved) || strncmp(resolved, prefix, n) || resolved[n] != '/') {
         return -1;
     }
     int fd = open(resolved, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
@@ -134,12 +136,34 @@ static int open_loader(const char *prefix, const char *interp)
     return fd;
 }
 
+/* IEC executes validated ELF images as data on noexec filesystems. Only
+ * relax X_OK for a readable, supported guest executable, never a directory. */
+int iec_guest_access(int d, const char *path, int mode, int flags)
+{
+    int rc = iec_fs_faccessat(d, path, mode, flags);
+    if (!rc || !(mode & X_OK) || (errno != EACCES && errno != EPERM) ||
+        (flags & AT_SYMLINK_NOFOLLOW)) return rc;
+    int saved = errno;
+    char interp[INTERP_SIZE] = {0}, buf[PATH_MAX];
+    const char *p = iec_guest_open_path(d, path, 0, buf);
+    if (p && !iec_fs_faccessat(d, path, (mode & ~X_OK) | R_OK, flags)) {
+        int fd = openat(d, p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) {
+            int ok = valid_guest(fd, interp);
+            close(fd);
+            if (ok) return 0;
+        }
+    }
+    errno = saved;
+    return -1;
+}
+
 /* The IEC shim starts the fixed linux launcher and becomes its wait proxy.
  * No guest filename is ever used as the service command. */
 int iec_guest_exec(const char *file, char **args, char **env)
 {
     char resolved[PATH_MAX], interp[INTERP_SIZE] = {0};
-    if (!realpath(file, resolved)) return -1;
+    if (!iec_fs_realpath(file, resolved)) return -1;
     int fd = open(resolved, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return -1;
     int ok = valid_guest(fd, interp);
@@ -149,7 +173,7 @@ int iec_guest_exec(const char *file, char **args, char **env)
         return -1;
     }
     if (interp[0]) {
-        if (!guest_root[0] || (fd = open_loader(guest_root, interp)) < 0) {
+        if (!iec_guest_root[0] || (fd = open_loader(iec_guest_root, interp)) < 0) {
             errno = ENOENT;
             return -1;
         }
@@ -162,7 +186,7 @@ int iec_guest_exec(const char *file, char **args, char **env)
     size_t argc = 0, envc = 0;
     while (args[argc]) ++argc;
     while (env[envc]) ++envc;
-    char **av = calloc(argc + 7, sizeof(*av));
+    char **av = calloc(argc + 8, sizeof(*av));
     char **ep = calloc(envc + 3, sizeof(*ep));
     if (!av || !ep) {
         free(av);
@@ -172,9 +196,10 @@ int iec_guest_exec(const char *file, char **args, char **env)
     }
     size_t n = 0;
     av[n++] = launcher;
-    if (guest_root[0]) {
+    if (iec_map_root_owner) av[n++] = (char *)"--map-root-owner";
+    if (iec_guest_root[0]) {
         av[n++] = (char *)"--root";
-        av[n++] = guest_root;
+        av[n++] = iec_guest_root;
     }
     av[n++] = (char *)"--argv0";
     av[n++] = argc ? args[0] : (char *)"";
@@ -216,18 +241,20 @@ static int run_guest(int argc, char **argv, const char *libdir)
         launcher[0] = 0;
     }
     if (argc < 2 || !argv[1][0] || argv[1][0] == '-') {
-        fprintf(stderr, "usage: linux [--root DIR] ./program [args...]\n");
+        fprintf(stderr, "usage: linux [--clean-env] [--map-root-owner] [--root DIR] ./program [args...]\n");
         return 2;
     }
     if (libdir) {
         struct stat st;
-        if (!realpath(libdir, guest_root) || !strcmp(guest_root, "/") ||
-            stat(guest_root, &st) || !S_ISDIR(st.st_mode)) {
+        if (!realpath(libdir, iec_guest_root) || !strcmp(iec_guest_root, "/") ||
+            stat(iec_guest_root, &st) || !S_ISDIR(st.st_mode)) {
             fprintf(stderr, "linux: invalid guest library root: %s\n", libdir);
             return 1;
         }
     }
-    int fd = open(argv[1], O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    char program[PATH_MAX];
+    int fd = iec_fs_realpath(argv[1], program) ?
+        open(program, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : -1;
     if (fd < 0) {
         fprintf(stderr, "linux: %s: %s\n", argv[1], strerror(errno));
         return 1;
@@ -237,13 +264,13 @@ static int run_guest(int argc, char **argv, const char *libdir)
         close(fd);
         return 1;
     }
-    if (interp[0] && !guest_root[0]) {
+    if (interp[0] && !iec_guest_root[0]) {
         fprintf(stderr, "linux: %s requires --root DIR or IEC_LINUX_ROOT containing %s\n", argv[1], interp);
         close(fd);
         return 1;
     }
-    if (interp[0] && (iec_linux_interp_fd = open_loader(guest_root, interp)) < 0) {
-        fprintf(stderr, "linux: missing or invalid AArch64 loader: %s%s\n", guest_root, interp);
+    if (interp[0] && (iec_linux_interp_fd = open_loader(iec_guest_root, interp)) < 0) {
+        fprintf(stderr, "linux: missing or invalid AArch64 loader: %s%s\n", iec_guest_root, interp);
         close(fd);
         return 1;
     }
@@ -256,18 +283,34 @@ static int run_guest(int argc, char **argv, const char *libdir)
         }
     }
     *out = NULL;
-    return iec_qemu_main(argc, argv, fd, interp[0] ? guest_root : "");
+    iec_guest_foreground();
+    return iec_qemu_main(argc, argv, fd, iec_guest_root);
 }
 
 /* #IECSOv2 launcher, also used by the guest exec bridge. */
 int iec_linux_main(int argc, char **argv)
 {
     const char *libdir = getenv("IEC_LINUX_ROOT");
-    if (argc >= 4 && !strcmp(argv[1], "--root")) {
-        libdir = argv[2];
-        argv[2] = argv[0];
-        argv += 2;
-        argc -= 2;
+    while (argc >= 3) {
+        int skip;
+        if (!strcmp(argv[1], "--clean-env")) {
+            unsetenv("NODE_OPTIONS");
+            unsetenv("NODE_PATH");
+            unsetenv("PYTHONHOME");
+            unsetenv("PYTHONPATH");
+            skip = 1;
+        } else if (!strcmp(argv[1], "--map-root-owner")) {
+            iec_map_root_owner = 1;
+            skip = 1;
+        } else if (argc >= 4 && !strcmp(argv[1], "--root")) {
+            libdir = argv[2];
+            skip = 2;
+        } else {
+            break;
+        }
+        argv[skip] = argv[0];
+        argv += skip;
+        argc -= skip;
     }
     if (argc >= 4 && !strcmp(argv[1], "--argv0")) {
         iec_guest_argv0 = argv[2];

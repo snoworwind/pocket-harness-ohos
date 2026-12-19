@@ -2,11 +2,11 @@
 
 ARM64 版默认内置 QEMU 11.2.0 Linux User，使用 TCI 解释执行，无需 JIT 或独立 Linux 内核。应用不附带客户程序的 musl、glibc 或完整发行版。x86_64 模拟器包不包含该命令。
 
-[真机报告](VALIDATION.md#linux-user-device)验证了显式 `linux` 入口。旧包中直接执行 ELF 会误入旧加载器，修复后仍需在真机复测。两代包的运行时清单版本相同，无法凭目录名判定是否已更新 IEC 服务。
+[真机复测](VALIDATION.md#linux-user-device)确认静态、musl、glibc 样例可显式调用和直接执行。原生库随 HAP 加载，单独更新它不会改变运行时目录名。下文的链接、软终端和新参数已在隔离 Docker 中验证，仍需真机验收。
 
 ## 1. 运行程序
 
-只运行来源可信的程序及其配套库。**QEMU 与应用共享文件访问权限，`--root` 只指定客户库目录。** 客户程序能读写当前工作目录，也可能接触应用可访问的其他文件、环境和网络。没有单独的内存、线程或进程数配额。
+只运行来源可信的程序及其配套库。**QEMU 与应用共享文件访问权限，`--root` 提供客户库和命令的查找前缀，工作目录保持不变。** 客户程序能读写当前工作目录，也可能接触应用可访问的其他文件、环境和网络。没有单独的内存、线程或进程数配额。
 
 ```sh
 # 静态非 PIE 程序只需可读
@@ -29,9 +29,37 @@ linux --root ./debian ./debian/bin/hello
 | `/lib/ld-musl-aarch64.so.1` | `lib/ld-musl-aarch64.so.1`，可用配套 musl 的 libc.so 实体文件 |
 | `/lib/ld-linux-aarch64.so.1` | `lib/ld-linux-aarch64.so.1` 和同版本的 `lib/libc.so.6` |
 
-加载器须为 DIR 内的 AArch64 ET_DYN，建议复制实体文件。绝对符号链接常指向设备上的错误位置。不要把 DIR 设为 `/`，也不要改动 IEC 自身的 `IEC_SYSROOT`。其他依赖放在 DIR 的 `lib`、`usr/lib`、`lib/aarch64-linux-gnu` 或 `usr/lib/aarch64-linux-gnu`。不同 libc 分目录存放。真机测试的 Debian pigz 还需要 `libm.so.6`、`libpthread.so.0` 和 `libz.so.1`。
+加载器须为 DIR 内的 AArch64 ET_DYN，解析链接后的文件也必须在 DIR 内。不要把 DIR 设为 `/`，也不要改动 IEC 自身的 `IEC_SYSROOT`。其他依赖放在 DIR 的 `lib`、`usr/lib`、`lib/aarch64-linux-gnu` 或 `usr/lib/aarch64-linux-gnu`。不同 libc 分目录存放。真机测试的 Debian pigz 还需要 `libm.so.6`、`libpthread.so.0` 和 `libz.so.1`。
 
-启动动态程序时清除继承的 `LD_*` 配置并为客户设置库搜索路径。客户加载器处理依赖、重定位及 dlopen。未指定 DIR 或加载器无效时，入口会直接报错。若已进入加载器，按 stderr 里缺失的文件名补齐依赖。QEMU 映射已有绝对路径，对常用库目录及加载器配置强制加前缀。其他路径仍可能访问宿主文件。
+启动动态程序时清除继承的 `LD_*` 配置并为客户设置库搜索路径。客户加载器处理依赖、重定位及 dlopen。未指定 DIR 或加载器无效时，入口会直接报错。若已进入加载器，按 stderr 里缺失的文件名补齐依赖。QEMU 会优先查找 DIR 下已有的绝对路径。对 `/lib/`、`/usr/lib/`、`/usr/local/lib/`、加载器配置以及 `/bin/`、`/usr/bin/` 下的路径，指定 DIR 后固定加此前缀。程序自身的入口路径仍相对当前目录解析。其他路径仍可能访问宿主文件。
+
+### 链接与软件包
+
+从宿主和客户程序都使用正常的链接名。比如保留 `usr/lib/libz.so.1 -> libz.so.1.3.1` 即可。新建链接使用相对目标，目标留在所属的客户目录或工作目录内。已有的 IEC 绝对链接仅在 DIR 内按客户路径解读，例如 Alpine 的 `bin/sh -> /bin/busybox`。链接循环会报错。保持宿主文件名和内部标记由 IEC 管理。
+
+在独立临时目录安装已验签的包时，可以为本次命令显式加 `--map-root-owner`。它只把客户 `chown` 请求中的 UID 0 和 GID 0 分别映射到应用的有效用户和组，并传递给经 IEC 启动的客户子进程。已有属主匹配时省去重复设置。进程身份、文件属性查询和其他属主请求不变，权限不足仍会失败。该选项作用于整个命令，请在单独的安装目录使用。
+
+以下示例假定已有来自同一 Alpine 分支的 ARM64 基础目录、发行版公钥和本地包。外层 `linux --root` 负责加载程序，内层 `apk --root` 指定包数据库和文件的写入位置。只在全新的临时目录使用 `--initdb`。
+
+```sh
+base="$PWD/alpine"
+db="$(mktemp -d "$PWD/apk-test.XXXXXX")" || exit 1
+guest_apk() {
+  linux --map-root-owner --root "$base" "$base/sbin/apk" \
+    --root "$db" --keys-dir "$base/etc/apk/keys" --no-network "$@"
+}
+guest_apk verify "$PWD"/packages/musl-1*.apk "$PWD"/packages/make-*.apk &&
+guest_apk --initdb --no-scripts add "$PWD"/packages/musl-1*.apk "$PWD"/packages/make-*.apk &&
+guest_apk audit --system &&
+linux --root "$base" "$db/usr/bin/gmake" --version
+```
+
+检查标准错误、安装目录及链接。测试完成后用 `guest_apk --no-scripts del make musl` 卸载。完整发行版、设备节点、挂载及需要系统特权的安装脚本均不在验证范围。
+
+### Make 与语言运行时
+
+- Make 的复杂配方默认找 `/bin/sh`。在 DIR 中准备 `bin/sh` 和需要的 `usr/bin/env`，使用相应的 ARM64 ELF 或链接。也可以显式传 `make SHELL="$PWD/tools/sh"`。GCC 的 `--sysroot` 单独指定编译时的头文件和库。
+- 默认继承宿主的 Node 和 Python 设置。用 `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` 或 `linux --clean-env --root ./alpine ./alpine/usr/bin/python3 -I -B app.py`，仅为本次启动移除 `NODE_OPTIONS`、`NODE_PATH`、`PYTHONHOME`、`PYTHONPATH`。保留 `PATH`、工作目录和 IEC 通信配置。这个选项不提供 WebAssembly。
 
 ### BusyBox Shell 和管道
 
@@ -44,11 +72,11 @@ linux --root ./alpine ./alpine/bin/busybox sh -c \
   'exec ./alpine/usr/bin/scanelf -i ./alpine/bin/busybox'
 ```
 
-完整 Alpine 用户空间、交互式作业控制和 GCC、Make、Rust 等工具链仍待验证。
+软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。交互式作业控制和 Rust 工具链仍待验证。
 
 ### 直接执行
 
-有执行权限时，也可直接调用程序。显式运行不要求执行位。下面三条命令对应真机报告中的失败样例，供修复后复测。
+有执行权限时，也可直接调用程序。显式运行不要求执行位。以下三种入口均已通过真机复测。
 
 ```sh
 chmod +x ./static/bin/busybox ./alpine/bin/busybox ./debian/bin/hello
@@ -129,4 +157,6 @@ node scripts/runtime-manifest.mjs check
 1. 将 Docker 输出的 `hello`、`musl-root`、`musl-pie`、`musl-no-pie`、`musl-workers` 和 [smoke.sh](../tests/linux-user/smoke.sh) 放在同一工作目录，运行 `sh smoke.sh`。示例包只含自编译的 musl 测试库和许可证。宿主回归另有 glibc 样例。
 2. 确认静态程序打印 `hello`、动态程序保留带空格参数并退出 37。无库目录时，动态程序应报 `IEC_LINUX_ROOT` 并退出 1。再测错误架构、普通文本和缺少加载器，确认后续命令仍可运行。
 3. 用上文三种真机样例分别比较显式和直接执行的 stdout、stderr 与退出码。确认不再进入旧 Loader，检查主应用和下一条命令仍可用。
-4. 分开记录短命令端到端耗时和持续计算性能。将真机测试结果及尚未覆盖的范围写入[验证记录](VALIDATION.md#linux-user-device)。
+4. 在独立目录用相对链接测试宿主和客户双向访问，确认枚举不暴露内部标记。复测 APK 安装、签名和文件校验、实际升级及卸载，检查日志和残留文件。用默认 Shell 跑含 `&&` 与重定向的 Make 配方。
+5. 同一软 PTY 下检查 `isatty`、`tcgetattr`、尺寸和 `SIGWINCH`，复测 Vim、回显、Ctrl+C 和退出后终端恢复。固定脚本与参数，分别比较四个宿主变量的影响。
+6. 分开记录短命令端到端耗时和持续计算性能。将真机测试结果及尚未覆盖的范围写入[验证记录](VALIDATION.md#linux-user-device)。

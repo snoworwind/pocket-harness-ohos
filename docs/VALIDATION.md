@@ -4,6 +4,28 @@
 
 <a id="linux-user-device"></a>
 
+## 2026-12-19 · ARM64 Linux User 真机复测与后续修复
+
+### 已验证的真机基线
+
+依据用户提供的综合测试报告，改进版 QEMU 库大小为 6,636,576 字节，SHA-256 前缀为 `71734bc2156c0bc0`。报告未记录两次安装的完整 HAP 摘要。以下结果对应修复直接分派后的版本。
+
+- 静态 BusyBox、Alpine musl BusyBox 和 Debian glibc Hello 的显式启动与直接执行均通过。90 次短任务全部符合预期。宿主 Python 和 Node 调用客户程序、静态 BusyBox 经 glibc pigz 再到 musl BusyBox 的 1 MiB 管道均通过。保留 `uname -sm` 返回 `HarmonyOS aarch64`。
+- 使用手工解包且补齐库别名的独立 SDK，GCC / G++ 14.2.0、Binutils 2.44、GNU Make 4.4.1 完成动态 C、静态非 PIE C 和 C++17 混合项目构建。混合程序输出 42，`make -j2`、`make -q` 和增量编译通过。复杂配方当时需指定可用的 `SHELL`。
+- Linux CPython 3.12.16 的 SQLite、回环通信和 HTTPS 通过。Node.js 22.24.0 在清除两个 Node 变量并调整脚本后以 `--jitless` 启动，能执行 JS 和调用子程序。无法据此判定首次 Undici 报错的唯一原因，未验证 Node Fetch。
+- APK 2.14.9 更新索引和验签成功，安装 musl 与 Make 返回 2。报告记录了库链接缺失、链接创建被拒及目录权限更新错误。软终端中 Ctrl+C、Vim 编辑和保存可用，终端识别、属性和尺寸查询失败。
+
+### 本次改动，Docker 已验证，真机未验收
+
+- 新建 Ubuntu 24.04 隔离容器，只读挂载 SDK，校验依赖后断网编译。IEC 宿主 137 项通过，文件系统 15 项中跳过 1 项，基础会话 31 项、QEMU 集成会话 48 项通过。
+- [客户探针](../tests/linux-user/guest-io.c)覆盖 musl 和 glibc。通过目录 fd 双向读写相对链接、枚举、改名、删除、模式更新、拒绝越界与循环。加载器、DT_NEEDED、dlopen 使用 IEC 标记别名。相同参数分别注入四个宿主变量，验证 `--clean-env` 只清除指定变量并保留 IEC 通信和 PATH。普通用户下，默认改属主到 0 被拒，`--map-root-owner` 映射到自身，其他未授权属主变更仍被拒。
+- 用 [IEC 软 PTY 驱动](../tests/linux-user/soft-pty.c) 确认测试描述符是服务端套接字。两种 libc 均通过 `isatty`、前台进程组、回显标志切换与恢复、24×80 到 31×99 的尺寸变化、SIGWINCH、Ctrl+C 和 fd 被管道复用后不再识别为终端。
+- 以非 root 用户运行官方 Alpine 3.22.2 ARM64 minirootfs 中的 apk 2.14.9。按官方 SHA-256 核对基础包，将解包链接以 IEC 标记保存。未映射属主时，跟踪到三次目录 `fchownat(..., 0, 0, 0)` 返回 EPERM，`apk --no-chown` 仍可出现该问题。此时即使退出 0 也不能判定成功。
+- 在独立临时目录用 [映射选项](LINUX-USER-MVP.md#链接与软件包)、发行版密钥和离线签名索引，禁用安装脚本。从 v3.21 安装 musl 1.2.5-r12 和 Make 4.4.1-r2，切换至 v3.22 后实际升级到 1.2.5-r13 和 4.4.1-r3。包验签和 `apk audit --system` 通过。库别名、`gmake`、默认 `/bin/sh` 执行含 `&&` 和重定向的配方、`/usr/bin/env` 嵌套调用通过。卸载后包数为零，安装目录未残留 IEC 标记。
+- WSL 回归 468 项通过，4 项因缺少宿主版 `harmony_image.node` 跳过。两组 fetch 测试、内置技能发现与启动器检查、清单、敏感信息及历史扫描通过。对固定 QEMU 源码重新应用补丁（零模糊匹配），与编译输入逐文件一致。
+- Hvigor clean 和 SDK 验签通过，仍为 0.2.3.2（27），调试签名身份未变。与本轮修改前的 HAP 相比，267 个原生文件中只有 `libqemu-aarch64.so` 改变，大小为 6,660,896 字节，SHA-256 为 `9bfa37344a7d3f28e9cef625bbe45e035bf6881cb1721849b4b89355c22e71c5`。另更新了内置 Linux 技能。沿用原终端库与六份运行时归档，清单仍为 `0.3.0-rc.2-aab5644921e1`。签名和未签名 HAP 的 408 个共有条目大小和 CRC 一致，发布资产及两包审计均通过。
+- 真机仍需复测上述安装流程、Make 默认 Shell、软 PTY 下的 Vim 与退出后回显，以及固定脚本下 Linux 版 Node 和 Python 的变量影响。未验证完整发行版或特权安装脚本。
+
 ## 2026-12-19 · 0.2.3.2 ARM64 Linux User 真机实测（修复前）
 
 以下结果来自用户提供的真机记录。运行时为 `0.3.0-rc.2-aab5644921e1`，`libqemu-aarch64.so` 为 6,636,576 字节。测试程序和配套库来自自制样例、Alpine 3.22.2 和 Debian 12 的 ARM64 发行包。测试后已清理工作区样例。
@@ -29,14 +51,14 @@
 
 这些样例验证了可观察行为。完整 POSIX execve 语义、完整 Alpine 用户空间和 GCC、Make、Rust 工具链均未验收。
 
-## 2026-12-19 · ARM64 默认内置 QEMU，修复直接执行分派，待真机复测
+## 2026-12-19 · ARM64 默认内置 QEMU，修复直接执行分派
 
 - 旧版在同架构、能 fork、JIT 探测值大于零时可能先选 `kLoader`。日志与该路径一致。x86_64 宿主上的 ARM64 样例天然走异构路径，原回归未覆盖。现保留脚本、启动器及 sidecar 检查，ARM64 鸿蒙上的普通 AArch64 ELF 直接走 `SpawnQemu`。未修改客户 `uname`。
 - 在全新 Ubuntu 24.04 Docker 中只读挂载 SDK，校验源码后断网构建。IEC 原生宿主 137 项通过，含同架构的 exec 与 JIT 组合。文件系统 shim 15 项中跳过 1 项，无失败。基础会话 31 项、含 QEMU 会话 48 项全部通过。[smoke.sh](../tests/linux-user/smoke.sh) 经实际 IEC shim 测试静态、musl 和 glibc、缺库目录报错及后续命令。
 - 新增 `linuxuser` 阶段，实测预编译输入通过校验并使旧同步、打包标记失效。ARM64 缺库、错误架构、缺任一有效入口均在改写输出前终止，x86_64 部分打包清除旧库。独立 ARM64 打包生成 71 个命令，与当前清单的命令列表相同，269 项资产审计通过。复用与应用一致的字体和图像扩展后，五份归档逐字节一致，`wasm-bridge.tar.zst` 解压后相同，压缩字节不同导致临时清单版本不同。未从头重跑全部 21 个阶段。
 - Windows Hvigor 干净构建和签名通过。与修复前的 0.2.3.2 HAP 逐项核对，原生库中仅 `libiec_server.so` 有变化，同时更新了内置导航、Linux 技能、许可声明及其 ArkTS 文件清单。新服务 SHA-256 为 `c78dee3d5ebb1819a40dde8ea7f39b29fda87a7bddd1bbb704ce9da2286c1dc2`。本轮复编的 QEMU 字节与原库有差异，仅用作验证。交付包沿用真机测试的 QEMU（SHA-256 `71734bc2156c0bc0583190729a3ad1fc0cea65d3135b90edc0eb4cd803f53117`）、原 NCP、上版终端库和六份运行时归档。SDK 验签、调试 Profile、资源及两种 HAP 的发布审计通过。
 - WSL 宿主回归 468 项通过，4 项因没有宿主版图像扩展跳过。两组 fetch 测试、SBOM 测试和清单校验通过。实际随包 DSH 发现 5 个内置技能，可读取 Linux 技能。启动器检查覆盖缺失、同名命令遮蔽和命中内置命令三种情况。
-- 修复包尚未在手机上复测。按[直接执行](LINUX-USER-MVP.md#直接执行)重试三个失败样例，对比显式入口，检查 stdout、stderr 和退出码。更新前后清单版本一致，应用需要加载新服务库后再验证。
+- 后续[真机复测](#linux-user-device)确认三个直接执行样例均通过。更新前后清单版本一致，应用需要加载新服务库后再验证。
 
 ## 2026-12-19 · 0.2.3.2 内置 Linux 技能，真机未验收
 

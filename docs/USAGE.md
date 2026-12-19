@@ -55,9 +55,9 @@ Matplotlib 默认使用 Agg，调用 `plt.savefig("chart.png")` 保存图像。t
 
 在标准模式下，可以让 Agent “用 `pocket-harness-linux` 检查能否运行工作区里的 ARM64 Linux 程序 `./hello`”。技能会提示 Agent 先检查当前安装是否包含 `linux` 命令。聊天模式不加载本地技能。
 
-ARM64 版默认内置 QEMU。静态非 PIE 程序用 `linux ./hello`，文件可读即可。动态程序需另备同一发行版的 ARM64 加载器和依赖库，例如 `linux --root ./alpine ./alpine/bin/busybox echo hello`。只运行可信程序，`--root` 指定库目录，不限制文件和网络访问。
+ARM64 版默认内置 QEMU。静态非 PIE 程序用 `linux ./hello`，文件可读即可。动态程序需另备同一发行版的 ARM64 加载器和依赖库，例如 `linux --root ./alpine ./alpine/bin/busybox echo hello`。只运行可信程序，`--root` 指定库和客户命令的查找前缀，保留当前工作目录和应用的文件、网络访问权限。
 
-[真机测试](VALIDATION.md#linux-user-device)已通过显式调用、musl、glibc、BusyBox Shell 和 pigz。带执行权限的程序也可直接写成 `./hello` 或 `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`。旧包的直接执行有误，修复后待真机复测。详见[用法和限制](LINUX-USER-MVP.md)。
+[真机复测](VALIDATION.md#linux-user-device)已通过静态、musl 和 glibc 样例的显式调用与直接执行。有执行权限时可用 `./hello` 或 `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`。运行 Linux 版 Node 或 Python 时，可用 `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` 让本次命令不继承宿主的 Node 和 Python 路径配置。详见[用法和限制](LINUX-USER-MVP.md)。
 
 <a id="wasm"></a>
 
