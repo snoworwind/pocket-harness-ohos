@@ -405,6 +405,14 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
   # libpython.so 导致设备上 import bz2 / lxml / PIL 报 builtin module not found。
   if [ -f "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" ] && command -v strings >/dev/null 2>&1; then
     tar -tf "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" > "$WORK/python-stdlib.list"
+    setuptools_ver=$(sed -n 's/\r$//;s/^setuptools==//p' "$PROJECT/native/iec/scripts/optional/python-ohos/build-requirements.txt")
+    [[ "$setuptools_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "setuptools 版本锁定无效"
+    setuptools_meta=$(grep -E '^python/lib/python3\.12/site-packages/setuptools-[^/]+\.dist-info/METADATA$' "$WORK/python-stdlib.list" || true)
+    [[ "$setuptools_meta" == "python/lib/python3.12/site-packages/setuptools-$setuptools_ver.dist-info/METADATA" ]] \
+      || fail "请重新打包 Python，归档必须仅包含 setuptools $setuptools_ver"
+    if grep -Fxq 'python/lib/python3.12/site-packages/setuptools/package_index.py' "$WORK/python-stdlib.list"; then
+      fail "python-stdlib.tar 残留旧版 setuptools/package_index.py"
+    fi
     for required in site-packages/numpy/_core/tests/_natype.py lib2to3/{__init__.py,Grammar.txt,PatternGrammar.txt,fixes/fix_print.py}; do
       grep -Fxq "python/lib/python3.12/$required" "$WORK/python-stdlib.list" \
         || fail "python-stdlib.tar 缺少 $required，请重新运行 build_python.sh"
