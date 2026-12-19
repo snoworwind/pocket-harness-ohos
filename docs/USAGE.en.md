@@ -47,6 +47,8 @@ Read a spreadsheet with `pd.read_excel("data.xlsx", engine="openpyxl")`. If file
 
 [On-device tests for 0.2.3.1](VALIDATION.md#python-0231) verified numerical assertions with `numpy.testing`, wildcard imports with `from numpy import *`, and code conversion with `lib2to3`. Both `pylab` and `matplotlib.pylab` produced PNGs. Tk windows, `turtle`, and IDLE are unavailable. Use `dbm.dumb` to create a simple local key-value database and `uuid.uuid4()` to generate UUIDs.
 
+Starting with runtime `a4e2a91c8196`, bundled setuptools 84.2.1 no longer provides the top-level `pkg_resources` module. Update scripts that depend on it to use `importlib.metadata.version("numpy")` for package versions and `importlib.resources.files()` for package resources.
+
 <a id="wasm"></a>
 
 ## Build and run WebAssembly in the terminal (ARM64)

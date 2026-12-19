@@ -2,6 +2,12 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-19 · setuptools 安全更新（未真机验收）
+
+运行时 `0.3.0-rc.2-a4e2a91c8196` 与构建环境共用 [setuptools 版本锁定](../native/iec/scripts/optional/python-ohos/build-requirements.txt)。在全新 Python 3.12 Linux 容器内安装构建依赖，导入构建工具并核对版本为 84.2.1。使用 HAP 归档中的 site-packages 验证了 setuptools 导入、`pip check` 和离线 wheel 安装。另在容器中新建 venv 并离线安装同版 wheel，依赖检查通过。模拟混入旧版元数据或 `setuptools/package_index.py` 时打包检查均拒绝通过。
+
+此次复用已有原生库，未重新交叉编译。下方 510 项真机记录对应更新前的运行时。
+
 <a id="python-0231"></a>
 
 ## 2026-12-19 · 0.2.3.1 Python 归档修复（ARM64 真机复测通过）

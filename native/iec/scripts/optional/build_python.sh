@@ -630,7 +630,8 @@ make -C "$BLD" install DESTDIR="$STAGE" > "$BUILD/py-install.log" 2>&1 \
 SLIB="$STAGE$PREFIX/lib/python$PY_SERIES"
 [ -f "$SLIB/os.py" ] || iec_err "install tree has no os.py: $SLIB"
 PIP_VER="${PIP_VER:-24.3.1}"
-SETUPTOOLS_VER="${SETUPTOOLS_VER:-75.6.0}"
+SETUPTOOLS_VER=$(sed -n 's/\r$//;s/^setuptools==//p' "$IEC_ROOT/scripts/optional/python-ohos/build-requirements.txt")
+[[ "$SETUPTOOLS_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || iec_err "missing or invalid setuptools pin"
 WHEEL_VER="${WHEEL_VER:-0.45.1}"
 mkdir -p "$RT_ROOT/python/lib"
 cp -a "$SLIB" "$RT_ROOT/python/lib/"
@@ -711,7 +712,7 @@ if ! ls "$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/_bundled"/*.whl >/dev/nu
 			> "$BUILD/pip-wheel.log" 2>&1 \
 			|| { tail -20 "$BUILD/pip-wheel.log" >&2; iec_err "ensurepip pip wheel download failed"; }
 	mkdir -p "$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/_bundled"
-	cp -f "$BUILD/pip-download"/pip-*.whl \
+	cp -f "${PIP_WHEEL:-$BUILD/pip-download/pip-$PIP_VER-py3-none-any.whl}" \
 		"$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/_bundled/" \
 		|| iec_err "cannot stage the ensurepip wheel"
 fi
@@ -734,11 +735,13 @@ PIP_SITE="$RT_ROOT/python/lib/python$PY_SERIES/site-packages"
 if [ ! -d "$PIP_SITE/pip" ]; then
 	mkdir -p "$BUILD/pip-download"
 	"$HOST_PY" -m pip download --no-deps --only-binary=:all: 		--dest "$BUILD/pip-download" 		"pip==$PIP_VER" "setuptools==$SETUPTOOLS_VER" "wheel==$WHEEL_VER" 		> "$BUILD/pip-download.log" 2>&1 		|| { tail -20 "$BUILD/pip-download.log" >&2; iec_err "pip wheel download failed"; }
-	for whl in "$BUILD/pip-download"/*.whl; do
+	# Cached wheels from earlier builds must not leak into the runtime.
+	for whl in "$BUILD/pip-download"/{pip-"$PIP_VER",setuptools-"$SETUPTOOLS_VER",wheel-"$WHEEL_VER"}-py3-none-any.whl; do
 		unzip -q "$whl" -d "$PIP_SITE" || iec_err "failed to unpack $whl"
 	done
 fi
 [ -d "$PIP_SITE/pip" ] || iec_err "pip is not present in site-packages"
+[ -f "$PIP_SITE/setuptools-$SETUPTOOLS_VER.dist-info/METADATA" ] || iec_err "incorrect setuptools in site-packages"
 
 # Bundle lxml (pure-Python tree + static builtin shims), typing_extensions and python-docx.
 iec_log "stage lxml $LXML_VER, typing_extensions $TYPING_EXT_VER, python-docx $DOCX_VER"

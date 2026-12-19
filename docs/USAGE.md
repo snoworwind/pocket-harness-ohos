@@ -47,6 +47,8 @@ Matplotlib 默认使用 Agg，调用 `plt.savefig("chart.png")` 保存图像。t
 
 [0.2.3.1 真机复测](VALIDATION.md#python-0231)已验证 `numpy.testing` 数值断言、`from numpy import *`、`lib2to3` 代码转换，以及用 `pylab` 和 `matplotlib.pylab` 分别生成 PNG。依赖 Tk 窗口的 `tkinter`、`turtle` 和 IDLE 不可用。需要简单的本地键值存储时可用 `dbm.dumb` 新建数据库，生成 UUID 可用 `uuid.uuid4()`。
 
+从运行时 `a4e2a91c8196` 起，内置 setuptools 84.2.1 不再提供顶层 `pkg_resources`。查询包版本可用 `importlib.metadata.version("numpy")`，读取包资源可用 `importlib.resources.files()`。依赖旧接口的第三方脚本需要更新。
+
 <a id="wasm"></a>
 
 ## 在终端编译和运行 WebAssembly（ARM64）
