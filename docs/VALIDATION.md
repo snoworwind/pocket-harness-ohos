@@ -2,14 +2,16 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
-## 2026-12-19 · ARM64 真机回归及本地传输修复
+## 2026-12-19 · ARM64 真机回归及修复确认
+
+**修复版 `ef060d1eaedc` 已通过真机复测。** 用户确认本轮 Git 默认本地传输、`wheel.util` 旧接口和精简环境下的 Node 启动问题已解决。下列 510 项统计来自修复前的报告，本次未重新统计。
 
 用户提供的 ARM64 真机报告对应 `3e76b2b8aac0`。首次解包、启动、旧会话、归档往返、HTTPS 公开仓库读取、npm/pnpm、DSH MCP 探测和本地插件安装卸载通过。固定 Python 510 项基线为 485 通过、13 未通过、10 项其他平台、2 项预期移除（同一个 orjson 包）。新增失败为 `wheel.util`，新版 wheel CLI 正常。其余 12 项是此前的 9 个标准库缺项及 inflect、pkg_resources、typeguard。Git 默认本地传输失败，指定子命令并禁用硬链接后通过。精简环境直接启动 Node 需显式 jitless。
 
-修复版 `ef060d1eaedc` **尚未真机验收**。新增两个 Git 启动器，Git 的 link 失败交还给 Git 自行复制。Node 系列启动器在精简环境缺少模式设置时补齐 jitless。wheel 0.48.0 的旧接口直接复用 wheelfile 的编解码实现。
+[PR #63](https://github.com/snoworwind/pocket-harness-ohos/pull/63) 补齐了 `git-upload-pack` 和 `git-receive-pack` 启动器。硬链接失败时，Git 可以自行回退到复制。Node 系列启动器在精简环境未指定模式时默认启用 `--jitless`。`wheel.util` 复用 wheel 0.48.0 中 `wheel.wheelfile` 的编解码实现。
 
 - 全新隔离 Docker 中交叉编译 IEC 服务，IEC 宿主两组检查各跳过 1 项、无失败。容器内用系统 Git 和随包 wheel 完成离线往返。JS 宿主 465 通过、4 跳过。HAP 已验签。
-- 真机复测时在应用终端执行 `sh tests/runtime-local-transfer.sh` 和 `python tests/python-native-extensions.py`。另外用原报告的精简环境启动 Node，验证 MCP 工具发现、调用和关闭。宿主测试不覆盖设备的硬链接限制或 V8 启动。
+- 后续回归可在应用终端执行 `sh tests/runtime-local-transfer.sh` 和 `python tests/python-native-extensions.py`。另外用原报告的精简环境启动 Node，验证 MCP 工具发现、调用和关闭。宿主测试不覆盖设备的硬链接限制或 V8 启动。
 - 未验证私库 HTTPS 写入、远程 SFTP、手机选图上传及交互终端 UI。上版公开 HTTPS 读取和模拟 SFTP 不能替代这些用例。
 
 ## 2026-12-19 · ARM64 依赖安全更新（真机回归见上）
@@ -25,7 +27,7 @@
 | libxml2 4 条 | 关闭 XML Reader，隐藏静态库符号并裁剪未引用的函数。另有 CVE-2026-137082 需要在同一上下文切换 SAX1 选项，未见 lxml 暴露该切换。仍需跟踪上游修复。 |
 | CPython 14 条 | 版本仍为 3.12.16，已回移上游对邮件命令、TLS、HTTP、Cookie、归档 CLI、socket 和 Base64 等的改动。Base64 自定义字母表沿用上游兼容警告，严格校验需由调用方按格式检查。另含 Windows 专属路径处理和有争议的 pkgutil 文档项。 |
 
-WSL 限制为两个 CPU 后宿主测试 464 通过、4 跳过、0 失败。并行执行时曾发生挂载盘读取 ENOMEM。fetch、重定向、IEC 宿主测试、SBOM 测试、敏感信息检查、运行时清单、HAP 签名、来源与发布审计通过。重放 JS 更新后离线验证了 npm pack、install、diff 和 pnpm add，并加载 MCP 模块。容器内显式使用归档自带 wheel 离线安装 pip 26.3.1，随包 site-packages 的 pip check 通过。设备端 Python、网络命令及插件安装仍待真机验收。
+WSL 限制为两个 CPU 后宿主测试 464 通过、4 跳过、0 失败。并行执行时曾发生挂载盘读取 ENOMEM。fetch、重定向、IEC 宿主测试、SBOM 测试、敏感信息检查、运行时清单、HAP 签名、来源与发布审计通过。重放 JS 更新后离线验证了 npm pack、install、diff 和 pnpm add，并加载 MCP 模块。容器内显式使用归档自带 wheel 离线安装 pip 26.3.1，随包 site-packages 的 pip check 通过。设备端 Python、网络命令及插件安装的实测范围见上方 ARM64 真机回归记录。
 
 ## 2026-12-19 · setuptools 安全更新（未真机验收）
 
