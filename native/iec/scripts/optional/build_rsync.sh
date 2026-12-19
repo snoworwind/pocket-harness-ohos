@@ -16,10 +16,10 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-RSYNC_VER="${RSYNC_VER:-3.4.1}"
+RSYNC_VER="${RSYNC_VER:-3.5.2}"
 TAR="$IEC_THIRDPARTY/rsync-$RSYNC_VER.tar.gz"
 # 上游目录只提供 .asc 签名，没有 SHA-256 文件；未固定时 CI 失败，普通构建告警。
-SHA256="$(iec_sha_or IEC_RSYNC_SHA256 2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52)"
+SHA256="$(iec_sha_or IEC_RSYNC_SHA256 a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8)"
 SRC="$IEC_THIRDPARTY/rsync-$RSYNC_VER"
 BLD="$IEC_ROOT/build/rsync"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
@@ -39,7 +39,7 @@ if [ ! -f "$BLD/Makefile" ]; then
 	( cd "$BLD" && "$SRC/configure" \
 		--host=aarch64-linux-gnu --build=x86_64-pc-linux-gnu \
 		--prefix="$IEC_ROOT/build/rsync-prefix" --with-included-popt \
-		--disable-openssl --disable-xxhash --disable-zstd --disable-lz4 --disable-md2man \
+		--disable-openssl --disable-xxhash --disable-zstd --disable-lz4 --disable-idn --disable-md2man \
 		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" LDFLAGS="-fuse-ld=lld" \
 		> "$IEC_ROOT/build/rsync-configure.log" 2>&1 ) \
 		|| { tail -30 "$IEC_ROOT/build/rsync-configure.log" >&2; iec_err "rsync configure failed"; }

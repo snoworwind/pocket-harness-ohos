@@ -17,29 +17,29 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | `@local/dsh-harmony-browser-v7`（Agent 浏览器插件与中继） | `plugins/dsh-harmony-browser` | MIT | `LICENSE` |
 | `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：后台保活、系统栏、返回手势、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
 | GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含下述两项补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
-| GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.0，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
-| OpenSSL（静态链接进 `libpython.so`、`libsftpcmd.so` 与 `libopensslcmd.so`；不再链接进 Git） | 3.0.22，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
+| GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.1，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
+| OpenSSL（静态链接进 `libpython.so`、`libsftpcmd.so` 与 `libopensslcmd.so`；不再链接进 Git） | 3.5.10，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | GnuTLS（静态链接进 `libgit-remote-http.so` 与 `libcurlcmd.so`，含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1） | 3.8.14，<https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz> | GnuTLS/libtasn1 为 LGPL-2.1-or-later；Nettle/GMP 选用 GPL-2.0-or-later；leancrypto 项目整体为 GPL-2.0 OR BSD-3-Clause，逐文件条款见聚合许可证 | [gnutls.txt](LICENSES/gnutls.txt)、[LGPL-2.1.txt](LICENSES/LGPL-2.1.txt)、[leancrypto.txt](LICENSES/leancrypto.txt)、[leancrypto-BSD.txt](LICENSES/leancrypto-BSD.txt)、[leancrypto-GPL-2.0.txt](LICENSES/leancrypto-GPL-2.0.txt) |
 | GnuTLS 内嵌的 unistring/gnulib 辅助代码（启用 `--with-included-unistring` 时静态编入） | 随 GnuTLS 3.8.14 源码分发，逐文件头部标注 | LGPL-3.0-or-later OR GPL-2.0-or-later | [LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)、[GPL-2.0.txt](LICENSES/GPL-2.0.txt) |
 | mbedTLS（可选回退 TLS 后端，默认构建不链接） | 3.6.6 LTS，<https://github.com/Mbed-TLS/mbedtls> | Apache-2.0 OR GPL-2.0-or-later | `LICENSES/mbedtls.txt` |
-| libcurl（静态链接进 `libgit-remote-http.so`） | 8.22.0，<https://curl.se/download/curl-8.22.0.tar.gz> | curl | `LICENSES/curl.txt` |
+| libcurl（静态链接进 `libgit-remote-http.so`） | 8.24.0，<https://curl.se/download/curl-8.24.0.tar.gz> | curl | `LICENSES/curl.txt` |
 | PCRE2（静态链接进 `libgit.so`） | 10.49，<https://github.com/PCRE2Project/pcre2> | BSD-3-Clause | `LICENSES/pcre2.txt` |
-| zlib（静态链接进两个 git 库） | 1.3.1，<https://zlib.net> | zlib | `LICENSES/zlib.txt` |
+| zlib（静态链接进两个 git 库） | 1.4，<https://zlib.net> | zlib | `LICENSES/zlib.txt` |
 | Node.js | v26.15.0，<https://nodejs.org>（源码包） | MIT | `LICENSES/Node-MIT.txt` |
 | npm | 11.21.3（Node.js 源码树 `deps/npm`） | Artistic-2.0 | `LICENSES/Artistic-2.0.txt` |
 | toybox | 0.8.14 | 0BSD | `LICENSES/toybox.txt` |
-| libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.7.7 | BSD-2-Clause | `LICENSES/libarchive.txt` |
+| libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.8.11 | BSD-2-Clause | `LICENSES/libarchive.txt` |
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |
 | ripgrep | 14.1.1 | Unlicense OR MIT | `LICENSES/ripgrep-UNLICENSE.txt`、`LICENSES/ripgrep-MIT.txt` |
-| CPython | 3.12.14，<https://www.python.org> | PSF-2.0 | `LICENSES/Python-PSF.txt` |
+| CPython | 3.12.16，<https://www.python.org> | PSF-2.0 | `LICENSES/Python-PSF.txt` |
 | libffi（静态链接进 `libpython.so`） | commit `de7afe7aa9e8ab7ac36429428a7222caae1e7988`，<https://github.com/libffi/libffi> | MIT | 见上游源码树 `LICENSE` |
-| pip / setuptools / wheel | 24.3.1 / 75.6.0 / 0.45.1，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
-| libxml2（静态链接进 `libpython.so`） | 2.13.6，<https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.tar.xz> | MIT | `LICENSES/libxml2.txt` |
-| libxslt / libexslt（静态链接进 `libpython.so`） | 1.1.42，<https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.tar.xz> | MIT | `LICENSES/libxslt.txt` |
+| pip / setuptools / wheel | 26.3.1 / 75.6.0 / 0.48.0，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
+| libxml2（静态链接进 `libpython.so`） | 2.15.4，<https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz> | MIT | `LICENSES/libxml2.txt` |
+| libxslt / libexslt（静态链接进 `libpython.so`） | 1.1.45，<https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz> | MIT | `LICENSES/libxslt.txt` |
 | lxml（C 扩展静态编入 `libpython.so`，纯 Python 部分随标准库分发） | 6.2.1，<https://pypi.org/project/lxml/> | BSD-3-Clause | `LICENSES/lxml.txt` |
 | python-docx（随 Python 标准库分发） | 1.2.0，<https://pypi.org/project/python-docx/> | MIT | `LICENSES/python-docx.txt` |
 | typing_extensions（随 Python 标准库分发） | 4.16.0，<https://pypi.org/project/typing-extensions/> | PSF-2.0 | `LICENSES/typing_extensions.txt` |
-| FreeType（静态链接进 `libpython.so`） | 2.13.3，<https://freetype.org> | FTL / GPL-2.0+ | `LICENSES/freetype.txt` |
+| FreeType（静态链接进 `libpython.so`） | 2.14.3，<https://freetype.org> | FTL / GPL-2.0+ | `LICENSES/freetype.txt` |
 | Pillow（C 扩展静态编入 `libpython.so`，纯 Python 部分随标准库分发；链入 `libjpeg-turbo`/`libwebp`/`FreeType`/`zlib`） | 13.0.0，<https://pypi.org/project/pillow/> | MIT-CMU | `LICENSES/pillow.txt` |
 | openpyxl（随 Python 标准库分发） | 3.1.5，<https://pypi.org/project/openpyxl/> | MIT | `LICENSES/openpyxl.txt` |
 | et_xmlfile（随 Python 标准库分发） | 2.0.0，<https://pypi.org/project/et-xmlfile/> | MIT | `LICENSES/et_xmlfile.txt` |
@@ -57,7 +57,6 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | jiter | 0.21.0，<https://pypi.org/pypi/jiter/0.21.0/json> | MIT | `LICENSES/python-extensions.txt` |
 | pydantic-core | 2.50.5，<https://pypi.org/pypi/pydantic-core/2.50.5/json> | MIT | `LICENSES/python-extensions.txt` |
 | cryptography | 51.0.1，<https://pypi.org/pypi/cryptography/51.0.1/json> | Apache-2.0 OR BSD-3-Clause | `LICENSES/python-extensions.txt` |
-| orjson | 3.13.0，<https://pypi.org/pypi/orjson/3.13.0/json> | MPL-2.0 AND (Apache-2.0 OR MIT) | `LICENSES/python-extensions.txt` |
 | ormsgpack | 1.13.1，<https://pypi.org/pypi/ormsgpack/1.13.1/json> | Apache-2.0 OR MIT | `LICENSES/python-extensions.txt` |
 | msgpack | 1.2.4，<https://pypi.org/pypi/msgpack/1.2.4/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
 | tiktoken | 0.14.0，<https://pypi.org/pypi/tiktoken/0.14.0/json> | MIT | `LICENSES/python-extensions.txt` |
@@ -101,9 +100,9 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | anyio | 4.16.0，<https://pypi.org/pypi/anyio/4.16.0/json> | MIT | `LICENSES/python-extensions.txt` |
 | libyaml | 0.2.5，<https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz> | MIT | `LICENSES/python-extensions.txt` |
 | qhull | 8.0.2，<https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> | Qhull | `LICENSES/python-extensions.txt` |
-| curl（命令行，`libcurlcmd.so`） | 8.22.0，同 libcurl | curl | `LICENSES/curl.txt` |
-| OpenSSL（命令行，`libopensslcmd.so`） | 3.0.22 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
-| jq / oniguruma | jq 1.7.1 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
+| curl（命令行，`libcurlcmd.so`） | 8.24.0，同 libcurl | curl | `LICENSES/curl.txt` |
+| OpenSSL（命令行，`libopensslcmd.so`） | 3.5.10 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
+| jq / oniguruma | jq 1.8.2 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
 | WebAssembly Micro Runtime（WAMR，ARM64 下分别编入 `wasm` 与 Python 共用的 `libwasmcmd.so` 和 Node 兼容层 `harmony_wasm.node`，仅前者含 `libc-wasi`） | 2.4.6，<https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/tag/WAMR-2.4.6>，含本项目补丁 | Apache-2.0 WITH LLVM-exception；内嵌代码另含 Apache-2.0、BSD-2-Clause、CC0-1.0 | `LICENSES/wamr.txt`、`LICENSES/Apache-2.0-LLVM.txt`、`LICENSES/CC0-1.0.txt` |
 | SIMDe（`libwasmcmd.so` 的定宽 SIMD 实现） | 0.8.2，<https://github.com/simd-everywhere/simde/tree/v0.8.2> | MIT；部分辅助头文件为 CC0-1.0 | `LICENSES/simde.txt`、`LICENSES/CC0-1.0.txt` |
 | WebAssembly Binary Toolkit（WABT，`libwasmtools.so` 的汇编、反汇编、验证与段处理工具） | 1.0.42，<https://github.com/WebAssembly/wabt/tree/ff0ef7e0009402740c805a9744c09b05be063e48> | Apache-2.0 | `LICENSES/wabt.txt` |
@@ -113,14 +112,14 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | GNU bc | 1.07.1，<https://ftp.gnu.org/gnu/bc/> | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU grep（`grep`/`egrep`/`fgrep`，`libgrepcmd.so`，静态链 PCRE2） | 3.12，<https://ftp.gnu.org/gnu/grep/grep-3.12.tar.xz>，未打补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt`、`LICENSES/pcre2.txt` |
 | Dropbear SSH（`ssh`/`scp`/`ssh-keygen` 等） | 源码，<https://github.com/mkj/dropbear> | MIT；libtomcrypt/libtommath 为 public domain | `LICENSES/dropbear.txt`、`LICENSES/libtomcrypt.txt`、`LICENSES/libtommath.txt` |
-| OpenSSH sftp | 9.9p2，<https://www.openssh.com> | BSD-style | `LICENSES/openssh.txt` |
+| OpenSSH sftp | 10.6p2，<https://www.openssh.com> | BSD-style | `LICENSES/openssh.txt` |
 | less | 668，<https://www.greenwoodsoftware.com/less/> | Less License（BSD 风格） | `LICENSES/less.txt` |
 | GNU Readline / ncurses | 8.2 / 6.4 | GPL-3.0 / MIT-style | `LICENSES/GPL-3.0.txt`、`LICENSES/ncurses.txt` |
-| Vim | 9.1.1000，tiny/small 构建 | Vim License | `LICENSES/vim.txt` |
+| Vim | 9.2.1547，tiny/small 构建 | Vim License | `LICENSES/vim.txt` |
 | tree | 2.2.1，<https://github.com/Old-Man-Programmer/tree> | GPL-2.0 | `LICENSES/tree.txt` |
-| SQLite | 3.50.4 amalgamation | Public domain | `LICENSES/sqlite.txt` |
-| rsync / popt | 3.4.1 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
-| XZ Utils / liblzma | 5.8.1 | 0BSD | `LICENSES/xz.txt` |
+| SQLite | 3.55.0 amalgamation | Public domain | `LICENSES/sqlite.txt` |
+| rsync / popt | 3.5.2 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
+| XZ Utils / liblzma | 5.8.5 | 0BSD | `LICENSES/xz.txt` |
 | zstd | 1.5.7，<https://github.com/facebook/zstd> | BSD-3-Clause | `LICENSES/zstd.txt` |
 | bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
 | shfmt | 3.10.0，<https://github.com/mvdan/sh/tree/v3.10.0> | BSD-3-Clause | `LICENSES/shfmt.txt` |
@@ -139,7 +138,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | node-pty（`pty.node`） | 1.2.0-beta.15 源码 | MIT | 见上游 `LICENSE` |
 | `@deepseek-ai/node-addon-system`（`system.node`） | 官方源码 | BSD-3-Clause | 见上游 `LICENSE` |
 | `@deepseek-ai/dsh-node-addon-require-builtin` | 官方源码 | MIT | 见上游 `LICENSE` |
-| `@pocket-harness/harmony-image`（`harmony_image.node`） | 本仓库 `native/image-addon/`（静态链入下列图像库与 `zlib 1.3.1`） | MIT | `LICENSE` |
+| `@pocket-harness/harmony-image`（`harmony_image.node`） | 本仓库 `native/image-addon/`（静态链入下列图像库与 `zlib 1.4`） | MIT | `LICENSE` |
 | `libjpeg-turbo`（静态链入 `harmony_image.node`） | 3.2.1，<https://github.com/libjpeg-turbo/libjpeg-turbo> | IJG / BSD-3-Clause / Zlib | `LICENSES/libjpeg-turbo.txt` |
 | `libpng`（静态链入 `harmony_image.node`） | 1.6.59，<https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/> | libpng-2.0 | `LICENSES/libpng.txt` |
 | `libwebp`（静态链入 `harmony_image.node`） | 1.6.0，<https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz> | BSD-3-Clause | `LICENSES/libwebp.txt` |
@@ -181,12 +180,12 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 
 ## GNU Git 的对应源码
 
-分发的 `libgit.so` 与 `libgit-remote-http.so` 由 GNU Git 2.56.0 的**原样源码**交叉编译得到，
+分发的 `libgit.so` 与 `libgit-remote-http.so` 由 GNU Git 2.56.1 的**原样源码**交叉编译得到，
 没有修改上游源码：
 
-- 源码包：<https://github.com/git/git/archive/refs/tags/v2.56.0.tar.gz>；
+- 源码包：<https://github.com/git/git/archive/refs/tags/v2.56.1.tar.gz>；
 - 编译脚本：`native/iec/scripts/optional/build_git.sh`（把 Git 编成导出 `iec_git_main` 的共享库，`libgit.so` 启用 `NO_OPENSSL=YesPlease`，`libgit-remote-http.so` 默认采用 `GIT_TLS_BACKEND=gnutls`，完全不链接 OpenSSL）；
-- 同时静态链接的依赖源码：PCRE2 10.49、zlib 1.3.1（`libgit.so`）以及 libcurl 8.22.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，`libgit-remote-http.so`），
+- 同时静态链接的依赖源码：PCRE2 10.49、zlib 1.4（`libgit.so`）以及 libcurl 8.24.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，`libgit-remote-http.so`），
   下载地址见上表；许可证原文在 `LICENSES/`；
 - 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
 - 如果上述地址不可用，可通过本仓库的 Issue 向维护者索取对应源码。
@@ -218,9 +217,9 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 
 ## rsync 的对应源码
 
-分发的 `librsynccmd.so` 由 rsync 3.4.1（含内置 popt）的**原样源码**交叉编译得到，没有修改上游源码：
+分发的 `librsynccmd.so` 由 rsync 3.5.2（含内置 popt）的**原样源码**交叉编译得到，没有修改上游源码：
 
-- 源码包：<https://download.samba.org/pub/rsync/src/rsync-3.4.1.tar.gz>，SHA-256 `2924bcb3a1ed8b551fc101f740b9f0fe0a202b115027647cf69850d65fd88c52`；
+- 源码包：<https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz>，SHA-256 `a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8`；
 - 编译脚本：`native/iec/scripts/optional/build_rsync.sh`；
 - 内置 popt 许可证原文见 `LICENSES/popt.txt`；
 - 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；

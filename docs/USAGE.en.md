@@ -4,7 +4,7 @@
 
 This project packages the **official DeepSeek Harness** as a HarmonyOS app. The UI is the official web GUI (`dsh --profile web`), with the agent loop, tools, approvals, sessions and workspaces provided by `@deepseek-ai/dsh`. Node, Bash, Git, Python, ripgrep, LibreOffice and other CLI tools are cross-compiled for `aarch64-linux-ohos` and bundled inside the HAP — no adb, Termux or remote server required. The built-in terminal is rendered natively with libghostty-vt in the right sidebar.
 
-Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](SOURCES.md))
+Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.1, CPython 3.12.16, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](SOURCES.md))
 
 ## Features
 
@@ -26,7 +26,7 @@ Use these modules directly with `python3` in the app terminal. To access bundled
 | JSON and MessagePack encoding, decoding and type validation | `import msgspec` |
 | Brotli and LZ4 compression | `import brotli, lz4.frame, lz4.block` |
 | Fast non-cryptographic hashing | `import xxhash` |
-| Data validation and JSON parsing | `import pydantic_core, jiter, orjson` |
+| Data validation and JSON parsing | `import pydantic_core, jiter, msgspec.json` |
 | MessagePack | `import msgpack, ormsgpack` |
 | Tokenization and fuzzy matching | `import tiktoken, rapidfuzz` |
 | Cryptography and C interfaces | `import cryptography, cffi` |

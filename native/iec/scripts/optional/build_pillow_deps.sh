@@ -131,9 +131,9 @@ fi
 [ -f "$IEC_DEPS_LIB/libwebp.a" ] && [ -f "$IEC_DEPS_LIB/libwebpmux.a" ] && [ -f "$IEC_DEPS_LIB/libwebpdemux.a" ] \
 	|| iec_err "missing static libwebp libraries in $IEC_DEPS_LIB"
 
-# ── 3. freetype 2.13.3 ─────────────────────────────────────────────────────
-FREETYPE_VER="${FREETYPE_VER:-2.13.3}"
-FREETYPE_SHA256="$(iec_sha_or IEC_FREETYPE_SHA256 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289)"
+# ── 3. freetype 2.14.3 ─────────────────────────────────────────────────────
+FREETYPE_VER="${FREETYPE_VER:-2.14.3}"
+FREETYPE_SHA256="$(iec_sha_or IEC_FREETYPE_SHA256 36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f)"
 FREETYPE_URL="${FREETYPE_URL:-https://downloads.sourceforge.net/project/freetype/freetype2/$FREETYPE_VER/freetype-$FREETYPE_VER.tar.xz}"
 FREETYPE_TAR="$SOURCE_CACHE/freetype-$FREETYPE_VER.tar.xz"
 FREETYPE_SRC="$SOURCE_CACHE/freetype-$FREETYPE_VER"

@@ -21,7 +21,7 @@ VER="$IEC_CURL_VER"
 TAR="$IEC_THIRDPARTY/curl-$VER.tar.gz"
 # curl 官方下载页只提供 PGP 签名（.asc），没有 SHA-256 文件；这里固定脚本
 # 实际使用的官方 tarball 的 SHA-256，作为可复现基线。
-SHA256="$(iec_sha_or IEC_CURL_SHA256 d54dd598bf05927a726deb38df31c6a255ba83ff1de57c5d1464dac3ed8f44a1)"
+SHA256="$(iec_sha_or IEC_CURL_SHA256 879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4)"
 SRC="$IEC_THIRDPARTY/curl-$VER"
 BLD="$IEC_ROOT/build/curl-build"
 PREFIX="$IEC_CURL_DIR"

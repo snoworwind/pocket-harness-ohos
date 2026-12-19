@@ -20,7 +20,7 @@
 #
 # Usage:
 #   scripts/optional/build_git.sh
-#   GIT_VER=2.56.0 scripts/optional/build_git.sh
+#   GIT_VER=2.56.1 scripts/optional/build_git.sh
 #
 # Output:
 #   platform/ohos/har/libs/arm64-v8a/libgit.so
@@ -38,9 +38,9 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-GIT_VER="${GIT_VER:-2.56.0}"
-# tag v2.56.0 的 commit（api.github.com/repos/git/git/commits/v2.56.0），按 commit 取源码。
-GIT_COMMIT="$(iec_sha_or IEC_GIT_COMMIT a018953688f1b10bddf91bff8747068f5f4746a4)"
+GIT_VER="${GIT_VER:-2.56.1}"
+# tag v2.56.1 的 commit（api.github.com/repos/git/git/commits/v2.56.1），按 commit 取源码。
+GIT_COMMIT="$(iec_sha_or IEC_GIT_COMMIT 03b41523c576f26ad34085378717a0c1b287470f)"
 GIT_SRC="${GIT_SRC:-$IEC_ROOT/thirdparty/git}"
 BUILD="${BUILD:-$IEC_ROOT/build/git-so}"
 OUTDIR="${OUTDIR:-$IEC_ROOT/platform/ohos/har/libs/arm64-v8a}"

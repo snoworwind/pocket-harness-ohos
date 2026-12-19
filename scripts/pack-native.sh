@@ -349,6 +349,7 @@ EOF
   else
     note "警告：$NATIVE_ROOT/official-engine 缺少 package-lock.json，仅依赖逐文件 SHA-256 清单"
   fi
+  python3 "$PROJECT/scripts/security-deps.py" engine "$WORK/engine" "$NATIVE_ROOT/security-deps"
   ( cd "$WORK/engine" && \
     find . -type f ! -name ENGINE-MANIFEST.sha256 -print0 | sort -z | xargs -0 -r sha256sum \
   ) > "$WORK/engine/ENGINE-MANIFEST.sha256" \
@@ -405,6 +406,12 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
   # libpython.so 导致设备上 import bz2 / lxml / PIL 报 builtin module not found。
   if [ -f "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" ] && command -v strings >/dev/null 2>&1; then
     tar -tf "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" > "$WORK/python-stdlib.list"
+    pip_ver=$(sed -nE 's/^PIP_VER="\$\{PIP_VER:-([0-9.]+)\}".*/\1/p' "$PROJECT/native/iec/scripts/optional/build_python.sh")
+    pip_wheels=$(grep -E '/ensurepip/_bundled/pip-.*\.whl$' "$WORK/python-stdlib.list" || true)
+    [[ -n "$pip_ver" && "$pip_wheels" == "python/lib/python3.12/ensurepip/_bundled/pip-$pip_ver-py3-none-any.whl" ]] \
+      || fail "ensurepip 与锁定版本不一致，请重建 Python"
+    grep -Fxq "python/lib/python3.12/site-packages/pip-$pip_ver.dist-info/METADATA" "$WORK/python-stdlib.list" \
+      || fail "site-packages 与 ensurepip 的 pip 版本不一致"
     setuptools_ver=$(sed -n 's/\r$//;s/^setuptools==//p' "$PROJECT/native/iec/scripts/optional/python-ohos/build-requirements.txt")
     [[ "$setuptools_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "setuptools 版本锁定无效"
     setuptools_meta=$(grep -E '^python/lib/python3\.12/site-packages/setuptools-[^/]+\.dist-info/METADATA$' "$WORK/python-stdlib.list" || true)
@@ -521,7 +528,8 @@ REBUILT_NPM="$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools
 PROJECT_NPM="$PROJECT/entry/src/main/resources/rawfile/tools/npm.tar.gz"
 [ -f "$REBUILT_NPM" ] \
   || fail "缺少本次 Node 构建产出的 npm.tar.gz：$REBUILT_NPM（先跑 scripts/optional/build_node.sh；不要复用旧副本）"
-repack_zstd "$REBUILT_NPM" "$PROJECT_NPM" "npm.tar.gz"
+bash "$PROJECT/scripts/stage-npm.sh" "$REBUILT_NPM" "$NATIVE_ROOT/security-deps" "$WORK/npm-stage.tar"
+repack_zstd "$WORK/npm-stage.tar" "$PROJECT_NPM" "npm.tar.gz"
 
 # 运行时清单。version 不在这里手算：交给 scripts/runtime-manifest.mjs 按
 # 运行时归档（含 ARM64 的 Wasm 归档）的字节 + commands 列表计算，并把

@@ -2,6 +2,21 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-19 · ARM64 依赖安全更新（未真机验收）
+
+运行时 `0.3.0-rc.2-3e76b2b8aac0`。在新建的隔离 Ubuntu 24.04 Docker 容器中交叉编译，更新 17 个原生库和引擎内的图片插件。复用未改动的 Node、LibreOffice 和 HAR 等产物。因没有可用的修复发行版，移除 `orjson`，此前依赖它的脚本需改用 `json` 或 `msgspec.json`，接口和返回类型有差别。下方旧版 64 个预装包的真机结论不适用于本次构建。
+
+同一 Grype 数据库（2026-12-18 06:20 UTC）对比两份 HAP 的 SBOM，共 346 → 28 条匹配。Critical 19 → 0、High 165 → 4、Medium 130 → 18、Low 30 → 4、Negligible 2 → 2。保留原始扫描结果，未设置忽略规则。
+
+| 剩余匹配 | 核对结果 |
+| --- | --- |
+| OpenSSH 8 条 | 只打包上游 10.6p2 的 sftp 客户端，ssh/scp 由 Dropbear 提供。3 条高危分别涉及旧 RHEL 包、发行版 GSSAPI 补丁及服务端认证（CVE-2008-3844、CVE-2026-3497、CVE-2023-51767）。 |
+| libxslt 2 条 | [CVE-2025-7425](https://www.cve.org/CVERecord?id=CVE-2025-7425) 的 GNOME 记录给出 libxml2 受影响版本低于 2.15.2，本次静态链接 2.15.4。CVE-2025-10911 已应用 MR 77。 |
+| libxml2 4 条 | 关闭 XML Reader，隐藏静态库符号并裁剪未引用的函数。另有 CVE-2026-137082 需要在同一上下文切换 SAX1 选项，未见 lxml 暴露该切换。仍需跟踪上游修复。 |
+| CPython 14 条 | 版本仍为 3.12.16，已回移上游对邮件命令、TLS、HTTP、Cookie、归档 CLI、socket 和 Base64 等的改动。Base64 自定义字母表沿用上游兼容警告，严格校验需由调用方按格式检查。另含 Windows 专属路径处理和有争议的 pkgutil 文档项。 |
+
+WSL 限制为两个 CPU 后宿主测试 464 通过、4 跳过、0 失败。并行执行时曾发生挂载盘读取 ENOMEM。fetch、重定向、IEC 宿主测试、SBOM 测试、敏感信息检查、运行时清单、HAP 签名、来源与发布审计通过。重放 JS 更新后离线验证了 npm pack、install、diff 和 pnpm add，并加载 MCP 模块。容器内显式使用归档自带 wheel 离线安装 pip 26.3.1，随包 site-packages 的 pip check 通过。设备端 Python、网络命令及插件安装仍待真机验收。
+
 ## 2026-12-19 · setuptools 安全更新（未真机验收）
 
 运行时 `0.3.0-rc.2-a4e2a91c8196` 与构建环境共用 [setuptools 版本锁定](../native/iec/scripts/optional/python-ohos/build-requirements.txt)。在全新 Python 3.12 Linux 容器内安装构建依赖，导入构建工具并核对版本为 84.2.1。使用 HAP 归档中的 site-packages 验证了 setuptools 导入、`pip check` 和离线 wheel 安装。另在容器中新建 venv 并离线安装同版 wheel，依赖检查通过。模拟混入旧版元数据或 `setuptools/package_index.py` 时打包检查均拒绝通过。

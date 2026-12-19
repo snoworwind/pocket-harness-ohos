@@ -4,7 +4,7 @@
 PY_EXT_MODULES=(regex._regex ahocorasick msgspec._core xxhash._xxhash _brotli
                 lz4._version lz4.block._block lz4.frame._frame lz4.stream._stream
   _cffi_backend jiter pydantic_core._pydantic_core cryptography.hazmat.bindings._rust
-  orjson.orjson ormsgpack.ormsgpack msgpack._cmsgpack tiktoken._tiktoken
+  ormsgpack.ormsgpack msgpack._cmsgpack tiktoken._tiktoken
   psutil._psutil_linux greenlet._greenlet zstandard.backend_c yaml._yaml
   rapidfuzz.utils_cpp rapidfuzz.fuzz_cpp
   rapidfuzz.process_cpp_impl rapidfuzz.distance._initialize_cpp rapidfuzz.distance.metrics_cpp

@@ -1,5 +1,5 @@
 #!/bin/bash
-# build_sftp.sh — OpenSSH 9.9p2 的 sftp 客户端编成 IEC 命令 so
+# build_sftp.sh — OpenSSH 10.6p2 的 sftp 客户端编成 IEC 命令 so
 # （libsftpcmd.so，入口 iec_sftp_main）。
 #
 # 三处交叉编译适配（都在脚本里自动做，不改上游源码）：
@@ -28,10 +28,10 @@ source "$IEC_ROOT/scripts/lib/common.sh"
 	|| iec_err "clang not found: $CLANG（检查 scripts/env.sh 的 OHOS_SDK）"
 [ -d "$SYSROOT" ] || iec_err "OHOS sysroot not found: $SYSROOT（检查 scripts/env.sh 的 OHOS_SDK）"
 
-VER="9.9p2"
+VER="10.6p2"
 TAR="$IEC_THIRDPARTY/openssh-$VER.tar.gz"
 # OpenBSD 目录提供 .asc 但没有 SHA-256 文件；未固定时 CI 失败，普通构建告警。
-SHA256="$(iec_sha_or IEC_OPENSSH_SHA256 91aadb603e08cc285eddf965e1199d02585fa94d994d6cae5b41e1721e215673)"
+SHA256="$(iec_sha_or IEC_OPENSSH_SHA256 9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b)"
 SRC="$IEC_THIRDPARTY/openssh-$VER"
 WORK="$IEC_ROOT/build/sftp"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
