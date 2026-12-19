@@ -16,7 +16,7 @@
 //
 // 签名完全交给构建配置本身：签名材料写在 build-profile.json5 的 signingConfigs 里
 // （本地填写、不要提交），或由 DevEco 注入。脚本不会改动任何构建配置文件。
-import { existsSync, readFileSync, copyFileSync } from 'node:fs';
+import { existsSync, readFileSync, copyFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,8 +138,16 @@ if (!existsSync(terminalArchive)) {
   fail('缺少终端内核 libghostty-vt 静态库：先在 WSL 运行 `wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh`（在全新 Docker 容器内编译，产物不入库）');
 }
 const harProfile = readFileSync(join(root, 'native', 'iec', 'platform', 'ohos', 'har', 'build-profile.json5'), 'utf8');
-if (/\babiFilters\s*:\s*\[[^\]]*["']arm64-v8a["']/.test(harProfile)) {
+const abiFilters = harProfile.match(/\babiFilters["']?\s*:\s*\[([^\]]*)\]/)?.[1];
+// Prebuilt HAR builds may omit externalNativeOptions entirely.
+if (abiFilters ? /["']arm64-v8a["']/.test(abiFilters) : existsSync(join(root, 'entry', 'libs', 'arm64-v8a'))) {
   const manifest = JSON.parse(readFileSync(join(root, 'entry', 'src', 'main', 'resources', 'rawfile', 'tools', 'runtime-manifest.json'), 'utf8'));
+  const linux = manifest.commands?.filter(command => command.name === 'linux');
+  const qemu = statSync(join(root, 'entry', 'libs', 'arm64-v8a', 'libqemu-aarch64.so'), { throwIfNoEntry: false });
+  if (linux?.length !== 1 || linux[0].library !== 'libqemu-aarch64.so' ||
+      linux[0].entry !== 'iec_linux_main' || !qemu?.isFile() || !qemu.size) {
+    fail('ARM64 HAP 缺少 QEMU 库或 linux 启动器配置，请按 docs/LINUX-USER-MVP.md 重新打包原生运行时');
+  }
   const hasOfficeLauncher = manifest.commands?.some(command =>
     command.name === 'dsh-office-worker' && command.library === 'libdshoffice.so' && command.entry === 'iec_libreoffice_main');
   const officeLibraries = ['libdshoffice.so', 'libsofficeapp.so', 'libpdfiumlo.so'];

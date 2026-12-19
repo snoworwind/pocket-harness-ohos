@@ -1,0 +1,132 @@
+# 在 Pocket Harness 中运行 ARM64 Linux 程序
+
+ARM64 版默认内置 QEMU 11.2.0 Linux User，使用 TCI 解释执行，无需 JIT 或独立 Linux 内核。应用不附带客户程序的 musl、glibc 或完整发行版。x86_64 模拟器包不包含该命令。
+
+[真机报告](VALIDATION.md#linux-user-device)验证了显式 `linux` 入口。旧包中直接执行 ELF 会误入旧加载器，修复后仍需在真机复测。两代包的运行时清单版本相同，无法凭目录名判定是否已更新 IEC 服务。
+
+## 1. 运行程序
+
+只运行来源可信的程序及其配套库。**QEMU 与应用共享文件访问权限，`--root` 只指定客户库目录。** 客户程序能读写当前工作目录，也可能接触应用可访问的其他文件、环境和网络。没有单独的内存、线程或进程数配额。
+
+```sh
+# 静态非 PIE 程序只需可读
+linux ./hello
+linux ./static/bin/busybox echo 'a b'
+
+# 动态程序使用配套的加载器和库
+linux --root ./alpine ./alpine/bin/busybox uname -sm
+linux --root ./debian ./debian/bin/hello
+```
+
+目标为小端 AArch64 Linux ELF。支持静态非 PIE（ET_EXEC，无 PT_INTERP 和 PT_DYNAMIC）、动态 PIE（ET_DYN）和动态非 PIE（ET_EXEC）。程序参数放在路径之后，带空格的参数加引号。当前目录、标准流和退出码会传给调用方。静态 PIE、共享库、脚本和其他架构不作为客户程序启动。
+
+### 动态链接
+
+从同一发行版和版本取得匹配的 ARM64 二进制与依赖，核对官方校验值，在工作区内按目录解包。用 `readelf -l ./program` 查看 PT_INTERP，用 `readelf -d ./program` 查看 NEEDED。`--root DIR` 优先于 `IEC_LINUX_ROOT`。相对路径按调用者当前目录解析，程序路径也从当前目录读取。
+
+| PT_INTERP | DIR 内需准备的文件 |
+| --- | --- |
+| `/lib/ld-musl-aarch64.so.1` | `lib/ld-musl-aarch64.so.1`，可用配套 musl 的 libc.so 实体文件 |
+| `/lib/ld-linux-aarch64.so.1` | `lib/ld-linux-aarch64.so.1` 和同版本的 `lib/libc.so.6` |
+
+加载器须为 DIR 内的 AArch64 ET_DYN，建议复制实体文件。绝对符号链接常指向设备上的错误位置。不要把 DIR 设为 `/`，也不要改动 IEC 自身的 `IEC_SYSROOT`。其他依赖放在 DIR 的 `lib`、`usr/lib`、`lib/aarch64-linux-gnu` 或 `usr/lib/aarch64-linux-gnu`。不同 libc 分目录存放。真机测试的 Debian pigz 还需要 `libm.so.6`、`libpthread.so.0` 和 `libz.so.1`。
+
+启动动态程序时清除继承的 `LD_*` 配置并为客户设置库搜索路径。客户加载器处理依赖、重定位及 dlopen。未指定 DIR 或加载器无效时，入口会直接报错。若已进入加载器，按 stderr 里缺失的文件名补齐依赖。QEMU 映射已有绝对路径，对常用库目录及加载器配置强制加前缀。其他路径仍可能访问宿主文件。
+
+### BusyBox Shell 和管道
+
+以下命令需要 Alpine ARM64 的 BusyBox、musl 加载器和 scanelf。真机上 `uname -sm` 返回 `HarmonyOS aarch64`，保留宿主系统名。仅根据 `uname -s` 判断 Linux 的脚本可能需要调整。
+
+```sh
+linux --root ./alpine ./alpine/bin/busybox sh -c 'echo 测试OK > guest.txt'
+printf 'hello pipe\n123\n' | linux --root ./alpine ./alpine/bin/busybox cat - ./guest.txt
+linux --root ./alpine ./alpine/bin/busybox sh -c \
+  'exec ./alpine/usr/bin/scanelf -i ./alpine/bin/busybox'
+```
+
+完整 Alpine 用户空间、交互式作业控制和 GCC、Make、Rust 等工具链仍待验证。
+
+### 直接执行
+
+有执行权限时，也可直接调用程序。显式运行不要求执行位。下面三条命令对应真机报告中的失败样例，供修复后复测。
+
+```sh
+chmod +x ./static/bin/busybox ./alpine/bin/busybox ./debian/bin/hello
+./static/bin/busybox echo auto-static
+IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello
+IEC_LINUX_ROOT=./debian ./debian/bin/hello
+```
+
+[ResolveKind](../native/iec/exec/exec_route.cpp) 保留脚本、IEC 启动器及 sidecar 检查。ARM64 鸿蒙应用遇到普通 AArch64 ELF 时直接选择 `kQemu_aarch64`，不受 exec 和 JIT 探测值影响。[SpawnQemu](../native/iec/exec/exec_qemu.cpp) 在 fork 子进程加载 `libqemu-aarch64.so` 并调用 `qemu_entry`，用 `-0` 保留原始 argv[0]。显式命令由 `#IECSOv2` 调用同一库的 `iec_linux_main`。两条入口共用 ELF 与加载器检查。
+
+旧包若出现 `[exec] loader`、地址冲突、重定位错误或退出 139，先确认此前执行有无副作用。可改用显式入口验证可信样例，避免自动重复执行写操作。
+
+### 线程与子进程
+
+直接运行程序即可，不需要额外开关。QEMU 的 Linux User 路径用宿主线程执行客户线程，维护各线程的客户 CPU 状态、TLS 和 futex。普通 fork 经 QEMU 的派生前后同步处理，父进程可用管道通信并用 waitpid 回收。允许工作线程仍存活时派生子进程。
+
+客户 execve 先检查目标 ELF 及所需的加载器。通过后，私有链接的 IEC 执行桥只请求启动原运行时的 `$IEC_SYSROOT/bin/linux`，由新的命令进程重新检查、解释目标文件。内部 `--argv0` 传递调用者指定的程序名。子程序继承库目录和工作目录，传递参数、普通环境变量与可转交的文件描述符。IEC_JOB 和 IEC_SYSROOT 取自原命令环境。客户提供的 LD_*、QEMU_* 和 IEC_* 不用于控制新的宿主进程。
+
+兼容范围如下。
+
+- 有多个存活客户线程时，直接替换整个进程返回 EBUSY。先 fork，再由子进程 execve。实测 musl 和 glibc 的 posix_spawn 都可启动另一个 ELF。
+- clone3 返回 ENOSYS，支持回退的 libc 可改走 clone。vfork 按 QEMU 的 fork 语义处理。execveat 仅处理 flags 为 0 且路径为绝对路径或 dirfd 为 AT_FDCWD 的情况。
+- 执行桥通过代理进程等待并转交退出状态。不能假设跨 exec 的进程号、信号和所有描述符行为与 Linux 内核完全一致。不会直接在宿主执行客户 ELF，不提供脚本解释器或任意宿主命令分派。
+- 当前没有进程数量、线程数量、内存或网络配额。只运行可信且资源消耗可控的程序。
+
+把 `hello`、`musl-root` 和 `musl-workers` 放在同一目录，进入目录后运行：
+
+```sh
+linux --root ./musl-root ./musl-workers exec
+# hello
+# threads=4 count=4000 fork=23 exec=42
+echo "$?"  # 0
+```
+
+[测试程序](../tests/linux-user/workers.c)组合检查线程同步、线程局部存储、并发 fork、waitpid、管道、execve 和 posix_spawn。省略末尾的 `exec` 可单独排查线程与 fork。解压测试包后也可直接运行 `sh smoke.sh`。
+
+### 受限系统调用
+
+参照 [IEC 上游的信号兼容处理](https://github.com/panedioic/iec/blob/7b843cc680e0c735ef1ba4b4e61de42f2369e0d7/exec/exec_loader.cpp#L116-L167)，在 fork 出的命令进程进入 QEMU、共享库或 ELF 加载器之前安装 SIGSYS 处理器。原生子进程（NCP）路径只对 `iec_linux_main` 启用。服务进程、应用主进程和内核原生 exec 路径保持原有信号处理。
+
+仅把宿主 seccomp TRAP 产生的 SIGSYS 转为 ENOSYS，由程序自行决定是否回退。系统禁止的调用仍然被拒绝。QEMU 初始化信号表后继续区分宿主限制和普通客户信号。此处理无法恢复系统直接终止进程的情况，也不把 EPERM 等错误统一改写成 ENOSYS。
+
+默认无输出。排查时可以运行 `IEC_SIGSYS_TRACE=1 linux ./hello`，发生相应限制时 stderr 显示宿主系统调用号。
+
+<a id="build-linuxuser"></a>
+
+## 2. 构建与打包
+
+[全量 ARM64 构建](BUILD.md)中的 `linuxuser` 阶段默认运行[隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)，将库安装到 `NATIVE_ROOT` 下的 ARM64 输入目录，随后由 `sync-libs` 和 `pack` 检查。旧构建树可以从 `--from-step linuxuser` 续跑。
+
+如果全量构建在无 Docker 的容器内运行，先在外层用同一 Linux 版 SDK 执行以下命令。将生成的 `libqemu-aarch64.so` 复制或只读挂载到全量构建容器内，并用 `LINUXUSER_PREBUILT` 指向容器内该文件。无需共享 Docker socket。
+
+```sh
+export OHOS_SDK=/path/to/sdk
+export LINUXUSER_OUT="$(mktemp -d)"
+JOBS=12 bash native/iec/scripts/optional/build_linuxuser.sh
+```
+
+已有完整打包输入时，也可以手动更新该库并打包。
+
+```sh
+install -Dm644 "$LINUXUSER_OUT/libqemu-aarch64.so" \
+  "${NATIVE_ROOT:?}/iec/platform/ohos/har/libs/arm64-v8a/libqemu-aarch64.so"
+bash scripts/pack-native.sh
+node scripts/runtime-manifest.mjs check
+```
+
+[打包脚本](../scripts/pack-native.sh)在覆盖 ARM64 输出前检查 ELF 架构和两个入口，`--partial` 也要求 QEMU 库有效。清单包含 `linux|libqemu-aarch64.so|iec_linux_main`。x86_64 路径不打包该库或命令。设备测试数据单独复制到工作区。
+
+### 来源与构建约束
+
+- 固定使用 [QEMU 11.2.0](https://download.qemu.org/qemu-11.2.0.tar.xz)，版本和 SHA-256 见 [linuxuser-source.sh](../native/iec/scripts/lib/linuxuser-source.sh)。可设 `QEMU_ARCHIVE` 使用本地同摘要源码包。构建脚本新建 Ubuntu 24.04 容器，只读挂载 SDK，校验依赖后断网编译。输出目录须为空。
+- [补丁](../native/iec/scripts/optional/linuxuser/qemu.patch)和 [IEC 入口](../native/iec/scripts/optional/linuxuser/iec_linux.c)仅应用在容器内的源码副本上。目标为 `aarch64-linux-user`，必须启用 `CONFIG_TCG_INTERPRETER`。TCI 工作区设为读写，客户执行页按宿主可读页处理。构建保留 PIC 和 `IEC_PREFIX_MAP_FLAGS`。
+- `libqemu-aarch64.so` 仅导出 `iec_linux_main` 和 `qemu_entry`。原有的 `scripts/build_qemu.sh` 不提供这一对入口。Docker 同时独立编译 `libiec_server.so` 和 `libncploader.so` 供验证。HAP 通过 HAR 提供这两项，避免向 entry 重复复制。分发前核对 QEMU 及依赖声明、对应源码和构建说明。
+
+## 3. 复测清单
+
+1. 将 Docker 输出的 `hello`、`musl-root`、`musl-pie`、`musl-no-pie`、`musl-workers` 和 [smoke.sh](../tests/linux-user/smoke.sh) 放在同一工作目录，运行 `sh smoke.sh`。示例包只含自编译的 musl 测试库和许可证。宿主回归另有 glibc 样例。
+2. 确认静态程序打印 `hello`、动态程序保留带空格参数并退出 37。无库目录时，动态程序应报 `IEC_LINUX_ROOT` 并退出 1。再测错误架构、普通文本和缺少加载器，确认后续命令仍可运行。
+3. 用上文三种真机样例分别比较显式和直接执行的 stdout、stderr 与退出码。确认不再进入旧 Loader，检查主应用和下一条命令仍可用。
+4. 分开记录短命令端到端耗时和持续计算性能。将真机测试结果及尚未覆盖的范围写入[验证记录](VALIDATION.md#linux-user-device)。

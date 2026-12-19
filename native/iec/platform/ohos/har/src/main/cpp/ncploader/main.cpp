@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "common/constant.h"
+#include "exec/exec_sigsys.h"
 #include "exec/exec_ncp_protocol.h"
 
 // execve() takes the environment as a plain array; the C library owns it.
@@ -114,7 +115,8 @@ extern "C" __attribute__((visibility("default"))) void IecNcpMain(
 
     InstallDescriptors(args);
 
-
+    // linux may be assigned to an NCP instead of the fork-based So route.
+    if (entry == "iec_linux_main") InstallSigSysDowngrade();
     void* handle = dlopen(so.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (handle == nullptr) {
         const char* why = dlerror();

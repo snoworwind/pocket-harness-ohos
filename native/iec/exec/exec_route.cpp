@@ -37,6 +37,14 @@ void ApplyLauncherDefaults(const std::string& entry, std::vector<std::string>& e
 }
 
 LaunchKind ResolveKind(const std::string& path) {
+#if defined(__OHOS__)
+    return ResolveKindForHost(path, {HOST_ARCH, true});
+#else
+    return ResolveKindForHost(path, {HOST_ARCH, false});
+#endif
+}
+
+LaunchKind ResolveKindForHost(const std::string& path, ExecHost host) {
     const HostCapabilities& caps = Caps();
 
     if (caps.fork == 1 && ReadShebang(path))  return LaunchKind::kShebang;
@@ -54,15 +62,19 @@ LaunchKind ResolveKind(const std::string& path) {
     if (HasSoSidecar(path)) return LaunchKind::kUnexecutable;
 
     const uint16_t machine = ElfMachine(path);
-    const bool host_arch = machine == HOST_ARCH;
+    // An executable mapping does not imply Linux ABI compatibility. On the
+    // ARM64 HAP only QEMU supplies the guest address space and interpreter
+    // prefix. Never try the native loader (or execve) first, even for a
+    // static binary without IEC_LINUX_ROOT.
+    if (host.ohos && host.machine == EM_AARCH64 && machine == EM_AARCH64) {
+        return LaunchKind::kQemu_aarch64;
+    }
 
     // An executable bit that exists only in <path>.IEC_CHMOD is not visible to
     // execve(): the kernel will still see the old mode and fail. Route such a
     // file through a loader that does not ask the kernel about the bit.
-    const bool emulated_exec = EmulatedExecutable(path);
-
-    if (host_arch && caps.fork == 1) {
-        if (caps.exec == 2 && !emulated_exec) return LaunchKind::kExec;
+    if (machine == host.machine && caps.fork == 1) {
+        if (caps.exec == 2 && !EmulatedExecutable(path)) return LaunchKind::kExec;
         if (caps.jit > 0) return LaunchKind::kLoader;
     }
 

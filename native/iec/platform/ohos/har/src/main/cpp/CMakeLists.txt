@@ -93,6 +93,11 @@ target_link_libraries(ncploader PRIVATE dl)
 iec_compile_hardening(ncploader PRIVATE)
 iec_link_hardening(ncploader PRIVATE)
 
+option(IEC_BUILD_TERMINAL "Build the terminal alongside the IEC service" ON)
+if(NOT IEC_BUILD_TERMINAL)
+    return()
+endif()
+
 # Build the terminal from source as part of every HAP build. Otherwise a stale
 # library left in obj/ can silently ship without changes to the NAPI wrapper.
 # The VT engine is libghostty-vt (see native/terminal/libghostty-vt/README.md). Its static

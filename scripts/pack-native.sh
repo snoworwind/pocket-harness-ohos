@@ -33,7 +33,19 @@ source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
 note() { echo "pack-native: $*"; }
+if command -v readelf >/dev/null 2>&1; then
+  READELF=(readelf)
+elif command -v llvm-readelf >/dev/null 2>&1; then
+  READELF=(llvm-readelf)
+elif command -v xcrun >/dev/null 2>&1 && xcrun --find llvm-readelf >/dev/null 2>&1; then
+  READELF=(xcrun llvm-readelf)
+else
+  READELF=()
+fi
 if [ "$LIB_ARCH" = arm64-v8a ]; then
+  # QEMU is used both by the linux launcher and by direct ELF dispatch.
+  # Validate it before removing the previous output, even for --partial.
+  bash "$PROJECT/scripts/check-linuxuser.sh" "$LIB_SRC/libqemu-aarch64.so" "${READELF[@]}"
   if [ -z "${LO_WORK:-}" ]; then
     if [ -d /build/libreoffice ] || [ ! -d "$HOME/lo-ohos" ]; then
       LO_WORK=/build/libreoffice
@@ -55,15 +67,6 @@ elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
   fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
 fi
 file_size() { stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"; }
-if command -v readelf >/dev/null 2>&1; then
-  READELF=(readelf)
-elif command -v llvm-readelf >/dev/null 2>&1; then
-  READELF=(llvm-readelf)
-elif command -v xcrun >/dev/null 2>&1 && xcrun --find llvm-readelf >/dev/null 2>&1; then
-  READELF=(xcrun llvm-readelf)
-else
-  READELF=()
-fi
 
 # name|library|entry|arity|elf-stub
 # 最后一列非空表示该命令同时需要 ELF 启动桩：bin/<name> 是真正的 ELF（Go 的
@@ -139,7 +142,8 @@ wasm2wat|libwasmtools.so|iec_wasm2wat_main
 wasm-objdump|libwasmtools.so|iec_wasm_objdump_main
 wasm-validate|libwasmtools.so|iec_wasm_validate_main
 wasm-strip|libwasmtools.so|iec_wasm_strip_main
-wasm-opt|libwasmtools.so|iec_wasm_opt_main'
+wasm-opt|libwasmtools.so|iec_wasm_opt_main
+linux|libqemu-aarch64.so|iec_linux_main'
 
 # libarchive.so.13 不是命令行工具，而是 archive_extract.cpp 用 dlopen 加载的共享库：
 # 设备上的 unpackResource()（首次启动解官方引擎和 npm）少了它就会返回非 0。
@@ -147,7 +151,7 @@ wasm-opt|libwasmtools.so|iec_wasm_opt_main'
 LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
 if [ "$LIB_ARCH" = arm64-v8a ]; then
   COMMANDS="$COMMANDS"$'\n'"$ARM64_COMMANDS"
-  LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so"
+  LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so"
 fi
 
 ENGINE_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/dsh/package.json"
@@ -169,6 +173,12 @@ mkdir -p "$PROJECT/entry/libs/$LIB_ARCH" \
 # pack-native.sh 时被 stage-libreoffice-ohos.py 报“与已有 HAP 库冲突”。
 if [ "$PARTIAL" -eq 0 ]; then
   rm -f "$PROJECT/entry/libs/$LIB_ARCH/"*.so "$PROJECT/entry/libs/$LIB_ARCH/"*.so.*
+else
+  # 移除旧库，切换目标架构时不保留 ARM64 QEMU。
+  rm -f "$PROJECT/entry/libs/$LIB_ARCH/liblinuxuser.so"
+  if [ "$LIB_ARCH" != arm64-v8a ]; then
+    rm -f "$PROJECT/entry/libs/$LIB_ARCH/libqemu-aarch64.so"
+  fi
 fi
 
 missing=()

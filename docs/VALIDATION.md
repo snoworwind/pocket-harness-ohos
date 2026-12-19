@@ -2,6 +2,110 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+<a id="linux-user-device"></a>
+
+## 2026-12-19 · 0.2.3.2 ARM64 Linux User 真机实测（修复前）
+
+以下结果来自用户提供的真机记录。运行时为 `0.3.0-rc.2-aab5644921e1`，`libqemu-aarch64.so` 为 6,636,576 字节。测试程序和配套库来自自制样例、Alpine 3.22.2 和 Debian 12 的 ARM64 发行包。测试后已清理工作区样例。
+
+| 范围 | 真机结果 |
+| --- | --- |
+| 显式 `linux` 入口 | 158 字节静态 ELF 无执行位也可打印 `hello` 并退出 37。Debian 静态 BusyBox、Alpine musl 和 Debian glibc 动态 PIE 均通过 |
+| 文件、参数和标准流 | 继承工作目录，中文、带空格的参数、文件读写、标准输入输出和退出码正确。三段 Shell 管道及两个 QEMU 进程间 1 MiB 管道通过 |
+| BusyBox Shell | 后台子任务 PID 不同，父变量不受影响，wait 收到 41。逆序等待两个任务分别得到 34 和 12。启动独立 scanelf 和 Shell `exec` 均成功，`SIGUSR1` 处理通过 |
+| Debian 12 glibc 2.36 | pigz 2.6 以 `-p 2 -n -c` 压缩 1,048,576 字节，宿主 Python 解压后逐字节相同。未测实际并行度 |
+| 兼容边界 | 拒绝错误架构和普通文本，缺少加载器时按预期报错。`uname -sm` 返回 `HarmonyOS aarch64`，保留此行为 |
+| 直接执行 ELF | 静态 BusyBox 固定地址映射冲突，退出 127。musl BusyBox 提示 `getspnam_r` 缺失，退出 127。glibc Hello 找不到解释器并发生段错误，退出 139。主应用仍可用 |
+
+显式 QEMU 启动共 **60 次，全部成功**。下表是 Bash 发起到 IEC 回收命令的端到端耗时，不能据此推断持续计算性能。
+
+| 样例 | 次数 | P50（ms） | P95（ms） |
+| --- | ---: | ---: | ---: |
+| 原生 Toybox true | 10 | 121.49 | 未记录 |
+| 极简静态 ELF | 30 | 152.70 | 199.25 |
+| 静态 BusyBox | 10 | 192.12 | 206.41 |
+| musl BusyBox | 10 | 143.55 | 185.13 |
+| glibc Hello | 10 | 199.72 | 249.60 |
+
+这些样例验证了可观察行为。完整 POSIX execve 语义、完整 Alpine 用户空间和 GCC、Make、Rust 工具链均未验收。
+
+## 2026-12-19 · ARM64 默认内置 QEMU，修复直接执行分派，待真机复测
+
+- 旧版在同架构、能 fork、JIT 探测值大于零时可能先选 `kLoader`。日志与该路径一致。x86_64 宿主上的 ARM64 样例天然走异构路径，原回归未覆盖。现保留脚本、启动器及 sidecar 检查，ARM64 鸿蒙上的普通 AArch64 ELF 直接走 `SpawnQemu`。未修改客户 `uname`。
+- 在全新 Ubuntu 24.04 Docker 中只读挂载 SDK，校验源码后断网构建。IEC 原生宿主 137 项通过，含同架构的 exec 与 JIT 组合。文件系统 shim 15 项中跳过 1 项，无失败。基础会话 31 项、含 QEMU 会话 48 项全部通过。[smoke.sh](../tests/linux-user/smoke.sh) 经实际 IEC shim 测试静态、musl 和 glibc、缺库目录报错及后续命令。
+- 新增 `linuxuser` 阶段，实测预编译输入通过校验并使旧同步、打包标记失效。ARM64 缺库、错误架构、缺任一有效入口均在改写输出前终止，x86_64 部分打包清除旧库。独立 ARM64 打包生成 71 个命令，与当前清单的命令列表相同，269 项资产审计通过。复用与应用一致的字体和图像扩展后，五份归档逐字节一致，`wasm-bridge.tar.zst` 解压后相同，压缩字节不同导致临时清单版本不同。未从头重跑全部 21 个阶段。
+- Windows Hvigor 干净构建和签名通过。与修复前的 0.2.3.2 HAP 逐项核对，原生库中仅 `libiec_server.so` 有变化，同时更新了内置导航、Linux 技能、许可声明及其 ArkTS 文件清单。新服务 SHA-256 为 `c78dee3d5ebb1819a40dde8ea7f39b29fda87a7bddd1bbb704ce9da2286c1dc2`。本轮复编的 QEMU 字节与原库有差异，仅用作验证。交付包沿用真机测试的 QEMU（SHA-256 `71734bc2156c0bc0583190729a3ad1fc0cea65d3135b90edc0eb4cd803f53117`）、原 NCP、上版终端库和六份运行时归档。SDK 验签、调试 Profile、资源及两种 HAP 的发布审计通过。
+- WSL 宿主回归 468 项通过，4 项因没有宿主版图像扩展跳过。两组 fetch 测试、SBOM 测试和清单校验通过。实际随包 DSH 发现 5 个内置技能，可读取 Linux 技能。启动器检查覆盖缺失、同名命令遮蔽和命中内置命令三种情况。
+- 修复包尚未在手机上复测。按[直接执行](LINUX-USER-MVP.md#直接执行)重试三个失败样例，对比显式入口，检查 stdout、stderr 和退出码。更新前后清单版本一致，应用需要加载新服务库后再验证。
+
+## 2026-12-19 · 0.2.3.2 内置 Linux 技能，真机未验收
+
+- 在临时 `harness-home` 中运行实际 ArkTS 安装逻辑，模拟鸿蒙文件和资源接口。验证内置导航和 [pocket-harness-linux](../entry/src/main/resources/rawfile/agents/skills/pocket-harness-linux/SKILL.md) 的首次同步、更新、内容相同不重写，以及保留同名用户技能。WSL 使用随包 DSH 的 `FileSystemSkillProvider` 列出 5 个内置技能，成功读取 Linux 技能，来源为 `user-dsh`，允许模型调用。
+- 在临时 Shell 环境验证技能中的检查命令。缺少内置启动器或 PATH 优先命中同名外部程序时检查失败，命中内置路径时成功。标准和聊天预设的工具及技能隔离测试通过。WSL 宿主测试 467 项通过、4 项缺少宿主机版图像扩展而跳过，两组 fetch 测试通过。
+- Windows 重新构建和签名。签名与未签名 HAP 均含技能正文和导航，ArkTS 字节码包含技能名。与加入技能前的包相比，267 个原生库和运行时归档的 SHA-256 全部不变。SDK 验签、Profile 校验、清单校验及资产审计通过。未连接真机，未验收设备上模型自主选用技能和运行程序。
+
+## 2026-12-19 · 0.2.3.2 沿用上版终端库，真机未验收
+
+- 核验 v0.2.3.1 的 GitHub Release 资产摘要后，取 ARM64 原生库 ZIP 内的 `libdsh_terminal.so` 作为 HAR 预编译输入，沿用下文 Docker 构建的 QEMU、IEC 服务和 NCP 加载器。重新打包和签名时未编译原生库。签名和未签名 HAP 内的终端库均为 1,122,184 字节，SHA-256 为 `f8a8322f94f530b143e462bcb5f73a11521a9237ccf39285e54091fd2f1b9f51`，与 v0.2.3.1 HAP 完全一致。
+- 与替换前的 0.2.3.2 包逐项比较，仅终端库内容变化。与 v0.2.3.1 分别对比 HAP 内原生库和打包前的 ZIP 对应文件，两次结果均为新增 `libqemu-aarch64.so`，更新 `libiec_server.so`、`libncploader.so`，其余 264 个库相同。SDK 验签、Profile 校验和两个包的资产审计通过。hdc 未检测到设备。
+
+## 2026-12-19 · 0.2.3.2 工作区迁移与隔离构建，真机未验收
+
+- 以 `feat/qemu-linux-user` 的 `b97e4cf` 为基线，迁入 IEC、QEMU 11.2.0 TCI、打包脚本和测试。当时 ARM64 调试构建启用 `linux`，共 71 个命令。按 6 份运行时归档校验清单，版本为 `0.3.0-rc.2-aab5644921e1`。该轮的打包开关现已移除。
+- 全新 Ubuntu 24.04 Docker 只读挂载 OHOS SDK，校验 QEMU 和依赖源码后断网编译。使用已有的 libghostty-vt 静态库和头文件，在容器中构建 `libqemu-aarch64.so`、`libiec_server.so`、`libncploader.so`、`libdsh_terminal.so`。本次 QEMU 为 6,636,576 字节，与上次构建的二进制有差异。动态依赖仍为 libz.so 和 libc.so，仅导出 `qemu_entry` 和 `iec_linux_main`。
+- 容器内静态 hello 退出 37，musl 和 glibc 动态程序通过。启用 QEMU 的 IEC 会话 48 项、基础会话 31 项、IEC 原生宿主 130 项全部通过。fs shim 共 15 项，跳过 1 项，无失败。Windows 宿主测试有 1 项因创建符号链接返回 EPERM，WSL 对同一份源码和引擎归档复测 465 项通过、4 项因缺少宿主机版 harmony_image.node 跳过。两组 fetch 测试通过。
+- 首次隔离构建时，QEMU 放入 entry 命令库目录。打包期间将另外三个库与 SDK 的 libc++_shared.so 作为 HAR 预编译库，临时移除 HAR 的 externalNativeOptions，Windows Hvigor clean 构建 ArkTS 和签名，随后恢复 HAR 配置。当时两个 HAP 中四个库的 SHA-256 均与容器产物一致。应用元数据、BuildProfile 和 ArkTS 字节码均为 `0.2.3.2`（versionCode 27），签名包与未签名包的 406 个共有条目大小和 CRC 一致。SDK 验签和 Profile 校验通过，与上轮调试签名身份相同。
+- WSL 发布资产审计通过，工程检查 269 项，签名包检查 282/407 项，未签名包检查 282/406 项。hdc 未检测到设备，仍需在普通调试签名的真机上覆盖安装，解压示例后执行 [smoke.sh](../tests/linux-user/smoke.sh) 并检查 NCP、受限调用及任务取消。
+
+## 2026-12-19 · 0.2.3.2 Windows 调试签名构建，真机未验收
+
+- 在独立的 Windows 工作副本中构建 QEMU 分支。复用已有原生依赖、终端静态库和运行时归档，加入隔离 Docker 编译的 `libqemu-aarch64.so`。当时启用 `linux` 后的实际运行时版本为 `0.3.0-rc.2-aab5644921e1`，清单含 71 个命令。严格清单校验通过。
+- Windows DevEco Studio 的 Hvigor clean 和 assembleHap 成功，重新编译 ArkTS 和 HAR 的原生目标。SDK 解包核对 `module.json`、`pack.info` 与生成的 BuildProfile 均为 `0.2.3.2`（versionCode 27）。`ets/modules.abc` 包含新版本，未发现旧版本字符串。包内只有一份 QEMU 库，SHA-256 与 Docker 产物相同，含 `qemu_entry` 和 `iec_linux_main`。
+- 未签名调试 HAP 为 337,396,712 字节，签名调试 HAP 为 338,126,376 字节。鸿蒙 SDK 的 verify-app 和 verify-profile 均通过。签名证书链和调试 Profile 与本地上版签名包一致，包名为 `com.snoworwind.phoh`。未签名包内 406 项的大小和 CRC 与签名包对应项一致。打包副本 269 项、未签名包 282/406 项、签名包 282/407 项的发布资产审计均无问题。
+- 以此次 Windows 构建为准。下方版本元数据更新记录仅描述早期临时包。hdc 没有连接设备，未做覆盖安装和真机运行验收。
+
+## 2026-12-19 · 0.2.3.2 版本更新，真机未验收
+
+- 应用版本从 `0.2.3.1`（versionCode 26）升至 `0.2.3.2`（versionCode 27）。中英文 README 已同步。引擎版本和运行时清单不变。
+- 对下文的未签名 IEC 调试 HAP 使用鸿蒙 SDK 的 `versionNormalize`，解包确认 `module.json` 和 `pack.info` 都是新版本。逐项比较 406 个条目，只有这两份元数据中的版本字段改变。ArkTS 字节码和原生库沿用上版，未执行 Hvigor clean 全量构建，编译时生成的 BuildProfile 仍保留旧版本字符串。
+- 宿主测试 465 通过、4 跳过，两个 fetch 测试集和运行时清单校验通过。打包副本 269 项、HAP 282/406 条目审计均无问题。未签名安装或真机验收。
+
+## 2026-12-19 · IEC 原生 QEMU 路由和 SIGSYS 兼容，真机未验收
+
+- 核对 [IEC 上游 SpawnQemu](https://github.com/panedioic/iec/blob/7b843cc680e0c735ef1ba4b4e61de42f2369e0d7/exec/exec_qemu.cpp) 的库名、入口和 `-0` 参数。沿用本分支的 ResolveKind 优先级。直接执行 AArch64 ELF 和显式 linux 命令共用 `libqemu-aarch64.so`，只导出 `qemu_entry` 与 `iec_linux_main`。环境变量 `IEC_LINUX_ROOT` 指定客户库目录，显式 `--root` 优先。见[用法与限制](LINUX-USER-MVP.md)。
+- 参考[上游处理](https://github.com/panedioic/iec/blob/7b843cc680e0c735ef1ba4b4e61de42f2369e0d7/exec/exec_loader.cpp#L116-L167)，fork 子进程在 QEMU、SO、ELF 加载前安装处理器。NCP 仅在 linux 入口安装。宿主 seccomp TRAP 在返回寄存器中明确写入 -ENOSYS，普通 SIGSYS 保留信号语义。QEMU 接管信号后继续区分两者。默认静默，`IEC_SIGSYS_TRACE=1` 输出宿主调用号。
+- [宿主测试库](../tests/linux-user/sigsys-probe.c) 在构造阶段只对当前测试子进程的 getpgid 增加 seccomp TRAP。[客户程序](../tests/linux-user/sigsys.c) 自发 SIGSYS 能到达客户处理器。自定义处理、忽略、屏蔽客户 SIGSYS 三种情况下，受限宿主调用均返回 ENOSYS。跟踪模式只记录 4 次受限调用，静默模式 stderr 为空。此测试在 Linux x86_64 宿主运行，未验证设备内核信号现场。
+- 实际 IEC 服务会话 48 项全部通过，另连续复测三轮。覆盖直接静态 ELF、musl 和 glibc PIE、原始 argv[0]、含空格参数、缺失库目录、线程和派生后再次执行。通过 IEC exec shim 从 shell 运行 [smoke.sh](../tests/linux-user/smoke.sh)，两种入口均成功。未启用实验样例的基础会话 31 项通过。非 root 用户运行 IEC 原生宿主 130 项无失败，fs shim 15 项无失败，其中 1 项无法构造无硬链接文件系统而跳过。Node 测试 465 通过、4 跳过，两组 fetch 测试通过。
+- 最终脚本从全新 Ubuntu 24.04 Docker 只读挂载 SDK、校验上游源码并断网编译。ARM64 的 `libqemu-aarch64.so` 为 6,637,040 字节，仅依赖 libz.so 和 libc.so。独立编译 HAR 的 `libiec_server.so` 为 557,368 字节，`libncploader.so` 为 55,352 字节。三个库的强导入符号均可在 SDK 和随包 libc++ 中找到。
+- 当时的默认配置有 70 个命令，加入 QEMU 后有 71 个命令。缺库、单入口旧库、x86_64 和非法开关值均被拒绝。两种配置的打包审计分别为 268 和 269 项，均无问题。
+- 用下文 v0.2.3.1 官方调试基线增量生成未签名 ARM64 HAP，337,273,039 字节。更新了上述三个库和按实际归档同步的清单（`0.3.0-rc.2-aab5644921e1`），核对其余条目内容与基线一致。HAP 审计 282/406 条目无问题。SDK 解包后核对三个库 SHA-256 与编译结果一致。未做 Hvigor clean 全量构建。hdc 未连接设备，尚未签名安装。真机还需验收无 JIT 条件下的自动分派、NCP、受限调用、任务取消和性能。
+
+## 2026-12-19 · Linux User 线程与子进程，真机未验收
+
+- [多线程和多进程用法](LINUX-USER-MVP.md#线程与子进程)。QEMU 11.2.0 TCI 恢复 Linux User 的 clone 和同步 fork 路径。客户 execve 及支持的 execveat 只经 IEC 启动原运行时的 linux 命令。仍阻止 GLib 辅助代码直接启动宿主程序，未修改 IEC 通用路由。
+- [workers.c](../tests/linux-user/workers.c) 在 musl 及 glibc 下用四个线程验证屏障、互斥锁、线程局部存储、4,000 次计数、线程存活时 fork、父子地址空间独立以及 waitpid。两套 libc 分别重复 30 次均通过。IEC 路径另测管道、带空格参数、指定 argv[0]、自定义环境、子进程再次执行自身并返回 42，以及用 posix_spawn 启动静态 hello 并回收退出码 37。并行运行八组均成功，标准错误为空。
+- 宿主会话测试 39 项，连续五轮无失败。超时用例中子程序试图用 envp 改写 IEC_JOB 和 IEC_SYSROOT，测试检查原任务关联、父进程超时和嵌套进程 PID 消失。独立宿主测试客户端无服务端任务终止权限，日志显示走了现有进程组信号回退。设备端任务取消、信号和后台进程清理仍需真机验证。
+- 单独的 glibc 测试确认其他线程存活时直接 execve 返回 EBUSY，先 fork 的子进程可以 execve。普通非 ELF 文件返回 ENOEXEC。AT_FDCWD、flags=0 的 execveat 成功。clone3 仍返回 ENOSYS，使用 libc 的 clone 回退。跨 exec 的 PID 与完整文件描述符语义不作保证。
+- IEC 原生宿主 130 项、fs shim 15 项各跳过 1 项，均无失败。Node 回归 465 通过、4 跳过，两组 fetch 测试通过。未增加进程数量、内存或网络限制。
+- 最终版本在全新 Ubuntu 24.04 Docker 只读挂载 SDK，完成依赖准备后断网编译，IEC 会话 39 项全部通过。ARM64 库去符号后 6,636,064 字节，依赖 libc.so 和 libz.so，仅导出 iec_linux_main。允许导入 fork、pthread_create，不导入宿主 exec、posix_spawn 或 system。沿用下文 v0.2.3.1 官方基线增量生成未签名调试 HAP，337,283,746 字节。审计打包副本 269 项和 HAP 282/406 项均无问题。SDK 解包后库摘要一致。未做 Hvigor clean 全量构建，未连接真机，尚未验收鸿蒙线程、派生及跨进程通信。
+
+## 2026-12-19 · Linux User 动态链接扩展，真机未验收
+
+- [动态链接用法](LINUX-USER-MVP.md#动态链接)。在全新 Ubuntu 24.04 Docker 容器断网编译，保留 QEMU 11.2.0 TCI 以及静态 hello。客户运行库由 `--root DIR` 提供，不随应用预装。
+- 通过 [动态样例](../tests/linux-user/dynamic.c) 实测 musl 1.2.5 和 glibc 2.39 两套 ARM64 加载器，分别运行 PIE 和非 PIE。四种组合都正确解析 DT_NEEDED，执行 dlopen、dlsym 和 dlclose，保留带空格的参数并退出 37。错误架构、缺失或越界加载器、未指定根目录和不支持的 PT_INTERP 被拒绝。缺失 libguest_answer.so 时两套加载器均报告库名并退出 127。
+- 宿主 IEC 会话 35 项全部通过，含两种 libc 的动态 PIE 和连续 31 次静态 hello。Node 回归 465 通过、4 跳过。OHOS ARM64 共享库去符号后 6,623,920 字节，仅导出 iec_linux_main，依赖 libc.so 和 libz.so。
+- 按下节同一官方基线增量生成未签名调试 HAP，清单仍为 `0.3.0-rc.2-70aed4f43117`。包大小 337,278,198 字节。打包副本 269 项及 HAP 282/406 条目审计均无问题。SDK 解包后库 SHA-256 与容器产物相同。未做 Hvigor clean 全量构建。设备未连接，尚未签名安装和真机验收。将示例归档解压至应用工作目录后可运行 `sh smoke.sh`，依次验证静态、动态 PIE、动态非 PIE 及再次静态启动。
+
+## 2026-12-19 · Linux User + TCI 交叉编译通过，真机未验收
+
+- 按 [最小方案](LINUX-USER-MVP.md) 在 WSL Ubuntu 26.04.1 x86_64 构建官方 QEMU 11.2.0，未打补丁。GCC 和 aarch64-linux-gnu-gcc 均为 15.2.0，Meson 1.10.1、Ninja 1.13.2、GLib 2.88.0、libffi 3.5.2。配置摘要为 TCI，生成头包含 CONFIG_TCG_INTERPRETER，目标仅 aarch64-linux-user。
+- [hello.S](../tests/linux-user/hello.S) 生成 ELF64 小端 AArch64 EXEC，无 INTERP 或 DYNAMIC 段。首次及随后连续 30 次均输出六字节 `hello\n` 并退出 37。仅验证宿主解释执行。
+- 后续完整流程在全新 Ubuntu 24.04 x86_64 Docker 中重跑，SDK 只读挂载，获取源码后断网。OHOS Clang 15.0.4，Meson 1.12.0，目标 aarch64-linux-ohos。自行交叉编译 PIC 静态 GLib 2.80.5、PCRE2 10.44、libffi 3.4.6、proxy-libintl 0.4，解决最初找不到目标 GLib 的问题。
+- [入口测试](../native/iec/scripts/optional/linuxuser/test.sh)通过。宿主共享库拒绝非 ELF、动态 ELF、错误架构、缺失文件和控制选项。自编译的 [denied.S](../tests/linux-user/denied.S) 检查 execve、execveat、clone 和 clone3 均返回 ENOSYS。无执行位的 hello 在不合法的 QEMU_CPU 下仍能运行。实际 IEC 宿主服务使用 #IECSOv2，先拒绝缺失文件，再连续 31 次从指定 cwd 启动 hello，stdout 和退出码正确，stderr 为空。会话测试 33 项全部通过。
+- OHOS liblinuxuser.so 去符号后 6,620,936 字节，AArch64 DYN，仅导出 iec_linux_main，依赖 libc.so、libz.so。无 INTERP、TEXTREL、可写可执行段和直接启动进程的动态导入。未测设备运行时映射和系统调用。
+- 在独立打包副本中使用本机既有基础依赖及校验过的 v0.2.3.1 调试包资源。当时比较的两种配置分别有 70 和 71 个命令，仅相差 linux 和对应库。两组发布审计分别检查 268、269 项，均为 0 问题。启用后清单校验通过。缺库时即使 --partial 也失败，x86_64 拒绝启用。WSL Node 回归 465 通过、4 跳过，fetch 和重定向测试通过。Docker IEC 原生测试 130 项、fs shim 15 项各跳过 1 项，均无失败。
+- 本地实验 HAP 基于 [v0.2.3.1 官方未签名调试包](https://github.com/snoworwind/pocket-harness-ohos/releases/tag/v0.2.3.1)（SHA-256 `164e188869aafb844fc456aaee3f157e3bf2d99351c20581686417587b391e12`）增量重打包。复用原有归档，按实际字节同步清单至 `0.3.0-rc.2-70aed4f43117`，仅替换清单并新增库，其余条目内容逐项一致。包增加 1,728,858 字节。SDK 解包后库摘要一致，HAP 审计检查 282/406 项，0 问题。未做完整 Hvigor clean 构建。未连接设备，未签名、未安装，未测真机 hello、BusyBox、性能或回归。仅限自有样例，分发前需另做许可及对应源码审查。
+
 ## 2026-12-19 · ARM64 真机回归及修复确认
 
 **修复版 `ef060d1eaedc` 已通过真机复测。** 用户确认本轮 Git 默认本地传输、`wheel.util` 旧接口和精简环境下的 Node 启动问题已解决。下列 510 项统计来自修复前的报告，本次未重新统计。

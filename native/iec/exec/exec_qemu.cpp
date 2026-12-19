@@ -4,6 +4,7 @@
 
 #include "constant.h"
 #include "elf.h"
+#include "exec_sigsys.h"
 
 #include <dlfcn.h>
 #include <unistd.h>
@@ -96,6 +97,7 @@ pid_t SpawnQemu(const SpawnRequest& req) {
 
     // Loaded here, in the child, so that nothing qemu or the guest does becomes the
     // server's. By soname, so this is where the search path has to lead.
+    InstallSigSysDowngrade();
     void* h = dlopen(object, RTLD_NOW | RTLD_GLOBAL);
     if (!h) _exit(kQemuLoadFailedExit);
 

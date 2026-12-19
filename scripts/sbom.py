@@ -19,6 +19,7 @@ BUILD = OPT + "build_python.sh"
 # Source path, shell variable, CPE vendor and product. Read only literal defaults.
 NATIVE = {
     IEC + "lib/node-version.sh": "NODE_VERSION nodejs node.js",
+    IEC + "lib/linuxuser-source.sh": "QEMU_VERSION qemu qemu",
     IEC + "env.sh.example": """
         IEC_ZLIB_VER zlib zlib
         IEC_OPENSSL_VER openssl openssl

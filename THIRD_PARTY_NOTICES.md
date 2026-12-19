@@ -103,6 +103,8 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | curl（命令行，`libcurlcmd.so`） | 8.24.0，同 libcurl | curl | `LICENSES/curl.txt` |
 | OpenSSL（命令行，`libopensslcmd.so`） | 3.5.10 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | jq / oniguruma | jq 1.8.2 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
+| QEMU Linux User（ARM64 `libqemu-aarch64.so`，含本项目 IEC 和 TCI 适配） | [11.2.0](https://download.qemu.org/qemu-11.2.0.tar.xz) · [补丁与入口](native/iec/scripts/optional/linuxuser/) · [构建说明](docs/LINUX-USER-MVP.md#build-linuxuser) | 模拟器整体按 GPL-2.0 发布，文件级声明见上游 `LICENSE` 和源文件 | `LICENSES/GPL-2.0.txt`、`LICENSES/qemu.txt` |
+| QEMU 构建依赖 | GLib 2.80.5、libffi 3.4.6、PCRE2 10.44、proxy-libintl 0.4，见[源码与摘要](native/iec/scripts/optional/linuxuser/sources.sh) | 上游分别提供 LGPL 2.1、MIT、BSD、GNU Library GPL 2.0 许可文本，具体条款见各源文件 | `LICENSES/LGPL-2.1.txt`、`LICENSES/qemu.txt` |
 | WebAssembly Micro Runtime（WAMR，ARM64 下分别编入 `wasm` 与 Python 共用的 `libwasmcmd.so` 和 Node 兼容层 `harmony_wasm.node`，仅前者含 `libc-wasi`） | 2.4.6，<https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/tag/WAMR-2.4.6>，含本项目补丁 | Apache-2.0 WITH LLVM-exception；内嵌代码另含 Apache-2.0、BSD-2-Clause、CC0-1.0 | `LICENSES/wamr.txt`、`LICENSES/Apache-2.0-LLVM.txt`、`LICENSES/CC0-1.0.txt` |
 | SIMDe（`libwasmcmd.so` 的定宽 SIMD 实现） | 0.8.2，<https://github.com/simd-everywhere/simde/tree/v0.8.2> | MIT；部分辅助头文件为 CC0-1.0 | `LICENSES/simde.txt`、`LICENSES/CC0-1.0.txt` |
 | WebAssembly Binary Toolkit（WABT，`libwasmtools.so` 的汇编、反汇编、验证与段处理工具） | 1.0.42，<https://github.com/WebAssembly/wabt/tree/ff0ef7e0009402740c805a9744c09b05be063e48> | Apache-2.0 | `LICENSES/wabt.txt` |

@@ -19,6 +19,7 @@ const browserSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/r
 const documentsSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-documents/SKILL.md'), 'utf8');
 const pythonSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-python-docs/SKILL.md'), 'utf8');
 const wasmSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-wasm/SKILL.md'), 'utf8');
+const linuxSkill = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile/agents/skills/pocket-harness-linux/SKILL.md'), 'utf8');
 
 assert.match(browser, /@Watch\('sessionChanged'\) @Prop sessionId: string = ''/);
 assert.match(browser, /Web\(\{ src: 'about:blank', controller: this\.controller, incognitoMode: true \}\)/);
@@ -63,6 +64,7 @@ const builtinSkills = new Map([
   ['pocket-harness-documents', documentsSkill],
   ['pocket-harness-python-docs', pythonSkill],
   ['pocket-harness-wasm', wasmSkill],
+  ['pocket-harness-linux', linuxSkill],
 ]);
 for (const [name, text] of builtinSkills) {
   assert.ok(agents.includes(name), 'AGENTS.md must name ' + name);

@@ -19,3 +19,4 @@
 - `pocket-harness-documents` — LibreOffice 文档工具
 - `pocket-harness-python-docs` — Python 内置库、数值计算、绘图、文档与文本处理
 - `pocket-harness-wasm` — 用内置 `wasm` 命令运行 WebAssembly / WASI 程序或调用导出函数（ARM64）
+- `pocket-harness-linux` — 用 ARM64 版内置的 `linux` 命令和 QEMU 运行可信的 ARM64 Linux ELF，排查 musl / glibc 依赖

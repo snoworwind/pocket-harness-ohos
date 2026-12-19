@@ -1214,7 +1214,7 @@ export class NativeRuntime {
       'pip.txt', 'playwright-Apache-2.0.txt', 'popt.txt',
       'pyahocorasick.txt', 'pypdf.txt', 'python-docx.txt',
       'python-extension-deps.txt', 'python-extensions.txt', 'python-pptx.txt',
-      'regex.txt', 'ripgrep-MIT.txt', 'ripgrep-UNLICENSE.txt', 'rsync.txt',
+      'qemu.txt', 'regex.txt', 'ripgrep-MIT.txt', 'ripgrep-UNLICENSE.txt', 'rsync.txt',
       'setuptools.txt', 'shfmt.txt', 'simde.txt', 'sqlite.txt',
       'stb.txt', 'toybox.txt', 'tree.txt',
       'typing_extensions.txt', 'vim.txt', 'wabt.txt',
@@ -1308,7 +1308,8 @@ export class NativeRuntime {
     const root = home + '/skills';
     const markerText = 'pocket-harness builtin skill v1\n';
     const skills = [
-      'pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs', 'pocket-harness-wasm'
+      'pocket-harness-browser', 'pocket-harness-documents', 'pocket-harness-python-docs', 'pocket-harness-wasm',
+      'pocket-harness-linux'
     ];
     try {
       if (fs.accessSync(root)) {

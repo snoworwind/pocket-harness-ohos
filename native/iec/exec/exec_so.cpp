@@ -16,6 +16,7 @@
 // happen in the parent (see Spawn() in exec_server.cpp), where allocating is safe; the
 // loading and the call happen in the forked child, in SpawnSo() below.
 #include "exec_so.h"
+#include "exec_sigsys.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -205,7 +206,7 @@ pid_t SpawnSo(const SpawnRequest& req) {
         _exit(kSoLoadFailedExit);
     }
 
-
+    InstallSigSysDowngrade();
     void* h = dlopen(launcher.so.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!h) {
         const char* why = dlerror();

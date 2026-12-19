@@ -21,6 +21,7 @@ CAPS=0x11202
 
 cmake -S . -B "$BUILD" \
     -DIEC_FAKE_SYSROOT=/ \
+    -DIEC_QEMU_DIR="${IEC_TEST_LINUXUSER_DIR:-$PWD/dist/qemu}" \
     -DIEC_PINNED_CAPS="$CAPS" \
     -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target iec_server >/dev/null

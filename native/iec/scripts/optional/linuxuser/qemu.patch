@@ -1,0 +1,371 @@
+--- a/meson.build
++++ b/meson.build
+@@ -1,6 +1,6 @@
+ project('qemu', ['c'], meson_version: '>=1.6.0',
+         default_options: ['warning_level=1', 'c_std=gnu11', 'cpp_std=gnu++23', 'b_colorout=auto',
+-                          'b_staticpic=false', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
++                          'b_staticpic=true', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
+ 
+                           # build.rust_std breaks with older meson, but Rust does not
+                           # support old meson anyway
+@@ -4512,14 +4512,15 @@
+       exe_name += '-unsigned'
+     endif
+ 
+-    emulator = executable(exe_name, exe['sources'],
++    emulator = shared_library('qemu-aarch64', exe['sources'], 'linux-user/iec_linux.c',
++               'iec/shim.c', 'iec/common/rpc.c', 'iec/common/sock_client.c',
++               include_directories: include_directories('iec/common'),
+                install: true,
+                c_args: c_args,
+                dependencies: arch_deps + exe['dependencies'],
+                objects: lib.extract_all_objects(recursive: true),
+                link_depends: [block_syms, qemu_syms],
+-               link_args: link_args,
+-               win_subsystem: exe['win_subsystem'])
++               link_args: link_args + ['-Wl,--wrap=fork,--wrap=execv,--wrap=execve,--wrap=posix_spawn,--wrap=posix_spawnp', '-Wl,--version-script=' + meson.current_source_dir() / 'linux-user/iec.map'])
+ 
+     if host_os == 'darwin'
+       icon = 'pc-bios/qemu.rsrc'
+--- a/linux-user/main.c
++++ b/linux-user/main.c
+@@ -679,7 +679,9 @@
+     return optind;
+ }
+ 
+-int main(int argc, char **argv, char **envp)
++extern const char *iec_guest_argv0;
++int iec_qemu_main(int argc, char **argv, int guest_fd, const char *prefix);
++int iec_qemu_main(int argc, char **argv, int guest_fd, const char *prefix)
+ {
+     struct image_info info1, *info = &info1;
+     struct linux_binprm bprm;
+@@ -755,19 +757,13 @@
+-    init_paths(interp_prefix);
++    argv0 = iec_guest_argv0;
++    init_paths(prefix);
++    if (*prefix) {
++        envlist_setenv(envlist, "LD_LIBRARY_PATH=/lib:/usr/lib:"
++                       "/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu");
++    }
+ 
+     init_qemu_uname_release();
+ 
+-    /*
+-     * Manage binfmt-misc open-binary flag
+-     */
+-    errno = 0;
+-    execfd = qemu_getauxval(AT_EXECFD);
+-    if (errno != 0) {
+-        execfd = open(exec_path, O_RDONLY);
+-        if (execfd < 0) {
+-            printf("Error while loading %s: %s\n", exec_path, strerror(errno));
+-            exit(EXIT_FAILURE);
+-        }
+-    }
++    execfd = guest_fd;
+ 
+     /* Resolve executable file name to full path name */
+     /* Keep how we started the program in exec_path, e.g. "./my_program" */
+@@ -779,7 +773,7 @@
+     /*
+      * get binfmt_misc flags
+      */
+-    preserve_argv0 = !!(qemu_getauxval(AT_FLAGS) & AT_FLAGS_PRESERVE_ARGV0);
++    preserve_argv0 = false;
+ 
+     /*
+      * Manage binfmt-misc preserve-arg[0] flag
+--- a/util/path.c
++++ b/util/path.c
+@@ -51,8 +51,13 @@
+         char *full = g_build_filename(base, name, NULL);
+ 
+         /* Look for the path; record the result, pass or fail.  */
+-        if (access(full, F_OK) == 0) {
++        if (g_str_has_prefix(name, "/lib/") ||
++            g_str_has_prefix(name, "/usr/lib/") ||
++            g_str_has_prefix(name, "/usr/local/lib/") ||
++            g_str_has_prefix(name, "/etc/ld.") ||
++            g_str_has_prefix(name, "/etc/ld-musl-") ||
++            access(full, F_OK) == 0) {
++            /* Never substitute host libraries or loader configuration. */
+-            /* Exists.  */
+             g_hash_table_insert(hash, save, full);
+             ret = full;
+         } else {
+--- a/linux-user/elfload.c
++++ b/linux-user/elfload.c
+@@ -1276,7 +1276,9 @@
+     int fd, retval;
+     Error *err = NULL;
+ 
+-    fd = open(path(filename), O_RDONLY);
++    /* Never fall back to opening the host's interpreter. */
++    extern int iec_linux_interp_fd;
++    fd = iec_linux_interp_fd;
+     if (fd < 0) {
+         error_setg_file_open(&err, errno, filename);
+         error_report_err(err);
+--- a/linux-user/linuxload.c
++++ b/linux-user/linuxload.c
+@@ -47,9 +47,8 @@
+     if (!S_ISREG(mode)) {   /* Must be regular file */
+         return -EACCES;
+     }
+-    if (!(mode & 0111)) {   /* Must have at least one execute bit set */
+-        return -EACCES;
+-    }
++    /* IEC opens trusted guests as data. Never adopt set-id metadata. */
++    mode &= ~(S_ISUID | S_ISGID);
+ 
+     bprm->e_uid = geteuid();
+     bprm->e_gid = getegid();
+--- a/linux-user/mmap.c
++++ b/linux-user/mmap.c
+@@ -1355,8 +1355,12 @@
+     case MADV_UNMERGEABLE:
+     case MADV_HUGEPAGE:
+     case MADV_NOHUGEPAGE:
++#ifdef MADV_POPULATE_READ
+     case MADV_POPULATE_READ:
++#endif
++#ifdef MADV_POPULATE_WRITE
+     case MADV_POPULATE_WRITE:
++#endif
+ #ifdef MADV_COLLAPSE
+     case MADV_COLLAPSE:
+ #endif
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -704,9 +704,8 @@
+ #endif
+ safe_syscall5(int, waitid, idtype_t, idtype, id_t, id, siginfo_t *, infop, \
+               int, options, struct rusage *, rusage)
+-safe_syscall3(int, execve, const char *, filename, char **, argv, char **, envp)
+-safe_syscall5(int, execveat, int, dirfd, const char *, filename,
+-              char **, argv, char **, envp, int, flags)
++extern int iec_guest_exec(const char *, char **, char **);
++extern pid_t __real_fork(void);
+ #if defined(TARGET_NR_select) || defined(TARGET_NR__newselect) || \
+     defined(TARGET_NR_pselect6) || defined(TARGET_NR_pselect6_time64)
+ safe_syscall6(int, pselect6, int, nfds, fd_set *, readfds, fd_set *, writefds, \
+@@ -1300,7 +1300,7 @@
+ }
+ #endif
+ 
+-#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open)
++#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open) && !defined(__OHOS__)
+ #include <mqueue.h>
+ 
+ static inline abi_long copy_from_user_mq_attr(struct mq_attr *attr,
+@@ -7135,7 +7134,8 @@
+         }
+ 
+         fork_start();
+-        ret = fork();
++        /* Only QEMU's synchronized guest fork may bypass the GLib guard. */
++        ret = __real_fork();
+         if (ret == 0) {
+             /* Child Process.  */
+             cpu_clone_regs_child(env, newsp, flags);
+@@ -8012,7 +8012,15 @@
+     host_sevp->sigev_signo =
+         target_to_host_signal(tswap32(target_sevp->sigev_signo));
+     host_sevp->sigev_notify = tswap32(target_sevp->sigev_notify);
++#ifdef __OHOS__
++    if (host_sevp->sigev_notify != SIGEV_NONE &&
++        host_sevp->sigev_notify != SIGEV_SIGNAL) {
++        unlock_user_struct(target_sevp, target_addr, 1);
++        return -TARGET_EINVAL;
++    }
++#else
+     host_sevp->sigev_notify_thread_id = tswap32(target_sevp->_sigev_un._tid);
++#endif
+ 
+     unlock_user_struct(target_sevp, target_addr, 1);
+     return 0;
+@@ -9116,10 +9124,18 @@
+     if (is_proc_myself(p, "exe")) {
+         exe = real_exec_path;
+     }
+-    ret = is_execveat
+-        ? safe_execveat(dirfd, exe, argp, envp, flags)
+-        : safe_execve(exe, argp, envp);
+-    ret = get_errno(ret);
++    /* IEC replaces a single-threaded image, normally after fork. */
++    if (is_execveat && (flags || (dirfd != AT_FDCWD && exe[0] != '/'))) {
++        ret = -TARGET_ENOSYS;
++    } else {
++        pthread_mutex_lock(&clone_lock);
++        if (CPU_NEXT(first_cpu)) {
++            ret = -TARGET_EBUSY;
++        } else {
++            ret = get_errno(iec_guest_exec(path(exe), argp, envp));
++        }
++        pthread_mutex_unlock(&clone_lock);
++    }
+ 
+     unlock_user(p, pathname, 0);
+ 
+@@ -11622,7 +11646,7 @@
+         return ret;
+ #endif
+     case TARGET_NR_vhangup:
+-        return get_errno(vhangup());
++        return -TARGET_ENOSYS;
+ #ifdef TARGET_NR_syscall
+     case TARGET_NR_syscall:
+         return do_syscall(cpu_env, arg1 & 0xffff, arg2, arg3, arg4, arg5,
+@@ -13693,7 +13717,7 @@
+     case TARGET_NR_inotify_rm_watch:
+         return get_errno(inotify_rm_watch(arg1, arg2));
+ 
+-#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open)
++#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open) && !defined(__OHOS__)
+     case TARGET_NR_mq_open:
+         {
+             struct mq_attr posix_mq_attr;
+--- a/linux-user/signal.c
++++ b/linux-user/signal.c
+@@ -39,6 +39,22 @@
+ #include "user/signal.h"
+ #include "tcg/tcg.h"
++#include "../iec/common/sigsys_compat.h"
+ 
++static volatile sig_atomic_t iec_sigsys_trace;
++
++/* OHOS has no exported sigorset. The destination may alias the input. */
++static void iec_sigorset(sigset_t *out, const sigset_t *a, const sigset_t *b)
++{
++    sigset_t combined = *a;
++    for (int n = 1; n < NSIG; ++n) {
++        if (sigismember(b, n) == 1) {
++            sigaddset(&combined, n);
++        }
++    }
++    *out = combined;
++}
++
++
+ /* target_siginfo_t must fit in gdbstub's siginfo save area. */
+ QEMU_BUILD_BUG_ON(sizeof(target_siginfo_t) > MAX_SIGINFO_LENGTH);
+ 
+@@ -219,7 +235,7 @@
+ 
+         switch (how) {
+         case SIG_BLOCK:
+-            sigorset(&ts->signal_mask, &ts->signal_mask, set);
++            iec_sigorset(&ts->signal_mask, &ts->signal_mask, set);
+             break;
+         case SIG_UNBLOCK:
+             for (i = 1; i <= NSIG; ++i) {
+@@ -658,6 +674,8 @@
+     TaskState *ts = get_task_state(thread_cpu);
+     struct sigaction act, oact;
+ 
++    iec_sigsys_trace = g_strcmp0(getenv("IEC_SIGSYS_TRACE"), "1") == 0;
++
+     /* initialize signal conversion tables */
+     signal_table_init(rtsig_map);
+ 
+@@ -689,7 +707,8 @@
+             sigaction(SIGABRT, NULL, &oact);
+             sigaction(hsig, &act, NULL);
+         } else {
+-            struct sigaction *iact = core_dump_signal(tsig) ? &act : NULL;
++            struct sigaction *iact = (hsig == SIGSYS || core_dump_signal(tsig))
++                                     ? &act : NULL;
+             sigaction(hsig, iact, &oact);
+         }
+ 
+@@ -1036,6 +1055,11 @@
+ 
+ static void host_signal_handler(int host_sig, siginfo_t *info, void *puc)
+ {
++    /* Only a host seccomp trap belongs to IEC. Deliver guest signals normally. */
++    if (host_sig == SIGSYS && iec_handle_seccomp(info, puc, iec_sigsys_trace)) {
++        return;
++    }
++
+     CPUState *cpu = thread_cpu;
+     CPUArchState *env = cpu_env(cpu);
+     TaskState *ts = get_task_state(cpu);
+@@ -1118,6 +1142,7 @@
+     sigdelset(sigmask, SIGSEGV);
+     sigdelset(sigmask, SIGBUS);
++    sigdelset(sigmask, SIGSYS);
+ 
+     /* interrupt the virtual CPU as soon as possible */
+     cpu_exit(thread_cpu);
+ }
+@@ -1227,7 +1252,8 @@
+              */
+             return 0;
+         }
+-        if (host_sig != SIGSEGV && host_sig != SIGBUS) {
++        /* Keep host traps active even if the guest ignores SIGSYS. */
++        if (host_sig != SIGSEGV && host_sig != SIGBUS && host_sig != SIGSYS) {
+             struct sigaction act1;
+ 
+             sigfillset(&act1.sa_mask);
+@@ -1326,7 +1352,7 @@
+         /* block signals in the handler */
+         blocked_set = ts->in_sigsuspend ?
+             &ts->sigsuspend_mask : &ts->signal_mask;
+-        sigorset(&ts->signal_mask, blocked_set, &set);
++        iec_sigorset(&ts->signal_mask, blocked_set, &set);
+         ts->in_sigsuspend = 0;
+ 
+         /* if the CPU is in VM86 mode, we restore the 32 bit values */
+@@ -1413,6 +1439,7 @@
+         set = ts->signal_mask;
+         sigdelset(&set, SIGSEGV);
+         sigdelset(&set, SIGBUS);
++        sigdelset(&set, SIGSYS);
+         sigprocmask(SIG_SETMASK, &set, 0);
+     }
+     ts->in_sigsuspend = 0;
+--- a/semihosting/syscalls.c
++++ b/semihosting/syscalls.c
+@@ -497,7 +497,8 @@
+         return;
+     }
+ 
+-    ret = system(p);
++    errno = ENOSYS;
++    ret = -1;
+     unlock_user(p, cmd, 0);
+     complete(cs, ret, ret == -1 ? errno : 0);
+ }
+--- /dev/null
++++ b/linux-user/include/linux/socket.h
+@@ -0,0 +1,6 @@
++#ifdef __OHOS__
++#include <sys/socket.h>
++typedef unsigned short __kernel_sa_family_t;
++#else
++#include_next <linux/socket.h>
++#endif
+--- /dev/null
++++ b/linux-user/include/linux/sysinfo.h
+@@ -0,0 +1,5 @@
++#ifdef __OHOS__
++#include <sys/sysinfo.h>
++#else
++#include_next <linux/sysinfo.h>
++#endif
+--- /dev/null
++++ b/linux-user/include/linux/capability.h
+@@ -0,0 +1,7 @@
++#if defined(__OHOS__) && !defined(__user)
++#define __user
++#include_next <linux/capability.h>
++#undef __user
++#else
++#include_next <linux/capability.h>
++#endif
+--- /dev/null
++++ b/linux-user/iec.map
+@@ -0,0 +1 @@
++{ global: iec_linux_main; qemu_entry; local: *; };

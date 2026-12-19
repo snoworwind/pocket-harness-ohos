@@ -10,7 +10,9 @@ Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../sc
 bash scripts/build-all-native-linux.sh -j 4
 ```
 
-The 20 stages build Node, native addons, CLI libraries and LibreOffice, then validate the manifest, SDK and Web profiles, and release assets. This **does not build or sign a HAP**. If building the HAP elsewhere, transfer the generated libraries in `entry/libs/arm64-v8a/` and the archives and generated manifest in `entry/src/main/resources/rawfile/tools/`. Keep the plugin source directories intact.
+The 21 stages build Node, native addons, CLI libraries, QEMU and LibreOffice, then validate the manifest, SDK and Web profiles, and release assets. This **does not build or sign a HAP**. If building the HAP elsewhere, transfer the generated libraries in `entry/libs/arm64-v8a/` and the archives and generated manifest in `entry/src/main/resources/rawfile/tools/`. Keep the plugin source directories intact.
+
+The `linuxuser` step runs the [isolated Docker build](LINUX-USER-MVP.md#build-linuxuser) with the local SDK. If Docker is unavailable inside your build container, run the script outside it with the same SDK, copy the resulting library into the container and set `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`. Both paths check the architecture and both entry points. Resume an older build with `--from-step linuxuser`.
 
 - `--use-cn-mirror` switches LLVM, Go and Rustup mirrors. GitHub and npm access is still required. For separate job limits, use `JOBS=8 NODE_JOBS=4 LO_JOBS=4` instead of `-j 4`.
 - To resume, rerun the same command in the same environment. Keep the container and its `/build` and `/var/tmp` data. Check `/var/tmp/deepseek-harmony-native/logs/build-all/master.log` and `/build/libreoffice/logs/make.log`.
@@ -38,6 +40,7 @@ bash native/wasm-node/build.sh                # jitless bridge, requires matchin
 bash native/iec/scripts/optional/build_wasm_tools.sh # WABT + Binaryen, requires LLVM 22 from the node step
 bash native/iec/scripts/optional/build_wasm_cc.sh    # Wasm-target Clang/LLD and sysroot
 # Additional tools: native/iec/scripts/optional/ ; ARM64 LibreOffice: docs/LIBREOFFICE-OHOS-BUILD.md
+bash scripts/build-all-native-linux.sh --only-step linuxuser  # use the same NATIVE_ROOT
 bash scripts/pack-native.sh                  # stage native libs + engine archive into entry/
 ```
 
