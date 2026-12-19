@@ -1431,7 +1431,7 @@ export struct BrowserView {
         })
         Text(this.currentUrl.indexOf('https://') === 0 ? '🔒' : '🌐')
           .fontSize(12).width(18).textAlign(TextAlign.Center).fontColor(this.mutedColor())
-        TextInput({ text: this.address, placeholder: '输入网址或搜索' })
+        TextInput({ text: this.address, placeholder: '输入网址' })
           .layoutWeight(1)
           .height(32).fontSize(12).borderRadius(16)
           .padding({ left: 12, right: 12 })

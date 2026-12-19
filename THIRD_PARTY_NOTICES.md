@@ -46,6 +46,61 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | XlsxWriter（随 Python 标准库分发） | 3.3.5，<https://pypi.org/project/XlsxWriter/> | BSD-2-Clause | `LICENSES/xlsxwriter.txt` |
 | python-pptx（随 Python 标准库分发） | 1.0.2，<https://pypi.org/project/python-pptx/> | MIT | `LICENSES/python-pptx.txt` |
 | pypdf（随 Python 标准库分发） | 7.3.1，<https://pypi.org/project/pypdf/> | BSD-3-Clause | `LICENSES/pypdf.txt` |
+| regex（静态编入 `libpython.so`） | 2026.12.19，<https://pypi.org/project/regex/2026.12.19/> | Apache-2.0 AND CNRI-Python | `LICENSES/regex.txt` |
+| pyahocorasick（静态编入 `libpython.so`） | 2.3.1，<https://pypi.org/project/pyahocorasick/2.3.1/> | BSD-3-Clause / Public Domain | `LICENSES/pyahocorasick.txt` |
+| msgspec（静态编入 `libpython.so`） | 0.23.0，<https://pypi.org/project/msgspec/0.23.0/> | BSD-3-Clause / MIT / Apache-2.0 | `LICENSES/msgspec.txt` |
+| xxhash（静态编入 `libpython.so`） | 4.1.0，<https://pypi.org/project/xxhash/4.1.0/> | BSD-2-Clause | `LICENSES/xxhash.txt` |
+| brotli（静态编入 `libpython.so`） | 1.2.1，<https://pypi.org/project/brotli/1.2.1/> | MIT | `LICENSES/brotli.txt` |
+| lz4（静态编入 `libpython.so`） | 4.4.5，<https://pypi.org/project/lz4/4.4.5/> | BSD-3-Clause / BSD-2-Clause | `LICENSES/lz4.txt` |
+| Python 扩展所用的 Rust 依赖与 C++ 头文件 | 各上游 Cargo.lock、pybind11 2.13.6、cppy 1.3.1 | 各组件许可见原文 | `LICENSES/python-extension-deps.txt` |
+| cffi | 2.1.1，<https://pypi.org/pypi/cffi/2.1.1/json> | MIT-0 | `LICENSES/python-extensions.txt` |
+| jiter | 0.21.0，<https://pypi.org/pypi/jiter/0.21.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| pydantic-core | 2.50.5，<https://pypi.org/pypi/pydantic-core/2.50.5/json> | MIT | `LICENSES/python-extensions.txt` |
+| cryptography | 51.0.1，<https://pypi.org/pypi/cryptography/51.0.1/json> | Apache-2.0 OR BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| orjson | 3.13.0，<https://pypi.org/pypi/orjson/3.13.0/json> | MPL-2.0 AND (Apache-2.0 OR MIT) | `LICENSES/python-extensions.txt` |
+| ormsgpack | 1.13.1，<https://pypi.org/pypi/ormsgpack/1.13.1/json> | Apache-2.0 OR MIT | `LICENSES/python-extensions.txt` |
+| msgpack | 1.2.4，<https://pypi.org/pypi/msgpack/1.2.4/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| tiktoken | 0.14.0，<https://pypi.org/pypi/tiktoken/0.14.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| psutil | 7.2.2，<https://pypi.org/pypi/psutil/7.2.2/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| greenlet | 3.5.6，<https://pypi.org/pypi/greenlet/3.5.6/json> | MIT AND PSF-2.0 | `LICENSES/python-extensions.txt` |
+| zstandard | 0.26.0，<https://pypi.org/pypi/zstandard/0.26.0/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| rapidfuzz | 4.0.1，<https://pypi.org/pypi/rapidfuzz/4.0.1/json> | MIT | `LICENSES/python-extensions.txt` |
+| pyyaml | 6.0.5，<https://pypi.org/pypi/pyyaml/6.0.5/json> | MIT | `LICENSES/python-extensions.txt` |
+| numpy | 2.2.6，<https://pypi.org/pypi/numpy/2.2.6/json> | BSD-3-Clause / 内含组件详见原文 | `LICENSES/python-extensions.txt` |
+| matplotlib | 3.9.4，<https://pypi.org/pypi/matplotlib/3.9.4/json> | Matplotlib License / PSF / 字体等详见原文 | `LICENSES/python-extensions.txt` |
+| kiwisolver | 1.5.1，<https://pypi.org/pypi/kiwisolver/1.5.1/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| contourpy | 1.3.2，<https://pypi.org/pypi/contourpy/1.3.2/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| pycparser | 3.12，<https://pypi.org/pypi/pycparser/3.12/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| cycler | 0.12.1，<https://pypi.org/pypi/cycler/0.12.1/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| fonttools | 4.69.1，<https://pypi.org/pypi/fonttools/4.69.1/json> | MIT | `LICENSES/python-extensions.txt` |
+| packaging | 26.4，<https://pypi.org/pypi/packaging/26.4/json> | Apache-2.0 OR BSD-2-Clause | `LICENSES/python-extensions.txt` |
+| pyparsing | 3.3.4，<https://pypi.org/pypi/pyparsing/3.3.4/json> | MIT | `LICENSES/python-extensions.txt` |
+| python-dateutil | 4.0.0，<https://pypi.org/pypi/python-dateutil/4.0.0/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| tzdata | 2026.6，<https://pypi.org/pypi/tzdata/2026.6/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| requests | 2.34.2，<https://pypi.org/pypi/requests/2.34.2/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| urllib3 | 2.8.1，<https://pypi.org/pypi/urllib3/2.8.1/json> | MIT | `LICENSES/python-extensions.txt` |
+| charset-normalizer | 3.5.3，<https://pypi.org/pypi/charset-normalizer/3.5.3/json> | MIT | `LICENSES/python-extensions.txt` |
+| idna | 3.22，<https://pypi.org/pypi/idna/3.22/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| certifi | 2026.11.20，<https://pypi.org/pypi/certifi/2026.11.20/json> | MPL-2.0 | `LICENSES/python-extensions.txt` |
+| aiohttp | 3.14.5，<https://pypi.org/pypi/aiohttp/3.14.5/json> | Apache-2.0 AND MIT | `LICENSES/python-extensions.txt` |
+| multidict | 7.3.0，<https://pypi.org/pypi/multidict/7.3.0/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| frozenlist | 1.8.0，<https://pypi.org/pypi/frozenlist/1.8.0/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| yarl | 1.25.1，<https://pypi.org/pypi/yarl/1.25.1/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| propcache | 0.5.4，<https://pypi.org/pypi/propcache/0.5.4/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| httptools | 0.9.0，<https://pypi.org/pypi/httptools/0.9.0/json> | MIT / 内含组件详见原文 | `LICENSES/python-extensions.txt` |
+| websockets | 17.4，<https://pypi.org/pypi/websockets/17.4/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| markupsafe | 3.0.4，<https://pypi.org/pypi/markupsafe/3.0.4/json> | BSD-3-Clause | `LICENSES/python-extensions.txt` |
+| wrapt | 2.5.2，<https://pypi.org/pypi/wrapt/2.5.2/json> | BSD-2-Clause | `LICENSES/python-extensions.txt` |
+| pynacl | 1.6.2，<https://pypi.org/pypi/pynacl/1.6.2/json> | Apache-2.0 / 内含组件详见原文 | `LICENSES/python-extensions.txt` |
+| bcrypt | 5.1.0，<https://pypi.org/pypi/bcrypt/5.1.0/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| watchfiles | 1.3.0，<https://pypi.org/pypi/watchfiles/1.3.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| pandas | 3.1.2，<https://pypi.org/pypi/pandas/3.1.2/json> | BSD-3-Clause / 内含组件详见原文 | `LICENSES/python-extensions.txt` |
+| aiohappyeyeballs | 2.7.1，<https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json> | PSF-2.0 | `LICENSES/python-extensions.txt` |
+| aiosignal | 1.4.0，<https://pypi.org/pypi/aiosignal/1.4.0/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
+| attrs | 26.1.0，<https://pypi.org/pypi/attrs/26.1.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| anyio | 4.16.0，<https://pypi.org/pypi/anyio/4.16.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| libyaml | 0.2.5，<https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz> | MIT | `LICENSES/python-extensions.txt` |
+| qhull | 8.0.2，<https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> | Qhull | `LICENSES/python-extensions.txt` |
 | curl（命令行，`libcurlcmd.so`） | 8.22.0，同 libcurl | curl | `LICENSES/curl.txt` |
 | OpenSSL（命令行，`libopensslcmd.so`） | 3.0.22 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | jq / oniguruma | jq 1.7.1 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |

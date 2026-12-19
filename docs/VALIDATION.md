@@ -2,6 +2,36 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-19 · 0.2.3.1 Python 真机检测与归档修复
+
+修复前的真机报告记录了 64 个预装包的代表性操作通过、122 个额外内置模块导入成功，`pip check` 未发现依赖冲突。`numpy.testing`、`matplotlib.pylab` 和 `pylab` 因缺少 `numpy._core.tests._natype` 无法导入，`lib2to3` 也被裁掉。
+
+归档已保留 NumPy 的运行时辅助文件及 Python 3.12 的 `lib2to3` 和语法文件。在隔离的 Python 3.12 Linux 容器中使用预编译 wheel 和修复归档中的文件，通过了[导入、数组断言和代码转换检查](../tests/python-native-extensions.py)。新旧 HAP 解压后仅 Python 归档和运行时清单不同。两份新 HAP 均通过发布审计，调试签名验证通过。修复后尚未真机复测。
+
+## 2026-12-19 · 0.2.3.1 会话回车行为（未真机验收）
+
+会话输入框默认回车换行。「设置 → 通用设置 → 交互与快捷键 → 回车发送」使用会话配置字段 `ui-conversation.sendOnEnter`。在打包副本上应用[补丁](../scripts/engine-patch/composer-enter.mjs)两次，确认结果一致。核对引擎清单的 18,274 个文件，只有会话插件的 `lib/index.js` 和 `lib/client.js` 改变。
+
+[宿主回归](../tests/composer-enter.cjs)调用随包客户端的按键处理、换行、点击发送和设置回调，检查默认值、即时切换、Shift+Enter、输入法合成、菜单选择、长按、繁忙时排队或插话及快捷键提示。WSL 项目测试 463 项通过、5 项跳过。复用 ARM64 原生库重新打包，签名及未签名 HAP 均通过发布资产审计。真机还需确认软键盘、中文选词、切换会话和重启后的偏好恢复。
+
+## 2026-12-19 · Python 网络、认证和 Pandas（ARM64，未真机验收）
+
+本轮在全新隔离、编译时禁网的 Ubuntu 24.04 Docker 容器内加入 13 个含原生扩展的包。Pandas 占 45 个模块，网络、认证、文件监听等占 16 个。连同上一轮的 49 个模块，110 个模块的注册和归档一致性检查通过。`libpython.so` 的外部强符号可由 SDK 的 `libc.so` 和 `libc++_shared.so` 提供。清单校验及 268 项发布资产审计通过。
+
+[离线测试](../tests/python-native-extensions.py) 在 QEMU ARM64 上通过，覆盖 aiohttp 本地 HTTP 请求、httptools 请求解析、WebSocket 掩码、bcrypt 校验、PyNaCl 签名、watchfiles 轮询、Pandas 分组统计、滚动窗口、日期解析和 Excel 读写。旧模块回归通过。与上一轮相同，静态测试程序只在首次导入 ctypes 时模拟 `dlopen(None)`。真机 IEC 加载、系统文件事件和外网访问未验收。
+
+WSL 项目测试通过 454 项，跳过 12 项。Windows 通过 396 项，跳过 69 项，浏览器插件的符号链接用例受 `EPERM` 限制失败，在 WSL 通过。IEC 宿主测试无失败，跳过 2 项。
+
+`libpython.so` 增至 57.74 MB，压缩后的 `python-stdlib.tar` 增至 15.54 MB。按上一份本地未签名 HAP 的压缩方式估算，本轮新增约 6.95 MB，两轮合计约 23.12 MB。本轮未重新构建 HAP。
+
+## 2026-12-19 · Python 原生扩展（ARM64，未真机验收）
+
+全新隔离的 Ubuntu 24.04 Docker 容器内完成 OHOS ARM64 交叉编译。打包脚本核对了 `libpython.so` 中 49 个新增模块的静态注册和对应的 Python 文件。外部强符号均可由 SDK 的 `libc.so` 和 `libc++_shared.so` 提供。归档保留 venv 兼容链接和 `lib-dynload`，未打入独立扩展共享库。运行时清单校验和发布资产审计通过（268 项，0 问题）。
+
+用同一批目标文件链接静态测试程序，在 QEMU ARM64 上运行 [离线测试](../tests/python-native-extensions.py)，覆盖 21 个库，包括 NumPy 线性求解、FFT、Matplotlib Agg 输出 PNG、Fernet 加解密和 tiktoken 自定义词表。已有的 lxml、Pillow、openpyxl 等模块回归通过。静态程序缺少动态加载器，测试在首次导入 ctypes 时模拟了 `dlopen(None)`，随后恢复原函数。随包代码未加此处理。仍需在真机上验证 IEC 加载、终端执行、venv 和预设词表下载。
+
+`libpython.so` 从 21.46 MB 增至 48.53 MB，压缩后的 `python-stdlib.tar` 从 7.42 MB 增至 13.34 MB。按上次本地未签名 HAP 的条目压缩方式，连同声明和内置说明，预计安装包增加约 16.2 MB。本轮未重新构建 HAP。
+
 <a id="v0-2-3-0"></a>
 
 ## 2026-12-18 · 0.2.3.0（25）Wasm 综合测试（真机 Agent 报告）

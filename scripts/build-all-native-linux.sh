@@ -740,7 +740,14 @@ step_python_and_editors() {
   run_logged build-libxml2     bash "$PROJECT/native/iec/scripts/optional/build_libxml2.sh" || die "build_libxml2 失败"
   run_logged build-libxslt     bash "$PROJECT/native/iec/scripts/optional/build_libxslt.sh" || die "build_libxslt 失败"
   run_logged build-pillow-deps bash "$PROJECT/native/iec/scripts/optional/build_pillow_deps.sh" || die "build_pillow_deps 失败"
-  run_logged build-python      bash "$PROJECT/native/iec/scripts/optional/build_python.sh" || die "build_python 失败"
+  local pytools="$NATIVE_ROOT/python-extension-venv"
+  DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y python3.12-venv
+  python3.12 -m venv "$pytools"
+  "$pytools/bin/python" -m pip install --only-binary=:all: \
+    -r "$PROJECT/native/iec/scripts/optional/python-ohos/build-requirements.txt"
+  run_logged build-python env PATH="$pytools/bin:$PATH" HOST_PYTHON="$pytools/bin/python" \
+    LIBCXX22_INCLUDE="$NATIVE_ROOT/libcxx22-n1/include/c++/v1" \
+    bash "$PROJECT/native/iec/scripts/optional/build_python.sh" || die "build_python 失败"
   run_logged build-less        bash "$PROJECT/native/iec/scripts/optional/build_less.sh" || die "build_less 失败"
   run_logged build-vim         bash "$PROJECT/native/iec/scripts/optional/build_vim.sh" || die "build_vim 失败"
 }

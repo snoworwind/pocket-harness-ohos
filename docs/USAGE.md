@@ -14,6 +14,37 @@
 - **鸿蒙交互适配**：按浮层优先级响应返回手势、沉浸式/系统栏切换、选区引用避让、主线程附件上传及原生图片处理（`harmony_image.node`）。
 - **无 JIT 与 TLS 信任**：注入纯 JS `fetch` 补丁适配 `--jitless` Node；使用 Mozilla 根证书 + 可选 `extra-ca.pem` 校验 TLS。
 
+会话输入框默认按回车换行，点击发送按钮发送。可在「设置 → 通用设置 → 交互与快捷键」开启「回车发送」，开启后用 Shift+Enter 换行。
+
+## Python 原生扩展
+
+在应用终端用 `python3` 即可导入下列库。新建虚拟环境时，使用 `python3 -m venv --system-site-packages .venv` 让它也能访问随包的 Python 模块。
+
+| 用途 | 导入方式 |
+| --- | --- |
+| Unicode 正则匹配、多关键词搜索 | `import regex, ahocorasick`（后者的包名为 `pyahocorasick`） |
+| JSON 和 MessagePack 编解码、类型校验 | `import msgspec` |
+| Brotli 和 LZ4 压缩 | `import brotli, lz4.frame, lz4.block` |
+| 快速计算非加密哈希 | `import xxhash` |
+| 数据校验和 JSON 解析 | `import pydantic_core, jiter, orjson` |
+| MessagePack | `import msgpack, ormsgpack` |
+| 分词、模糊匹配 | `import tiktoken, rapidfuzz` |
+| 加密和 C 接口 | `import cryptography, cffi` |
+| 进程信息和协程 | `import psutil, greenlet` |
+| YAML、Zstandard | `import yaml, zstandard`（使用 `yaml.CSafeLoader`） |
+| 数值计算和无头绘图 | `import numpy as np`、`import matplotlib.pyplot as plt` |
+| CSV、Excel、分组统计和时间序列 | `import pandas as pd` |
+| 异步 HTTP 和 WebSocket | `import aiohttp, httptools, websockets` |
+| URL、HTTP 多值字段、冻结列表和缓存属性 | `import yarl, multidict, frozenlist, propcache` |
+| 密码哈希和数字签名 | `import bcrypt, nacl.signing`（后者的包名为 PyNaCl） |
+| 文件监听、HTML 转义和对象包装 | `import watchfiles, markupsafe, wrapt` |
+
+Matplotlib 默认使用 Agg，调用 `plt.savefig("chart.png")` 保存图像。tiktoken 首次加载预设编码时需要联网获取词表。进程信息受应用沙箱限制，`psutil.users()` 在鸿蒙上会抛出 `NotImplementedError`。
+
+在终端提取中文片段可以运行 `python3 -c "import regex; print(regex.findall(r'\p{Han}+', '鸿蒙 OS 6'))"`。
+
+可用 `pd.read_excel("data.xlsx", engine="openpyxl")` 读取工作表。监听工作区文件时，若系统事件不可用，可用 `watchfiles.watch(".", force_polling=True)` 轮询。仅监听需要的目录以减少耗电。
+
 <a id="wasm"></a>
 
 ## 在终端编译和运行 WebAssembly（ARM64）

@@ -15,7 +15,9 @@
 #
 # Dependencies:
 #   * a host python3.12 (CPython's --with-build-python requires the same
-#     major.minor);
+#     major.minor), with python-ohos/build-requirements.txt in an active venv;
+#   * Rust with aarch64-unknown-linux-ohos, Clang/LLD 22, libc++ 22 (__n1)
+#     headers via LIBCXX22_INCLUDE, Ninja and pkg-config (see docs/SOURCES.md);
 #   * ncurses source (default: $PARENT/thirdparty/ncurses, otherwise cloned);
 #   * static zlib, OpenSSL and libffi;
 #   * the OHOS SDK clang/sysroot from scripts/env.sh.
@@ -552,7 +554,12 @@ for mod in "${PIL_SINGLE_MODS[@]}"; do
 	PIL_OBJS+=("$BUILD/pil_$mod.o")
 done
 
-"$HOST_PY" - "$BLD/Modules/config.c" "$BUILD/config.c.orig" <<'PY'
+# ── 4.7 additional native packages and their Python bindings ────────────────
+source "$IEC_ROOT/scripts/optional/python-ohos/extensions.sh"
+build_python_extensions
+BUILTINS=("${LXML_MODS[@]/#/lxml.}" PIL._imaging "${PIL_SINGLE_MODS[@]/#/PIL.}" "${PY_EXT_MODULES[@]}")
+
+"$HOST_PY" - "$BLD/Modules/config.c" "$BUILD/config.c.orig" "${BUILTINS[@]}" <<'PY'
 from pathlib import Path
 import shutil
 import sys
@@ -565,16 +572,9 @@ if '"lxml.etree"' not in cur:
 text = orig.read_text()
 for req in ("_bz2", "_sqlite3"):
     assert f'{{"{req}", PyInit_{req}}}' in text, f"missing {req} in _PyImport_Inittab ({p})"
-lxml_mods = ["etree", "_elementpath", "builder", "objectify", "sax"]
-pil_mods = ["_imaging", "_imagingft", "_imagingmath", "_imagingmorph", "_webp"]
-decls = "\n".join(
-    [f"extern PyObject* PyInit_{m}(void);" for m in lxml_mods]
-    + [f"extern PyObject* PyInit_{m}(void);" for m in pil_mods]
-)
-entries = "\n".join(
-    [f'    {{"lxml.{m}", PyInit_{m}}},' for m in lxml_mods]
-    + [f'    {{"PIL.{m}", PyInit_{m}}},' for m in pil_mods]
-)
+modules = {name: "PyInit_" + name.rsplit(".", 1)[-1] for name in sys.argv[3:]}
+decls = "\n".join(f"extern PyObject* {symbol}(void);" for symbol in modules.values())
+entries = "\n".join(f'    {{"{name}", {symbol}}},' for name, symbol in modules.items())
 anchor = "struct _inittab _PyImport_Inittab[] = {"
 assert anchor in text, f"missing {anchor} in {p}"
 text = text.replace(anchor, decls + "\n\n" + anchor, 1)
@@ -592,8 +592,10 @@ make -C "$BLD" Modules/config.o > "$BUILD/py-config-o.log" 2>&1 \
 	\"$BUILD/iec_exit_wrap.o\" \"$BUILD/iec_pip_entry.o\" \
 	\"$BUILD/iec_elf_dl.o\" \"$BUILD/iec_loader.o\" \
 	\"$BUILD/iec_guest_switch.o\" \"$BUILD/iec_tlsdesc.o\" \"$BUILD/iec_dlopen_wrap.o\" \
-	${LXML_OBJS[*]} ${PIL_OBJS[*]} \
+	${LXML_OBJS[*]} ${PIL_OBJS[*]} ${PY_EXT_OBJS[*]} \
 	-L\"$IEC_DEPS_LIB\" -lxslt -lexslt -lxml2 \
+	-L\"$OHOS_SDK/native/llvm/lib/$TARGET\" -lc++_shared -lunwind \
+	--ld-path=/usr/bin/ld.lld-22 -Wl,--gc-sections \
 	-lfreetype -lwebpmux -lwebpdemux -lwebp -lsharpyuv -ljpeg -lz -lm \
 	-Wl,-soname,libpython.so -Wl,-Bsymbolic-functions -Wl,-z,now \
 	-Wl,--wrap=dlopen -Wl,--wrap=dlsym -Wl,--wrap=dlclose \
@@ -658,7 +660,7 @@ ln -sfn "../python/lib/python$PY_SERIES" "$RT_ROOT/lib/python$PY_SERIES"
 # `_bundled` pip wheel exists, so on-device `python3 -m venv` can bootstrap pip
 # offline. Without that wheel venv reports "No module named ensurepip".
 ( cd "$RT_ROOT/python/lib/python$PY_SERIES" && \
-	rm -rf test idlelib tkinter lib2to3 config-* ) || true
+	rm -rf test idlelib tkinter lib2to3/tests config-* ) || true
 # venv's CLI decides the strategy, not EnvBuilder's default: on POSIX `python -m
 # venv` passes symlinks=True. A symlink to a #IECSOv2 text launcher cannot be
 # executed by the kernel, so both defaults are forced to copying here.
@@ -747,22 +749,6 @@ mkdir -p "$PIP_SITE/lxml" "$PIP_SITE/lxml-$LXML_VER.dist-info"
 		mkdir -p "$PIP_SITE/lxml/$(dirname "$rel")"
 		cp -f "$rel" "$PIP_SITE/lxml/$rel"
 	done )
-for mod in "${LXML_MODS[@]}"; do
-	cat > "$PIP_SITE/lxml/$mod.py" <<'PYSHIM'
-import _imp
-import importlib.machinery
-import sys
-
-_spec = importlib.machinery.ModuleSpec(__name__, importlib.machinery.BuiltinImporter)
-_mod = _imp.create_builtin(_spec)
-if _mod is None:
-    raise ImportError(f"builtin module {__name__!r} not found")
-_mod.__file__ = __file__
-_mod.__package__ = __package__
-sys.modules[__name__] = _mod
-_imp.exec_builtin(_mod)
-PYSHIM
-done
 cat > "$PIP_SITE/lxml-$LXML_VER.dist-info/METADATA" <<EOF
 Metadata-Version: 2.1
 Name: lxml
@@ -786,8 +772,12 @@ mkdir -p "$PIP_SITE/PIL" "$PIP_SITE/pillow-$PILLOW_VER.dist-info"
 		mkdir -p "$PIP_SITE/PIL/$(dirname "$rel")"
 		cp -f "$rel" "$PIP_SITE/PIL/$rel"
 	done )
-for mod in _imaging _imagingft _imagingmath _imagingmorph _webp; do
-	cat > "$PIP_SITE/PIL/$mod.py" <<'PYSHIM'
+cp -a "$PY_EXT_SITE/." "$PIP_SITE/"
+# Top-level builtins import directly. Packages need a Python file to route
+# dotted names through BuiltinImporter instead of the dynamic loader.
+for mod in "${BUILTINS[@]}"; do
+	[[ "$mod" == *.* ]] || continue
+	cat > "$PIP_SITE/${mod//.//}.py" <<'PYSHIM'
 import _imp
 import importlib.machinery
 import sys
