@@ -5,15 +5,16 @@
          default_options: ['warning_level=1', 'c_std=gnu11', 'cpp_std=gnu++23', 'b_colorout=auto',
 -                          'b_staticpic=false', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
 +                          'b_staticpic=true', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
- 
+
                            # build.rust_std breaks with older meson, but Rust does not
                            # support old meson anyway
-@@ -4512,14 +4512,15 @@
+@@ -4512,14 +4512,16 @@
        exe_name += '-unsigned'
      endif
- 
+
 -    emulator = executable(exe_name, exe['sources'],
 +    emulator = shared_library('qemu-aarch64', exe['sources'], 'linux-user/iec_linux.c',
++               'linux-user/iec_fs.c', 'linux-user/iec_tty.c',
 +               'iec/shim.c', 'iec/common/rpc.c', 'iec/common/sock_client.c',
 +               include_directories: include_directories('iec/common'),
                 install: true,
@@ -24,33 +25,38 @@
 -               link_args: link_args,
 -               win_subsystem: exe['win_subsystem'])
 +               link_args: link_args + ['-Wl,--wrap=fork,--wrap=execv,--wrap=execve,--wrap=posix_spawn,--wrap=posix_spawnp', '-Wl,--version-script=' + meson.current_source_dir() / 'linux-user/iec.map'])
- 
+
      if host_os == 'darwin'
        icon = 'pc-bios/qemu.rsrc'
 --- a/linux-user/main.c
 +++ b/linux-user/main.c
-@@ -679,7 +679,9 @@
+@@ -679,7 +679,11 @@
      return optind;
  }
- 
+
 -int main(int argc, char **argv, char **envp)
++#include "iec_guest.h"
++extern int iec_linux_interp_fd;
 +extern const char *iec_guest_argv0;
 +int iec_qemu_main(int argc, char **argv, int guest_fd, const char *prefix);
 +int iec_qemu_main(int argc, char **argv, int guest_fd, const char *prefix)
  {
      struct image_info info1, *info = &info1;
      struct linux_binprm bprm;
-@@ -755,19 +757,13 @@
+@@ -752,34 +756,28 @@
+     memset(&bprm, 0, sizeof (bprm));
+
+     /* Scan interp_prefix dir for replacement files. */
 -    init_paths(interp_prefix);
 +    argv0 = iec_guest_argv0;
 +    init_paths(prefix);
-+    if (*prefix) {
++    if (*prefix && iec_linux_interp_fd >= 0) {
 +        envlist_setenv(envlist, "LD_LIBRARY_PATH=/lib:/usr/lib:"
 +                       "/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu");
 +    }
- 
+
      init_qemu_uname_release();
- 
+
 -    /*
 -     * Manage binfmt-misc open-binary flag
 -     */
@@ -64,33 +70,40 @@
 -        }
 -    }
 +    execfd = guest_fd;
- 
+
      /* Resolve executable file name to full path name */
      /* Keep how we started the program in exec_path, e.g. "./my_program" */
-@@ -779,7 +773,7 @@
+     /* Store real path in real_exec_path, e.g. "/usr/local/bin/my_program" */
+-    if (!realpath(exec_path, real_exec_path)) {
++    if (!iec_fs_realpath(exec_path, real_exec_path)) {
+         printf("Could not resolve %s\n", exec_path);
+     }
+
      /*
       * get binfmt_misc flags
       */
 -    preserve_argv0 = !!(qemu_getauxval(AT_FLAGS) & AT_FLAGS_PRESERVE_ARGV0);
 +    preserve_argv0 = false;
- 
+
      /*
       * Manage binfmt-misc preserve-arg[0] flag
 --- a/util/path.c
 +++ b/util/path.c
-@@ -51,8 +51,13 @@
+@@ -51,8 +51,15 @@
          char *full = g_build_filename(base, name, NULL);
- 
+
          /* Look for the path; record the result, pass or fail.  */
 -        if (access(full, F_OK) == 0) {
-+        if (g_str_has_prefix(name, "/lib/") ||
+-            /* Exists.  */
++        if (g_str_has_prefix(name, "/bin/") ||
++            g_str_has_prefix(name, "/usr/bin/") ||
++            g_str_has_prefix(name, "/lib/") ||
 +            g_str_has_prefix(name, "/usr/lib/") ||
 +            g_str_has_prefix(name, "/usr/local/lib/") ||
 +            g_str_has_prefix(name, "/etc/ld.") ||
 +            g_str_has_prefix(name, "/etc/ld-musl-") ||
 +            access(full, F_OK) == 0) {
 +            /* Never substitute host libraries or loader configuration. */
--            /* Exists.  */
              g_hash_table_insert(hash, save, full);
              ret = full;
          } else {
@@ -138,13 +151,14 @@
  #endif
 --- a/linux-user/syscall.c
 +++ b/linux-user/syscall.c
-@@ -704,9 +704,8 @@
+@@ -704,9 +704,9 @@
  #endif
  safe_syscall5(int, waitid, idtype_t, idtype, id_t, id, siginfo_t *, infop, \
                int, options, struct rusage *, rusage)
 -safe_syscall3(int, execve, const char *, filename, char **, argv, char **, envp)
 -safe_syscall5(int, execveat, int, dirfd, const char *, filename,
 -              char **, argv, char **, envp, int, flags)
++#include "iec_guest.h"
 +extern int iec_guest_exec(const char *, char **, char **);
 +extern pid_t __real_fork(void);
  #if defined(TARGET_NR_select) || defined(TARGET_NR__newselect) || \
@@ -153,15 +167,58 @@
 @@ -1300,7 +1300,7 @@
  }
  #endif
- 
+
 -#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open)
 +#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open) && !defined(__OHOS__)
  #include <mqueue.h>
- 
+
  static inline abi_long copy_from_user_mq_attr(struct mq_attr *attr,
-@@ -7135,7 +7134,8 @@
+@@ -5707,6 +5707,15 @@
+ };
+
+ /* ??? Implement proper locking for ioctls.  */
++static int guest_ioctl_ptr(int fd, unsigned long cmd, void *buf)
++{
++    int rc;
++    if (iec_guest_ioctl(fd, cmd, buf, sizeof(struct host_termios), &rc)) {
++        return rc;
++    }
++    return safe_ioctl(fd, cmd, buf);
++}
++
+ /* do_ioctl() Must return target values and target errnos. */
+ static abi_long do_ioctl(int fd, int cmd, abi_long arg)
+ {
+@@ -5753,7 +5762,7 @@
+         target_size = thunk_type_size(arg_type, 0);
+         switch(ie->access) {
+         case IOC_R:
+-            ret = get_errno(safe_ioctl(fd, ie->host_cmd, buf_temp));
++            ret = get_errno(guest_ioctl_ptr(fd, ie->host_cmd, buf_temp));
+             if (!is_error(ret)) {
+                 argptr = lock_user(VERIFY_WRITE, arg, target_size, 0);
+                 if (!argptr)
+@@ -5768,7 +5777,7 @@
+                 return -TARGET_EFAULT;
+             thunk_convert(buf_temp, argptr, arg_type, THUNK_HOST);
+             unlock_user(argptr, arg, 0);
+-            ret = get_errno(safe_ioctl(fd, ie->host_cmd, buf_temp));
++            ret = get_errno(guest_ioctl_ptr(fd, ie->host_cmd, buf_temp));
+             break;
+         default:
+         case IOC_RW:
+@@ -5777,7 +5786,7 @@
+                 return -TARGET_EFAULT;
+             thunk_convert(buf_temp, argptr, arg_type, THUNK_HOST);
+             unlock_user(argptr, arg, 0);
+-            ret = get_errno(safe_ioctl(fd, ie->host_cmd, buf_temp));
++            ret = get_errno(guest_ioctl_ptr(fd, ie->host_cmd, buf_temp));
+             if (!is_error(ret)) {
+                 argptr = lock_user(VERIFY_WRITE, arg, target_size, 0);
+                 if (!argptr)
+@@ -7135,7 +7144,8 @@
          }
- 
+
          fork_start();
 -        ret = fork();
 +        /* Only QEMU's synchronized guest fork may bypass the GLib guard. */
@@ -169,7 +226,7 @@
          if (ret == 0) {
              /* Child Process.  */
              cpu_clone_regs_child(env, newsp, flags);
-@@ -8012,7 +8012,15 @@
+@@ -8012,7 +8022,15 @@
      host_sevp->sigev_signo =
          target_to_host_signal(tswap32(target_sevp->sigev_signo));
      host_sevp->sigev_notify = tswap32(target_sevp->sigev_notify);
@@ -182,10 +239,44 @@
 +#else
      host_sevp->sigev_notify_thread_id = tswap32(target_sevp->_sigev_un._tid);
 +#endif
- 
+
      unlock_user_struct(target_sevp, target_addr, 1);
      return 0;
-@@ -9116,10 +9124,18 @@
+@@ -8938,10 +8956,15 @@
+         return fd;
+     }
+
++    char buf[PATH_MAX];
++    const char *host = iec_guest_open_path(dirfd, path(pathname), flags, buf);
++    if (!host) {
++        return -1;
++    }
+     if (safe) {
+-        return safe_openat(dirfd, path(pathname), flags, mode);
++        return safe_openat(dirfd, host, flags, mode);
+     } else {
+-        return openat(dirfd, path(pathname), flags, mode);
++        return openat(dirfd, host, flags, mode);
+     }
+ }
+
+@@ -8992,8 +9015,13 @@
+              */
+             host_pathname = path(pathname);
+         }
+-        ret = get_errno(safe_openat2(dirfd, host_pathname, &how,
+-                                     sizeof(struct open_how_ver0)));
++        /* Never weaken openat2 resolution restrictions. */
++        char buf[PATH_MAX];
++        if (!how.resolve) {
++            host_pathname = iec_guest_open_path(dirfd, host_pathname, how.flags, buf);
++        }
++        ret = get_errno(host_pathname ? safe_openat2(dirfd, host_pathname, &how,
++                                                     sizeof how) : -1);
+     }
+
+     fd_trans_unregister(ret);
+@@ -9116,10 +9144,18 @@
      if (is_proc_myself(p, "exe")) {
          exe = real_exec_path;
      }
@@ -205,10 +296,168 @@
 +        }
 +        pthread_mutex_unlock(&clone_lock);
 +    }
- 
+
      unlock_user(p, pathname, 0);
- 
-@@ -11622,7 +11646,7 @@
+
+@@ -9336,6 +9372,7 @@
+         return -TARGET_ENOMEM;
+     }
+
++retry:
+     hlen = get_errno(sys_getdents64(dirfd, hdirp, count));
+     if (is_error(hlen)) {
+         return hlen;
+@@ -9351,8 +9388,13 @@
+         struct target_dirent64 *tde = tdirp + toff;
+         int namelen;
+
++        hreclen = hde->d_reclen;
++        if (!iec_guest_dirent(hde->d_name, &hde->d_type)) {
++            prev_diroff = hde->d_off;
++            treclen = 0;
++            continue;
++        }
+         namelen = strlen(hde->d_name) + 1;
+-        hreclen = hde->d_reclen;
+         treclen = offsetof(struct target_dirent64, d_name) + namelen;
+         treclen = QEMU_ALIGN_UP(treclen, __alignof(struct target_dirent64));
+
+@@ -9384,6 +9426,9 @@
+     }
+
+     unlock_user(tdirp, arg2, toff);
++    if (hlen && !toff) {
++        goto retry; /* A batch of mode sidecars is not EOF. */
++    }
+     return toff;
+ }
+ #endif /* TARGET_NR_getdents64 */
+@@ -10027,7 +10072,7 @@
+             if (!p || !p2)
+                 ret = -TARGET_EFAULT;
+             else
+-                ret = get_errno(linkat(arg1, p, arg3, p2, arg5));
++                ret = get_errno(iec_fs_linkat(arg1, path(p), arg3, path(p2), arg5));
+             unlock_user(p, arg2, 0);
+             unlock_user(p2, arg4, 0);
+         }
+@@ -10045,7 +10090,7 @@
+     case TARGET_NR_unlinkat:
+         if (!(p = lock_user_string(arg2)))
+             return -TARGET_EFAULT;
+-        ret = get_errno(unlinkat(arg1, p, arg3));
++        ret = get_errno(iec_fs_unlinkat(arg1, path(p), arg3));
+         unlock_user(p, arg2, 0);
+         return ret;
+ #endif
+@@ -10056,7 +10101,7 @@
+     case TARGET_NR_chdir:
+         if (!(p = lock_user_string(arg1)))
+             return -TARGET_EFAULT;
+-        ret = get_errno(chdir(p));
++        ret = get_errno(iec_guest_chdir(path(p)));
+         unlock_user(p, arg1, 0);
+         return ret;
+ #ifdef TARGET_NR_time
+@@ -10330,7 +10375,7 @@
+         if (!(p = lock_user_string(arg2))) {
+             return -TARGET_EFAULT;
+         }
+-        ret = get_errno(faccessat(arg1, p, arg3, 0));
++        ret = get_errno(iec_guest_access(arg1, path(p), arg3, 0));
+         unlock_user(p, arg2, 0);
+         return ret;
+ #endif
+@@ -10339,7 +10384,7 @@
+         if (!(p = lock_user_string(arg2))) {
+             return -TARGET_EFAULT;
+         }
+-        ret = get_errno(faccessat(arg1, p, arg3, arg4));
++        ret = get_errno(iec_guest_access(arg1, path(p), arg3, arg4));
+         unlock_user(p, arg2, 0);
+         return ret;
+ #endif
+@@ -10380,7 +10425,7 @@
+             if (!p || !p2)
+                 ret = -TARGET_EFAULT;
+             else
+-                ret = get_errno(renameat(arg1, p, arg3, p2));
++                ret = get_errno(iec_fs_renameat(arg1, path(p), arg3, path(p2)));
+             unlock_user(p2, arg4, 0);
+             unlock_user(p, arg2, 0);
+         }
+@@ -10395,7 +10440,8 @@
+             if (!p || !p2) {
+                 ret = -TARGET_EFAULT;
+             } else {
+-                ret = get_errno(sys_renameat2(arg1, p, arg3, p2, arg5));
++                ret = get_errno(arg5 ? sys_renameat2(arg1, path(p), arg3, path(p2), arg5) :
++                                iec_fs_renameat(arg1, path(p), arg3, path(p2)));
+             }
+             unlock_user(p2, arg4, 0);
+             unlock_user(p, arg2, 0);
+@@ -10414,7 +10460,7 @@
+     case TARGET_NR_mkdirat:
+         if (!(p = lock_user_string(arg2)))
+             return -TARGET_EFAULT;
+-        ret = get_errno(mkdirat(arg1, p, arg3));
++        ret = get_errno(iec_guest_mkdirat(arg1, path(p), arg3));
+         unlock_user(p, arg2, 0);
+         return ret;
+ #endif
+@@ -11111,7 +11157,7 @@
+             if (!p || !p2)
+                 ret = -TARGET_EFAULT;
+             else
+-                ret = get_errno(symlinkat(p, arg2, p2));
++                ret = get_errno(iec_fs_symlinkat(p, arg2, path(p2)));
+             unlock_user(p2, arg3, 0);
+             unlock_user(p, arg1, 0);
+         }
+@@ -11149,7 +11195,7 @@
+                 /* We cannot NUL terminate the string. */
+                 memcpy(p2, real_exec_path, ret);
+             } else {
+-                ret = get_errno(readlinkat(arg1, path(p), p2, arg4));
++                ret = get_errno(iec_fs_readlinkat(arg1, path(p), p2, arg4));
+             }
+             unlock_user(p2, arg3, ret);
+             unlock_user(p, arg2, 0);
+@@ -11274,12 +11320,12 @@
+         return get_errno(ftruncate(arg1, arg2));
+ #endif
+     case TARGET_NR_fchmod:
+-        return get_errno(fchmod(arg1, arg2));
++        return get_errno(iec_fs_fchmod(arg1, arg2));
+ #if defined(TARGET_NR_fchmodat)
+     case TARGET_NR_fchmodat:
+         if (!(p = lock_user_string(arg2)))
+             return -TARGET_EFAULT;
+-        ret = get_errno(fchmodat(arg1, p, arg3, 0));
++        ret = get_errno(iec_guest_fchmodat(arg1, path(p), arg3));
+         unlock_user(p, arg2, 0);
+         return ret;
+ #endif
+@@ -11288,7 +11334,8 @@
+         if (!(p = lock_user_string(arg2))) {
+             return -TARGET_EFAULT;
+         }
+-        ret = get_errno(safe_fchmodat2(arg1, p, arg3, arg4));
++        ret = get_errno(arg4 ? safe_fchmodat2(arg1, path(p), arg3, arg4) :
++                        iec_guest_fchmodat(arg1, path(p), arg3));
+         unlock_user(p, arg2, 0);
+         return ret;
+ #endif
+@@ -11585,7 +11632,7 @@
+ #ifdef TARGET_NR_fstat
+     case TARGET_NR_fstat:
+         {
+-            ret = get_errno(fstat(arg1, &st));
++            ret = get_errno(iec_fs_fstat(arg1, &st));
+ #if defined(TARGET_NR_stat) || defined(TARGET_NR_lstat)
+         do_stat:
+ #endif
+@@ -11622,7 +11669,7 @@
          return ret;
  #endif
      case TARGET_NR_vhangup:
@@ -217,10 +466,101 @@
  #ifdef TARGET_NR_syscall
      case TARGET_NR_syscall:
          return do_syscall(cpu_env, arg1 & 0xffff, arg2, arg3, arg4, arg5,
-@@ -13693,7 +13717,7 @@
+@@ -12492,7 +12539,7 @@
+ #endif
+ #ifdef TARGET_NR_fstat64
+     case TARGET_NR_fstat64:
+-        ret = get_errno(fstat(arg1, &st));
++        ret = get_errno(iec_fs_fstat(arg1, &st));
+         if (!is_error(ret))
+             ret = host_to_target_stat64(cpu_env, arg2, &st);
+         return ret;
+@@ -12507,7 +12554,7 @@
+         if (!(p = lock_user_string(arg2))) {
+             return -TARGET_EFAULT;
+         }
+-        ret = get_errno(fstatat(arg1, path(p), &st, arg4));
++        ret = get_errno(iec_guest_fstatat(arg1, path(p), &st, arg4));
+         unlock_user(p, arg2, 0);
+         if (!is_error(ret))
+             ret = host_to_target_stat64(cpu_env, arg3, &st);
+@@ -12536,21 +12583,26 @@
+                 struct target_statx host_stx;
+                 int mask = arg4;
+
+-                ret = get_errno(sys_statx(dirfd, p, flags, mask, &host_stx));
++                ret = get_errno(sys_statx(dirfd, path(p), flags, mask, &host_stx));
+                 if (!is_error(ret)) {
++                    if (!iec_guest_fstatat(dirfd, path(p ? p : ""), &st, flags & ~IEC_STATX_SYNC)) {
++                        host_stx.stx_mode = st.st_mode;
++                    }
+                     if (host_to_target_statx(&host_stx, arg5) != 0) {
+                         unlock_user(p, arg2, 0);
+                         return -TARGET_EFAULT;
+                     }
+                 }
+
+-                if (ret != -TARGET_ENOSYS) {
++                if (ret != -TARGET_ENOSYS && ret != -TARGET_ENOENT &&
++                    ret != -TARGET_ENOTDIR) {
+                     unlock_user(p, arg2, 0);
+                     return ret;
+                 }
+             }
+ #endif
+-            ret = get_errno(fstatat(dirfd, path(p), &st, flags));
++            /* Reuse the upstream conversion for virtual links. */
++            ret = get_errno(iec_guest_fstatat(dirfd, path(p ? p : ""), &st, flags & ~IEC_STATX_SYNC));
+             unlock_user(p, arg2, 0);
+
+             if (!is_error(ret)) {
+@@ -12558,6 +12610,10 @@
+                     return -TARGET_EFAULT;
+                 }
+                 memset(target_stx, 0, sizeof(*target_stx));
++                __put_user(IEC_STATX_BASIC, &target_stx->stx_mask); /* STATX_BASIC_STATS */
++                __put_user(st.st_atim.tv_nsec, &target_stx->stx_atime.tv_nsec);
++                __put_user(st.st_mtim.tv_nsec, &target_stx->stx_mtime.tv_nsec);
++                __put_user(st.st_ctim.tv_nsec, &target_stx->stx_ctime.tv_nsec);
+                 __put_user(major(st.st_dev), &target_stx->stx_dev_major);
+                 __put_user(minor(st.st_dev), &target_stx->stx_dev_minor);
+                 __put_user(st.st_ino, &target_stx->stx_ino);
+@@ -12667,5 +12723,5 @@
+         }
+     case TARGET_NR_fchown:
+-        return get_errno(fchown(arg1, low2highuid(arg2), low2highgid(arg3)));
++        return get_errno(iec_guest_fchownat(arg1, NULL, low2highuid(arg2), low2highgid(arg3), 0));
+ #if defined(TARGET_NR_fchownat)
+     case TARGET_NR_fchownat:
+@@ -12673,5 +12729,5 @@
+             return -TARGET_EFAULT;
+-        ret = get_errno(fchownat(arg1, p, low2highuid(arg3),
++        ret = get_errno(iec_guest_fchownat(arg1, path(p), low2highuid(arg3),
+                                  low2highgid(arg4), arg5));
+         unlock_user(p, arg2, 0);
+         return ret;
+@@ -13626,7 +13682,7 @@
+                 if (!(p = lock_user_string(arg2))) {
+                     return -TARGET_EFAULT;
+                 }
+-                ret = get_errno(sys_utimensat(arg1, path(p), tsp, arg4));
++                ret = get_errno(iec_fs_utimensat(arg1, path(p), tsp, arg4));
+                 unlock_user(p, arg2, 0);
+             }
+         }
+@@ -13655,7 +13711,7 @@
+                 if (!p) {
+                     return -TARGET_EFAULT;
+                 }
+-                ret = get_errno(sys_utimensat(arg1, path(p), tsp, arg4));
++                ret = get_errno(iec_fs_utimensat(arg1, path(p), tsp, arg4));
+                 unlock_user(p, arg2, 0);
+             }
+         }
+@@ -13693,7 +13749,7 @@
      case TARGET_NR_inotify_rm_watch:
          return get_errno(inotify_rm_watch(arg1, arg2));
- 
+
 -#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open)
 +#if defined(TARGET_NR_mq_open) && defined(__NR_mq_open) && !defined(__OHOS__)
      case TARGET_NR_mq_open:

@@ -8,10 +8,11 @@
 
 ## 亮点概览
 
-- **官方 Harness，在手机上本地运行**：保留官方 Web GUI、Agent Loop、工具调用、审批与会话工作区；内置 Node.js 和常用 ARM64 原生工具，无需 Termux、adb 或远程服务器。
-- **内置工具链**：随应用提供 Bash、Git、Git LFS、Python 3.12、ripgrep、jq、gh、LibreOffice 等工具，代码、文件和文档任务直接在设备上完成。
+- **官方 Harness 在手机上本地运行**　保留官方 Web GUI、Agent Loop、工具调用、审批与会话工作区，无需 Termux、adb 或远程服务器。
+- **核心工具原生运行，日常操作更流畅**　Harness 使用专为鸿蒙编译的 Node.js 运行时。Git、Python 3.12 和 ripgrep 也采用鸿蒙原生版本，让 Agent 在搜索代码、查看变更和运行脚本时省去模拟执行的开销。
+- **[内置 QEMU 兼容层，按需运行 Linux 软件](docs/USAGE.md#linux-user)**　ARM64 版还能运行同架构的 Linux 命令行工具，无需为鸿蒙重新编译。动态链接程序需另备匹配的 musl 或 glibc 运行库。
+- **开箱即用的工具链**　应用还自带 Bash、Git LFS、jq、gh、LibreOffice 等工具，可直接在设备上处理代码、文件和文档。
 - **[在设备上开发 Wasm](docs/USAGE.md#wasm)**（ARM64）：把 C/C++ 或 WAT 编译成 Wasm，在终端检查、优化和运行模块，也可从 Python 或 Node.js 调用导出函数。
-- **[运行 ARM64 Linux 程序](docs/USAGE.md#linux-user)**　ARM64 版内置 QEMU，可用 `linux ./hello` 运行可信的静态程序。动态程序需另备匹配的 musl 或 glibc 运行库。
 - **原生终端体验**：右侧栏内置基于 libghostty-vt 的 PTY 终端，支持作业控制和 `Ctrl-Z` / `fg` / `bg`，工作目录跟随工作区。
 - **Agent 可处理文档与网页**：通过 LibreOffice 工具转换、重算和渲染文档；隔离的 ArkWeb 浏览器支持表单、键盘、滚动、截图、上传下载、iframe 和 Shadow DOM 等操作。
 - **为鸿蒙操作习惯适配**：处理返回手势、输入法、系统栏、选区引用和原生图片，让官方界面在手机上更自然。

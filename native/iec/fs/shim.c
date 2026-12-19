@@ -793,6 +793,9 @@ static int resolve_simlinks(const char* path, char* out, size_t outsz) {
             char target[IEC_BUF];
             ssize_t tl = read_marker(marker, target, sizeof target);
             if (tl < 0) return -1;
+#ifdef IEC_CHECK_LINK
+            if (IEC_CHECK_LINK(cand, target, target) < 0) return -1;
+#endif
             if (++hops > IEC_MAX_HOPS) { errno = ELOOP; return -1; }
 
             char next[IEC_BUF];
@@ -929,6 +932,9 @@ static int do_symlink(int dirfd, const char* target, const char* linkpath) {
     }
     if (r < 0) return -1;
     if (isl) { errno = EEXIST; return -1; }
+#ifdef IEC_CHECK_LINK
+    if (IEC_CHECK_LINK(cand, target, NULL) < 0) return -1;
+#endif
 
     int (*fl)(const char*, struct stat*) = IEC_REAL(r_lstat, lstat);
     if (!fl) { errno = ENOSYS; return -1; }

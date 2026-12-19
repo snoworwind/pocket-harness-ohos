@@ -8,10 +8,11 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 
 ## At a Glance
 
-- **Official Harness, running on the phone**: Keep the official Web GUI, agent loop, tool calls, approvals, sessions and workspaces, backed by a bundled Node.js runtime and common native ARM64 tools. No Termux, adb or remote server required.
-- **A ready-to-use toolchain**: Bash, Git, Git LFS, Python 3.12, ripgrep, jq, gh, LibreOffice and more ship with the app for code, file and document tasks directly on the device.
+- **Official Harness runs locally on your phone** — Keep the official Web GUI, agent loop, tool calls, approvals, sessions and workspaces. No Termux, adb or remote server required.
+- **Native tools keep everyday tasks responsive** — Harness runs on a native HarmonyOS build of Node.js. Git, Python 3.12 and ripgrep also run natively, so the agent can search code, review changes and run scripts without emulation overhead.
+- **[Run Linux software with built-in QEMU](docs/USAGE.en.md#linux-user)** — On ARM64 devices, the QEMU compatibility layer lets you use supported ARM64 Linux command-line tools without recompiling them for HarmonyOS. Dynamically linked programs require matching musl or glibc libraries.
+- **A ready-to-use toolchain** — The app also includes Bash, Git LFS, jq, gh, LibreOffice and more for working with code, files and documents on your device.
 - **[On-device Wasm development](docs/USAGE.en.md#wasm)** (ARM64): Compile C/C++ or WAT to Wasm, inspect, optimize and run modules in the terminal, or call exported functions from Python or Node.js.
-- **[ARM64 Linux programs](docs/USAGE.en.md#linux-user)** — ARM64 builds include QEMU. Run trusted static programs with `linux ./hello` and supply matching musl or glibc libraries for dynamic programs.
 - **A native terminal**: The sidebar includes a PTY rendered with libghostty-vt, supporting job control including `Ctrl-Z`, `fg` and `bg`, with its working directory following the workspace.
 - **Agent tools for documents and the web**: Convert, recalculate and render documents with the bundled LibreOffice tools, and use the isolated ArkWeb browser for forms, keyboard input, scrolling, screenshots, uploads, downloads, iframes and Shadow DOM.
 - **Tuned for HarmonyOS**: Back gestures, keyboard insets, system bars, selection quoting and native image handling are integrated so the official interface feels natural on a phone.

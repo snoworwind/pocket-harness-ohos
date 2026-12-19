@@ -27,9 +27,9 @@ wait "$deps" || { tail -40 /tmp/deps.log >&2; exit 1; }
 ) >/tmp/musl.log 2>&1 || { tail -25 /tmp/musl.log >&2; exit 1; }
 
 patch --batch --fuzz=0 -d "$src" -p1 <"$support/qemu.patch"
-cp "$support/iec_linux.c" "$src/linux-user/"
+cp "$support"/iec_*.[ch] "$src/linux-user/"
 mkdir "$src/iec"
-cp -r "$scripts/../common" "$src/iec/"
+cp -r "$scripts/../common" "$scripts/../fs" "$src/iec/"
 # Private names keep the shim separate from libc and QEMU's link-time guards.
 sed 's/^#include "intercept.h"$/#define IEC_EXPORT(name) iec_private_##name/' \
     "$scripts/../exec/shim.c" >"$src/iec/shim.c"

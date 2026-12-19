@@ -89,3 +89,8 @@ cc -fPIC -shared /repo/tests/linux-user/sigsys-probe.c -ldl -o sigsys-probe.so
 printf '#IECSOv2\n%s/sigsys-probe.so\nprobe_main\n2\n0\n' "$PWD" >bin/sigsys-probe
 chmod 755 bin/sigsys-probe
 IEC_TEST_LINUXUSER_DIR="$PWD" bash /repo/native/iec/scripts/test_exec_session.sh
+
+"$iec/build-cmake/dist/iec_server" >service.log 2>&1 &
+server=$!
+trap 'kill -KILL "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+source "$(dirname "$0")/guest-io.sh"
