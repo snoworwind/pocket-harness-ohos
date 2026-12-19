@@ -15,6 +15,14 @@ ARM64 的 [Wasm 编译工具链](WASM-CC.md) 使用上游预编译的 **Wasm 字
 - 所有校验值都可用同名环境变量覆盖（如 `IEC_LIBARCHIVE_SHA256`、`IEC_GIT_COMMIT`），默认必须校验。
 - 仍保留 `UNPINNED` 机制供未来新增依赖使用：普通构建打印警告后继续；`AUDIT_STRICT=1`（或 `CI`/`GITHUB_ACTIONS` 非空）时直接失败。当前仓库内所有构建脚本都已固定校验值或 commit，不再有 `UNPINNED` 条目。
 
+### Python 扩展构建
+
+ARM64 交叉编译在全新隔离的 Ubuntu 24.04 Docker 容器内进行。全量脚本的 `python-and-editors` 阶段会为宿主工具创建 Python 3.12 虚拟环境。单独执行 `build_python.sh` 时也要在容器内激活已安装 [build-requirements.txt](../native/iec/scripts/optional/python-ohos/build-requirements.txt) 的宿主环境，提供 Clang/LLD 22、Ninja、pkg-config、项目的 `libcxx22-n1` 头文件（`LIBCXX22_INCLUDE`）以及带 `aarch64-unknown-linux-ohos` 目标的 Rust 工具链。构建机的 NumPy 只提供构建工具和头文件。设备端 NumPy 用随源码分发的 LAPACK，Matplotlib 使用 Agg 和已有的 FreeType，保留 DejaVu 字体。
+
+[packages.lock](../native/iec/scripts/optional/python-ohos/packages.lock) 固定扩展源码、必要的纯 Python 运行依赖和摘要。Rust 依赖使用各源码包自带的 Cargo.lock，tiktoken 使用仓库内的 [tiktoken.lock](../native/iec/scripts/optional/python-ohos/tiktoken.lock)。各扩展单独链接并只保留对应的 Python 初始化入口为全局符号。目标归档仅含 Python 代码、元数据与资源，扩展全部静态注册到 `libpython.so`。可在应用终端中运行 `python3 tests/python-native-extensions.py` 做离线功能验证。
+
+Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附带的 libsodium，宿主 CFFI 只负责生成绑定源码。`aiohttp` 和 `httptools` 分别编译各自的 llhttp 版本，只导出对应的 Python 入口，避免同名符号相互覆盖。
+
 ### A. 上游提供可核对的 SHA-256 或 commit
 
 | 组件 | 版本 | 固定值 | 依据 URL |
@@ -35,6 +43,60 @@ ARM64 的 [Wasm 编译工具链](WASM-CC.md) 使用上游预编译的 **Wasm 字
 | XlsxWriter | 3.3.5 | `655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e` | <https://pypi.org/pypi/XlsxWriter/3.3.5/json> |
 | python-pptx | 1.0.2 | `160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba` | <https://pypi.org/pypi/python-pptx/1.0.2/json> |
 | pypdf | 7.3.1 | `2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3` | <https://pypi.org/pypi/pypdf/7.3.1/json> |
+| regex | 2026.12.19 | `a37cc60c211acc3964e62acea22188636f90c6d4a017e0b1adf171219f7ae724` | <https://pypi.org/pypi/regex/2026.12.19/json> |
+| pyahocorasick | 2.3.1 | `9d0f6bb522237ed7f111ed59c9e8baea7d1e75813587b6773babd43bda35db9f` | <https://pypi.org/pypi/pyahocorasick/2.3.1/json> |
+| msgspec | 0.23.0 | `a0d57d3ca7734542eb6861e72d974ab051e6cf73ea6b01b263f77170593362be` | <https://pypi.org/pypi/msgspec/0.23.0/json> |
+| xxhash | 4.1.0 | `c9b288e4c1f5dae54417bc8a05e6f6daf505783d916b4783f4dd2f2e7d5db486` | <https://pypi.org/pypi/xxhash/4.1.0/json> |
+| brotli | 1.2.1 | `02b2f7b5a83485efe448a44ddf7983def05c3bb1dcf917d4f7154070260e13de` | <https://pypi.org/pypi/brotli/1.2.1/json> |
+| lz4 | 4.4.5 | `5f0b9e53c1e82e88c10d7c180069363980136b9d7a8306c4dca4f760d60c39f0` | <https://pypi.org/pypi/lz4/4.4.5/json> |
+| cffi | 2.1.1 | `dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be` | <https://pypi.org/pypi/cffi/2.1.1/json> |
+| jiter | 0.21.0 | `7c16b3907517644790b72a5c1616096caf355a018ef4431273b15493ce0b1eb8` | <https://pypi.org/pypi/jiter/0.21.0/json> |
+| pydantic-core | 2.50.5 | `1e740886083ff95530d694e6a3f09ed914bcf92a496d16acd307c6c3484fc36d` | <https://pypi.org/pypi/pydantic-core/2.50.5/json> |
+| cryptography | 51.0.1 | `1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483` | <https://pypi.org/pypi/cryptography/51.0.1/json> |
+| orjson | 3.13.0 | `d1de5eb04485110c5da4c657e49168995d55e076b1ce60f1a042e254f4186c4f` | <https://pypi.org/pypi/orjson/3.13.0/json> |
+| ormsgpack | 1.13.1 | `803143ae0ab68e55baa14967595332e5c372b7f27f1ddf1b5b115329b17ccc41` | <https://pypi.org/pypi/ormsgpack/1.13.1/json> |
+| msgpack | 1.2.4 | `475c44e12f2a5de766a8448783f149c9b33f3f49b88953c6cd739a77d93c732c` | <https://pypi.org/pypi/msgpack/1.2.4/json> |
+| tiktoken | 0.14.0 | `231dec90efcdccf1b565a1416107736f1e09b1a08fe736ef9d6363e626d03874` | <https://pypi.org/pypi/tiktoken/0.14.0/json> |
+| psutil | 7.2.2 | `0746f5f8d406af344fd547f1c8daa5f5c33dbc293bb8d6a16d80b4bb88f59372` | <https://pypi.org/pypi/psutil/7.2.2/json> |
+| greenlet | 3.5.6 | `8e67c43bdfc88d5fee6db0d3e40175b362fc95fb85f0412d233b9b203c53a575` | <https://pypi.org/pypi/greenlet/3.5.6/json> |
+| zstandard | 0.26.0 | `f8512a3ab00919f3a0352a02478b342bf33f6e71909a07e68a30a87b16c96471` | <https://pypi.org/pypi/zstandard/0.26.0/json> |
+| rapidfuzz | 4.0.1 | `e8605966c19d216f498e28e8f52ff9f9446dfb2df75666869bf5a8140d50216a` | <https://pypi.org/pypi/rapidfuzz/4.0.1/json> |
+| pyyaml | 6.0.5 | `0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4` | <https://pypi.org/pypi/pyyaml/6.0.5/json> |
+| numpy | 2.2.6 | `e29554e2bef54a90aa5cc07da6ce955accb83f21ab5de01a62c8478897b264fd` | <https://pypi.org/pypi/numpy/2.2.6/json> |
+| matplotlib | 3.9.4 | `1e00e8be7393cbdc6fedfa8a6fba02cf3e83814b285db1c60b906a023ba41bc3` | <https://pypi.org/pypi/matplotlib/3.9.4/json> |
+| kiwisolver | 1.5.1 | `f1303ef2eec81262a4b708c3e858afe58d7c75ad91c1c05266eda7673369859a` | <https://pypi.org/pypi/kiwisolver/1.5.1/json> |
+| contourpy | 1.3.2 | `b6945942715a034c671b7fc54f9588126b0b8bf23db2696e3ca8328f3ff0ab54` | <https://pypi.org/pypi/contourpy/1.3.2/json> |
+| pycparser | 3.12 | `a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e` | <https://pypi.org/pypi/pycparser/3.12/json> |
+| cycler | 0.12.1 | `85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30` | <https://pypi.org/pypi/cycler/0.12.1/json> |
+| fonttools | 4.69.1 | `20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835` | <https://pypi.org/pypi/fonttools/4.69.1/json> |
+| packaging | 26.4 | `81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2` | <https://pypi.org/pypi/packaging/26.4/json> |
+| pyparsing | 3.3.4 | `908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac` | <https://pypi.org/pypi/pyparsing/3.3.4/json> |
+| python-dateutil | 4.0.0 | `a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c` | <https://pypi.org/pypi/python-dateutil/4.0.0/json> |
+| tzdata | 2026.6 | `0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec` | <https://pypi.org/pypi/tzdata/2026.6/json> |
+| requests | 2.34.2 | `2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0` | <https://pypi.org/pypi/requests/2.34.2/json> |
+| urllib3 | 2.8.1 | `12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435` | <https://pypi.org/pypi/urllib3/2.8.1/json> |
+| charset-normalizer | 3.5.3 | `96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132` | <https://pypi.org/pypi/charset-normalizer/3.5.3/json> |
+| idna | 3.22 | `31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4` | <https://pypi.org/pypi/idna/3.22/json> |
+| certifi | 2026.11.20 | `7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f` | <https://pypi.org/pypi/certifi/2026.11.20/json> |
+| aiohttp | 3.14.5 | `5558a7f5a05af9ecf744af91e5baefc436f93c9333e656c27ec253f9a6bbe178` | <https://pypi.org/pypi/aiohttp/3.14.5/json> |
+| multidict | 7.3.0 | `585b872616cf8b13fb406ade703174f8adc7787e947e2819ce7558cb6e56ae1c` | <https://pypi.org/pypi/multidict/7.3.0/json> |
+| frozenlist | 1.8.0 | `3ede829ed8d842f6cd48fc7081d7a41001a56f1f38603f9d49bf3020d59a31ad` | <https://pypi.org/pypi/frozenlist/1.8.0/json> |
+| yarl | 1.25.1 | `03dd38de09bc213e9a8b29761eec33ee1d5318dac0e49d8af36e4d27830e23a7` | <https://pypi.org/pypi/yarl/1.25.1/json> |
+| propcache | 0.5.4 | `ff6b113f50bc066a698db5d944d2c6dc7507168dd3341e255a8892fd0715a558` | <https://pypi.org/pypi/propcache/0.5.4/json> |
+| httptools | 0.9.0 | `d484ebb7e3a3f3597b0f645fbd1b85633674ca808c1f5ba11c2caf7c66f5c8b6` | <https://pypi.org/pypi/httptools/0.9.0/json> |
+| websockets | 17.4 | `09d3939b70df0c8ad2da145ebd50978bccaee1d565e838b0e7921a34d38571eb` | <https://pypi.org/pypi/websockets/17.4/json> |
+| markupsafe | 3.0.4 | `2e9ad7dd851bf45fab9f75cbff4cb493fee9979e8d8c7c9c3ee119022518edd6` | <https://pypi.org/pypi/markupsafe/3.0.4/json> |
+| wrapt | 2.5.2 | `551cb49e88b3722faad780303833bc4fa70685fb1773270fb98b40d39d9fddbf` | <https://pypi.org/pypi/wrapt/2.5.2/json> |
+| pynacl | 1.6.2 | `018494d6d696ae03c7e656e5e74cdfd8ea1326962cc401bcf018f1ed8436811c` | <https://pypi.org/pypi/pynacl/1.6.2/json> |
+| bcrypt | 5.1.0 | `2af663381d5f8846b05b05b375ec6f86f6d483990f4b902e95cf287ed86a8e77` | <https://pypi.org/pypi/bcrypt/5.1.0/json> |
+| watchfiles | 1.3.0 | `99aee4a07847c06820765fd7b1b49ceac4f3f711ccb7d104655a33231de1c207` | <https://pypi.org/pypi/watchfiles/1.3.0/json> |
+| pandas | 3.1.2 | `66c6613dbc2b5e47c1e716d8b74e78849e19ec8ef61b60d4752e725bf61e758b` | <https://pypi.org/pypi/pandas/3.1.2/json> |
+| aiohappyeyeballs | 2.7.1 | `9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472` | <https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json> |
+| aiosignal | 1.4.0 | `053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e` | <https://pypi.org/pypi/aiosignal/1.4.0/json> |
+| attrs | 26.1.0 | `c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309` | <https://pypi.org/pypi/attrs/26.1.0/json> |
+| anyio | 4.16.0 | `c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026` | <https://pypi.org/pypi/anyio/4.16.0/json> |
+| libyaml | 0.2.5 | `c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4` | <https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz> |
+| qhull | 8.0.2 | `8774e9a12c70b0180b95d6b0b563c5aa4bea8d5960c15e18ae3b6d2521d64f8b` | <https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> |
 | libarchive 源码包 | 3.7.7 | `879acd83c3399c7caaee73fe5f7418e06087ab2aaf40af3e99b9e29beb29faee` | <https://libarchive.org/downloads/libarchive-3.7.7.tar.xz.sums.txt> |
 | zstd 源码包 | 1.5.7 | `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3` | <https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz.sha256> |
 | git | 2.56.0 | commit `a018953688f1b10bddf91bff8747068f5f4746a4` | <https://api.github.com/repos/git/git/commits/v2.56.0> |
@@ -112,7 +174,7 @@ ARM64 的 [Wasm 编译工具链](WASM-CC.md) 使用上游预编译的 **Wasm 字
 | `librg.so` | ripgrep 14.1.1 源码（crates.io） | `scripts/rg/build-ripgrep.sh`，cargo 目标 `aarch64-unknown-linux-ohos`，编译成导出 `iec_rg_main` 的 cdylib；入口用启动器传入的 `_argc/_argv` 重建参数（dlopen 后 `std::env::args()` 拿到的是宿主 argv，会导致 `rg` 永远“没有 pattern”），`llvm-strip --strip-unneeded` 后 4.9 MB | Unlicense OR MIT |
 | `libgit.so` | Git 2.56.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2 成共享库（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；只导出 `iec_git_main` | GPL-2.0 |
 | `libgit-remote-http.so` | Git 2.56.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/GnuTLS 3.8.14/Nettle 3.10.2/GMP 6.3.0/zlib（默认 `GIT_TLS_BACKEND=gnutls`，支持后量子混合 TLS 1.3） | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/gnutls.txt`、`LICENSES/zlib.txt` |
-| `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，`Pillow`（`_imaging`/`_imagingft`/`_imagingmath`/`_imagingmorph`/`_webp`）静态链入 `libjpeg.a`/`libwebp*.a`/`libfreetype.a`，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`/`Pillow`/`openpyxl`/`et_xmlfile`/`XlsxWriter`/`python-pptx`/`pypdf`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
+| `libpython.so` | CPython 3.12.14 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，`Pillow`（`_imaging`/`_imagingft`/`_imagingmath`/`_imagingmorph`/`_webp`）静态链入 `libjpeg.a`/`libwebp*.a`/`libfreetype.a`，另由 [extensions.sh](../native/iec/scripts/optional/python-ohos/extensions.sh) 从源码静态编入 `regex`、`pyahocorasick`、`msgspec`、`xxhash`、`brotli` 和 `lz4`，其余原生扩展与运行依赖见 [packages.lock](../native/iec/scripts/optional/python-ohos/packages.lock)，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`/`Pillow`/`openpyxl`/`et_xmlfile`/`XlsxWriter`/`python-pptx`/`pypdf`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
 | `libcurlcmd.so` | curl 8.22.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl + GnuTLS 3.8.14 静态库 | curl / LGPL-2.1-or-later |
 | `libopensslcmd.so` | OpenSSL 3.0.22 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.7.1 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |

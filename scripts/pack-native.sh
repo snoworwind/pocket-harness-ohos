@@ -302,6 +302,9 @@ EOF
     || fail "引擎启动缓存补丁应用失败"
   note "引擎启动缓存补丁已应用"
 
+  node "$PROJECT/scripts/engine-patch/composer-enter.mjs" "$WORK/engine/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib" \
+    || fail "会话回车换行设置补丁应用失败"
+
   PTC_INDEX="$WORK/engine/node_modules/@deepseek-ai/dsh-ptc-runtime-node/lib/index.js"
   if [ -f "$PTC_INDEX" ]; then
     node "$PROJECT/scripts/engine-patch/ptc-ohos.mjs" "$PTC_INDEX" \
@@ -402,11 +405,26 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
   # libpython.so 导致设备上 import bz2 / lxml / PIL 报 builtin module not found。
   if [ -f "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" ] && command -v strings >/dev/null 2>&1; then
     tar -tf "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" > "$WORK/python-stdlib.list"
+    for required in site-packages/numpy/_core/tests/_natype.py lib2to3/{__init__.py,Grammar.txt,PatternGrammar.txt,fixes/fix_print.py}; do
+      grep -Fxq "python/lib/python3.12/$required" "$WORK/python-stdlib.list" \
+        || fail "python-stdlib.tar 缺少 $required，请重新运行 build_python.sh"
+    done
     strings "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" > "$WORK/libpython.strings"
     grep -Fq 'PyInit__bz2' "$WORK/libpython.strings" \
       || fail "libpython.so 缺少 _bz2 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
     grep -Fq 'PyInit__sqlite3' "$WORK/libpython.strings" \
       || fail "libpython.so 缺少 _sqlite3 静态扩展，请重新运行 native/iec/scripts/optional/build_python.sh"
+    source "$PROJECT/native/iec/scripts/optional/python-ohos/extensions.sh"
+    for mod in "${PY_EXT_MODULES[@]}"; do
+      grep -Fxq "PyInit_${mod##*.}" "$WORK/libpython.strings" \
+        || fail "libpython.so 缺少 $mod 静态扩展，请重新运行 build_python.sh"
+      if [[ "$mod" == *.* ]]; then
+        grep -Fxq "python/lib/python3.12/site-packages/${mod//.//}.py" "$WORK/python-stdlib.list" \
+          || fail "python-stdlib.tar 缺少 $mod 垫片，请重新运行 build_python.sh"
+      fi
+    done
+    grep -Fxq 'python/lib/python3.12/site-packages/brotli.py' "$WORK/python-stdlib.list" \
+      || fail "python-stdlib.tar 缺少 brotli.py"
     if [ "$LIB_ARCH" = arm64-v8a ] && [ -f "$PROJECT/entry/libs/$LIB_ARCH/libwasmcmd.so" ]; then
       grep -Fq 'python/lib/python3.12/pocket_wasm.py' "$WORK/python-stdlib.list" && \
         grep -Fq 'PyInit__ctypes' "$WORK/libpython.strings" \
@@ -423,11 +441,12 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
     if [ "${#READELF[@]}" -gt 0 ] && command -v python3 >/dev/null 2>&1; then
       HAS_LXML=0; grep -Fq 'site-packages/lxml/etree.py' "$WORK/python-stdlib.list" && HAS_LXML=1
       HAS_PIL=0; grep -Fq 'site-packages/PIL/_imaging.py' "$WORK/python-stdlib.list" && HAS_PIL=1
-      python3 - "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" "$HAS_LXML" "$HAS_PIL" "${READELF[@]}" <<'PY' \
+      python3 - "$PROJECT/entry/libs/$LIB_ARCH/libpython.so" "$HAS_LXML" "$HAS_PIL" "${PY_EXT_MODULES[*]}" "${READELF[@]}" <<'PY' \
         || fail "libpython.so 的 _PyImport_Inittab 缺少必需内置模块登记（请用 PY_RECONFIGURE=1 重编 build_python.sh）"
 import subprocess, sys
-so, has_lxml, has_pil, readelf_cmd = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1", sys.argv[4:]
+so, has_lxml, has_pil, readelf_cmd = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1", sys.argv[5:]
 required = ["PyInit__bz2", "PyInit__sqlite3"]
+required.extend("PyInit_" + mod.rsplit(".", 1)[-1] for mod in sys.argv[4].split())
 if has_lxml:
     required.append("PyInit_etree")
 if has_pil:

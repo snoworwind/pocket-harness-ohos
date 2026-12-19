@@ -14,6 +14,37 @@ Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.0, CPython 3.12.14,
 - **HarmonyOS integration**: priority-based back gesture, immersive/system bar toggle, selection quote positioning, main-thread attachment upload hook, and native image processing (`harmony_image.node`).
 - **No-JIT & TLS trust**: pure-JS `fetch` polyfill for `--jitless` Node; full TLS verification with Mozilla roots plus optional `extra-ca.pem`.
 
+In chat, Enter inserts a new line by default. Tap Send to send a message. To send with Enter, enable **Send with Enter** under **Settings → General → Interaction and shortcuts**. Shift+Enter still inserts a new line.
+
+## Native Python extensions
+
+Use these modules directly with `python3` in the app terminal. To access bundled packages from a new virtual environment, create it with `python3 -m venv --system-site-packages .venv`.
+
+| Task | Import |
+| --- | --- |
+| Unicode regex matching and multi-pattern search | `import regex, ahocorasick` (the latter ships as `pyahocorasick`) |
+| JSON and MessagePack encoding, decoding and type validation | `import msgspec` |
+| Brotli and LZ4 compression | `import brotli, lz4.frame, lz4.block` |
+| Fast non-cryptographic hashing | `import xxhash` |
+| Data validation and JSON parsing | `import pydantic_core, jiter, orjson` |
+| MessagePack | `import msgpack, ormsgpack` |
+| Tokenization and fuzzy matching | `import tiktoken, rapidfuzz` |
+| Cryptography and C interfaces | `import cryptography, cffi` |
+| Process inspection and coroutines | `import psutil, greenlet` |
+| YAML and Zstandard | `import yaml, zstandard` (use `yaml.CSafeLoader`) |
+| Numerical computing and headless plots | `import numpy as np` and `import matplotlib.pyplot as plt` |
+| CSV, Excel, group statistics and time series | `import pandas as pd` |
+| Asynchronous HTTP and WebSocket | `import aiohttp, httptools, websockets` |
+| URLs, multi-value headers, frozen lists and cached properties | `import yarl, multidict, frozenlist, propcache` |
+| Password hashing and digital signatures | `import bcrypt, nacl.signing` (PyNaCl provides `nacl`) |
+| File watching, HTML escaping and object wrappers | `import watchfiles, markupsafe, wrapt` |
+
+Matplotlib uses Agg by default. Save a plot with `plt.savefig("chart.png")`. The first use of a preset tiktoken encoding requires network access to download its vocabulary. The app sandbox limits process visibility. On HarmonyOS, `psutil.users()` raises `NotImplementedError`.
+
+Run `python3 -c "import regex; print(regex.findall(r'\p{Han}+', '鸿蒙 OS 6'))"` to extract Chinese characters in the terminal.
+
+Read a spreadsheet with `pd.read_excel("data.xlsx", engine="openpyxl")`. If filesystem events are unavailable, use `watchfiles.watch(".", force_polling=True)`. Watch only the directories you need to limit battery use.
+
 <a id="wasm"></a>
 
 ## Build and run WebAssembly in the terminal (ARM64)
