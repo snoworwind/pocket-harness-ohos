@@ -35,12 +35,24 @@ test -n "$IEC_SYSROOT" && test -f "$IEC_SYSROOT/bin/linux" && test "$(command -v
 
 优先复用工作区中匹配的库。需要下载时，从同一发行版和版本的官方源获取 ARM64 包，按可信清单校验后解包到工作区。分开存放 musl 和 glibc，不改 `IEC_SYSROOT` 或全局库路径。
 
-安装已校验的软件包时，给包管理器指定独立的可写目录。若需将包的 root 属主映射到应用用户和组，在 `linux` 后加 `--map-root-owner`。它作用于本次命令和客户子进程，不授予 root 权限。检查错误输出、实际文件和链接后再判断是否安装成功。
+## 安装 Linux 软件包
+
+用已有的 Alpine 基础目录 `$base` 启动 apk，另建可写目录 `$sdk` 存放文件和包数据库。将 `$repo` 设为与基础目录匹配的官方仓库地址，沿用发行版公钥。仅首次在空目录安装时加 `--initdb`。
+
+```sh
+SSL_CERT_FILE="$base/etc/ssl/certs/ca-certificates.crt" \
+  linux --root "$base" --map-root-owner --link-root "$sdk" "$base/sbin/apk" \
+    --root "$sdk" --keys-dir "$base/etc/apk/keys" --repository "$repo" \
+    --initdb --no-scripts add make busybox-binsh
+```
+
+- `--link-root` 与 **apk 的** `--root` 指向同一目录。包内 `/bin/busybox` 等绝对链接目标按该目录解析。升级、修复和审计时沿用这两个参数。
+- `--map-root-owner` 将包的 root 属主映射到应用用户和组，不授予 root 权限。核对退出码、错误输出、实际文件和链接。运行装好的工具时换用 `linux --root "$sdk"`。
 
 ## 子进程与环境
 
 - 客户程序访问 `/bin/sh`、`/usr/bin/env` 时，分别在 `DIR/bin/sh`、`DIR/usr/bin/env` 准备配套的 ARM64 ELF 或指向它的相对链接。Make 配方需要 Shell 时也可用 `make SHELL="$PWD/tools/sh"` 指定可用的 Linux Shell。
-- Linux 版 Node 或 Python 受到宿主配置干扰时，用 `linux --clean-env --root DIR ./program`。仅本次启动移除 `NODE_OPTIONS`、`NODE_PATH`、`PYTHONHOME`、`PYTHONPATH`，保留 `PATH` 和 IEC 通信配置。
+- Linux 版 Node 或 Python 受到宿主配置干扰时，用 `linux --clean-env --root DIR ./program`。仅本次启动移除 `NODE_OPTIONS`、`NODE_PATH`、`PYTHONHOME`、`PYTHONPATH`，保留 `PATH` 和 IEC 通信配置。检查进程最终退出码。若 `node --jitless` 的 Fetch 报缺少 WebAssembly，可改用 `node:http` 或 `node:https`。
 
 ## 排查失败
 

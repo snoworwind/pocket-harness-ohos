@@ -410,7 +410,7 @@
                  ret = -TARGET_EFAULT;
              else
 -                ret = get_errno(symlinkat(p, arg2, p2));
-+                ret = get_errno(iec_fs_symlinkat(p, arg2, path(p2)));
++                ret = get_errno(iec_guest_symlinkat(p, arg2, path(p2)));
              unlock_user(p2, arg3, 0);
              unlock_user(p, arg1, 0);
          }

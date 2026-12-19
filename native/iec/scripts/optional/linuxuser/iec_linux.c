@@ -21,6 +21,7 @@ int iec_linux_interp_fd = -1;
 const char *iec_guest_argv0;
 static char launcher[PATH_MAX];
 char iec_guest_root[PATH_MAX];
+char iec_link_root[PATH_MAX];
 int iec_map_root_owner;
 extern int iec_private_execve(const char *, char *const [], char *const []);
 int iec_guest_exec(const char *, char **, char **);
@@ -186,7 +187,7 @@ int iec_guest_exec(const char *file, char **args, char **env)
     size_t argc = 0, envc = 0;
     while (args[argc]) ++argc;
     while (env[envc]) ++envc;
-    char **av = calloc(argc + 8, sizeof(*av));
+    char **av = calloc(argc + 10, sizeof(*av));
     char **ep = calloc(envc + 3, sizeof(*ep));
     if (!av || !ep) {
         free(av);
@@ -197,6 +198,10 @@ int iec_guest_exec(const char *file, char **args, char **env)
     size_t n = 0;
     av[n++] = launcher;
     if (iec_map_root_owner) av[n++] = (char *)"--map-root-owner";
+    if (iec_link_root[0]) {
+        av[n++] = (char *)"--link-root";
+        av[n++] = iec_link_root;
+    }
     if (iec_guest_root[0]) {
         av[n++] = (char *)"--root";
         av[n++] = iec_guest_root;
@@ -231,6 +236,13 @@ int iec_guest_exec(const char *file, char **args, char **env)
     return -1;
 }
 
+static int valid_root(const char *dir, char *resolved)
+{
+    struct stat st;
+    return realpath(dir, resolved) && strcmp(resolved, "/") &&
+           !stat(resolved, &st) && S_ISDIR(st.st_mode);
+}
+
 /* Both IEC routes pass [launcher, guest path, guest arguments...] here. */
 static int run_guest(int argc, char **argv, const char *libdir)
 {
@@ -241,16 +253,12 @@ static int run_guest(int argc, char **argv, const char *libdir)
         launcher[0] = 0;
     }
     if (argc < 2 || !argv[1][0] || argv[1][0] == '-') {
-        fprintf(stderr, "usage: linux [--clean-env] [--map-root-owner] [--root DIR] ./program [args...]\n");
+        fprintf(stderr, "usage: linux [--clean-env] [--map-root-owner] [--link-root DIR] [--root DIR] ./program [args...]\n");
         return 2;
     }
-    if (libdir) {
-        struct stat st;
-        if (!realpath(libdir, iec_guest_root) || !strcmp(iec_guest_root, "/") ||
-            stat(iec_guest_root, &st) || !S_ISDIR(st.st_mode)) {
-            fprintf(stderr, "linux: invalid guest library root: %s\n", libdir);
-            return 1;
-        }
+    if (libdir && !valid_root(libdir, iec_guest_root)) {
+        fprintf(stderr, "linux: invalid guest library root: %s\n", libdir);
+        return 1;
     }
     char program[PATH_MAX];
     int fd = iec_fs_realpath(argv[1], program) ?
@@ -302,6 +310,12 @@ int iec_linux_main(int argc, char **argv)
         } else if (!strcmp(argv[1], "--map-root-owner")) {
             iec_map_root_owner = 1;
             skip = 1;
+        } else if (argc >= 4 && !strcmp(argv[1], "--link-root")) {
+            if (!valid_root(argv[2], iec_link_root)) {
+                fprintf(stderr, "linux: invalid guest link root: %s\n", argv[2]);
+                return 1;
+            }
+            skip = 2;
         } else if (argc >= 4 && !strcmp(argv[1], "--root")) {
             libdir = argv[2];
             skip = 2;

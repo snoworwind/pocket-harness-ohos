@@ -4,6 +4,58 @@
 
 <a id="linux-user-device"></a>
 
+## 2026-12-20 · 第五轮真机复测，Alpine 工具链安装和软终端
+
+本节依据第五轮 HarmonyOS ARM64 真机报告。被测版本为 Pocket Harness 0.2.3.2。以下 SHA-256 标识手机上的原生库，便于在运行时目录名相同时区分构建。
+
+| 原生库 | SHA-256 |
+| --- | --- |
+| `libqemu-aarch64.so`（6,664,072 字节） | `2f2140e74acd2d2192cdbfb284498d6f7adeb815e0f9a728f82d219725597f61` |
+| `libiec_server.so` | `c78dee3d5ebb1819a40dde8ea7f39b29fda87a7bddd1bbb704ce9da2286c1dc2` |
+
+### 已通过的真机用例
+
+- 用 Alpine 3.22.2 ARM64 基础目录启动 apk-tools 2.14.9，从 v3.22 main 联网安装到独立的新 SDK 目录。按[安装示例](LINUX-USER-MVP.md#安装含绝对目标链接的包)显式指定 `--map-root-owner`、`--link-root` 和 `--no-scripts`。安装 51 包共 348 MiB，退出 0。未手工补链接。离线四包对照中，省略 `--link-root` 时创建 `bin/sh` 仍被拒，退出 1。
+- 客户读取 `bin/sh` 和 GCC 插件链接得到 `/bin/busybox` 和 `//usr/libexec/gcc/aarch64-alpine-linux-musl/14.2.0/liblto_plugin.so`。宿主读到相对目标，两者都解析到 SDK 内的预期文件。`/data/probe` 和 `//data/probe` 作为链接目标均被拒。
+- GCC/G++ 14.2.0 和 Make 4.4.1 完成 C/C++17 混合构建，`make -j2`、`make -q`、增量编译和 `gcc -O1 -flto` 通过。未指定 `SHELL` 的配方支持重定向、`&&` 和嵌套 `/bin/sh`。
+- Linux Node.js 22.24.0 在 `--clean-env` 和 `--jitless` 下通过 `spawnSync` 运行新编译的程序，输出 `vector sum: 42`，退出 0。用 `node:https` 配合 CA 获取官方校验文件，HTTP 200，摘要前缀匹配。本轮未使用 Fetch。Linux Python 3.12.16 的 SQLite 查询返回 42。
+- 静态、musl、glibc 三种样例各通过直接执行与显式启动 10 次，合计 60/60。独立 C 探针可读写终端属性并捕获 Ctrl+C。Python 收到 SIGWINCH，尺寸从 80×24 变为 111×37。Vim 9.1.1566 自动编辑、保存和退出通过，未覆盖长时间人工操作。
+
+### 仍需跟踪
+
+| 场景 | 第五轮真机结果 | 跟踪 |
+| --- | --- | --- |
+| 软 PTY 中的 Ctrl+C | BusyBox `sh -c` 执行外部命令返回后，向 PTY 写入 `0x03` 只回显 `^C`，补发普通输入后退出 7。无前置命令、仅执行内建 `true` 或直接向 Shell 发送 SIGINT 时均触发 trap 并退出 42。第四轮未覆盖该条件，根因待查。 | [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66) |
+| 包恢复与升级 | 卸载和重装通过。在线安装目录的 `fix --reinstall` 成功。离线失败目录转联网修复报 `package mentioned in index not found`，用已验签本地包重新 `add` 才恢复。`upgrade` 没有可升级包。真实跨版本迁移、安装脚本和触发器尚未在真机验收。 | [#67](https://github.com/snoworwind/pocket-harness-ohos/issues/67) |
+| 文件审计 | 抽查客户绝对目录 `/bin` 和 `/usr/lib/bfd-plugins`，两条链接未报差异。`bin/busybox` 和 `libdep.so` 有 `x` 记录，模式和摘要一致，UID/GID 与包内 root 记录不同。相对目录可能被跳过，未完成 51 包全量审计。 | [#68](https://github.com/snoworwind/pocket-harness-ohos/issues/68) |
+
+## 2026-12-20 · 第四轮真机基线与隔离容器验证
+
+### 第四轮真机报告，修复前
+
+报告对应 `libqemu-aarch64.so` 6,660,896 字节，SHA-256 前缀 `9bfa37344a7d3f28`。以下是该版本的真机结果。
+
+- 静态、musl、glibc 样例两种启动方式合计 60/60，多线程环境中派生并执行子程序 16 次通过。`uname -sm` 保持 `HarmonyOS aarch64`。
+- 宿主和客户双向操作相对链接、使用 libz 别名加载 apk 均通过。指定 `--map-root-owner` 后离线安装、卸载、重装 musl 和 Make 无权限错误。默认 Shell、嵌套 `/usr/bin/env` 和重定向在有 `bin/sh` 的目录中正常。
+- 软 PTY 的终端属性、Ctrl+C 和 SIGWINCH 通过，尺寸从 80×24 更新到 111×37。Vim 9.1.1566 自动编辑、保存和退出成功。人工输入、长时间编辑和退出后终端恢复未验收。
+- Linux Node.js 22.24.0 的子进程均返回 17，父进程默认退出 1，加 `--clean-env` 后退出 0。Python 3.12.16 在清理环境后通过 SQLite 和 HTTPS 测试。
+- 从 Alpine v3.22 main 联网安装 51 个包时，`bin/sh → /bin/busybox` 和 GCC 的 `liblto_plugin.so → //usr/libexec/…` 创建被拒。安装返回 2。手工补相对链接后，默认 Make 配方和 LTO 才通过。
+
+### 第四轮后在隔离 Docker 中验证的修复
+
+在全新 Ubuntu 24.04 容器内编译宿主测试库和 OHOS ARM64 库。后者为 6,664,072 字节，SHA-256 前缀 `2f2140e74acd2d21`。以下运行结果来自宿主测试库，未在手机上执行新版。
+
+- 断网容器使用回环 HTTP 服务提供 Alpine v3.22 main 的签名索引和 ARM64 包。普通用户用独立的基础目录启动 apk，向空目录安装报告中的同一组工具，保留验签与 `--no-scripts`。旧实现复现两处拒绝和退出码 2。加入 [`--link-root` 安装目录](LINUX-USER-MVP.md#安装含绝对目标链接的包) 后返回 0，348 MiB、51 个包，无权限或重命名错误。两条链接自动生成，支持用户扩展属性的文件系统上 `apk audit --system` 输出为空。
+- 在同一目录直接运行 `bin/sh`，使用 Make 默认 Shell 执行含 `&&` 和重定向的配方。GCC `-flto`、C/C++17 混合项目 `make -j2`、`make -q` 和仅修改 C 源文件后的增量构建均通过，程序输出 42。
+- 在旧实现安装失败的原目录执行 `apk --no-scripts fix busybox-binsh gcc`，只重装这两个包。两个链接都恢复，数据库仍有 51 个包，Shell 可运行，`apk audit --system /bin/ /usr/lib/bfd-plugins/` 返回 0 且无输出。按目录传参，直接传入两个文件名会返回非零。
+- 独立目录升级 musl 1.2.5-r12 → r13、Make 4.4.1-r2 → r3。改坏链接后审计显示 `U bin/sh`，`apk --no-scripts fix busybox-binsh` 恢复链接，复审无差异。卸载后包数据库清空，相应链接消失。
+- 单独启用脚本安装 BusyBox 时，安装后脚本和触发器均在 `chroot` 处被拒，退出 127。apk 返回 1，仍登记了四个包，BusyBox 带 `f:s` 标记。文件审计无输出不能证明脚本成功。沿用 `--no-scripts`，未授予额外权限。
+- Linux Node.js 22.24.0 使用 `--jitless` 和固定的子进程脚本，四个变量中只有单独设置应用的 `NODE_OPTIONS` 会在输出后报 WebAssembly 未定义。用最小脚本逐个预加载，只有 `fetch-polyfill.cjs` 复现。用 `--clean-env` 运行子进程脚本退出 0，单独调用内置 Fetch 仍失败。`node:http` 回环请求返回 200。
+- IEC 宿主 137 项、文件系统 15 项（1 项跳过）、执行会话 31 项、QEMU 会话 48 项均无失败。[musl 和 glibc 探针](../tests/linux-user/guest-io.c)覆盖临时名、重命名、单与双斜杠、宿主路径和越界拒绝、循环、链接长度与截断读取、相对路径回退和原文失效。补丁零偏差重放及 OHOS 库的架构、依赖和导出检查通过。
+- 宿主测试 468 项通过，4 项因缺少宿主版图像插件跳过。Fetch 补丁、重定向、内置技能发现、运行时清单、敏感信息扫描及发布资产审计通过。Hvigor 生成的签名和未签名 HAP 均已核对。与报告版本相比，267 个原生文件中只有 QEMU 更新，6 个运行时归档不变。调试签名和 Profile 验证通过。
+
+后续真机复测见[第五轮记录](#linux-user-device)。容器内全量审计的结论只适用于该测试环境。
+
 ## 2026-12-19 · ARM64 Linux User 真机复测与后续修复
 
 ### 已验证的真机基线

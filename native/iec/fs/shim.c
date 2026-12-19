@@ -379,6 +379,16 @@ static ssize_t read_marker(const char* marker, char* out, size_t outsz) {
     return n;
 }
 
+// The Linux User adapter can preserve the spelling supplied by a package
+// manager. Path traversal always uses read_marker(), never display metadata.
+static ssize_t visible_marker(const char* marker, char* out, size_t outsz) {
+    ssize_t n = read_marker(marker, out, outsz);
+#ifdef IEC_LINK_TEXT
+    if (n > 0) n = IEC_LINK_TEXT(marker, out, outsz, n);
+#endif
+    return n;
+}
+
 // ─────────────────────── "is this path one of our links?" ───────────────────────
 //
 // Cheap and unambiguous criteria (the two rules from the spec):
@@ -891,7 +901,7 @@ static int fill_link_stat(const char* marker, struct stat* buf) {
     if (fl(marker, &real) != 0) return -1;
 
     char target[IEC_BUF];
-    ssize_t tl = read_marker(marker, target, sizeof target);
+    ssize_t tl = visible_marker(marker, target, sizeof target);
     if (tl < 0) return -1;
 
     memcpy(buf, &real, sizeof real);
@@ -1014,7 +1024,7 @@ static ssize_t do_readlink(int dirfd, const char* path, char* buf, size_t bufsiz
     if (isl) {
         if (bufsiz == 0) { errno = EINVAL; return -1; }   // measured: real readlink gives EINVAL
         char target[IEC_BUF];
-        ssize_t tl = read_marker(marker, target, sizeof target);
+        ssize_t tl = visible_marker(marker, target, sizeof target);
         if (tl < 0) return -1;
         size_t n = (size_t)tl < bufsiz ? (size_t)tl : bufsiz;
         memcpy(buf, target, n);

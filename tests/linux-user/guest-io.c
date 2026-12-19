@@ -70,6 +70,56 @@ static int links(void)
     return closedir(dir);
 }
 
+/* The apk process uses the base image's loader while it installs into a
+ * different directory. Temporary names and forward references are normal. */
+static int package_links(void)
+{
+    int d = open("sdk", O_RDONLY | O_DIRECTORY);
+    REQUIRE(d >= 0);
+    const char *plugin = "usr/lib/bfd-plugins/liblto_plugin.so";
+    const char *target = "//usr/libexec/gcc/aarch64-alpine-linux-musl/14.2.0/liblto_plugin.so";
+    REQUIRE(!symlinkat("/bin/busybox", d, "bin/.apk.tmp"));
+    REQUIRE(!renameat(d, "bin/.apk.tmp", d, "bin/sh"));
+    REQUIRE(!symlinkat(target, d, plugin));
+    REQUIRE(symlinkat(target, d, plugin) < 0 && errno == EEXIST);
+    REQUIRE(symlinkat("/bin/sh", d, "bin/sh2") == 0);
+    REQUIRE(!symlinkat("/usr/bin/tool", d, "bin/usertool"));
+    REQUIRE(symlinkat("/data/storage/el2/base/files/secret", d, "bin/bad") < 0 && errno == EACCES);
+    REQUIRE(symlinkat("/bin/../../outside", d, "bin/bad") < 0 && errno == EACCES);
+    REQUIRE(symlinkat("//usr/../bin/tool", d, "bin/bad") < 0 && errno == EACCES);
+    REQUIRE(symlinkat("/bin/busybox", d, "../outside/link") < 0 && errno == EACCES);
+    REQUIRE(symlinkat("/bin/busybox", d, "outside/link") < 0 && errno == EACCES);
+    REQUIRE(symlinkat("/bin/escape", d, "bin/bad") < 0 && errno == EACCES);
+    REQUIRE(symlinkat("/bin/loop", d, "bin/loop") < 0 && errno == ELOOP);
+    REQUIRE(!symlinkat("/bin/b", d, "bin/a") && !symlinkat("/bin/a", d, "bin/b"));
+    REQUIRE(openat(d, "bin/a", O_RDONLY) < 0 && errno == ELOOP);
+    REQUIRE(!unlinkat(d, "bin/a", 0) && !unlinkat(d, "bin/b", 0));
+    REQUIRE(symlinkat("../../outside/secret", d, "bin/leak") < 0 && errno == EACCES);
+    REQUIRE(openat(d, "bin/sh", O_RDONLY) < 0 && errno == ENOENT);
+    int fd = openat(d, "bin/busybox", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    REQUIRE(fd >= 0 && write(fd, "sdk", 3) == 3 && !close(fd));
+    char buf[128] = {0};
+    fd = openat(d, "bin/sh2", O_RDONLY);
+    REQUIRE(fd >= 0 && read(fd, buf, sizeof buf) == 3 && !strcmp(buf, "sdk"));
+    close(fd);
+    fd = openat(d, plugin, O_RDONLY);
+    REQUIRE(fd >= 0 && read(fd, buf, sizeof buf) == 6 && !memcmp(buf, "plugin", 6));
+    close(fd);
+    REQUIRE(!unlinkat(d, "bin/sh2", 0));
+    return close(d);
+}
+
+static int check_target(const char *path, const char *target)
+{
+    struct stat st;
+    char buf[128];
+    size_t n = strlen(target);
+    REQUIRE(!lstat(path, &st) && S_ISLNK(st.st_mode) && st.st_size == (off_t)n);
+    REQUIRE(readlink(path, buf, sizeof buf) == (ssize_t)n && !memcmp(buf, target, n));
+    REQUIRE(readlinkat(AT_FDCWD, path, buf, 3) == 3 && !memcmp(buf, target, 3));
+    return 0;
+}
+
 static volatile sig_atomic_t resized, interrupted;
 static void signal_received(int sig)
 {
@@ -106,6 +156,19 @@ int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
     if (!strcmp(argv[1], "links")) return links();
+    if (!strcmp(argv[1], "package-links")) return package_links();
+    if (!strcmp(argv[1], "package-text") || !strcmp(argv[1], "relative-text")) {
+        int literal = !strcmp(argv[1], "package-text");
+        REQUIRE(!check_target("sdk/bin/sh", literal ? "/bin/busybox" : "busybox"));
+        return check_target("sdk/usr/lib/bfd-plugins/liblto_plugin.so", literal ?
+            "//usr/libexec/gcc/aarch64-alpine-linux-musl/14.2.0/liblto_plugin.so" :
+            "../../libexec/gcc/aarch64-alpine-linux-musl/14.2.0/liblto_plugin.so");
+    }
+    if (!strcmp(argv[1], "stale-text")) return check_target("sdk/bin/sh", "changed");
+    if (!strcmp(argv[1], "no-link-root")) {
+        REQUIRE(symlink("/bin/busybox", "sdk/bin/sh") < 0 && errno == EACCES);
+        return 0;
+    }
     if (!strcmp(argv[1], "owner")) {
         struct stat st;
         REQUIRE(geteuid() != 0 && getegid() != 0);

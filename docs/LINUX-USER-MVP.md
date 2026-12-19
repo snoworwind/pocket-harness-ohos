@@ -2,7 +2,7 @@
 
 ARM64 版默认内置 QEMU 11.2.0 Linux User，使用 TCI 解释执行，无需 JIT 或独立 Linux 内核。应用不附带客户程序的 musl、glibc 或完整发行版。x86_64 模拟器包不包含该命令。
 
-[真机复测](VALIDATION.md#linux-user-device)确认静态、musl、glibc 样例可显式调用和直接执行。原生库随 HAP 加载，单独更新它不会改变运行时目录名。下文的链接、软终端和新参数已在隔离 Docker 中验证，仍需真机验收。
+[第五轮真机复测](VALIDATION.md#linux-user-device)确认静态、musl、glibc 样例可显式调用和直接执行。启用 `--link-root` 和 `--map-root-owner`、禁用安装脚本后，Alpine apk 可在独立目录安装本轮 51 个包。默认 Shell 配方、C/C++ 增量构建和 GCC LTO 均通过。原生库随 HAP 加载，单独更新它不会改变运行时目录名。
 
 ## 1. 运行程序
 
@@ -39,13 +39,25 @@ linux --root ./debian ./debian/bin/hello
 
 在独立临时目录安装已验签的包时，可以为本次命令显式加 `--map-root-owner`。它只把客户 `chown` 请求中的 UID 0 和 GID 0 分别映射到应用的有效用户和组，并传递给经 IEC 启动的客户子进程。已有属主匹配时省去重复设置。进程身份、文件属性查询和其他属主请求不变，权限不足仍会失败。该选项作用于整个命令，请在单独的安装目录使用。
 
-以下示例假定已有来自同一 Alpine 分支的 ARM64 基础目录、发行版公钥和本地包。外层 `linux --root` 负责加载程序，内层 `apk --root` 指定包数据库和文件的写入位置。只在全新的临时目录使用 `--initdb`。
+#### 安装含绝对目标链接的包
+
+默认拒绝创建绝对目标链接。要安装此类包，先建一个独立的可写目录，再给 `linux` 传入 `--link-root`。三个路径各有用途。
+
+| 参数 | 用途 |
+| --- | --- |
+| `linux --root "$base"` | 从现有基础环境加载 apk 和它的依赖 |
+| `linux --link-root "$db"` | 把包内绝对链接目标解释为安装目录中的路径 |
+| `apk --root "$db"` | 写入软件包文件和数据库，必须与上面的链接目录一致 |
+
+`--link-root` 不能为 `/`。它只对安装目录中的链接生效，允许目标以 `/bin/`、`/sbin/`、`/lib/`、`/lib64/` 或 `/usr/` 开头，也接受双斜杠开头的同类目标。路径中不能有空分量、`.` 或 `..`。例如 `bin/sh → /bin/busybox` 在安装目录中保存为 `bin/sh → busybox`。GCC 的 `//usr/libexec/…` 同样按安装目录解析。这个选项会传给客户子进程，不限制程序对其他文件的访问。
+
+以下示例假定已有来自同一 Alpine 分支的 ARM64 基础目录、发行版公钥和本地包。只在全新的临时目录使用 `--initdb`。
 
 ```sh
 base="$PWD/alpine"
 db="$(mktemp -d "$PWD/apk-test.XXXXXX")" || exit 1
 guest_apk() {
-  linux --map-root-owner --root "$base" "$base/sbin/apk" \
+  linux --map-root-owner --link-root "$db" --root "$base" "$base/sbin/apk" \
     --root "$db" --keys-dir "$base/etc/apk/keys" --no-network "$@"
 }
 guest_apk verify "$PWD"/packages/musl-1*.apk "$PWD"/packages/make-*.apk &&
@@ -54,12 +66,38 @@ guest_apk audit --system &&
 linux --root "$base" "$db/usr/bin/gmake" --version
 ```
 
-检查标准错误、安装目录及链接。测试完成后用 `guest_apk --no-scripts del make musl` 卸载。完整发行版、设备节点、挂载及需要系统特权的安装脚本均不在验证范围。
+检查标准错误、安装目录及链接。测试完成后用 `guest_apk --no-scripts del make musl` 卸载。
+
+要从官方仓库新建工具链目录，可用以下独立示例。基础环境使用 Alpine 3.22 ARM64，并包含相应的 CA 证书和发行版公钥。
+
+```sh
+base="$PWD/root"
+sdk="$(mktemp -d "$PWD/sdk.XXXXXX")" || exit 1
+sdk_apk() {
+  SSL_CERT_FILE="$base/etc/ssl/certs/ca-certificates.crt" \
+    linux --root "$base" --link-root "$sdk" --map-root-owner "$base/sbin/apk" \
+      --root "$sdk" --keys-dir "$base/etc/apk/keys" \
+      --repository https://dl-cdn.alpinelinux.org/alpine/v3.22/main "$@"
+}
+sdk_apk --initdb --no-scripts --timeout 25 add gcc g++ make musl-dev busybox nodejs python3 vim &&
+sdk_apk info -e make busybox-binsh gcc g++ nodejs python3 vim &&
+linux --root "$sdk" "$sdk/bin/sh" -c 'echo ready'
+```
+
+示例用 `--no-scripts` 跳过安装脚本与触发器。普通用户在容器内执行 BusyBox 脚本时，`chroot` 被拒。真机尚未验证脚本、触发器和实际跨版本升级。设备节点、挂载和完整发行版也未验收。
+
+#### 修复与审计
+
+后续操作沿用安装时的基础目录、安装目录、映射参数和可信包来源。在线安装的环境缺少 Shell 链接时，可用 `sdk_apk --no-scripts fix --reinstall busybox-binsh`，然后实际启动 `bin/sh`。离线安装失败后直接改用在线仓库可能报 `package mentioned in index not found`。此时核对包版本，改用已验签的原始本地包重新执行 `add`。详见 [#67](https://github.com/snoworwind/pocket-harness-ohos/issues/67)。
+
+用 `sdk_apk audit --system --details /bin /usr/lib/bfd-plugins` 抽查两处链接。路径须为客户绝对目录，传相对路径可能被跳过且仍返回 0。全量检查用 `sdk_apk audit --system --details`。核对输出中的链接目标、摘要、权限和属主。启用属主映射后，UID/GID 可能与包内 root 记录不同。真机抽查的两条链接无差异，另有两个文件报告属主差异，详见 [#68](https://github.com/snoworwind/pocket-harness-ohos/issues/68)。
+
+apk 会比对链接目标的原始字符串。文件系统支持用户扩展属性时，`--link-root` 会让客户的 `readlink` 和 `lstat` 保留包内写法，包括开头的双斜杠。仅当原文与磁盘上的相对目标仍然一致时才这样显示。缺少扩展属性、复制时丢失属性或省略该参数时，链接仍按相对路径工作，审计可能报告 `U`。遇到差异请核对实际目标。
 
 ### Make 与语言运行时
 
 - Make 的复杂配方默认找 `/bin/sh`。在 DIR 中准备 `bin/sh` 和需要的 `usr/bin/env`，使用相应的 ARM64 ELF 或链接。也可以显式传 `make SHELL="$PWD/tools/sh"`。GCC 的 `--sysroot` 单独指定编译时的头文件和库。
-- 默认继承宿主的 Node 和 Python 设置。用 `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` 或 `linux --clean-env --root ./alpine ./alpine/usr/bin/python3 -I -B app.py`，仅为本次启动移除 `NODE_OPTIONS`、`NODE_PATH`、`PYTHONHOME`、`PYTHONPATH`。保留 `PATH`、工作目录和 IEC 通信配置。这个选项不提供 WebAssembly。
+- 默认继承宿主的 Node 和 Python 设置。用 `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` 或 `linux --clean-env --root ./alpine ./alpine/usr/bin/python3 -I -B app.py`，仅为本次启动移除 `NODE_OPTIONS`、`NODE_PATH`、`PYTHONHOME`、`PYTHONPATH`。保留 `PATH`、工作目录和 IEC 通信配置。请核对最终退出码。这个选项不提供 WebAssembly，Linux Node.js 22 的 `--jitless` 模式下内置 Fetch 仍可能失败，可改用 `node:http` 或 `node:https`。
 
 ### BusyBox Shell 和管道
 
@@ -72,7 +110,7 @@ linux --root ./alpine ./alpine/bin/busybox sh -c \
   'exec ./alpine/usr/bin/scanelf -i ./alpine/bin/busybox'
 ```
 
-软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。交互式作业控制和 Rust 工具链仍待验证。
+软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。独立程序可捕获 Ctrl+C。BusyBox `sh -c` 运行外部命令返回后，Ctrl+C 可能只回显 `^C`，Shell 仍在等待输入。请确认命令是否确实结束，详见 [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66)。交互式作业控制和 Rust 工具链仍待验证。
 
 ### 直接执行
 
@@ -157,6 +195,6 @@ node scripts/runtime-manifest.mjs check
 1. 将 Docker 输出的 `hello`、`musl-root`、`musl-pie`、`musl-no-pie`、`musl-workers` 和 [smoke.sh](../tests/linux-user/smoke.sh) 放在同一工作目录，运行 `sh smoke.sh`。示例包只含自编译的 musl 测试库和许可证。宿主回归另有 glibc 样例。
 2. 确认静态程序打印 `hello`、动态程序保留带空格参数并退出 37。无库目录时，动态程序应报 `IEC_LINUX_ROOT` 并退出 1。再测错误架构、普通文本和缺少加载器，确认后续命令仍可运行。
 3. 用上文三种真机样例分别比较显式和直接执行的 stdout、stderr 与退出码。确认不再进入旧 Loader，检查主应用和下一条命令仍可用。
-4. 在独立目录用相对链接测试宿主和客户双向访问，确认枚举不暴露内部标记。复测 APK 安装、签名和文件校验、实际升级及卸载，检查日志和残留文件。用默认 Shell 跑含 `&&` 与重定向的 Make 配方。
-5. 同一软 PTY 下检查 `isatty`、`tcgetattr`、尺寸和 `SIGWINCH`，复测 Vim、回显、Ctrl+C 和退出后终端恢复。固定脚本与参数，分别比较四个宿主变量的影响。
+4. 在独立目录用相对链接测试宿主和客户双向访问，确认枚举不暴露内部标记。按上面的工具链示例从空目录安装，不手工补链接。检查退出码、错误日志、`bin/sh`、`usr/lib/bfd-plugins/liblto_plugin.so` 和审计输出。用默认 Shell 跑含 `&&` 与重定向的 Make 配方，再用 GCC 的 `-flto` 构建并运行样例。复测升级、修复及卸载，检查数据库与实际文件。
+5. 同一软 PTY 下检查 `isatty`、`tcgetattr`、尺寸和 `SIGWINCH`，复测 Vim 和退出后终端恢复。按 [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66) 对比内建命令、外部命令和直接 SIGINT，核对 trap 退出码，再测连续前台任务。固定脚本与参数，分别比较四个宿主变量的影响。
 6. 分开记录短命令端到端耗时和持续计算性能。将真机测试结果及尚未覆盖的范围写入[验证记录](VALIDATION.md#linux-user-device)。

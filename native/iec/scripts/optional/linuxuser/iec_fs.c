@@ -5,8 +5,10 @@
 #include "iec_guest.h"
 #include <stdlib.h>
 #include <string.h>
+#include <sys/xattr.h>
 
 static int check_link(const char *link, const char *target, char *mapped);
+static ssize_t link_text(const char *marker, char *out, size_t cap, ssize_t len);
 static char *fs_env(const char *key)
 {
     if (!strcmp(key, "IEC_SYSROOT") || !strcmp(key, "IEC_GUEST_EXE")) return NULL;
@@ -17,6 +19,7 @@ static char *fs_env(const char *key)
 #define IEC_EXPORT(name) iec_fs_##name
 #define IEC_REAL(ptr, name) ((void)sizeof(ptr), name)
 #define IEC_CHECK_LINK check_link
+#define IEC_LINK_TEXT link_text
 #define getenv fs_env
 #include "../iec/fs/shim.c"
 #undef getenv
@@ -36,14 +39,15 @@ static int check_link(const char *link, const char *target, char *mapped)
     char dir[IEC_BUF], parent[IEC_BUF], cwd[IEC_BUF], resolved[IEC_BUF];
     if (split_last(link, dir, sizeof dir, &base)) goto denied;
     if (!realpath(dir, parent)) return -1;
-    if (!inside(parent, root)) {
+    if (inside(parent, iec_link_root) && strcmp(iec_link_root, iec_guest_root)) {
+        root = iec_link_root;
+    } else if (!inside(parent, root)) {
         root = getcwd(cwd, sizeof cwd);
         if (!root || !inside(parent, root)) root = parent;
     }
     char work[IEC_BUF];
-    /* Alpine ships /bin/sh and /usr/bin/env as absolute links. Only
-     * interpret these inside the selected tree. Never write an absolute
-     * marker that the host could interpret in its own namespace. */
+    /* Absolute markers provided by a base image belong to the loader
+     * tree. Package installs below use relative markers instead. */
     if (*target == '/') {
         if (!mapped || root != iec_guest_root) goto denied;
         strcpy(work, root);
@@ -84,6 +88,95 @@ static int check_link(const char *link, const char *target, char *mapped)
 denied:
     errno = EACCES;
     return -1;
+}
+
+/* Package paths are evaluated against the installation directory, which
+ * can differ from the loader's --root. Do not require the target to exist:
+ * apk creates temporary links before committing the other package files. */
+static int package_target(const char *parent, const char *target, char *out)
+{
+    const char *p = target + strspn(target, "/");
+    if (p - target > 2 ||
+        (strncmp(p, "bin/", 4) && strncmp(p, "sbin/", 5) &&
+         strncmp(p, "lib/", 4) && strncmp(p, "lib64/", 6) &&
+         strncmp(p, "usr/", 4))) goto denied;
+    for (const char *s = p;;) {
+        size_t n = strcspn(s, "/");
+        if (!n || (n == 1 && *s == '.') || (n == 2 && !memcmp(s, "..", 2))) goto denied;
+        if (!s[n]) break;
+        s += n + 1;
+    }
+
+    /* Drop the common directory prefix, keeping the target's basename.
+     * Both the host IEC shim and a later Linux invocation can then resolve
+     * the marker without knowing the original extraction path. */
+    const char *dir = parent + strlen(iec_link_root);
+    if (*dir == '/') ++dir;
+    while (*dir) {
+        size_t n = strcspn(dir, "/");
+        if (strncmp(dir, p, n) || p[n] != '/') break;
+        dir += n;
+        if (*dir) ++dir;
+        p += n + 1;
+    }
+    size_t len = 0;
+    while (*dir) {
+        if (cat_raw(out, &len, IEC_BUF, "../", 3)) goto too_long;
+        dir += strcspn(dir, "/");
+        if (*dir) ++dir;
+    }
+    if (cat_raw(out, &len, IEC_BUF, p, strlen(p))) goto too_long;
+    return 0;
+too_long:
+    errno = ENAMETOOLONG;
+    return -1;
+denied:
+    errno = EACCES;
+    return -1;
+}
+
+/* apk checksums the literal link target, including a possible second slash.
+ * Keep it on the same inode so that rename and unlink need no extra files.
+ * Only report it if it still denotes the exact relative marker on disk. */
+#define LINK_TARGET_ATTR "user.iec.linux_target"
+
+static ssize_t link_text(const char *marker, char *out, size_t cap, ssize_t len)
+{
+    if (!iec_link_root[0] || *out == '/' || (size_t)len != strlen(out)) return len;
+    char target[IEC_BUF], dir[IEC_BUF], parent[IEC_BUF], relative[IEC_BUF];
+    const char *base;
+    ssize_t n = lgetxattr(marker, LINK_TARGET_ATTR, target, sizeof target - 1);
+    if (n <= 0 || (size_t)n >= cap || *target != '/' || memchr(target, 0, n)) return len;
+    target[n] = 0;
+    if (split_last(marker, dir, sizeof dir, &base) || !realpath(dir, parent) ||
+        !inside(parent, iec_link_root) || package_target(parent, target, relative) ||
+        strcmp(relative, out)) return len;
+    memcpy(out, target, n + 1);
+    return n;
+}
+
+int iec_guest_symlinkat(const char *target, int d, const char *path)
+{
+    if (*target != '/') return iec_fs_symlinkat(target, d, path);
+    if (!iec_link_root[0]) { errno = EACCES; return -1; }
+    if (strlen(target) > IEC_MAX_TARGET) { errno = ENAMETOOLONG; return -1; }
+    char cand[IEC_BUF], marker[IEC_BUF], dir[IEC_BUF], parent[IEC_BUF], relative[IEC_BUF];
+    const char *base;
+    int link = 0;
+    int rc = last_component_cand(d, path, cand, sizeof cand, marker, sizeof marker, &link);
+    if (rc < 0) return -1;
+    if (rc || split_last(cand, dir, sizeof dir, &base)) { errno = EACCES; return -1; }
+    if (!realpath(dir, parent)) return -1;
+    if (!inside(parent, iec_link_root)) { errno = EACCES; return -1; }
+    if (package_target(parent, target, relative)) return -1;
+    if (link) { errno = EEXIST; return -1; }
+    if (!strcmp(base, relative)) { errno = ELOOP; return -1; }
+    if (marker_name(cand, marker, sizeof marker)) return -1;
+    if (iec_fs_symlinkat(relative, d, path)) return -1;
+    /* Filesystems without user xattrs retain a fully usable relative link.
+     * In that case readlink and lstat expose its real relative spelling. */
+    (void)lsetxattr(marker, LINK_TARGET_ATTR, target, strlen(target), XATTR_CREATE);
+    return 0;
 }
 
 /* Leave the actual open to safe_openat: QEMU must still be able to
