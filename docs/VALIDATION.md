@@ -2,7 +2,17 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
-## 2026-12-19 · ARM64 依赖安全更新（未真机验收）
+## 2026-12-19 · ARM64 真机回归及本地传输修复
+
+用户提供的 ARM64 真机报告对应 `3e76b2b8aac0`。首次解包、启动、旧会话、归档往返、HTTPS 公开仓库读取、npm/pnpm、DSH MCP 探测和本地插件安装卸载通过。固定 Python 510 项基线为 485 通过、13 未通过、10 项其他平台、2 项预期移除（同一个 orjson 包）。新增失败为 `wheel.util`，新版 wheel CLI 正常。其余 12 项是此前的 9 个标准库缺项及 inflect、pkg_resources、typeguard。Git 默认本地传输失败，指定子命令并禁用硬链接后通过。精简环境直接启动 Node 需显式 jitless。
+
+修复版 `ef060d1eaedc` **尚未真机验收**。新增两个 Git 启动器，Git 的 link 失败交还给 Git 自行复制。Node 系列启动器在精简环境缺少模式设置时补齐 jitless。wheel 0.48.0 的旧接口直接复用 wheelfile 的编解码实现。
+
+- 全新隔离 Docker 中交叉编译 IEC 服务，IEC 宿主两组检查各跳过 1 项、无失败。容器内用系统 Git 和随包 wheel 完成离线往返。JS 宿主 465 通过、4 跳过。HAP 已验签。
+- 真机复测时在应用终端执行 `sh tests/runtime-local-transfer.sh` 和 `python tests/python-native-extensions.py`。另外用原报告的精简环境启动 Node，验证 MCP 工具发现、调用和关闭。宿主测试不覆盖设备的硬链接限制或 V8 启动。
+- 未验证私库 HTTPS 写入、远程 SFTP、手机选图上传及交互终端 UI。上版公开 HTTPS 读取和模拟 SFTP 不能替代这些用例。
+
+## 2026-12-19 · ARM64 依赖安全更新（真机回归见上）
 
 运行时 `0.3.0-rc.2-3e76b2b8aac0`。在新建的隔离 Ubuntu 24.04 Docker 容器中交叉编译，更新 17 个原生库和引擎内的图片插件。复用未改动的 Node、LibreOffice 和 HAR 等产物。因没有可用的修复发行版，移除 `orjson`，此前依赖它的脚本需改用 `json` 或 `msgspec.json`，接口和返回类型有差别。下方旧版 64 个预装包的真机结论不适用于本次构建。
 

@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0-rc.2-3e76b2b8aac0",
+  "version": "0.3.0-rc.2-ef060d1eaedc",
   "engineVersion": "0.3.0-rc.2",
   "nodeVersion": "26.15.0",
   "commands": [
@@ -19,6 +19,8 @@
     { "name": "zip", "library": "libzipcmd.so", "entry": "iec_zip_main" },
     { "name": "rg", "library": "librg.so", "entry": "iec_rg_main" },
     { "name": "git", "library": "libgit.so", "entry": "iec_git_main" },
+    { "name": "git-upload-pack", "library": "libgit.so", "entry": "iec_git_main" },
+    { "name": "git-receive-pack", "library": "libgit.so", "entry": "iec_git_main" },
     { "name": "git-remote-http", "library": "libgit-remote-http.so", "entry": "iec_git_remote_http_main" },
     { "name": "git-remote-https", "library": "libgit-remote-http.so", "entry": "iec_git_remote_http_main" },
     { "name": "git-lfs", "library": "libgitlfscmd.so", "entry": "iec_gitlfs_main" },

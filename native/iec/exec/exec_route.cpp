@@ -15,6 +15,27 @@
 #include "exec_shebang.h"
 #include "exec_so.h"
 
+void ApplyLauncherDefaults(const std::string& entry, std::vector<std::string>& env) {
+    if (entry == "iec_git_main") {
+        // Git checks inode identity and retries by copying only if link() fails.
+        for (auto& item : env) {
+            if (item.rfind("IEC_SHIM_LINK_STRICT=", 0) == 0) {
+                item = "IEC_SHIM_LINK_STRICT=1";
+                return;
+            }
+        }
+        env.emplace_back("IEC_SHIM_LINK_STRICT=1");
+    } else if (entry == "iec_node_main" || entry == "iec_npm_main" ||
+               entry == "iec_npx_main" || entry == "iec_pnpm_main") {
+        // MCP clients can pass a minimal environment without NativeRuntime's flag.
+        for (const auto& item : env) {
+            if (item.rfind("IEC_NODE_JITLESS=", 0) == 0 ||
+                item.rfind("BSH_NODE_JITLESS=", 0) == 0) return;
+        }
+        env.emplace_back("IEC_NODE_JITLESS=on");
+    }
+}
+
 LaunchKind ResolveKind(const std::string& path) {
     const HostCapabilities& caps = Caps();
 

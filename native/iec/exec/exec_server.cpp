@@ -655,6 +655,7 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
         SoLauncher launcher;
         if (ResolveSoLauncher(req->path, launcher, nullptr)) {
             req->prikind = launcher.primary;
+            ApplyLauncherDefaults(launcher.entry, req->env);
         }
     }
     const PrimaryLaunchKind requested = req->prikind;

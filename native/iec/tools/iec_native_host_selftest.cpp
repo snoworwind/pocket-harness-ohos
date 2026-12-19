@@ -959,6 +959,22 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    std::vector<std::string> env{"HOME=/tmp"};
+    ApplyLauncherDefaults("iec_python_main", env);
+    Check(env.size() == 1, "unrelated launchers keep their environment");
+    ApplyLauncherDefaults("iec_git_main", env);
+    Check(env.size() == 2 && env.back() == "IEC_SHIM_LINK_STRICT=1", "Git requires real hard links");
+    env.back() = "IEC_SHIM_LINK_STRICT=0";
+    ApplyLauncherDefaults("iec_git_main", env);
+    Check(env.size() == 2 && env.back() == "IEC_SHIM_LINK_STRICT=1", "Git rejects simulated links");
+    for (const char* entry : {"iec_node_main", "iec_npm_main", "iec_npx_main", "iec_pnpm_main"}) {
+        env.clear();
+        ApplyLauncherDefaults(entry, env);
+        Check(env.size() == 1 && env.front() == "IEC_NODE_JITLESS=on", std::string(entry) + " minimal env");
+        env.front() = "IEC_NODE_JITLESS=off";
+        ApplyLauncherDefaults(entry, env);
+        Check(env.size() == 1 && env.front() == "IEC_NODE_JITLESS=off", "explicit Node mode preserved");
+    }
     TestResolveKind(dir);
     TestSidecarLauncher(dir);
     TestSymlinkLauncher(dir);
