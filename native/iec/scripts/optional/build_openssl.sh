@@ -14,12 +14,12 @@ source "$ENV_FILE"
 source "$IEC_ROOT/scripts/lib/common.sh"
 
 VER="$IEC_OPENSSL_VER"
-# 官方 release tag 对应的 commit（api.github.com/repos/openssl/openssl/git/ref/tags/openssl-3.0.22）。
+# 官方 release tag 对应的 commit（api.github.com/repos/openssl/openssl/git/ref/tags/openssl-3.5.10）。
 # 默认按 commit 取归档，避免 tag 被移动；SHA-256 固定为该 commit 归档的摘要
 # （由官方 codeload 地址下载后计算）。
-COMMIT="$(iec_sha_or IEC_OPENSSL_COMMIT a279090b9cd6b682a5a178410765a63e619fa2d9)"
+COMMIT="$(iec_sha_or IEC_OPENSSL_COMMIT 938b2b47eb2a7c2d12fd0f23aa14b560249883ca)"
 URL="${IEC_OPENSSL_URL:-https://codeload.github.com/openssl/openssl/tar.gz/$COMMIT}"
-SHA256="$(iec_sha_or IEC_OPENSSL_SHA256 c0c35e149509a7aa9ea5671227da699d0d1636f088e00cb2ff31aea6feda391f)"
+SHA256="$(iec_sha_or IEC_OPENSSL_SHA256 d02b6e969838d102887af8f3956e2710472dae2a070b4d943f5c76d1885a5672)"
 TAR="$IEC_THIRDPARTY/openssl-$VER.tar.gz"
 SRC="$IEC_THIRDPARTY/openssl-$VER"
 OUT="$IEC_OPENSSL_DIR"

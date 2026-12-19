@@ -4,7 +4,7 @@
 
 把**官方 DeepSeek Harness** 搬进鸿蒙应用：界面直接使用官方 Web GUI（`dsh --profile web`），Agent Loop、工具调用、审批、会话与工作区由 `@deepseek-ai/dsh` 提供；Node、Bash、Git、Python、ripgrep、LibreOffice 等交叉编译为 `aarch64-linux-ohos` 原生库随 HAP 安装，无需 adb、Termux 或远程服务器。右侧栏内置基于 libghostty-vt 原生绘制的 PTY 终端。
 
-主要运行时: Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.0、CPython 3.12.14、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](SOURCES.md)）
+主要运行时: Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.1、CPython 3.12.16、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](SOURCES.md)）
 
 ## 核心功能
 
@@ -26,7 +26,7 @@
 | JSON 和 MessagePack 编解码、类型校验 | `import msgspec` |
 | Brotli 和 LZ4 压缩 | `import brotli, lz4.frame, lz4.block` |
 | 快速计算非加密哈希 | `import xxhash` |
-| 数据校验和 JSON 解析 | `import pydantic_core, jiter, orjson` |
+| 数据校验和 JSON 解析 | `import pydantic_core, jiter, msgspec.json` |
 | MessagePack | `import msgpack, ormsgpack` |
 | 分词、模糊匹配 | `import tiktoken, rapidfuzz` |
 | 加密和 C 接口 | `import cryptography, cffi` |

@@ -14,10 +14,10 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-LIBXML2_VER="${LIBXML2_VER:-2.13.6}"
+LIBXML2_VER="${LIBXML2_VER:-2.15.4}"
 LIBXML2_SERIES="${LIBXML2_VER%.*}"
 URL="${LIBXML2_URL:-https://download.gnome.org/sources/libxml2/$LIBXML2_SERIES/libxml2-$LIBXML2_VER.tar.xz}"
-SHA256="$(iec_sha_or IEC_LIBXML2_SHA256 f453480307524968f7a04ec65e64f2a83a825973bcd260a2e7691be82ae70c96)"
+SHA256="$(iec_sha_or IEC_LIBXML2_SHA256 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821)"
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 [ -d "$SOURCE_CACHE" ] || SOURCE_CACHE="$IEC_THIRDPARTY"
 TAR="$SOURCE_CACHE/libxml2-$LIBXML2_VER.tar.xz"
@@ -28,7 +28,8 @@ RANLIB="${RANLIB:-$CLANG_DIR/llvm-ranlib}"
 AT_HOST="${AT_HOST:-aarch64-linux-musl}"
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT"
 
-if [ -f "$IEC_DEPS_LIB/libxml2.a" ] && [ -f "$IEC_DEPS_INC/libxml2/libxml/parser.h" ]; then
+STAMP="$IEC_DEPS_LIB/.xml2-build"
+if [ "$(cat "$STAMP" 2>/dev/null)" = "$LIBXML2_VER-no-reader" ] && [ -f "$IEC_DEPS_LIB/libxml2.a" ] && [ -f "$IEC_DEPS_INC/libxml2/libxml/parser.h" ]; then
 	iec_log "libxml2 already built: $IEC_DEPS_LIB/libxml2.a"
 	exit 0
 fi
@@ -60,10 +61,10 @@ iec_log "configure libxml2 $LIBXML2_VER"
 		--libdir="$IEC_DEPS_LIB" \
 		--includedir="$IEC_DEPS_INC" \
 		--enable-static --disable-shared \
-		--without-python --without-lzma --without-iconv --without-icu \
+		--without-python --without-reader --without-lzma --without-iconv --without-icu \
 		--with-zlib="$IEC_DEPS_DIR/usr" \
 		CC="$CC_TARGET" AR="$AR" RANLIB="$RANLIB" \
-		CFLAGS="-O2 -fPIC -ffile-prefix-map=$IEC_ROOT=. -I$IEC_DEPS_INC" \
+		CFLAGS="-O2 -ffunction-sections -fdata-sections -fPIC -ffile-prefix-map=$IEC_ROOT=. -I$IEC_DEPS_INC" \
 		LDFLAGS="-L$IEC_DEPS_LIB" \
 		Z_CFLAGS="-I$IEC_DEPS_INC" \
 		Z_LIBS="-L$IEC_DEPS_LIB -lz" \
@@ -76,4 +77,5 @@ make -C "$BLD" install > "$BLD/install.log" 2>&1 \
 	|| { tail -30 "$BLD/install.log" >&2; iec_err "libxml2 install failed"; }
 
 [ -f "$IEC_DEPS_LIB/libxml2.a" ] || iec_err "libxml2.a was not built"
+echo "$LIBXML2_VER-no-reader" > "$STAMP"
 iec_log "libxml2 ready: $IEC_DEPS_LIB/libxml2.a"

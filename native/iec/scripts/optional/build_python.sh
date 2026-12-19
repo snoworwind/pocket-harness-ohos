@@ -49,7 +49,7 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-PY_VER="${PY_VER:-3.12.14}"
+PY_VER="${PY_VER:-3.12.16}"
 PY_SERIES="${PY_VER%.*}"
 RL_VER="${RL_VER:-8.2}"
 LXML_VER="${LXML_VER:-6.2.1}"
@@ -62,8 +62,8 @@ XLSXWRITER_VER="${XLSXWRITER_VER:-3.3.5}"
 PPTX_VER="${PPTX_VER:-1.0.2}"
 PYPDF_VER="${PYPDF_VER:-7.3.1}"
 PY_URL="https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tar.xz"
-# 官方 SHA-256：https://www.python.org/downloads/release/python-31214/
-PY_SHA256="$(iec_sha_or IEC_PYTHON_SHA256 5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a)"
+# 官方 SHA-256：https://www.python.org/downloads/release/python-31216/
+PY_SHA256="$(iec_sha_or IEC_PYTHON_SHA256 b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c)"
 # GNU ftp 只提供 .sig；这里固定脚本实际使用的官方 tarball 的 SHA-256。
 RL_SHA256="$(iec_sha_or IEC_READLINE_SHA256 3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35)"
 RL_URLS=(
@@ -94,7 +94,6 @@ BUILD="${IEC_PYTHON_BUILD:-$IEC_ROOT/build/python}"
 PY_TARBALL="${IEC_PYTHON_TARBALL:-$SOURCE_CACHE/Python-$PY_VER.tar.xz}"
 PY_SRC="${IEC_PYTHON_SRC:-$SOURCE_CACHE/Python-$PY_VER}"
 PY_DEPS="$BUILD/deps"
-BLD="$BUILD/cpython-build"
 STAGE="$BUILD/stage"
 RT_ROOT="$BUILD/rt"
 OUTDIR="${OUTDIR:-$IEC_ROOT/platform/ohos/har/libs/arm64-v8a}"
@@ -179,8 +178,7 @@ iec_log "host python = $HOST_PY ($("$HOST_PY" -V 2>&1))"
 	|| "$IEC_ROOT/scripts/optional/build_sqlite3.sh"
 OPENSSL_DIR="${OPENSSL_DIR:-$IEC_OPENSSL_DIR}"
 [ -f "$OPENSSL_DIR/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
-[ -f "$IEC_DEPS_LIB/libxml2.a" ] && [ -f "$IEC_DEPS_LIB/libxslt.a" ] && [ -f "$IEC_DEPS_LIB/libexslt.a" ] \
-	|| "$IEC_ROOT/scripts/optional/build_libxslt.sh"
+"$IEC_ROOT/scripts/optional/build_libxslt.sh"
 [ -f "$IEC_DEPS_LIB/libjpeg.a" ] && [ -f "$IEC_DEPS_LIB/libwebp.a" ] && [ -f "$IEC_DEPS_LIB/libfreetype.a" ] \
 	|| "$IEC_ROOT/scripts/optional/build_pillow_deps.sh"
 
@@ -301,6 +299,28 @@ if [ ! -f "$PY_SRC/configure" ]; then
 	tar -xJf "$PY_TARBALL" -C "$SOURCE_CACHE"
 fi
 
+# Apply the runtime portions of upstream security backports in order. Keep
+# the source cache pristine and invalidate the patched copy when pins change.
+PATCH_LOCK="$IEC_ROOT/scripts/optional/python-ohos/cpython-security.lock"
+PATCH_ID=$(sha256sum "$PATCH_LOCK" | cut -d' ' -f1)
+PATCHED_SRC="$BUILD/Python-$PY_VER-$PATCH_ID"
+if [ ! -f "$PATCHED_SRC/.security-applied" ]; then
+	[ "$PY_VER" = 3.12.16 ] || iec_err "review CPython security patches for $PY_VER"
+	tmp_src=$(mktemp -d "$BUILD/cpython-patch.XXXXXX")
+	cp -a "$PY_SRC/." "$tmp_src/"
+	while read -r commit digest; do
+		diff_file="$SOURCE_CACHE/cpython-$commit.diff"
+		iec_fetch_verified "https://github.com/python/cpython/commit/$commit.diff" \
+			"$diff_file" "$digest" "CPython $commit"
+		GIT_CEILING_DIRECTORIES="$BUILD" git -C "$tmp_src" apply \
+			--exclude='Lib/test/*' --include='Lib/*' --include='Modules/*' --include='Python/*' \
+			"$diff_file" || iec_err "CPython security patch failed: $commit"
+	done < "$PATCH_LOCK"
+	touch "$tmp_src/.security-applied"
+	mv "$tmp_src" "$PATCHED_SRC"
+fi
+PY_SRC="$PATCHED_SRC"
+BLD="$BUILD/cpython-build-$PY_VER-$PATCH_ID"
 mkdir -p "$BLD"
 # A reused build tree was configured with its own --prefix. make install will
 # write there, so use that value when copying the stdlib out of DESTDIR.
@@ -593,7 +613,7 @@ make -C "$BLD" Modules/config.o > "$BUILD/py-config-o.log" 2>&1 \
 	\"$BUILD/iec_elf_dl.o\" \"$BUILD/iec_loader.o\" \
 	\"$BUILD/iec_guest_switch.o\" \"$BUILD/iec_tlsdesc.o\" \"$BUILD/iec_dlopen_wrap.o\" \
 	${LXML_OBJS[*]} ${PIL_OBJS[*]} ${PY_EXT_OBJS[*]} \
-	-L\"$IEC_DEPS_LIB\" -lxslt -lexslt -lxml2 \
+	-L\"$IEC_DEPS_LIB\" -lxslt -lexslt -lxml2 -Wl,--exclude-libs,libxml2.a \
 	-L\"$OHOS_SDK/native/llvm/lib/$TARGET\" -lc++_shared -lunwind \
 	--ld-path=/usr/bin/ld.lld-22 -Wl,--gc-sections \
 	-lfreetype -lwebpmux -lwebpdemux -lwebp -lsharpyuv -ljpeg -lz -lm \
@@ -629,10 +649,10 @@ make -C "$BLD" install DESTDIR="$STAGE" > "$BUILD/py-install.log" 2>&1 \
 
 SLIB="$STAGE$PREFIX/lib/python$PY_SERIES"
 [ -f "$SLIB/os.py" ] || iec_err "install tree has no os.py: $SLIB"
-PIP_VER="${PIP_VER:-24.3.1}"
+PIP_VER="${PIP_VER:-26.3.1}"
 SETUPTOOLS_VER=$(sed -n 's/\r$//;s/^setuptools==//p' "$IEC_ROOT/scripts/optional/python-ohos/build-requirements.txt")
 [[ "$SETUPTOOLS_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || iec_err "missing or invalid setuptools pin"
-WHEEL_VER="${WHEEL_VER:-0.45.1}"
+WHEEL_VER="${WHEEL_VER:-0.48.0}"
 mkdir -p "$RT_ROOT/python/lib"
 cp -a "$SLIB" "$RT_ROOT/python/lib/"
 # Keep the pure Python binding visible inside venv as well. WAMR itself is
@@ -702,20 +722,24 @@ PY
 find "$RT_ROOT" -name '._*' -type f -delete 2>/dev/null || true
 [ -f "$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/__init__.py" ] \
 	|| iec_err "ensurepip is missing from the stdlib (py3 -m venv would fail)"
-# ensurepip installs pip from its bundled wheel; make sure one is actually there.
-if ! ls "$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/_bundled"/*.whl >/dev/null 2>&1; then
-	iec_log "ensurepip has no bundled wheel; staging $PIP_VER for it"
-	mkdir -p "$BUILD/pip-download"
-	[ -n "${PIP_WHEEL:-}" ] || \
-		"$HOST_PY" -m pip download --no-deps --only-binary=:all: \
-			--dest "$BUILD/pip-download" "pip==$PIP_VER" \
-			> "$BUILD/pip-wheel.log" 2>&1 \
-			|| { tail -20 "$BUILD/pip-wheel.log" >&2; iec_err "ensurepip pip wheel download failed"; }
-	mkdir -p "$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/_bundled"
-	cp -f "${PIP_WHEEL:-$BUILD/pip-download/pip-$PIP_VER-py3-none-any.whl}" \
-		"$RT_ROOT/python/lib/python$PY_SERIES/ensurepip/_bundled/" \
-		|| iec_err "cannot stage the ensurepip wheel"
-fi
+# New venvs must install the same pip as the base environment.
+ENSUREPIP="$RT_ROOT/python/lib/python$PY_SERIES/ensurepip"
+sed -i -E "s/^_PIP_VERSION = .*/_PIP_VERSION = \"$PIP_VER\"/" "$ENSUREPIP/__init__.py"
+grep -Fxq "_PIP_VERSION = \"$PIP_VER\"" "$ENSUREPIP/__init__.py" || iec_err "unexpected ensurepip version definition"
+mkdir -p "$ENSUREPIP/_bundled"
+rm -f "$ENSUREPIP"/_bundled/pip-*.whl
+iec_log "stage ensurepip wheel $PIP_VER"
+mkdir -p "$BUILD/pip-download"
+[ -n "${PIP_WHEEL:-}" ] || \
+	"$HOST_PY" -m pip download --no-deps --only-binary=:all: \
+		--dest "$BUILD/pip-download" "pip==$PIP_VER" \
+		> "$BUILD/pip-wheel.log" 2>&1 \
+		|| { tail -20 "$BUILD/pip-wheel.log" >&2; iec_err "ensurepip pip wheel download failed"; }
+cp -f "${PIP_WHEEL:-$BUILD/pip-download/pip-$PIP_VER-py3-none-any.whl}" \
+	"$ENSUREPIP/_bundled/pip-$PIP_VER-py3-none-any.whl" \
+	|| iec_err "cannot stage the ensurepip wheel"
+unzip -p "$ENSUREPIP/_bundled/pip-$PIP_VER-py3-none-any.whl" "pip-$PIP_VER.dist-info/METADATA" \
+	| grep -Fx "Version: $PIP_VER" >/dev/null || iec_err "unexpected ensurepip wheel version"
 
 DYN_OTHER="$(find "$RT_ROOT/python/lib/python$PY_SERIES/lib-dynload" \
 	-name '*.so' 2>/dev/null | awk '/xxlimited/{next} {n++} END{print n+0}')"

@@ -16,7 +16,7 @@ export HOST_CC=gcc HOST_CXX=g++ HOST_AR=ar HOST_NM=nm HOST_READELF=readelf
 export IEC_SOURCE_CACHE="$BASE/downloads" IEC_THIRDPARTY="$BASE/iec/thirdparty"
 export IEC_DEPS_DIR="$ROOT/iec/build/sysroot"
 export LIBARCHIVE_HAR_LIBS="$OUTDIR" LIBARCHIVE_BUILD="$ROOT/iec/build/libarchive"
-export IEC_LIBARCHIVE_SRC="$BASE/iec/thirdparty/libarchive-3.7.7"
+export IEC_LIBARCHIVE_SRC="$BASE/iec/thirdparty/libarchive-3.8.11"
 export TOYBOX_SRC="$BASE/iec/thirdparty/toybox"
 export PATH="$ROOT/host-tools:$PATH"
 mkdir -p "$ROOT/logs" "$OUTDIR"

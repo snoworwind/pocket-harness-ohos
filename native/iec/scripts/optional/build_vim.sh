@@ -19,13 +19,13 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-VIM_VER="${VIM_VER:-9.1.1000}"
-# tag v9.1.1000 的 commit（api.github.com/repos/vim/vim/git/tags/v9.1.1000）。
+VIM_VER="${VIM_VER:-9.2.1547}"
+# tag v9.2.1547 的 commit（api.github.com/repos/vim/vim/git/tags/v9.2.1547）。
 # 归档按 commit 取，不再跟随可移动的 tag；SHA-256 仍未固定（CI 会失败）。
-VIM_COMMIT="$(iec_sha_or IEC_VIM_COMMIT ebea31e454b9a1731cde845226f2c28ca5c097b1)"
+VIM_COMMIT="$(iec_sha_or IEC_VIM_COMMIT 6b6f60a920896c753b02666209c2482f744f6c58)"
 TAR="$IEC_THIRDPARTY/vim-$VIM_VER.tar.gz"
 # commit 已固定；commit 归档没有官方 checksum，这里固定该归档的 SHA-256。
-SHA256="$(iec_sha_or IEC_VIM_SHA256 9eac83abda00a15712e67ebb2073a0b74bd37a431ed93ebba510c1b6896c0793)"
+SHA256="$(iec_sha_or IEC_VIM_SHA256 3214c91fd050e9e6865919a0167920bc2c111832725e2d911929b9db583469b5)"
 SRC="$IEC_THIRDPARTY/vim-$VIM_VER"
 BLD="$IEC_ROOT/build/vim"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"

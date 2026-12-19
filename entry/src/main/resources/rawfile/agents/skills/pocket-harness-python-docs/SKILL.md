@@ -19,7 +19,7 @@ description: Use the bundled Python libraries for documents, images, NumPy, pand
   - **异步网络**：`aiohttp`、`httptools`、`websockets`、`multidict`、`yarl`、`frozenlist`、`propcache`。
   - **认证与工具**：`bcrypt`、PyNaCl（`import nacl.signing`）、`markupsafe`、`wrapt`、`watchfiles`（可用 `force_polling=True` 监听指定目录）。
   - **分词与模糊搜索**：`tiktoken`（首次使用预设编码需联网下载词表）、`rapidfuzz`。
-  - **数据解析**：`pydantic_core`、`jiter`、`orjson`、`ormsgpack`、`msgpack`、`yaml`（`yaml.CSafeLoader`）、`zstandard`。
+  - **数据解析**：`pydantic_core`、`jiter`、`msgspec.json`、`ormsgpack`、`msgpack`、`yaml`（`yaml.CSafeLoader`）、`zstandard`。
   - **其他扩展**：`cffi`、`cryptography`、`greenlet`、`psutil`。进程信息受应用沙箱限制，鸿蒙上 `psutil.users()` 不可用。
 - 新建虚拟环境时可用 `python3 -m venv --system-site-packages .venv` 访问随包的库。
 - 需要将生成的 `.docx` / `.xlsx` / `.pptx` / `.pdf` 转为 PDF 或页面图片预览时，可配合 `document_convert` / `document_render` / `document_recalculate` 使用。注意 `~/`（`$HOME`）与当前工作区不是同一目录，`document_*` 工具只读取工作区内文件，脚本生成的产物请直接写到工作区（当前工作目录）下。

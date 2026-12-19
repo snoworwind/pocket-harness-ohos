@@ -41,8 +41,8 @@ SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu || echo 4)}"
 
 # ── Pinned upstream sources ────────────────────────────────────────────────
-ZLIB_VER="1.3.1"
-ZLIB_SHA256="$(iec_sha_or IEC_ZLIB_SHA256 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23)"
+ZLIB_VER="1.4"
+ZLIB_SHA256="$(iec_sha_or IEC_ZLIB_SHA256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584)"
 ZLIB_URL="https://github.com/madler/zlib/releases/download/v${ZLIB_VER}/zlib-${ZLIB_VER}.tar.gz"
 
 LIBJPEG_VER="3.2.1"

@@ -23,6 +23,9 @@ class InventoryTests(unittest.TestCase):
         for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2"):
             self.assertIn("cpe", items[name])
         self.assertRegex(items["sqlite"]["version"], r"^\d+\.\d+\.\d+")
+        for name in ("tar", "@modelcontextprotocol/server", "fflate", "glob"):
+            self.assertIn({"name": "pocket:runtime", "value": "scripts/security-deps.json"},
+                          items[name]["properties"])
         for name in ("pydantic-core", "numpy", "pyahocorasick", "libreoffice/core", "wheel"):
             self.assertIn(name, items)
         self.assertEqual({p["name"] for p in items["setuptools"]["properties"]},

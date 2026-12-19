@@ -75,7 +75,7 @@ if [ -f "$REBUILT" ]; then
   sha256sum "$WA/resources/rawfile/tools/npm.tar.gz" "$REBUILT" 2>/dev/null | awk '{print "  "$0}'
   # Compare normalized member lists + contents (pack-native.sh runs normalize-tar.py)
   zstd -dc "$WA/resources/rawfile/tools/npm.tar.gz" > "$WA/npm-hap.tar"
-  gzip -dc "$REBUILT" > "$WA/npm-rebuilt-raw.tar"
+  bash "$ROOT/scripts/stage-npm.sh" "$REBUILT" "$NATIVE_ROOT/security-deps" "$WA/npm-rebuilt-raw.tar"
   if command -v python3 >/dev/null 2>&1 && [ -f "$ROOT/scripts/normalize-tar.py" ]; then
     python3 "$ROOT/scripts/normalize-tar.py" "$WA/npm-rebuilt-raw.tar" "$WA/npm-rebuilt.tar"
   else

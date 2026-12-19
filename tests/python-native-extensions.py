@@ -41,11 +41,20 @@ def main():
 
 
 def check_runtime_imports():
+    import ensurepip
+    import json
+    from lxml import etree
     import numpy.testing as npt
     import matplotlib.pylab as mpl_pylab
     import pylab
     from lib2to3.refactor import RefactoringTool
 
+    assert ensurepip.version() == version("pip")
+    assert json.loads(msgspec.json.encode({"n": 4})) == {"n": 4}
+    assert etree.HTML("<p>hello</p>").xpath("string(//p)") == "hello"
+    sheet = etree.XML(b'<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">'
+                      b'<xsl:template match="/"><ok/></xsl:template></xsl:stylesheet>')
+    assert etree.XSLT(sheet)(etree.XML(b"<root/>")).getroot().tag == "ok"
     npt.assert_array_equal(mpl_pylab.arange(3), [0, 1, 2])
     npt.assert_allclose(pylab.sqrt([4, 9]), [2, 3])
     tool = RefactoringTool(["lib2to3.fixes.fix_print"])
@@ -56,7 +65,7 @@ def check_extended_modules():
     import io
 
     for name in ("_cffi_backend", "jiter", "pydantic_core._pydantic_core",
-                 "cryptography.hazmat.bindings._rust", "orjson.orjson",
+                 "cryptography.hazmat.bindings._rust",
                  "ormsgpack.ormsgpack", "msgpack._cmsgpack", "tiktoken._tiktoken",
                  "psutil._psutil_linux", "greenlet._greenlet", "zstandard.backend_c",
                  "rapidfuzz.fuzz_cpp", "yaml._yaml", "numpy._core._multiarray_umath",
@@ -67,7 +76,6 @@ def check_extended_modules():
     import greenlet
     import jiter
     import msgpack
-    import orjson
     import ormsgpack
     import psutil
     import tiktoken
@@ -78,7 +86,7 @@ def check_extended_modules():
     from rapidfuzz import fuzz
 
     assert SchemaValidator({"type": "int"}).validate_json(b'"42"') == 42
-    assert jiter.from_json(orjson.dumps({"n": 4})) == {"n": 4}
+    assert jiter.from_json(msgspec.json.encode({"n": 4})) == {"n": 4}
     assert msgpack.unpackb(ormsgpack.packb(["中文", 42])) == ["中文", 42]
     assert ormsgpack.unpackb(msgpack.packb({"ok": True})) == {"ok": True}
     ffi = cffi.FFI()

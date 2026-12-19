@@ -1,5 +1,5 @@
 #!/bin/bash
-# build_jq.sh — jq 1.7.1 编成 IEC 命令 so（libjqcmd.so，入口 iec_jq_main）。
+# build_jq.sh — jq 1.8.2 编成 IEC 命令 so（libjqcmd.so，入口 iec_jq_main）。
 #
 # 依赖：静态 oniguruma（本脚本一起编）、IEC 的 fs/tty/exec shim（复用
 # build_extra_commands.sh 产出的 shim 对象）、宿主 autoconf/automake/libtool。
@@ -19,13 +19,13 @@ source "$IEC_ROOT/scripts/lib/common.sh"
 	|| iec_err "clang not found: $CLANG（检查 scripts/env.sh 的 OHOS_SDK）"
 [ -d "$SYSROOT" ] || iec_err "OHOS sysroot not found: $SYSROOT（检查 scripts/env.sh 的 OHOS_SDK）"
 
-JQ_VER="1.7.1"
+JQ_VER="1.8.2"
 ONIG_VER="6.9.9"
 # GitHub tag 归档没有官方 SHA-256；这里固定当前 tag/commit 归档的 SHA-256
 # （由官方 codeload 地址下载后计算），作为可复现基线。
-# 官方来源：https://github.com/jqlang/jq/releases/tag/jq-1.7.1
+# 官方来源：https://github.com/jqlang/jq/releases/tag/jq-1.8.2
 #           https://github.com/kkos/oniguruma/releases/tag/v6.9.9
-JQ_SHA="$(iec_sha_or IEC_JQ_SHA256 fc75b1824aba7a954ef0886371d951c3bf4b6e0a921d1aefc553f309702d6ed1)"
+JQ_SHA="$(iec_sha_or IEC_JQ_SHA256 188d03d029e8242a366d2286f07638924afe997120f6057e606f3c7a33984312)"
 ONIG_SHA="$(iec_sha_or IEC_ONIG_SHA256 001aa1202e78448f4c0bf1a48c76e556876b36f16d92ce3207eccfd61d99f2a0)"
 WORK="$IEC_ROOT/build/jq"
 PREFIX="$WORK/prefix"
@@ -71,9 +71,8 @@ if [ ! -f Makefile ]; then
 		CC="$CC_TARGET" CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS" > "$WORK/jq-configure.log" 2>&1 \
 		|| { tail -20 "$WORK/jq-configure.log" >&2; iec_err "jq configure failed"; }
 fi
-# builtin.inc 只是 sed；version.h/config_opts.inc 由 make 规则生成。
-[ -f src/builtin.inc ] || sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$/\\n"/' \
-	src/builtin.jq > src/builtin.inc
+# jq 1.8 generates an array of octets instead of C string literals.
+make -B src/builtin.inc > "$WORK/jq-builtin.log" 2>&1 || iec_err "jq builtin generation failed"
 make src/version.h src/config_opts.inc > "$WORK/jq-gen.log" 2>&1 \
 	|| { tail -20 "$WORK/jq-gen.log" >&2; iec_err "jq generated headers failed"; }
 # config.status --config 会把 configure 的构建机绝对路径写进 JQ_CONFIG。

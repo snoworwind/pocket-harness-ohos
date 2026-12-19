@@ -109,6 +109,11 @@ class Inventory:
             self.add("github", name.lower(), pin(path, key), path)
         self.add("npm", "@deepseek-ai/dsh", pin("scripts/pack-native.sh", "ENGINE_VERSION"),
                  "scripts/pack-native.sh")
+        js_lock = "scripts/security-deps.json"
+        for name, spec in json.loads(read(js_lock)).items():
+            if not re.fullmatch(r"[a-f0-9]{128}", spec["sha512"]):
+                raise ValueError(f"Invalid SHA-512 in {js_lock}: {name}")
+            self.add("npm", name, spec["version"], js_lock)
         for key, name in PY_PACKAGES.items():
             self.add("pypi", name, pin(BUILD, key+"_VER"), BUILD)
         req = PY + "build-requirements.txt"

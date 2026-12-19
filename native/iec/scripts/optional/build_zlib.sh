@@ -18,10 +18,10 @@ TAR="$IEC_THIRDPARTY/zlib-$VER.tar.gz"
 SRC="$IEC_THIRDPARTY/zlib-$VER"
 BUILD="$IEC_ROOT/build/zlib"
 LIB="$IEC_DEPS_LIB/libz.a"
-# zlib.net 只为“当前版本”公布 SHA-256，1.3.1 的历史校验值未在官方页面保留。
+# zlib.net 只为“当前版本”公布 SHA-256，1.4 的历史校验值未在官方页面保留。
 # 这里固定脚本实际使用的官方地址（GitHub release asset）下载所得的 SHA-256，
 # 作为可复现基线；值变更时必须同步复核上游发布物。
-SHA256="$(iec_sha_or IEC_ZLIB_SHA256 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23)"
+SHA256="$(iec_sha_or IEC_ZLIB_SHA256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584)"
 
 if [ -f "$LIB" ]; then
 	iec_log "zlib already built: $LIB"

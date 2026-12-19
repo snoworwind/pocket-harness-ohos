@@ -28,7 +28,6 @@ rust_module jiter jiter_python jiter -p jiter-python
 rust_module pydantic_core _pydantic_core _pydantic_core
 rust_module ormsgpack ormsgpack ormsgpack
 rust_module tiktoken tiktoken _tiktoken --features python
-rust_module orjson orjson orjson
 cp "$BLD"/build/lib.*/_sysconfigdata*.py prefix/lib/
 export CFLAGS_aarch64_unknown_linux_ohos="-I$root/prefix/include/python3.12"
 export PYO3_CROSS_LIB_DIR="$root/prefix/lib"

@@ -7,7 +7,7 @@ site = Path("site")
 for package, folder in {
     "cffi": "src/cffi", "cryptography": "src/cryptography",
     "pydantic_core": "python/pydantic_core", "jiter": None,
-    "orjson": "pysrc/orjson", "ormsgpack": "python/ormsgpack",
+    "ormsgpack": "python/ormsgpack",
     "msgpack": "msgpack", "tiktoken": "tiktoken", "psutil": "psutil",
     "greenlet": "src/greenlet", "zstandard": "zstandard", "pyyaml": "lib/yaml",
     "rapidfuzz": "src/rapidfuzz", "contourpy": "lib/contourpy",

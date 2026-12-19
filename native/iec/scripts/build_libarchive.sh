@@ -23,7 +23,7 @@
 #
 # Usage:
 #   scripts/build_libarchive.sh
-#   IEC_LIBARCHIVE_VER=3.7.7 scripts/build_libarchive.sh
+#   IEC_LIBARCHIVE_VER=3.8.11 scripts/build_libarchive.sh
 #   LIBARCHIVE_SHARED=0 scripts/build_libarchive.sh   # static only
 #
 # Output:
@@ -52,11 +52,11 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-VER="${IEC_LIBARCHIVE_VER:-3.7.7}"
+VER="${IEC_LIBARCHIVE_VER:-3.8.11}"
 URL="${IEC_LIBARCHIVE_URL:-https://libarchive.org/downloads/libarchive-$VER.tar.xz}"
-# 官方校验值：https://libarchive.org/downloads/libarchive-3.7.7.tar.xz.sums.txt
+# 官方校验值：https://libarchive.org/downloads/libarchive-3.8.11.tar.xz.sums.txt
 # （SHA2-256 行）。可用 IEC_LIBARCHIVE_SHA256 覆盖，默认必须校验。
-SHA256="$(iec_sha_or IEC_LIBARCHIVE_SHA256 879acd83c3399c7caaee73fe5f7418e06087ab2aaf40af3e99b9e29beb29faee)"
+SHA256="$(iec_sha_or IEC_LIBARCHIVE_SHA256 a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2)"
 
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 [ -d "$SOURCE_CACHE" ] || SOURCE_CACHE="$IEC_THIRDPARTY"
@@ -271,20 +271,18 @@ if [ "$CLI" = "1" ]; then
 		iec_log "done: $out ($(du -h "$out" | cut -f1))"
 	}
 
+	# Shared frontend sources in libarchive 3.8.
+	frontend=(libarchive_fe/lafe_err.c libarchive_fe/lafe_explicit_bzero.c
+		libarchive_fe/lafe_fnmatch.c libarchive_fe/lafe_getline.c
+		libarchive_fe/lafe_setmode.c libarchive_fe/line_reader.c
+		libarchive_fe/passphrase.c)
 	build_frontend bsdtar tar/bsdtar.c libbsdtar.so \
 		tar/bsdtar.c tar/cmdline.c tar/creation_set.c tar/read.c \
-		tar/subst.c tar/util.c tar/write.c \
-		libarchive_fe/err.c libarchive_fe/line_reader.c \
-		libarchive_fe/passphrase.c
-
+		tar/subst.c tar/util.c tar/write.c "${frontend[@]}"
 	build_frontend bsdunzip unzip/bsdunzip.c libbsdunzip.so \
-		unzip/bsdunzip.c unzip/cmdline.c unzip/la_getline.c \
-		libarchive_fe/err.c libarchive_fe/passphrase.c
-
+		unzip/bsdunzip.c unzip/cmdline.c "${frontend[@]}"
 	build_frontend bsdcpio cpio/cpio.c libbsdcpio.so \
-		cpio/cpio.c cpio/cmdline.c \
-		libarchive_fe/err.c libarchive_fe/line_reader.c \
-		libarchive_fe/passphrase.c
+		cpio/cpio.c cpio/cmdline.c "${frontend[@]}"
 
 	# A small `zip` front end. libarchive has no upstream zip-style CLI; this
 	# covers the common create/list use (-r, -q, -0, -j).
