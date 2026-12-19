@@ -48,6 +48,11 @@ def check_runtime_imports():
     import matplotlib.pylab as mpl_pylab
     import pylab
     from lib2to3.refactor import RefactoringTool
+    from wheel.util import urlsafe_b64decode, urlsafe_b64encode
+
+    for value in (b"", b"a", b"ab", b"abc", b"\xfb\xff"):
+        encoded = urlsafe_b64encode(value)
+        assert b"=" not in encoded and urlsafe_b64decode(encoded) == value
 
     assert ensurepip.version() == version("pip")
     assert json.loads(msgspec.json.encode({"n": 4})) == {"n": 4}

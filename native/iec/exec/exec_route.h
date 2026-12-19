@@ -54,6 +54,9 @@ bool EmulatedExecutable(const std::string& path);
 // How a program of this host is started; see exec_types.h for what the kinds mean.
 LaunchKind ResolveKind(const std::string& path);
 
+// Apply per-entry defaults before the request is sent to either fork or NCP.
+void ApplyLauncherDefaults(const std::string& entry, std::vector<std::string>& env);
+
 // Based on the previously determined kind, the request is routed to different 
 // functions for execution.
 [[noreturn]] void StartByKind(LaunchKind kind, const SpawnRequest& req);

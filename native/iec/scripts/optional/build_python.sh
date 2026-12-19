@@ -765,6 +765,10 @@ if [ ! -d "$PIP_SITE/pip" ]; then
 	done
 fi
 [ -d "$PIP_SITE/pip" ] || iec_err "pip is not present in site-packages"
+# wheel 0.48 moved the legacy helpers into wheelfile. Keep its CLI and codecs.
+if [ ! -f "$PIP_SITE/wheel/util.py" ]; then
+	cp "$IEC_ROOT/scripts/optional/python-ohos/wheel_util.py" "$PIP_SITE/wheel/util.py"
+fi
 [ -f "$PIP_SITE/setuptools-$SETUPTOOLS_VER.dist-info/METADATA" ] || iec_err "incorrect setuptools in site-packages"
 
 # Bundle lxml (pure-Python tree + static builtin shims), typing_extensions and python-docx.

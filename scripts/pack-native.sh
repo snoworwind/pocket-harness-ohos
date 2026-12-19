@@ -85,6 +85,8 @@ unzip|libbsdunzip.so|iec_bsdunzip_main
 zip|libzipcmd.so|iec_zip_main
 rg|librg.so|iec_rg_main
 git|libgit.so|iec_git_main
+git-upload-pack|libgit.so|iec_git_main
+git-receive-pack|libgit.so|iec_git_main
 git-remote-http|libgit-remote-http.so|iec_git_remote_http_main
 git-remote-https|libgit-remote-http.so|iec_git_remote_http_main
 git-lfs|libgitlfscmd.so|iec_gitlfs_main
@@ -420,7 +422,7 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
     if grep -Fxq 'python/lib/python3.12/site-packages/setuptools/package_index.py' "$WORK/python-stdlib.list"; then
       fail "python-stdlib.tar 残留旧版 setuptools/package_index.py"
     fi
-    for required in site-packages/numpy/_core/tests/_natype.py lib2to3/{__init__.py,Grammar.txt,PatternGrammar.txt,fixes/fix_print.py}; do
+    for required in site-packages/wheel/util.py site-packages/numpy/_core/tests/_natype.py lib2to3/{__init__.py,Grammar.txt,PatternGrammar.txt,fixes/fix_print.py}; do
       grep -Fxq "python/lib/python3.12/$required" "$WORK/python-stdlib.list" \
         || fail "python-stdlib.tar 缺少 $required，请重新运行 build_python.sh"
     done
