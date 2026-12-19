@@ -29,6 +29,33 @@ for abi in musl glibc; do
     test "$(stat -c %a tree/data)" = 640
     mv tree "$abi-results"
 
+    mkdir -p sdk/bin sdk/usr/lib/bfd-plugins sdk/usr/libexec/gcc/aarch64-alpine-linux-musl/14.2.0 outside
+    printf plugin >sdk/usr/libexec/gcc/aarch64-alpine-linux-musl/14.2.0/liblto_plugin.so
+    printf secret >outside/secret
+    ln -s ../outside sdk/outside
+    ln -s ../../outside/secret sdk/bin/escape
+    expect 0 --root "$root" --map-root-owner "./$abi-io" no-link-root
+    for bad in / missing outside/secret; do
+        expect 1 --link-root "$bad" --root "$root" "./$abi-io" package-links
+        grep -q 'invalid guest link root' err
+    done
+    expect 0 --link-root sdk --map-root-owner --root "$root" "./$abi-io" package-links
+    test "$(cat sdk/bin/sh.IEC_SYMLINK)" = busybox
+    test "$(cat sdk/usr/lib/bfd-plugins/liblto_plugin.so.IEC_SYMLINK)" = \
+        ../../libexec/gcc/aarch64-alpine-linux-musl/14.2.0/liblto_plugin.so
+    test ! -e outside/link.IEC_SYMLINK && test ! -e sdk/bin/bad.IEC_SYMLINK
+    expect 0 --root "$root" "./$abi-io" relative-text
+    if python3 -c 'import os; os.setxattr("sdk", "user.probe", b"1")'; then
+        expect 0 --link-root sdk --root "$root" "./$abi-io" package-text
+    else
+        expect 0 --link-root sdk --root "$root" "./$abi-io" relative-text
+    fi
+    # A stale xattr must never hide an actual change to the link from apk.
+    printf changed >sdk/bin/sh.IEC_SYMLINK
+    expect 0 --link-root sdk --root "$root" "./$abi-io" stale-text
+    mv sdk "$abi-sdk"
+    echo "$abi package links passed"
+
     export IEC_SYSROOT="$PWD" IEC_JOB=41
     (
         unset NODE_OPTIONS NODE_PATH PYTHONHOME PYTHONPATH

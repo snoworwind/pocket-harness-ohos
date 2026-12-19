@@ -59,6 +59,10 @@ ARM64 版默认内置 QEMU。静态非 PIE 程序用 `linux ./hello`，文件可
 
 [真机复测](VALIDATION.md#linux-user-device)已通过静态、musl 和 glibc 样例的显式调用与直接执行。有执行权限时可用 `./hello` 或 `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`。运行 Linux 版 Node 或 Python 时，可用 `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` 让本次命令不继承宿主的 Node 和 Python 路径配置。详见[用法和限制](LINUX-USER-MVP.md)。
 
+用 Alpine 的 `apk --root "$sdk"` 安装带绝对链接的软件包时，在 `linux` 后加 `--link-root "$sdk" --map-root-owner`。加载 apk 的基础目录可另用 `linux --root "$base"` 指定。真机使用 `--no-scripts` 安装了 51 个包，无需手工补链接即可运行 Make 和 GCC LTO。详见[安装、修复与审计](LINUX-USER-MVP.md#链接与软件包)。
+
+**软终端限制**　BusyBox `sh -c` 执行外部命令返回后，Ctrl+C 可能只回显 `^C`，Shell 仍在等待输入。请检查任务状态，详见 [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66)。
+
 <a id="wasm"></a>
 
 ## 在终端编译和运行 WebAssembly（ARM64）

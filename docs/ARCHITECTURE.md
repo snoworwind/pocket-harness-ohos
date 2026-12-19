@@ -162,6 +162,8 @@ Windows 版的 DSH 退出时会停引擎；这里反过来——`aboutToDisappea
 
 TCI 解释执行无需 JIT。动态程序的加载器和依赖库由调用者提供，目录前缀不提供文件隔离。嵌套执行经 IEC 转交给内置 `linux` 命令。详见[兼容范围](LINUX-USER-MVP.md)。
 
+软件包安装时，`--root` 指定加载器和客户命令的目录，`--link-root` 单独指定安装目录。后者显式启用后，[客户文件系统适配层](../native/iec/scripts/optional/linuxuser/iec_fs.c)将允许的包内绝对链接转换为相对 IEC 链接。支持用户扩展属性时，标记文件可同时保存包内原文。客户 `readlink` 和 `lstat` 在确认原文与相对目标一致后使用原文，实际寻址始终使用相对目标。`--map-root-owner` 只转换属主请求，文件查询仍返回实际 UID/GID。
+
 ## Wasm 运行时与工具链（ARM64）
 
 IEC 通过 `#IECSOv2` 启动器调用 `libwasmcmd.so` 的 `iec_wasm_main(argc, argv)`。独立的 [`wasm` 命令](USAGE.md#wasm) 使用 WAMR 快速解释器与 WASI Preview 1，不启用 JIT/AOT，不依赖 Node 或 ArkWeb。检查模式只加载核心模块，不实例化。执行时沿用 IEC 的工作目录和标准流，实例化前固定授权目录的文件描述符并设置访问权限；不经 IEC 仿真符号链接改写 `openat`。支持[固定宽度 SIMD、可选线程和显式库链接](WASM-PROPOSALS.md)；[受控 TCP](WASM-NET.md) 使用单独的 `pocket_net_v1` 导入，不开放通用 WASI Socket。
