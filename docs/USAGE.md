@@ -45,6 +45,8 @@ Matplotlib 默认使用 Agg，调用 `plt.savefig("chart.png")` 保存图像。t
 
 可用 `pd.read_excel("data.xlsx", engine="openpyxl")` 读取工作表。监听工作区文件时，若系统事件不可用，可用 `watchfiles.watch(".", force_polling=True)` 轮询。仅监听需要的目录以减少耗电。
 
+[0.2.3.1 真机复测](VALIDATION.md#python-0231)已验证 `numpy.testing` 数值断言、`from numpy import *`、`lib2to3` 代码转换，以及用 `pylab` 和 `matplotlib.pylab` 分别生成 PNG。依赖 Tk 窗口的 `tkinter`、`turtle` 和 IDLE 不可用。需要简单的本地键值存储时可用 `dbm.dumb` 新建数据库，生成 UUID 可用 `uuid.uuid4()`。
+
 <a id="wasm"></a>
 
 ## 在终端编译和运行 WebAssembly（ARM64）

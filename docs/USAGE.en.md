@@ -45,6 +45,8 @@ Run `python3 -c "import regex; print(regex.findall(r'\p{Han}+', '鸿蒙 OS 6'))"
 
 Read a spreadsheet with `pd.read_excel("data.xlsx", engine="openpyxl")`. If filesystem events are unavailable, use `watchfiles.watch(".", force_polling=True)`. Watch only the directories you need to limit battery use.
 
+[On-device tests for 0.2.3.1](VALIDATION.md#python-0231) verified numerical assertions with `numpy.testing`, wildcard imports with `from numpy import *`, and code conversion with `lib2to3`. Both `pylab` and `matplotlib.pylab` produced PNGs. Tk windows, `turtle`, and IDLE are unavailable. Use `dbm.dumb` to create a simple local key-value database and `uuid.uuid4()` to generate UUIDs.
+
 <a id="wasm"></a>
 
 ## Build and run WebAssembly in the terminal (ARM64)
