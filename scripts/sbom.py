@@ -1,0 +1,216 @@
+"""Build a CycloneDX inventory without running any project or archive code."""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+from email.parser import BytesParser
+from pathlib import Path
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[1]
+IEC = "native/iec/scripts/"
+OPT = IEC + "optional/"
+PY = OPT + "python-ohos/"
+BUILD = OPT + "build_python.sh"
+# Source path, shell variable, CPE vendor and product. Read only literal defaults.
+NATIVE = {
+    IEC + "lib/node-version.sh": "NODE_VERSION nodejs node.js",
+    IEC + "env.sh.example": """
+        IEC_ZLIB_VER zlib zlib
+        IEC_OPENSSL_VER openssl openssl
+        IEC_LIBARCHIVE_VER libarchive libarchive
+        IEC_CURL_VER haxx curl
+        IEC_GNUTLS_VER gnutls gnutls
+        IEC_MBEDTLS_VER mbed mbed_tls
+        IEC_NETTLE_VER nettle_project nettle
+        IEC_GMP_VER gmplib gmp""",
+    BUILD: "PY_VER python python\nRL_VER gnu readline",
+    OPT + "build_pillow_deps.sh": """
+        LIBJPEG_VER libjpeg-turbo libjpeg-turbo
+        LIBWEBP_VER webmproject libwebp
+        FREETYPE_VER freetype freetype""",
+    OPT + "build_jq.sh": "JQ_VER jqlang jq\nONIG_VER oniguruma_project oniguruma",
+    OPT + "build_sqlite3.sh": "SQLITE_VER sqlite sqlite",
+    OPT + "build_git.sh": "GIT_VER git-scm git",
+    OPT + "build_libxml2.sh": "LIBXML2_VER xmlsoft libxml2",
+    OPT + "build_libxslt.sh": "LIBXSLT_VER xmlsoft libxslt",
+    OPT + "build_zstd.sh": "ZSTD_VER facebook zstandard",
+    OPT + "build_xz.sh": "XZ_VER tukaani xz",
+    OPT + "build_vim.sh": "VIM_VER vim vim",
+    OPT + "build_rsync.sh": "RSYNC_VER samba rsync",
+    OPT + "build_bzip2.sh": "BZ2_VER bzip bzip2",
+    OPT + "build_grep.sh": "VER gnu grep",
+    OPT + "build_less.sh": "LESS_VER gnu less",
+    OPT + "build_sftp.sh": "VER openbsd openssh",
+}
+PY_PACKAGES = dict(LXML="lxml", DOCX="python-docx", TYPING_EXT="typing-extensions",
+                   PILLOW="pillow", OPENPYXL="openpyxl", ET_XMLFILE="et-xmlfile",
+                   XLSXWRITER="xlsxwriter", PPTX="python-pptx", PYPDF="pypdf",
+                   PIP="pip", WHEEL="wheel")
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def pin(path, key):
+    values = re.findall(r'^' + re.escape(key) + r'="?(?:\$\{\w+:-)?([0-9a-zA-Z.+_-]+)\}?"?\s*$',
+                        read(path), re.M)
+    if len(values) != 1:
+        raise ValueError(f"Missing or ambiguous pin: {path} {key}")
+    return values[0]
+
+
+def digest(stream):
+    h = hashlib.sha256()
+    for data in iter(lambda: stream.read(1024 * 1024), b""):
+        h.update(data)
+    return [{"alg": "SHA-256", "content": h.hexdigest()}]
+
+
+class Inventory:
+    def __init__(self):
+        self.items = {}
+
+    def add(self, kind, name, version, source, vendor=None, role="runtime"):
+        if not name or not version or not isinstance(version, str):
+            raise ValueError(f"Missing name or version in {source}")
+        if kind == "pypi":
+            name = re.sub(r"[-_.]+", "-", name.lower())
+        uid = f"pkg:{kind}/{quote(name)}@{quote(version, safe='.+-')}"
+        item = self.items.setdefault(uid, {"type": "library", "name": name, "version": version,
+                                          "bom-ref": uid, "purl": uid, "properties": []})
+        if vendor:
+            item["cpe"] = f"cpe:2.3:a:{vendor}:{name}:{version}:*:*:*:*:*:*:*"
+        prop = {"name": "pocket:" + role, "value": source}
+        if prop not in item["properties"]:
+            item["properties"].append(prop)
+
+    def sources(self):
+        for path, pins in NATIVE.items():
+            for line in pins.strip().splitlines():
+                key, vendor, name = line.split()
+                version = pin(path, key)
+                if key == "SQLITE_VER":
+                    if not re.fullmatch(r"\d{7}", version):
+                        raise ValueError("Invalid SQLite archive version")
+                    version = f"{version[0]}.{int(version[1:3])}.{int(version[3:5])}"
+                self.add("generic", name, version, path, vendor)
+        for name, path, key in [
+            ("LibreOffice/core", "native/libreoffice/fetch-sources.sh", "LO_CORE_REVISION"),
+            ("cli/cli", OPT+"build_gh.sh", "GH_REF"),
+            ("git-lfs/git-lfs", OPT+"build_gitlfs.sh", "GITLFS_REF"),
+            ("BurntSushi/ripgrep", "scripts/rg/fetch-ripgrep.sh", "RIPGREP_VERSION"),
+        ]:
+            self.add("github", name.lower(), pin(path, key), path)
+        self.add("npm", "@deepseek-ai/dsh", pin("scripts/pack-native.sh", "ENGINE_VERSION"),
+                 "scripts/pack-native.sh")
+        for key, name in PY_PACKAGES.items():
+            self.add("pypi", name, pin(BUILD, key+"_VER"), BUILD)
+        req = PY + "build-requirements.txt"
+        for line in read(req).splitlines():
+            if line.strip() and not line.startswith("#"):
+                name, version = line.split("==")
+                self.add("pypi", name, version, req, role="build")
+                if name == "setuptools":
+                    self.add("pypi", name, version, BUILD)
+        ext = PY + "extensions.sh"
+        calls = re.findall(r"^\s*python_ext_source\s+(\S+)\s+(\S+)", read(ext), re.M)
+        if not calls:
+            raise ValueError("Missing Python source pins")
+        for name, version in calls:
+            self.add("pypi", name, version, ext)
+        lock = PY + "packages.lock"
+        for line in read(lock).splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            name, sha, url = line.split()
+            if not re.fullmatch("[a-f0-9]{64}", sha):
+                raise ValueError(f"Invalid hash in {lock}: {name}")
+            filename = url.split("/")[-1]
+            if name == "qhull":
+                self.add("generic", name, filename.removeprefix("v"), lock)
+            elif name == "libyaml":
+                self.add("generic", name, filename.removeprefix("yaml-").removesuffix(".tar.gz"),
+                         lock, "pyyaml")
+            else:
+                match = re.fullmatch(re.escape(name) + r"-([^-]+?)(?:\.tar\.gz|-[^-]+-none-any\.whl)", filename)
+                if not match:
+                    raise ValueError(f"Unknown pinned distribution: {filename}")
+                self.add("pypi", name, match[1], lock)
+
+    def archive(self, hap, filename):
+        # Stream decompressed members; never extract untrusted paths or follow links.
+        count = 0
+        with tempfile.TemporaryFile() as compressed:
+            with hap.open("resources/rawfile/tools/" + filename) as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    compressed.write(chunk)
+            compressed.seek(0)
+            with subprocess.Popen(["zstd", "-dc"], stdin=compressed, stdout=subprocess.PIPE) as proc:
+                with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                    for m in tar:
+                        if not m.isfile():
+                            continue
+                        path = m.name.removeprefix("./")
+                        py = re.fullmatch(r"python/lib/python3\.12/site-packages/[^/]+\.dist-info/METADATA", path)
+                        js = re.fullmatch(r"(?:npm/|(?:.*/)?node_modules/(?:@[^/]+/)?[^/]+/)?package\.json", path)
+                        if not (py or js):
+                            continue
+                        if m.size > 8 * 1024 * 1024:
+                            raise ValueError("Oversized package metadata")
+                        data = tar.extractfile(m).read()
+                        if py:
+                            meta = BytesParser().parsebytes(data, headersonly=True)
+                            self.add("pypi", meta["Name"], meta["Version"], filename, role="bundled")
+                        else:
+                            meta = json.loads(data)
+                            if not meta.get("name") or not meta.get("version"):
+                                continue
+                            self.add("npm", meta["name"], meta["version"], filename, role="bundled")
+                        count += 1
+                while proc.stdout.read(1024 * 1024):
+                    pass
+                if proc.wait():
+                    raise ValueError("zstd failed: " + filename)
+        if not count:
+            raise ValueError("No package metadata: " + filename)
+
+    def hap(self, path):
+        with zipfile.ZipFile(path) as hap:
+            libs = [n for n in hap.namelist() if n.startswith("libs/arm64-v8a/") and not n.endswith("/")]
+            if not libs or len(set(libs)) != len(libs):
+                raise ValueError("Missing or duplicate native libraries")
+            for n in libs:
+                with hap.open(n) as stream:
+                    self.items[n] = {"type": "file", "name": n, "bom-ref": n, "hashes": digest(stream)}
+            for archive in ("python-stdlib.tar", "official-engine.tar.gz", "npm.tar.gz"):
+                self.archive(hap, archive)
+            return json.loads(hap.read("module.json"))["app"]
+
+    def document(self, path=None):
+        self.sources()
+        app = self.hap(path) if path else json.loads(read("AppScope/app.json5"))["app"]
+        root = {"type": "application", "name": app["bundleName"], "version": app["versionName"],
+                "bom-ref": "pocket-harness"}
+        if path:
+            with path.open("rb") as stream:
+                root["hashes"] = digest(stream)
+        return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+                "metadata": {"component": root},
+                "components": [self.items[k] for k in sorted(self.items)]}
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--hap", type=Path)
+    cli.add_argument("--output", type=Path, default=Path("dist/security/sbom.cdx.json"))
+    args = cli.parse_args()
+    bom = Inventory().document(args.hap)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    print(f"{args.output}: {len(bom['components'])} components")

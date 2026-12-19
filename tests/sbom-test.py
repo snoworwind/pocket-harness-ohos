@@ -1,0 +1,66 @@
+"""Offline regression tests for the source and release inventories."""
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import sbom
+
+
+class InventoryTests(unittest.TestCase):
+    def test_source_pins(self):
+        doc = sbom.Inventory().document()
+        self.assertEqual(doc, sbom.Inventory().document())
+        items = {x["name"]: x for x in doc["components"]}
+        for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2"):
+            self.assertIn("cpe", items[name])
+        self.assertRegex(items["sqlite"]["version"], r"^\d+\.\d+\.\d+")
+        for name in ("pydantic-core", "numpy", "pyahocorasick", "libreoffice/core", "wheel"):
+            self.assertIn(name, items)
+        self.assertEqual({p["name"] for p in items["setuptools"]["properties"]},
+                         {"pocket:build", "pocket:runtime"})
+
+    def test_bad_pin(self):
+        with patch.object(sbom, "read", return_value='VAR="$(unknown)"'):
+            with self.assertRaises(ValueError):
+                sbom.pin("fixture", "VAR")
+
+    @unittest.skipUnless(shutil.which("zstd"), "release test requires zstd")
+    def test_hap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.hap"
+            with zipfile.ZipFile(path, "w") as hap:
+                hap.writestr("module.json", json.dumps({"app": {"bundleName": "test", "versionName": "1"}}))
+                hap.writestr("libs/arm64-v8a/libtest.so", b"fixture")
+                for archive, name, content in [
+                    ("python-stdlib.tar", "python/lib/python3.12/site-packages/foo-1.dist-info/METADATA",
+                     b"Name: foo\nVersion: 1\n"),
+                    ("npm.tar.gz", "npm/package.json", b'{"name":"npm","version":"2"}'),
+                    ("official-engine.tar.gz", "./node_modules/@test/bar/package.json",
+                     b'{"name":"@test/bar","version":"3"}'),
+                ]:
+                    data = io.BytesIO()
+                    with tarfile.open(fileobj=data, mode="w") as tar:
+                        member = tarfile.TarInfo(name)
+                        member.size = len(content)
+                        tar.addfile(member, io.BytesIO(content))
+                    compressed = subprocess.check_output(["zstd", "-qc"], input=data.getvalue())
+                    hap.writestr("resources/rawfile/tools/" + archive, compressed)
+            doc = sbom.Inventory().document(path)
+            refs = {x["bom-ref"]: x for x in doc["components"]}
+            for uid in ("pkg:npm/%40test/bar@3", "pkg:pypi/foo@1", "pkg:npm/npm@2"):
+                self.assertIn(uid, refs)
+            self.assertEqual(len(refs["libs/arm64-v8a/libtest.so"]["hashes"][0]["content"]), 64)
+            self.assertEqual(doc["metadata"]["component"]["version"], "1")
+
+
+if __name__ == "__main__":
+    unittest.main()

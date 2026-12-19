@@ -31,6 +31,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 | --- | --- |
 | Using the app | [Features and limitations](docs/USAGE.en.md) · [Terminal](docs/TERMINAL.md) · [Browser](docs/BROWSER.md) |
 | Permissions and compatibility | [Security](docs/SECURITY.md) · [Device validation](docs/VALIDATION.md) |
+| Supply chain | [SBOM generation and vulnerability reports](docs/SBOM.md) |
 | Contributing | [Architecture](docs/ARCHITECTURE.md) · [Project conventions](AGENTS.md) · [Component sources](docs/SOURCES.md) |
 | Source code | [ArkTS UI](entry/src/main/ets/) · [Plugins](plugins/) · [Native runtime](native/) · [Build scripts](scripts/) |
 

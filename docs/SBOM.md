@@ -1,0 +1,39 @@
+# 软件物料清单与漏洞扫描
+
+在 GitHub 的 [SBOM and vulnerability scan](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/sbom.yml) 中打开一次运行，查看 Summary 或下载 `sbom-<提交号>`。报告保存 30 天。
+
+- PR、推送到 main、手动运行和每周一 04:27 UTC 自动扫描仓库声明的依赖。定期扫描用最新漏洞库重新检查相同版本。
+- 发布 GitHub Release 时，工作流还会下载该标签下唯一的 `*-arm64-unsigned.hap`，扫描实际分发的包。发布前请先上传该文件。
+- 扫描器下载校验失败、漏洞库更新失败、清单生成或扫描失败都会使作业失败。High 和 Critical 匹配会在 Actions 中显示警告，默认不阻止合并。没有自动向 GitHub 提交依赖或关闭 Dependabot 告警。
+
+## 本地运行
+
+在仓库根目录使用 Linux x86_64 或 WSL，准备 Python 3.10+、zstd、curl、tar 和 sha256sum。为 Grype 漏洞库预留数 GB 空间。
+
+```bash
+# 离线，仅生成源码清单和运行测试
+python3 tests/sbom-test.py
+python3 scripts/sbom.py
+
+# 只读检查本地 ARM64 HAP，不安装或执行其中的代码
+python3 scripts/sbom.py --hap entry/build/default/outputs/default/entry-default-unsigned.hap
+
+# 生成清单并用 Grype 扫描。省略 --hap 时扫描源码声明
+bash scripts/scan-sbom.sh --hap entry/build/default/outputs/default/entry-default-unsigned.hap
+```
+
+完整扫描会覆盖 `dist/security/` 下的三个同名文件。脚本从 Anchore 官方发布页下载固定版本的 Grype 并校验 SHA-256，再获取漏洞数据库。依赖匹配在本地完成。
+
+| 文件 | 内容 |
+| --- | --- |
+| `sbom.cdx.json` | [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) 组件、来源、包标识和文件摘要 |
+| `summary.md` | 按严重程度统计的组件版本与公告匹配，列出前 50 项 |
+| `grype.json` | [Grype](https://oss.anchore.com/docs/guides/vulnerability/scan-targets/) 完整匹配、依据、公告链接、可用修复版本和数据库信息 |
+
+## 复核范围
+
+`pocket:build` 表示宿主构建工具，`pocket:runtime` 表示从脚本默认值或锁文件读取的依赖，`pocket:bundled` 表示在 HAP 的 Python、npm 或引擎归档中读到了该包的元数据。相同包和版本合并来源，版本不同则分别保留。用对应源码检出的 HAP 做对照，环境变量覆盖和本地补丁可能让实际版本与默认值不同。
+
+源码清单读取 Python 构建依赖、`packages.lock`、`python_ext_source`、CPython 打包脚本和部分原生库版本，包括 Node.js、OpenSSL、libxml2、SQLite、curl。新增原生库时在 [生成器](../scripts/sbom.py) 中维护变量及 CPE 映射。LibreOffice 按提交记录；只有提交号的组件不一定能匹配发行版公告。HAP 中每个 ARM64 原生文件记录 SHA-256，无法仅凭文件摘要推断全部静态链接、Rust、Go 或 LibreOffice 的传递依赖。
+
+匹配数按严重程度、包名、版本、公告及修复版本组合去重。先核对包的来源、CPE 和受影响版本，再确认补丁、编译选项及实际使用路径。报告可能有误报和遗漏，不能把匹配数直接当成可利用漏洞数。
