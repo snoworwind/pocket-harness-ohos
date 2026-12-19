@@ -1,0 +1,56 @@
+name: SBOM and vulnerability scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  schedule:
+    - cron: '27 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test inventory generator
+        run: python3 tests/sbom-test.py
+      - name: Download published unsigned HAP
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --pattern '*-arm64-unsigned.hap' --dir "$RUNNER_TEMP/hap"
+      - name: Generate CycloneDX and scan with Grype
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            files=("$RUNNER_TEMP"/hap/*.hap)
+            [[ ${#files[@]} == 1 && -f "${files[0]}" ]]
+            args=(--hap "${files[0]}")
+          fi
+          bash scripts/scan-sbom.sh "${args[@]}"
+          cat dist/security/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if grep -q 'Review high and critical' dist/security/summary.md; then
+            echo "::warning::High or critical dependency matches need review. See the job summary."
+          fi
+      - name: Save inventory and scan results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: sbom-${{ github.sha }}
+          path: |
+            dist/security/sbom.cdx.json
+            dist/security/grype.json
+            dist/security/summary.md
+          if-no-files-found: error
+          retention-days: 30
