@@ -67,7 +67,7 @@ $CC_TARGET -O2 -fPIC -DHAVE_CONFIG_H -I"$BLD" -I"$SRC/src/xz" \
 	-Dmain=iec_xz_main -fvisibility=default \
 	-c "$SRC/src/xz/main.c" -o "$WORK/xz_main.o"
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 declare -a OBJS=()
 while IFS= read -r obj; do

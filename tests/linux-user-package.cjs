@@ -2,7 +2,7 @@
 const test = require('./posix-only.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 const os = require('node:os');
 
@@ -18,9 +18,15 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
     fs.mkdirSync(join(dir, name, '..'), { recursive: true });
     fs.writeFileSync(join(dir, name), data, { mode: 0o755 });
   }
-  for (const file of ['native/iec/scripts/lib/node-version.sh', 'scripts/check-linuxuser.sh']) {
-    write(file, fs.readFileSync(join(root, file)));
+  const identity = 'native/iec/scripts/lib/linuxuser-id.sh';
+  for (const file of [identity, 'native/iec/scripts/lib/linuxuser-source.sh',
+    'native/iec/scripts/env.sh.example', 'native/iec/scripts/optional/linuxuser',
+    'native/iec/common', 'native/iec/fs', 'native/iec/exec/shim.c',
+    'native/iec/scripts/lib/node-version.sh', 'scripts/check-linuxuser.sh', 'scripts/check-iec-libs.sh']) {
+    fs.cpSync(join(root, file), join(dir, file), { recursive: true });
   }
+  const id = execFileSync('bash', [join(dir, identity)], { encoding: 'utf8' });
+  assert.match(id.trim(), /^IEC_LINUXUSER_SHA256=[0-9a-f]{64}$/);
   const pack = join(root, 'scripts/pack-native.sh');
   const engine = fs.readFileSync(pack, 'utf8').match(/^ENGINE_VERSION="([^"]+)"/m)[1];
   const npm = 'native-root/official-engine/node_modules/@deepseek-ai';
@@ -52,13 +58,26 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
     [header.replace('AArch64', 'X86-64') + direct + launcher, /ARM64 ELF64/],
     [header + direct, /iec_linux_main/],
     [header + launcher + direct.replace('12', 'UND'), /qemu_entry/],
+    [header + direct + launcher, /指纹/],
   ]) {
     write(input, data);
     assert.match(run(arm, false), reason);
     assert.equal(fs.readFileSync(join(dir, output), 'utf8'), 'previous');
   }
-  const valid = header + direct + launcher;
+  const valid = header + direct + launcher + id;
   write(input, valid);
+  const patch = 'native/iec/scripts/optional/linuxuser/qemu.patch';
+  fs.appendFileSync(join(dir, patch), '\nchanged\n');
+  assert.match(run(arm), /指纹/);
+  write(patch, fs.readFileSync(join(root, patch)));
+  const shell = 'entry/libs/arm64-v8a/libbash.so';
+  write(shell, header.replace('AArch64', 'X86-64'));
+  assert.match(run(arm), /expected ARM64 ELF64/);
+  write(shell, header + '1: 0 1 FUNC GLOBAL DEFAULT 12 iec_bash_main\n2: 0 1 FUNC GLOBAL DEFAULT 12 __wrap_read\n3: 0 1 FUNC GLOBAL DEFAULT UND __wrap___read_chk\n');
+  assert.match(run(arm), /missing defined function __wrap___read_chk/);
+  assert.equal(fs.readFileSync(join(dir, output), 'utf8'), 'previous');
+  fs.unlinkSync(join(dir, shell));
+  assert.match(run(arm, false), /Missing IEC library.*libnode/);
   assert.match(run(arm), /engine-ship-files\.txt/);
   assert.equal(fs.readFileSync(join(dir, output), 'utf8'), valid);
   const stale = 'entry/libs/x86_64/' + library;

@@ -72,7 +72,7 @@ make -C bc -o libmath.h CFLAGS="-O2 -fPIC" > "$WORK/bc.log" 2>&1 \
 	|| { tail -30 "$WORK/bc.log" >&2; iec_err "bc build failed"; }
 
 # 4) 链接成命令 so
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 "$CLANG_DIR/llvm-objcopy" --redefine-sym main=iec_bc_main bc/main.o "$WORK/bc_main.o"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat

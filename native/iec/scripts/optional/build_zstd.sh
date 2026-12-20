@@ -60,7 +60,7 @@ OBJDIR="$(dirname "$(find "$SRC/programs/obj" -name zstdcli.o | head -1)")"
 "$CLANG_DIR/llvm-objcopy" --redefine-sym main=iec_zstd_main \
 	"$OBJDIR/zstdcli.o" "$WORK/zstd_main.o"
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 declare -a OBJS=()
 while IFS= read -r obj; do

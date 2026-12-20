@@ -60,7 +60,7 @@ mkdir -p "$SHIM"
 for unit in tty/shim fs/shim exec/shim common/rpc common/sock_client compat/exit_wrap; do
   object=${unit//\//_}
   "$CC" -O2 -fPIC $HARDEN_CFLAGS -ffile-prefix-map="$IEC_ROOT=." -ffile-prefix-map="$HOME=/build" -D_GNU_SOURCE -DINT_WARP -DIEC_SHIM_MERGED_OPEN -I"$IEC_ROOT" -I"$IEC_ROOT/common" \
-    -c "$IEC_ROOT/$unit.c" -o "$SHIM/$object.o"
+    -DIEC_TTY_READ -c "$IEC_ROOT/$unit.c" -o "$SHIM/$object.o"
 done
 # 只重编入口对象，构建机工具保留其真正的 main。
 rm -f shell.o bash
@@ -70,7 +70,7 @@ WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat chmod fchm
   opendir readdir scandir fopen freopen utimensat syscall close dup dup2 dup3 fcntl
   ioctl isatty ttyname ttyname_r tcgetattr tcsetattr tcgetpgrp tcsetpgrp getpt grantpt
   unlockpt ptsname openpty login_tty forkpty execve execv execvp execvpe execl execlp execle
-  popen pclose system exit)
+  popen pclose system exit read __read_chk)
 LINK_FLAGS="-shared -Wl,-soname,libbash.so $HARDEN_LDFLAGS"
 for name in "${WRAPS[@]}"; do LINK_FLAGS+=" -Wl,--wrap=$name"; done
 for object in "$SHIM"/*.o; do LINK_FLAGS+=" $object"; done

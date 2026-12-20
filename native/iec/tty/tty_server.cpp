@@ -399,6 +399,15 @@ void filterInput(Pty& e, const uint8_t* in, size_t len) {
             continue;
         }
 
+        // A stream socket cannot carry a transient zero-length record.
+        // Release pending text, or send one un-echoed ^D for the slave
+        // read adapter. Never shutdown the socket: the next read must work.
+        if (canon && c == 4 && e.tio.c_cc[VEOF] == c) {
+            if (e.line.empty()) e.to_app.push_back(c);
+            else releaseLine(e);
+            continue;
+        }
+
         if (canon && e.tio.c_cc[VERASE] != _POSIX_VDISABLE &&
             c == e.tio.c_cc[VERASE]) {
             if (!e.line.empty()) {

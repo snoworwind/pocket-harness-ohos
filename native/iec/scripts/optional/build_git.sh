@@ -114,18 +114,18 @@ HARDEN_LDFLAGS="-Wl,-z,relro,-z,now"
 log() { echo "=== $* ===" >&2; }
 err() { echo "ERROR: $*" >&2; exit 1; }
 
-[ -f "$DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
-[ -f "$DEPS_LIB/libpcre2-8.a" ] || "$IEC_ROOT/scripts/optional/build_pcre2.sh"
+[ -f "$DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
+[ -f "$DEPS_LIB/libpcre2-8.a" ] || bash "$IEC_ROOT/scripts/optional/build_pcre2.sh"
 if [ "$GIT_TLS_BACKEND" = "gnutls" ]; then
 	if [ ! -f "$GIT_TLS_LIBDIR/libgnutls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libtasn1.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libleancrypto.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libhogweed.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libnettle.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libgmp.a" ]; then
 		bash "$IEC_ROOT/scripts/optional/build_gnutls.sh"
 	fi
 elif [ "$GIT_TLS_BACKEND" = "mbedtls" ]; then
 	if [ ! -f "$GIT_TLS_LIBDIR/libmbedtls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libmbedx509.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libmbedcrypto.a" ]; then
-		"$IEC_ROOT/scripts/optional/build_mbedtls.sh"
+		bash "$IEC_ROOT/scripts/optional/build_mbedtls.sh"
 	fi
 elif [ "$GIT_TLS_BACKEND" = "openssl" ]; then
-	[ -f "$OPENSSL/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
+	[ -f "$OPENSSL/lib/libssl.a" ] || bash "$IEC_ROOT/scripts/optional/build_openssl.sh"
 fi
 CURL_TLS_BACKEND="$GIT_TLS_BACKEND" bash "$IEC_ROOT/scripts/optional/build_curl.sh"
 

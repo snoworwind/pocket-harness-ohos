@@ -118,6 +118,8 @@ protected:
     // class uses it for work that must happen even when nothing arrives, which is
     // what pollEvent() cannot cover: poll() timing out wakes nobody.
     virtual void onTick() {}
+    // A derived service can shorten the next idle poll for a deadline.
+    int poll_timeout_ms_ = 500;
 
     // Called for a ready fd that is neither the listen socket nor a client
     // connection, i.e. one added by addPollFds.

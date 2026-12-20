@@ -332,7 +332,17 @@
      return toff;
  }
  #endif /* TARGET_NR_getdents64 */
-@@ -10027,7 +10072,7 @@
+@@ -9844,6 +9889,9 @@
+             if (!(p = lock_user(VERIFY_WRITE, arg2, arg3, 0)))
+                 return -TARGET_EFAULT;
+             ret = get_errno(safe_read(arg1, p, arg3));
++            if (ret == 1 && *(unsigned char *)p == 4 && iec_guest_eof(arg1)) {
++                ret = 0;
++            }
+             if (ret >= 0 &&
+                 fd_trans_host_to_target_data(arg1)) {
+                 ret = fd_trans_host_to_target_data(arg1)(p, ret);
+@@ -10027,7 +10075,7 @@
              if (!p || !p2)
                  ret = -TARGET_EFAULT;
              else
@@ -341,7 +351,7 @@
              unlock_user(p, arg2, 0);
              unlock_user(p2, arg4, 0);
          }
-@@ -10045,7 +10090,7 @@
+@@ -10045,7 +10093,7 @@
      case TARGET_NR_unlinkat:
          if (!(p = lock_user_string(arg2)))
              return -TARGET_EFAULT;
@@ -350,7 +360,7 @@
          unlock_user(p, arg2, 0);
          return ret;
  #endif
-@@ -10056,7 +10101,7 @@
+@@ -10056,7 +10104,7 @@
      case TARGET_NR_chdir:
          if (!(p = lock_user_string(arg1)))
              return -TARGET_EFAULT;
@@ -359,7 +369,7 @@
          unlock_user(p, arg1, 0);
          return ret;
  #ifdef TARGET_NR_time
-@@ -10330,7 +10375,7 @@
+@@ -10330,7 +10378,7 @@
          if (!(p = lock_user_string(arg2))) {
              return -TARGET_EFAULT;
          }
@@ -368,7 +378,7 @@
          unlock_user(p, arg2, 0);
          return ret;
  #endif
-@@ -10339,7 +10384,7 @@
+@@ -10339,7 +10387,7 @@
          if (!(p = lock_user_string(arg2))) {
              return -TARGET_EFAULT;
          }
@@ -377,7 +387,7 @@
          unlock_user(p, arg2, 0);
          return ret;
  #endif
-@@ -10380,7 +10425,7 @@
+@@ -10380,7 +10428,7 @@
              if (!p || !p2)
                  ret = -TARGET_EFAULT;
              else
@@ -386,7 +396,7 @@
              unlock_user(p2, arg4, 0);
              unlock_user(p, arg2, 0);
          }
-@@ -10395,7 +10440,8 @@
+@@ -10395,7 +10443,8 @@
              if (!p || !p2) {
                  ret = -TARGET_EFAULT;
              } else {
@@ -396,7 +406,7 @@
              }
              unlock_user(p2, arg4, 0);
              unlock_user(p, arg2, 0);
-@@ -10414,7 +10460,7 @@
+@@ -10414,7 +10463,7 @@
      case TARGET_NR_mkdirat:
          if (!(p = lock_user_string(arg2)))
              return -TARGET_EFAULT;
@@ -405,7 +415,7 @@
          unlock_user(p, arg2, 0);
          return ret;
  #endif
-@@ -11111,7 +11157,7 @@
+@@ -11111,7 +11160,7 @@
              if (!p || !p2)
                  ret = -TARGET_EFAULT;
              else
@@ -414,7 +424,7 @@
              unlock_user(p2, arg3, 0);
              unlock_user(p, arg1, 0);
          }
-@@ -11149,7 +11195,7 @@
+@@ -11149,7 +11198,7 @@
                  /* We cannot NUL terminate the string. */
                  memcpy(p2, real_exec_path, ret);
              } else {
@@ -423,7 +433,7 @@
              }
              unlock_user(p2, arg3, ret);
              unlock_user(p, arg2, 0);
-@@ -11274,12 +11320,12 @@
+@@ -11274,12 +11323,12 @@
          return get_errno(ftruncate(arg1, arg2));
  #endif
      case TARGET_NR_fchmod:
@@ -438,7 +448,7 @@
          unlock_user(p, arg2, 0);
          return ret;
  #endif
-@@ -11288,7 +11334,8 @@
+@@ -11288,7 +11337,8 @@
          if (!(p = lock_user_string(arg2))) {
              return -TARGET_EFAULT;
          }
@@ -448,7 +458,7 @@
          unlock_user(p, arg2, 0);
          return ret;
  #endif
-@@ -11585,7 +11632,7 @@
+@@ -11585,7 +11635,7 @@
  #ifdef TARGET_NR_fstat
      case TARGET_NR_fstat:
          {
@@ -457,7 +467,7 @@
  #if defined(TARGET_NR_stat) || defined(TARGET_NR_lstat)
          do_stat:
  #endif
-@@ -11622,7 +11669,7 @@
+@@ -11622,7 +11672,7 @@
          return ret;
  #endif
      case TARGET_NR_vhangup:
@@ -466,7 +476,25 @@
  #ifdef TARGET_NR_syscall
      case TARGET_NR_syscall:
          return do_syscall(cpu_env, arg1 & 0xffff, arg2, arg3, arg4, arg5,
-@@ -12492,7 +12539,7 @@
+@@ -11915,6 +11965,17 @@
+             struct iovec *vec = lock_iovec(VERIFY_WRITE, arg2, arg3, 0);
+             if (vec != NULL) {
+                 ret = get_errno(safe_readv(arg1, vec, arg3));
++                if (ret == 1) {
++                    for (int i = 0; i < arg3; ++i) {
++                        if (vec[i].iov_len) {
++                            if (*(unsigned char *)vec[i].iov_base == 4 &&
++                                iec_guest_eof(arg1)) {
++                                ret = 0;
++                            }
++                            break;
++                        }
++                    }
++                }
+                 unlock_iovec(vec, arg2, arg3, 1);
+             } else {
+                 ret = -host_to_target_errno(errno);
+@@ -12492,7 +12553,7 @@
  #endif
  #ifdef TARGET_NR_fstat64
      case TARGET_NR_fstat64:
@@ -475,7 +503,7 @@
          if (!is_error(ret))
              ret = host_to_target_stat64(cpu_env, arg2, &st);
          return ret;
-@@ -12507,7 +12554,7 @@
+@@ -12507,7 +12568,7 @@
          if (!(p = lock_user_string(arg2))) {
              return -TARGET_EFAULT;
          }
@@ -484,7 +512,7 @@
          unlock_user(p, arg2, 0);
          if (!is_error(ret))
              ret = host_to_target_stat64(cpu_env, arg3, &st);
-@@ -12536,21 +12583,26 @@
+@@ -12536,21 +12597,26 @@
                  struct target_statx host_stx;
                  int mask = arg4;
 
@@ -514,7 +542,7 @@
              unlock_user(p, arg2, 0);
 
              if (!is_error(ret)) {
-@@ -12558,6 +12610,10 @@
+@@ -12558,6 +12624,10 @@
                      return -TARGET_EFAULT;
                  }
                  memset(target_stx, 0, sizeof(*target_stx));
@@ -525,21 +553,21 @@
                  __put_user(major(st.st_dev), &target_stx->stx_dev_major);
                  __put_user(minor(st.st_dev), &target_stx->stx_dev_minor);
                  __put_user(st.st_ino, &target_stx->stx_ino);
-@@ -12667,5 +12723,5 @@
+@@ -12667,5 +12737,5 @@
          }
      case TARGET_NR_fchown:
 -        return get_errno(fchown(arg1, low2highuid(arg2), low2highgid(arg3)));
 +        return get_errno(iec_guest_fchownat(arg1, NULL, low2highuid(arg2), low2highgid(arg3), 0));
  #if defined(TARGET_NR_fchownat)
      case TARGET_NR_fchownat:
-@@ -12673,5 +12729,5 @@
+@@ -12673,5 +12743,5 @@
              return -TARGET_EFAULT;
 -        ret = get_errno(fchownat(arg1, p, low2highuid(arg3),
 +        ret = get_errno(iec_guest_fchownat(arg1, path(p), low2highuid(arg3),
                                   low2highgid(arg4), arg5));
          unlock_user(p, arg2, 0);
          return ret;
-@@ -13626,7 +13682,7 @@
+@@ -13626,7 +13696,7 @@
                  if (!(p = lock_user_string(arg2))) {
                      return -TARGET_EFAULT;
                  }
@@ -548,7 +576,7 @@
                  unlock_user(p, arg2, 0);
              }
          }
-@@ -13655,7 +13711,7 @@
+@@ -13655,7 +13725,7 @@
                  if (!p) {
                      return -TARGET_EFAULT;
                  }
@@ -557,7 +585,7 @@
                  unlock_user(p, arg2, 0);
              }
          }
-@@ -13693,7 +13749,7 @@
+@@ -13693,7 +13763,7 @@
      case TARGET_NR_inotify_rm_watch:
          return get_errno(inotify_rm_watch(arg1, arg2));
 

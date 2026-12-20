@@ -107,7 +107,7 @@ OBJDIR=generated/unstripped/obj
 SHIM_CFLAGS=(-fPIC -O2 -D_GNU_SOURCE -I "$ROOT" -I "$ROOT/common")
 echo "==> build IEC shims" >&2
 $CC $EXTRA "${SHIM_CFLAGS[@]}" -DINT_WARP -DIEC_SHIM_MERGED_OPEN \
-	-c "$ROOT/tty/shim.c" -o generated/iec_tty_shim.o
+	-DIEC_TTY_READ -c "$ROOT/tty/shim.c" -o generated/iec_tty_shim.o
 $CC $EXTRA "${SHIM_CFLAGS[@]}" -DINT_WARP -DIEC_SHIM_MERGED_OPEN \
 	-c "$ROOT/fs/shim.c" -o generated/iec_fs_shim.o
 $CC $EXTRA "${SHIM_CFLAGS[@]}" -DINT_WARP \
@@ -135,7 +135,7 @@ WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        openpty login_tty forkpty
        execve execv execvp execvpe execl execlp execle
        popen pclose system
-       exit)
+       exit read __read_chk)
 WRAP_FLAGS=()
 for name in "${WRAPS[@]}"; do
 	WRAP_FLAGS+=("-Wl,--wrap=$name")

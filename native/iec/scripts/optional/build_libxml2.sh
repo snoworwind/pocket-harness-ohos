@@ -34,7 +34,7 @@ if [ "$(cat "$STAMP" 2>/dev/null)" = "$LIBXML2_VER-no-reader" ] && [ -f "$IEC_DE
 	exit 0
 fi
 
-[ -f "$IEC_DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
+[ -f "$IEC_DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
 
 if [ ! -f "$SRC/configure" ]; then
 	mkdir -p "$SOURCE_CACHE"

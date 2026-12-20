@@ -48,7 +48,7 @@ fi
 make -C "$BLD" -j"$JOBS" less > "$IEC_ROOT/build/less-make.log" 2>&1 \
 	|| { tail -30 "$IEC_ROOT/build/less-make.log" >&2; iec_err "less build failed"; }
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 "$CLANG_DIR/llvm-objcopy" --redefine-sym main=iec_less_main \
 	"$BLD/main.o" "$BLD/less_main.o"
 

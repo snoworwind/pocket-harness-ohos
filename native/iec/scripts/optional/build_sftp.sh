@@ -67,7 +67,7 @@ make -j"${JOBS:-8}" SSH_PROGRAM=ssh sftp > "$WORK/make.log" 2>&1 \
 	|| { tail -30 "$WORK/make.log" >&2; iec_err "sftp build failed"; }
 [ -x sftp ] || iec_err "sftp was not built"
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 "$CLANG_DIR/llvm-objcopy" --redefine-sym main=iec_sftp_main sftp.o "$WORK/sftp_main.o"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat

@@ -28,6 +28,9 @@ wait "$deps" || { tail -40 /tmp/deps.log >&2; exit 1; }
 
 patch --batch --fuzz=0 -d "$src" -p1 <"$support/qemu.patch"
 cp "$support"/iec_*.[ch] "$src/linux-user/"
+build_id=$(bash "$scripts/lib/linuxuser-id.sh")
+printf '\n__attribute__((used, retain)) static const char iec_build_id[] = "%s";\n' \
+    "$build_id" >>"$src/linux-user/iec_linux.c"
 mkdir "$src/iec"
 cp -r "$scripts/../common" "$scripts/../fs" "$src/iec/"
 # Private names keep the shim separate from libc and QEMU's link-time guards.
@@ -54,6 +57,7 @@ ninja -j"$JOBS" "$so"
 wait "$host"
 "$CLANG_DIR/llvm-strip" -o "/out/$so" "$so"
 cd /out
+grep -aFq "$build_id" "$so" || { echo "Missing QEMU source ID" >&2; exit 1; }
 readelf -h "$so" | grep -E 'Machine: +AArch64'
 readelf -h "$so" | grep -E 'Type: +DYN'
 readelf -d "$so" | grep -E 'NEEDED|SONAME'

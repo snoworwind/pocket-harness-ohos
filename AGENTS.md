@@ -49,9 +49,9 @@ node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配
 全量 ARM64 构建优先使用 `bash scripts/build-all-native-linux.sh -j 4`（独立 Ubuntu 24.04 x86_64，安装系统依赖和第三方软件源，详见 [README](README.md#构建与签名)）。使用当前检出，不自动切分支；首次生成 `native/iec/scripts/env.sh`，已有手写配置需先备份移走。不要与单库构建并发写同一棵树。
 
 - 高并行实测：Windows + WSL2 Ubuntu + Docker（Ubuntu 24.04）。宿主机 CPU 为 16 核 32 线程，WSL2 可用 32 个逻辑处理器、15 GiB 内存和 19 GiB Swap。使用 `JOBS=24 NODE_JOBS=10 LO_JOBS=10 bash scripts/build-all-native-linux.sh --use-cn-mirror` 完成全量构建。不要叠加 `-j`，它会覆盖三个并行度设置。
-- 用 `--list-steps` 查阶段名。默认 `NATIVE_ROOT=/var/tmp/deepseek-harmony-native`，看 `logs/build-all/master.log`、同目录子日志及 `.build-all-state/*.done`。同版本同环境直接重跑；标记不追踪所有输入，换分支、工具链或 SDK 时用独立的干净工作副本和构建目录。`--from-step node --force` 从 node 起忽略阶段标记，不清空子项目缓存。`--only-step` 不会自动补前置依赖。
+- 用 `--list-steps` 查阶段名。默认 `NATIVE_ROOT=/var/tmp/deepseek-harmony-native`，看 `logs/build-all/master.log`、同目录子日志及 `.build-all-state/*.done`。同版本同环境直接重跑；`iec-tests` 运行宿主回归。命令库、QEMU、同步及打包阶段校验关键输入与产物摘要，标记不追踪所有输入，换分支、工具链或 SDK 时用独立的干净工作副本和构建目录。`--from-step node --force` 从 node 起忽略阶段标记，不清空子项目缓存。`--only-step` 不会自动补前置依赖。
 - LibreOffice 默认 `LO_WORK=/build/libreoffice`。已完成 configure 且源码、补丁和配置指纹相符时可续编；旧树无指纹或不匹配且已打补丁时，换新的 `--lo-work`，不要强行写标记。`--skip-libreoffice` 同时跳过 pack，不能作为发布验收。
-- `--refresh-ship-list` 会从完整引擎的 sdk/web dump 生成并自检 `scripts/engine-ship-files.txt`，仅在确认依赖变化时显式使用。不要手改清单或关闭审计。全量验收检查 21 个阶段标记、最后一次退出码及 `pack` 的运行时清单、双配置比对与发布审计日志；需要重新验收已有产物时用 `--only-step pack`。
+- `--refresh-ship-list` 会从完整引擎的 sdk/web dump 生成并自检 `scripts/engine-ship-files.txt`，仅在确认依赖变化时显式使用。不要手改清单或关闭审计。全量验收检查 22 个阶段标记、最后一次退出码及 `pack` 的运行时清单、双配置比对与发布审计日志；需要重新验收已有产物时用 `--only-step pack`。
 
 `native/iec` 的算法/服务端可在宿主测试；交叉编译需要 OHOS SDK 与构建根目录：把 `native/iec/scripts/env.sh.example` 复制为 `native/iec/scripts/env.sh`，按本机情况设置 `OHOS_SDK`、`NATIVE_BASE` 等路径。
 - **Node / 引擎版本唯一真源**：Node 版本以 `native/iec/scripts/lib/node-version.sh`（`NODE_VERSION`）为准，引擎版本以 `scripts/pack-native.sh`（`ENGINE_VERSION`）为准。若本机存在多套构建树（例如旧版 Node 与新版 Node 共存），重编 `libnode.so`、`pty.node`、`harmony_image.node` 或执行 `pack-native.sh` 前必须先核对 `NATIVE_ROOT`、`IEC_NODE_SRC`、`IEC_NODE_BUILD` 与当前 `NODE_VERSION` / `ENGINE_VERSION` 一致（相关脚本已内置版本强校验，不匹配会直接失败）。
@@ -59,7 +59,7 @@ node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配
 - **构建信息清理**：交叉编译必须保留 `IEC_PREFIX_MAP_FLAGS`（`-ffile-prefix-map=...`）将构建目录、SDK 路径与 `$HOME` 映射到 `/build/...`，避免把本机路径与用户名编进 `.so`；打包后必须通过 `npm run audit:release` 检查二进制字符串与 tar 归档元数据。
 
 - 从 Windows 仓库同步源码到 Linux 构建树时**必须转成 LF**；不要把 Windows 生成的 `build-cmake/` 带过去。
-- ARM64 默认内置 QEMU。`linuxuser` 阶段调用 `build_linuxuser.sh` 在全新 Docker 内构建。全量构建容器中没有 Docker 时，用 `LINUXUSER_PREBUILT` 指向外层隔离构建的库。`pack-native.sh` 对 ARM64 强制校验两个入口，含 `--partial`。详见 [Linux User](docs/LINUX-USER-MVP.md)。
+- ARM64 默认内置 QEMU。`linuxuser` 阶段调用 `build_linuxuser.sh` 在全新 Docker 内构建。全量构建容器中没有 Docker 时，用 `LINUXUSER_PREBUILT` 指向外层隔离构建的库。`pack-native.sh` 对 ARM64 强制校验 QEMU 两个入口及源码指纹，并检查 Node、Bash、Toybox、Python 的关键符号，含 `--partial`。详见 [Linux User](docs/LINUX-USER-MVP.md)。
 - 单个命令库：`bash native/iec/scripts/optional/build_<tool>.sh`（如 `build_git.sh`、`build_gitlfs.sh`、`build_gh.sh`、`build_python.sh`）；ripgrep 用 `bash scripts/rg/build-ripgrep.sh`，node-pty 用 `bash scripts/pty/build-node-pty.sh`。
   - `build_python.sh` 依赖宿主同版本 `python3.12`（系统默认非 3.12 时通过 `HOST_PYTHON=/path/to/python3.12` 指定）；它会自动按需调用 `build_libxslt.sh`（含 `build_libxml2.sh`）与 `build_pillow_deps.sh`，将 `lxml`、`Pillow` 静态编入 `libpython.so` 并打包 `python-docx`、`openpyxl`、`et_xmlfile`、`XlsxWriter`、`python-pptx`、`pypdf` 等到 `python-stdlib.tar`，无需单独运行子依赖脚本。若构建树位于 `/home/<user>/...`，注意 `IEC_OPENSSL_DIR` 需避开 `/home/*/build/openssl`（如设为 `/tmp/iec-openssl`），否则 `build_openssl.sh` 会判定嵌入了构建机路径。
 - 打包回仓库：`bash scripts/pack-native.sh`（缺库会失败；`--partial` 仅用于分阶段验证），它会把 `.so` 复制到 `entry/libs/<abi>/`、复制运行时归档并调用 `runtime-manifest.mjs sync`。

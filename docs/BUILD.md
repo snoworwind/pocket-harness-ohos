@@ -10,9 +10,11 @@
 bash scripts/build-all-native-linux.sh -j 4
 ```
 
-脚本按 21 个阶段构建 Node、原生插件、命令库、QEMU 及 LibreOffice，再打包到 `entry/libs/arm64-v8a/` 和 `entry/src/main/resources/rawfile/tools/`，检查清单、SDK/Web 引擎配置和发布资产。**不生成或签名 HAP**。在另一台机器构建 HAP 时，同步这两处的构建产物和生成的运行时清单，保留源码插件。
+脚本按 22 个阶段构建 Node、原生插件、命令库、QEMU 及 LibreOffice，再打包到 `entry/libs/arm64-v8a/` 和 `entry/src/main/resources/rawfile/tools/`，检查清单、SDK/Web 引擎配置和发布资产。**不生成或签名 HAP**。在另一台机器构建 HAP 时，同步这两处的构建产物和生成的运行时清单，保留源码插件。
 
-- `linuxuser` 阶段默认调用[独立 Docker 构建脚本](LINUX-USER-MVP.md#build-linuxuser)，需要可访问本地 Docker 和 SDK。全量构建容器无法启动 Docker 时，先在外层用同一 SDK 运行该脚本，复制生成的库到全量构建容器内，设置 `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`。两条路径都校验架构及两个入口。旧构建树可从 `--from-step linuxuser` 续跑。
+- `linuxuser` 阶段默认调用[独立 Docker 构建脚本](LINUX-USER-MVP.md#build-linuxuser)，需要可访问本地 Docker 和 SDK。全量构建容器无法启动 Docker 时，先在外层用同一 SDK 运行该脚本，复制生成的库到全量构建容器内，设置 `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`。两条路径都校验架构、两个入口及源码指纹。旧库缺少指纹时须重编。用 `LINUXUSER_TEST_ALPINE=1` 可在源码构建时强制执行扩展回归，详情见 [Linux User](LINUX-USER-MVP.md)。
+- `iec-tests` 在宿主 Node 就绪后运行终端、进程取消和会话测试，可用 `--only-step iec-tests` 单独复测。命令库、QEMU、同步及打包阶段按关键源码、构建参数和产物摘要续跑。旧时间戳会触发这些阶段重跑。更换 SDK 或工具链时仍需干净构建目录。`--from-step` 跳过此前阶段，升级旧树涉及多个库时应从头执行。
+- 同步及打包会检查 Node、Bash、Toybox 和 Python 的关键函数定义，包括信号转发、终端读取及 Python 压缩和数据库模块。缺失时请重编报错指向的库。
 - 网络受限时可加 `--use-cn-mirror`（LLVM、Go、Rustup；仍需访问 GitHub 和 npm）。可分别设置 `JOBS=8 NODE_JOBS=4 LO_JOBS=4` 代替 `-j 4`。
 - 中断后在同一环境重跑原命令。默认日志在 `/var/tmp/deepseek-harmony-native/logs/build-all/master.log`，LibreOffice 详细进度在 `/build/libreoffice/logs/make.log`。容器需保留自身及 `/build`、`/var/tmp` 数据。
 - `--list-steps` 列出阶段，`--only-step pack` 在已有完整产物上重新打包。若引擎清单因 npm 传递依赖变化而不匹配，优先还原依赖；确认接受变化后在原命令追加 `--refresh-ship-list`，检查 `git diff -- scripts/engine-ship-files.txt`。更多选项见 `--help`。

@@ -22,6 +22,7 @@ private:
     bool onExecute(const Packet& req, Reply& reply);
     bool onWait(const Packet& req, Reply& reply);
     bool onSignal(const Packet& req, Reply& reply);
+    bool onKillStandin(const Packet& req, Reply& reply);
     bool onPtySignal(const Packet& req, Reply& reply);
     bool onPtyPgrp(const Packet& req, Reply& reply);
 

@@ -177,6 +177,8 @@ add_library(iec_preload SHARED
 
 target_include_directories(iec_preload PRIVATE ${IEC_INCLUDES})
 target_compile_definitions(iec_preload PRIVATE
+    IEC_KILL_STANDIN
+    IEC_TTY_READ
     INT_PRELOAD
     IEC_SHIM_MERGED_OPEN
     _GNU_SOURCE)

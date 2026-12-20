@@ -168,19 +168,21 @@ fi
 iec_log "host python = $HOST_PY ($("$HOST_PY" -V 2>&1))"
 
 # ── 1. static dependencies ────────────────────────────────────────────────
-[ -f "$IEC_DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
+[ -f "$IEC_DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
 # _bz2 and the static extension build both need libbz2.a + bzlib.h in the
 # dependency prefix. Without it CPython silently drops _bz2 and `import bz2`
 # fails on the device.
 [ -f "$IEC_DEPS_LIB/libbz2.a" ] && [ -f "$IEC_DEPS_INC/bzlib.h" ] \
-	|| "$IEC_ROOT/scripts/optional/build_bzip2.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_bzip2.sh"
+[ -f "$IEC_DEPS_LIB/liblzma.a" ] && [ -f "$IEC_DEPS_INC/lzma.h" ] \
+	|| bash "$IEC_ROOT/scripts/optional/build_xz.sh"
 [ -f "$IEC_DEPS_LIB/libsqlite3.a" ] && [ -f "$IEC_DEPS_INC/sqlite3.h" ] \
-	|| "$IEC_ROOT/scripts/optional/build_sqlite3.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_sqlite3.sh"
 OPENSSL_DIR="${OPENSSL_DIR:-$IEC_OPENSSL_DIR}"
-[ -f "$OPENSSL_DIR/lib/libssl.a" ] || "$IEC_ROOT/scripts/optional/build_openssl.sh"
-"$IEC_ROOT/scripts/optional/build_libxslt.sh"
+[ -f "$OPENSSL_DIR/lib/libssl.a" ] || bash "$IEC_ROOT/scripts/optional/build_openssl.sh"
+bash "$IEC_ROOT/scripts/optional/build_libxslt.sh"
 [ -f "$IEC_DEPS_LIB/libjpeg.a" ] && [ -f "$IEC_DEPS_LIB/libwebp.a" ] && [ -f "$IEC_DEPS_LIB/libfreetype.a" ] \
-	|| "$IEC_ROOT/scripts/optional/build_pillow_deps.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_pillow_deps.sh"
 
 FFI_LIB_DIR="$IEC_DEPS_LIB"
 FFI_INC_DIR="$IEC_DEPS_INC"
@@ -418,6 +420,8 @@ fi
 # it must not produce a package we then ship. See docs/BINARY-FIX-REMAINING.md.
 grep -qE '^_bz2 ' "$BLD/Modules/Setup.stdlib" \
 	|| iec_err "_bz2 was not detected; check $IEC_DEPS_INC/bzlib.h and $IEC_DEPS_LIB/libbz2.a"
+grep -qE '^_lzma ' "$BLD/Modules/Setup.stdlib" \
+	|| iec_err "_lzma was not detected; check liblzma and rerun with PY_RECONFIGURE=1"
 grep -qE '^_sqlite3 ' "$BLD/Modules/Setup.stdlib" \
 	|| iec_err "_sqlite3 was not detected; check $IEC_DEPS_INC/sqlite3.h and $IEC_DEPS_LIB/libsqlite3.a"
 
@@ -466,10 +470,10 @@ LINK_CMD="$(printf '%s' "$LINK_CMD" | sed -E "s#-o (\./)?python(\.exe)?#-shared 
 
 SHIM_CFLAGS=(-O2 -fPIC -ffile-prefix-map="$IEC_ROOT=." -DINT_WARP -D_GNU_SOURCE
 	-I "$IEC_ROOT" -I "$IEC_ROOT/common")
-$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
+$CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_TTY_READ -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN \
 	-c "$IEC_ROOT/fs/shim.c" -o "$BUILD/iec_fs_shim.o"
-$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/exec/shim.c" -o "$BUILD/iec_exec_shim.o"
+$CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_KILL_STANDIN -c "$IEC_ROOT/exec/shim.c" -o "$BUILD/iec_exec_shim.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/common/rpc.c" -o "$BUILD/iec_rpc.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/common/sock_client.c" -o "$BUILD/iec_sock_client.o"
 $CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/compat/exit_wrap.c" -o "$BUILD/iec_exit_wrap.o"
@@ -492,8 +496,8 @@ WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
 	close dup dup2 dup3 fcntl ioctl isatty ttyname ttyname_r
 	tcgetattr tcsetattr tcgetpgrp tcsetpgrp getpt grantpt unlockpt ptsname
 	openpty login_tty forkpty
-	execve execv execvp execvpe execl execlp execle
-	exit)
+	execve execv execvp execvpe execl execlp execle kill
+	exit read __read_chk)
 WRAP_FLAGS=()
 for name in "${WRAPS[@]}"; do
 	WRAP_FLAGS+=("-Wl,--wrap=$name")

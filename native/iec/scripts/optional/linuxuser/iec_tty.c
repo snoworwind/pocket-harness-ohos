@@ -1,6 +1,7 @@
 /* QEMU converts pointers, flags and byte order before calling this adapter.
  * Guest close/dup bypass the preload shim, so never cache a tty by fd number. */
 #include "iec_guest.h"
+#include "tty_eof.h"
 #include "constant.h"
 #include "rpc.h"
 #include "sock_operation.h"
@@ -9,6 +10,11 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+
+int iec_guest_eof(int fd)
+{
+    return iec_slave_eof(fd);
+}
 
 static int tty_id(int fd, uint8_t *req)
 {

@@ -30,7 +30,7 @@ RANLIB="${RANLIB:-$CLANG_DIR/llvm-ranlib}"
 AT_HOST="${AT_HOST:-aarch64-linux-musl}"
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT"
 
-"$IEC_ROOT/scripts/optional/build_libxml2.sh"
+bash "$IEC_ROOT/scripts/optional/build_libxml2.sh"
 STAMP="$IEC_DEPS_LIB/.xslt-build"
 CONFIG="$LIBXSLT_VER-mr77-$(cat "$IEC_DEPS_LIB/.xml2-build")"
 if [ "$(cat "$STAMP" 2>/dev/null)" = "$CONFIG" ] && [ -f "$IEC_DEPS_LIB/libxslt.a" ] && [ -f "$IEC_DEPS_LIB/libexslt.a" ] && [ -f "$IEC_DEPS_INC/libxslt/xslt.h" ]; then

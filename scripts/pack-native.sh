@@ -46,6 +46,9 @@ if [ "$LIB_ARCH" = arm64-v8a ]; then
   # QEMU is used both by the linux launcher and by direct ELF dispatch.
   # Validate it before removing the previous output, even for --partial.
   bash "$PROJECT/scripts/check-linuxuser.sh" "$LIB_SRC/libqemu-aarch64.so" "${READELF[@]}"
+  fallback=""
+  if [[ $PARTIAL == 1 ]]; then fallback="$PROJECT/entry/libs/$LIB_ARCH"; fi
+  bash "$PROJECT/scripts/check-iec-libs.sh" "$LIB_SRC" "$fallback" "${READELF[@]}"
   if [ -z "${LO_WORK:-}" ]; then
     if [ -d /build/libreoffice ] || [ ! -d "$HOME/lo-ohos" ]; then
       LO_WORK=/build/libreoffice
@@ -472,7 +475,7 @@ if [ -f "$PYTHON_STDLIB_SRC" ]; then
         || fail "libpython.so 的 _PyImport_Inittab 缺少必需内置模块登记（请用 PY_RECONFIGURE=1 重编 build_python.sh）"
 import subprocess, sys
 so, has_lxml, has_pil, readelf_cmd = sys.argv[1], sys.argv[2] == "1", sys.argv[3] == "1", sys.argv[5:]
-required = ["PyInit__bz2", "PyInit__sqlite3"]
+required = ["PyInit__bz2", "PyInit__sqlite3", "PyInit__lzma"]
 required.extend("PyInit_" + mod.rsplit(".", 1)[-1] for mod in sys.argv[4].split())
 if has_lxml:
     required.append("PyInit_etree")

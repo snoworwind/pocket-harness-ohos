@@ -20,6 +20,8 @@
 #   ./build-all-native-linux.sh --from-step node      # 从指定阶段起继续/重跑（配合 --force 可强制重跑）
 #   ./build-all-native-linux.sh --only-step rust-tools # 仅运行单个阶段（自动忽略该阶段 .done）
 #   LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so   # 容器内无 Docker 时传入外部隔离构建的库
+#   LINUXUSER_TEST_ALPINE=1 bash scripts/build-all-native-linux.sh --only-step linuxuser
+#   bash scripts/build-all-native-linux.sh --only-step iec-tests  # 宿主终端、子进程和取消回归
 #   ./build-all-native-linux.sh --force               # 忽略已完成标记强制重跑
 # ==============================================================================
 set -euo pipefail
@@ -65,6 +67,7 @@ ALL_STEPS=(
   sys-deps
   python312
   node-host
+  iec-tests
   llvm22
   ohos-sdk
   rust-toolchain
@@ -209,6 +212,28 @@ if [[ "$USE_CN_MIRROR" -eq 1 ]]; then
   export RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-https://rsproxy.cn/rustup}"
 fi
 
+# An explicit test request must not silently select a prebuilt or skip linuxuser.
+case "${LINUXUSER_TEST_ALPINE:-0}" in
+  0) ;;
+  1)
+    [[ -z ${LINUXUSER_PREBUILT:-} ]] || die "LINUXUSER_TEST_ALPINE=1 需要源码构建，请取消 LINUXUSER_PREBUILT，或在外层隔离构建时运行扩展回归"
+    [[ -z $ONLY_STEP || $ONLY_STEP == linuxuser ]] || die "扩展回归要求选择 linuxuser 阶段"
+    case "$FROM_STEP" in sync-libs|libreoffice|pack) die "--from-step 跳过了请求的 linuxuser 扩展回归" ;; esac
+    ;;
+  *) die "LINUXUSER_TEST_ALPINE 只接受 0 或 1" ;;
+esac
+
+stage_key() {
+  local name=$1 fn=$2
+  case "$name" in
+    iec-tests|node|addons|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser|sync-libs|pack)
+      NATIVE_ROOT="$NATIVE_ROOT" OHOS_SDK="$OHOS_SDK" LO_WORK="$LO_WORK" \
+        python3 "$PROJECT/scripts/native-build-key.py" "$name" "$(declare -f "$fn" export_build_env)"
+      ;;
+    *) echo legacy ;;
+  esac
+}
+
 # ── 阶段调度器（支持断点续跑，被 skip 的阶段绝不写 .done）────────────────────
 run_step() {
   local name="$1"
@@ -242,9 +267,16 @@ run_step() {
     fi
   fi
 
-  if [[ "$FORCE_REBUILD" -eq 0 && -s "$stamp" && -z "$ONLY_STEP" && !( "$name" == pack && "$REFRESH_SHIP_LIST" == 1 ) ]]; then
-    ok "跳过已完成阶段: $name（使用 --force 或删除 $stamp 可重跑）"
-    return 0
+  local key
+  if [[ "$FORCE_REBUILD" -eq 0 && -s "$stamp" && -z "$ONLY_STEP" &&
+        !( "$name" == pack && "$REFRESH_SHIP_LIST" == 1 ) &&
+        !( "$name" == linuxuser && ${LINUXUSER_TEST_ALPINE:-0} == 1 ) ]]; then
+    key=$(stage_key "$name" "$fn")
+    if [[ "$key" == legacy || "$key" == "$(cat "$stamp")" ]]; then
+      ok "跳过已完成阶段: $name（使用 --force 可重跑）"
+      return 0
+    fi
+    log "$name 输入或产物已变化，重新执行"
   fi
 
   # 重跑失败时不能沿用旧的成功标记；打包依赖所有编译结果。
@@ -258,7 +290,9 @@ run_step() {
   start_ts="$(date +%s)"
   "$fn"
   local elapsed=$(( $(date +%s) - start_ts ))
-  date -Iseconds > "$stamp"
+  key=$(stage_key "$name" "$fn")
+  if [[ "$key" == legacy ]]; then key=$(date -Iseconds); fi
+  printf '%s\n' "$key" > "$stamp"
   ok "阶段完成: $name（耗时 ${elapsed}s）"
 }
 
@@ -417,6 +451,12 @@ step_node_host() {
   curl -fsSL https://deb.nodesource.com/setup_22.x | ${SUDO:+$SUDO -E} bash -
   DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y nodejs
   ok "宿主机 Node.js 已安装: $(node -v) / npm $(npm -v)"
+}
+
+step_iec_tests() {
+  command -v node >/dev/null || die "IEC 回归需要 Node，请先执行 node-host"
+  run_logged iec-native-host bash "$PROJECT/native/iec/scripts/test_iec_native_host.sh" || die "IEC 宿主回归失败"
+  run_logged iec-exec-session bash "$PROJECT/native/iec/scripts/test_exec_session.sh" || die "IEC 会话回归失败"
 }
 
 step_llvm22() {
@@ -816,12 +856,12 @@ step_linuxuser() {
   if [[ -z "$lib" ]]; then
     command -v docker >/dev/null || die "请在外层运行 build_linuxuser.sh 并通过 LINUXUSER_PREBUILT 传入 libqemu-aarch64.so，详见 docs/BUILD.md"
     out=$(mktemp -d "$NATIVE_ROOT/linuxuser.XXXXXXXX")
-    run_logged build-linuxuser env LINUXUSER_OUT="$out" \
+    run_logged build-linuxuser env LINUXUSER_OUT="$out" LINUXUSER_TEST_ALPINE="${LINUXUSER_TEST_ALPINE:-0}" \
       bash "$PROJECT/native/iec/scripts/optional/build_linuxuser.sh" || die "QEMU 隔离构建失败"
     lib="$out/libqemu-aarch64.so"
   fi
   bash "$PROJECT/scripts/check-linuxuser.sh" "$lib" readelf
-  install -Dm644 "$lib" "$dest"
+  if [[ ! "$lib" -ef "$dest" ]]; then install -Dm644 "$lib" "$dest"; fi
 }
 
 step_sync_libs() {
@@ -865,6 +905,8 @@ step_sync_libs() {
   if [[ "${#missing[@]}" -gt 0 ]]; then
     die "同步后仍缺少原生库: ${missing[*]}"
   fi
+  bash "$PROJECT/scripts/check-iec-libs.sh" "$dest_libs" "" readelf
+  bash "$PROJECT/scripts/check-linuxuser.sh" "$dest_libs/libqemu-aarch64.so" readelf
   ok "全部 ${#expected_libs[@]} 个核心/命令行原生库已汇集至 $dest_libs"
 }
 

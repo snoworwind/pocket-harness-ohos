@@ -14,3 +14,5 @@ symbols=$("$@" -W --dyn-syms "$lib") || fail "无法读取动态符号"
 for entry in qemu_entry iec_linux_main; do
   grep -E "FUNC +GLOBAL +DEFAULT +[0-9]+ +$entry$" <<<"$symbols" >/dev/null || fail "缺少 $entry"
 done
+id=$(bash "$(dirname "$0")/../native/iec/scripts/lib/linuxuser-id.sh")
+grep -aFq "$id" "$lib" || fail "源码指纹缺失或不匹配（QEMU 版本、补丁或 IEC 适配已变化）"

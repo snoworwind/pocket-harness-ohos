@@ -48,11 +48,49 @@ SSL_CERT_FILE="$base/etc/ssl/certs/ca-certificates.crt" \
 
 - `--link-root` 与 **apk 的** `--root` 指向同一目录。包内 `/bin/busybox` 等绝对链接目标按该目录解析。升级、修复和审计时沿用这两个参数。
 - `--map-root-owner` 将包的 root 属主映射到应用用户和组，不授予 root 权限。核对退出码、错误输出、实际文件和链接。运行装好的工具时换用 `linux --root "$sdk"`。
+- 离线安装后保留原包和对应的签名索引。首次直接切在线仓库执行 `fix` 可能丢失包记录。只读查询沿用目标目录参数，省略 `--initdb` 和 `--no-scripts`。
+- 逐项查看 `apk audit --system --details` 输出。apk-tools 2.14 的 `x` 表示扩展属性差异，另加 `--check-permissions` 核对权限和属主。保留系统安全属性。
+
+### 离线修复 Alpine 的 /bin/sh
+
+在独立副本上操作。把 `$sdk` 指向副本，`$index` 指向对应版本 main/aarch64 的原始签名 APKINDEX.tar.gz，`$package` 指向索引中与已安装版本一致的 busybox-binsh-版本.apk，均用绝对路径。为 apk 同时准备架构目录和 noarch 包路径。若数据库已缺记录，在新副本中把下面首次查询和 fix 两行换成 `repair_apk --no-scripts add "$package"`。
+
+```sh
+(
+  set -eu
+  localrepo=$(mktemp -d "$PWD/apk-repair.XXXXXX")
+  mkdir "$localrepo/aarch64" "$localrepo/noarch"
+  cp "$index" "$localrepo/aarch64/APKINDEX.tar.gz"
+  cp "$package" "$localrepo/aarch64/"
+  cp "$package" "$localrepo/noarch/"
+  repair_apk() {
+    linux --root "$base" --link-root "$sdk" --map-root-owner "$base/sbin/apk" \
+      --root "$sdk" --keys-dir "$base/etc/apk/keys" --no-network \
+      --repository "$localrepo" "$@"
+  }
+  repair_apk verify "$package"
+  repair_apk info -e busybox-binsh
+  repair_apk --no-scripts fix --reinstall busybox-binsh
+  repair_apk info -e busybox-binsh
+  linux --root "$sdk" "$sdk/bin/sh" -c "echo shell-ok"
+)
+```
+
+确认包记录存在且输出 `shell-ok`，再使用副本。失败时保留原目录。
 
 ## 子进程与环境
 
 - 客户程序访问 `/bin/sh`、`/usr/bin/env` 时，分别在 `DIR/bin/sh`、`DIR/usr/bin/env` 准备配套的 ARM64 ELF 或指向它的相对链接。Make 配方需要 Shell 时也可用 `make SHELL="$PWD/tools/sh"` 指定可用的 Linux Shell。
 - Linux 版 Node 或 Python 受到宿主配置干扰时，用 `linux --clean-env --root DIR ./program`。仅本次启动移除 `NODE_OPTIONS`、`NODE_PATH`、`PYTHONHOME`、`PYTHONPATH`，保留 `PATH` 和 IEC 通信配置。检查进程最终退出码。若 `node --jitless` 的 Fetch 报缺少 WebAssembly，可改用 `node:http` 或 `node:https`。
+
+优先用内置原生 npm。必须用 Alpine Node 安装无依赖的本地包时，在项目目录用独立 HOME，关闭脚本、命令链接和联网操作。需要安装脚本或 CLI 链接的包不适用。
+
+```sh
+npmhome=$(mktemp -d "$PWD/npm-home.XXXXXX") &&
+HOME="$npmhome" linux --clean-env --root "$sdk" "$sdk/usr/bin/node" --jitless \
+  "$sdk/usr/lib/node_modules/npm/bin/npm-cli.js" install --offline --ignore-scripts \
+  --no-bin-links --no-audit --no-fund ./answer.tgz
+```
 
 ## 排查失败
 

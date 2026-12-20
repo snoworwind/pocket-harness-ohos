@@ -76,13 +76,13 @@ NM="${NM:-$CLANG_DIR/llvm-nm}"
 READELF="${READELF:-$CLANG_DIR/llvm-readelf}"
 PREFIX_MAP_FLAGS=(-ffile-prefix-map="$IEC_ROOT=/iec" -ffile-prefix-map="$SRC=/src" -ffile-prefix-map="$BUILD=/build")
 
-[ -f "$IEC_DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
+[ -f "$IEC_DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
 [ -f "$IEC_DEPS_LIB/libbz2.a" ] && [ -f "$IEC_DEPS_INC/bzlib.h" ] \
-	|| "$IEC_ROOT/scripts/optional/build_bzip2.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_bzip2.sh"
 [ -f "$IEC_DEPS_LIB/liblzma.a" ] && [ -f "$IEC_DEPS_INC/lzma.h" ] \
-	|| "$IEC_ROOT/scripts/optional/build_xz.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_xz.sh"
 [ -f "$IEC_DEPS_LIB/libzstd.a" ] && [ -f "$IEC_DEPS_INC/zstd.h" ] \
-	|| "$IEC_ROOT/scripts/optional/build_zstd.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_zstd.sh"
 # Static codec libraries linked into libarchive.a's consumers (and into the
 # shared libarchive.so.13 used by unpackResource()).
 CODEC_LIBS=("$IEC_DEPS_LIB/libz.a" "$IEC_DEPS_LIB/libbz2.a"

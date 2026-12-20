@@ -23,6 +23,7 @@
 #include <atomic>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "caps.h"
@@ -51,6 +52,9 @@ struct ProcessInfo {
     pid_t       pid = 0;
     pid_t       parent_pid = 0;
     pid_t       standin_pid = 0;
+    unsigned long long standin_ticks = 0;
+    int64_t     check_owner_ms = 0;
+    int         launch_fd = -1;
     PrimaryLaunchKind prikind = PrimaryLaunchKind::kAuto;
     LaunchKind  kind = LaunchKind::kAuto; // todo: seckind
     std::string cmd;
@@ -626,14 +630,17 @@ static void UnrecordJobGroup(pid_t pid) {
 
 static std::unordered_map<pid_t, unsigned long long> g_proc_start_ticks;
 
-static unsigned long long ReadProcStartTime(pid_t pid) {
+static unsigned long long ReadProcStartTime(pid_t pid, char* state = nullptr,
+                                            pid_t* parent = nullptr) {
     if (pid <= 0) return 0;
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
-    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd;
+    do { fd = open(path, O_RDONLY | O_CLOEXEC); } while (fd < 0 && errno == EINTR);
     if (fd < 0) return 0;
     char buf[1024];
-    const ssize_t n = read(fd, buf, sizeof buf - 1);
+    ssize_t n;
+    do { n = read(fd, buf, sizeof buf - 1); } while (n < 0 && errno == EINTR);
     close(fd);
     if (n <= 0) return 0;
     buf[n] = '\0';
@@ -643,13 +650,24 @@ static unsigned long long ReadProcStartTime(pid_t pid) {
     for (int field = 3; field <= 22; ++field) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p) return 0;
+        if (field == 3 && state) *state = *p;
+        if (field == 4 && parent) *parent = static_cast<pid_t>(strtol(p, nullptr, 10));
         if (field == 22) return strtoull(p, nullptr, 10);
         while (*p && *p != ' ' && *p != '\t') p++;
     }
     return 0;
 }
 
-static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
+// A zombie still answers kill(pid, 0). Do not treat transient procfs errors
+// as proof of death, or a busy device could lose unrelated live commands.
+static bool OwnerGone(pid_t pid, unsigned long long start) {
+    char state = 0;
+    const auto current = ReadProcStartTime(pid, &state);
+    if (!current) return kill(pid, 0) < 0 && errno == ESRCH;
+    return state == 'Z' || state == 'X' || (start && start != current);
+}
+
+static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why, int* launch_fd) {
     // The launcher may name the relationship it needs; 0 leaves the choice here.
     if (kind == LaunchKind::kSo) {
         SoLauncher launcher;
@@ -717,15 +735,27 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
             exec_envp_ptrs.push_back(nullptr);
         }
 
+        // Older shims close the Popen error pipe before installing handlers.
+        // Their first OP_WAIT is the first positive proof that they survived
+        // that window. Block only synchronous exec children, never sessions.
+        int gate[2] = {-1, -1};
+        if (launch_fd && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, gate) < 0) {
+            if (why) *why = "cannot create exec startup gate";
+            return -1;
+        }
         const pid_t parent_pid = getpid();
         pid_t pid = fork();
         if (pid < 0) {
             const int err = errno;
+            if (launch_fd) { close(gate[0]); close(gate[1]); }
             Logger::GetInstance()->LogE("[exec] fork failed: %s", strerror(err));
             if (why) *why = "fork failed: " + std::string(strerror(err));
             return -1;
         }
-        if (pid != 0) return pid;
+        if (pid != 0) {
+            if (launch_fd) { close(gate[0]); *launch_fd = gate[1]; }
+            return pid;
+        }
 
         // The application dying must end this program, whether it is the shell or
         // one command in it. The death signal is the immediate answer; the janitor
@@ -743,6 +773,14 @@ static pid_t StartChild(SpawnRequest* req, LaunchKind kind, std::string* why) {
         if (req->controlling_tty) setsid();
         else setpgid(0, 0);
 
+        if (launch_fd) {
+            close(gate[1]);
+            char go;
+            ssize_t n;
+            do { n = read(gate[0], &go, 1); } while (n < 0 && errno == EINTR);
+            close(gate[0]);
+            if (n != 1) _exit(kExecFailedExit);
+        }
         if (!InstallInheritedFds(*req)) {
             static const char msg[] = "[exec] inherited fd setup failed\n";
             if (write(STDERR_FILENO, msg, sizeof msg - 1)) {}
@@ -843,8 +881,21 @@ SpawnResult Spawn(SpawnRequest req) {
         return res;
     }
 
+    // Only a synchronous exec shim is a stand-in. A session client can
+    // legitimately leave after dispatch and must not own the task lifetime.
+    const bool watch = req.sync_wait && req.caller_pid > 1 && req.caller_pid != getpid();
+    const auto owner_ticks = watch ? ReadProcStartTime(req.caller_pid) : 0;
+    if (watch && OwnerGone(req.caller_pid, owner_ticks)) {
+        res.error_code = ESRCH;
+        res.error = "exec caller exited before launch";
+        return res;
+    }
     std::string start_error;
-    const pid_t pid = StartChild(&req, res.kind, &start_error);
+    int launch_fd = -1;
+    // The host's plain execve route also serves fire-and-forget RPC users
+    // that never collect OP_WAIT. Only IEC-loaded images need this barrier.
+    const bool gate = watch && res.kind != LaunchKind::kExec;
+    const pid_t pid = StartChild(&req, res.kind, &start_error, gate ? &launch_fd : nullptr);
     if (pid < 0) {
         res.error = start_error.empty() ? ("cannot start " + req.path) : start_error;
         return res;
@@ -858,6 +909,9 @@ SpawnResult Spawn(SpawnRequest req) {
     // "who forked this", and nothing here asks that question.
     info.parent_pid = ParentPidFor(req);
     info.standin_pid = req.caller_pid;
+    info.standin_ticks = owner_ticks;
+    info.launch_fd = launch_fd;
+    info.check_owner_ms = watch ? NowMillis() : 0;
     info.kind = res.kind;
     info.prikind = req.prikind;
     info.cmd = req.path;
@@ -872,32 +926,84 @@ SpawnResult Spawn(SpawnRequest req) {
     // lead a group: the group form then answers ESRCH and nothing is killed.
     RecordJobGroup(info.pid);
 
-    // sync_wait is still not honoured here: this call returns to the client as soon
-    // as the fork is done. The waiting is done by the client, which polls OP_WAIT
-    // for this pid once it has the reply. The entry above starts out alive, and its
-    // exit is filled in later -- by the reaper in onTick(), or by onWait() for a
-    // client that is polling harder than the event loop passes.
+    // The synchronous shim polls OP_WAIT after dispatch.
     res.pid = pid;
     return res;
 }
 
-// Ends a child this server started, gently first and with SIGKILL if it is still
-// there 800 ms later. Nothing calls it: the signal a stand-in forwards now goes
-// straight out through kill() in onSignal() below, because there is nothing to
-// escalate to -- the signal has already been chosen by whoever sent it. It is
-// left here as the place a policy would go if one is ever wanted (a deadline on
-// a child that ignored what it was sent, say).
-void Terminate(pid_t pid) {
-    if (pid <= 0) return;
-    const unsigned long long start_ticks = ReadProcStartTime(pid);
-    if (start_ticks == 0) return;
-    kill(pid, SIGTERM);
-    std::thread([pid, start_ticks]() {
-        usleep(800 * 1000);
-        if (ReadProcStartTime(pid) == start_ticks && kill(pid, 0) == 0) {
-            kill(pid, SIGKILL);
+// Native fork/setsid children are invisible to procmap. Snapshot ancestry
+// before TERM can orphan them. An IEC exec is a kernel sibling, so use its
+// live stand-in as the parent edge. Never select by cwd, user or job prefix.
+struct ProcessStamp {
+    pid_t pid;
+    unsigned long long ticks;
+};
+
+struct CancelDeadline {
+    unsigned long long ticks = 0;
+    int64_t due = 0;
+};
+static std::unordered_map<pid_t, CancelDeadline> orphan_deadlines;
+
+static void CancelDescendants(const std::vector<pid_t>& roots, int sig, int64_t due) {
+    std::vector<ProcessStamp> tree;
+    std::unordered_set<pid_t> seen;
+    for (pid_t root : roots) {
+        const auto stamp = g_proc_start_ticks.find(root);
+        if (root <= 1 || root == getpid() || stamp == g_proc_start_ticks.end() ||
+            !stamp->second || ReadProcStartTime(root) != stamp->second) continue;
+        if (seen.insert(root).second) tree.push_back({root, stamp->second});
+    }
+    const size_t root_count = tree.size();
+    if (!root_count) return;
+    const auto groups = seen;
+    DIR* dir = opendir("/proc");
+    if (!dir) return;
+    std::unordered_multimap<pid_t, ProcessStamp> children;
+    while (auto* entry = readdir(dir)) {
+        char* end = nullptr;
+        const long value = strtol(entry->d_name, &end, 10);
+        if (*end || value <= 1 || value == getpid() || groups.count(value)) continue;
+        const pid_t pid = static_cast<pid_t>(value);
+        pid_t parent = 0;
+        const auto ticks = ReadProcStartTime(pid, nullptr, &parent);
+        if (!ticks || parent <= 0) continue;
+        if (parent == getpid()) {
+            const auto it = procmap.find(pid);
+            if (it == procmap.end() || !it->second.alive || !it->second.check_owner_ms ||
+                !it->second.standin_ticks ||
+                ReadProcStartTime(it->second.standin_pid) != it->second.standin_ticks) continue;
+            parent = it->second.standin_pid;
         }
-    }).detach();
+        children.emplace(parent, ProcessStamp{pid, ticks});
+    }
+    closedir(dir);
+    for (size_t i = 0; i < tree.size(); ++i) {
+        const auto node = tree[i];
+        if (ReadProcStartTime(node.pid) != node.ticks) continue;
+        const auto range = children.equal_range(node.pid);
+        for (auto it = range.first; it != range.second; ++it)
+            if (it->second.ticks >= node.ticks && seen.insert(it->second.pid).second)
+                tree.push_back(it->second);
+    }
+    // Children in the original group receive its signal below. Keep the
+    // identities of descendants even if the parent exits during the grace.
+    for (size_t i = root_count; i < tree.size(); ++i) {
+        const auto child = tree[i];
+        if (ReadProcStartTime(child.pid) != child.ticks) continue;
+        if (sig == SIGTERM && due) {
+            auto& pending = orphan_deadlines[child.pid];
+            if (pending.ticks != child.ticks || pending.due > due)
+                pending = {child.ticks, due};
+        }
+        // A synchronous IEC worker gets TERM through its stand-in. Sending
+        // it here too can run a shell's cleanup trap twice. SIGKILL cannot
+        // be forwarded, so it must always reach the worker directly.
+        const auto it = procmap.find(child.pid);
+        if (sig == SIGTERM && it != procmap.end() && it->second.alive &&
+            it->second.check_owner_ms && seen.count(it->second.standin_pid)) continue;
+        if (!groups.count(getpgid(child.pid))) kill(child.pid, sig);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -972,6 +1078,7 @@ ExecServer::ExecServer(const std::string& path) : SockServer(path) {
     registerHandler(OP_EXECUTE,    std::bind(&ExecServer::onExecute,    this, _1, _2));
     registerHandler(OP_WAIT,       std::bind(&ExecServer::onWait,       this, _1, _2));
     registerHandler(OP_SIGNAL,     std::bind(&ExecServer::onSignal,     this, _1, _2));
+    registerHandler(OP_KILL_STANDIN, std::bind(&ExecServer::onKillStandin, this, _1, _2));
     registerHandler(OP_PTY_SIGNAL, std::bind(&ExecServer::onPtySignal, this, _1, _2));
     registerHandler(OP_PTY_PGRP,   std::bind(&ExecServer::onPtyPgrp,   this, _1, _2));
     registerHandler(OP_TERMINATE_JOB,
@@ -986,6 +1093,7 @@ ExecServer::ExecServer(const std::string& path) : SockServer(path) {
 // child before anybody asked about it, and onWait() reaps one on demand because a
 // client is waiting for it. Both have to leave the entry saying the same thing.
 static void RecordExit(ProcessInfo& info, int status) {
+    if (info.launch_fd >= 0) { close(info.launch_fd); info.launch_fd = -1; }
     info.alive = false;
     // The raw word, which is what OP_WAIT hands back: it is the only form that
     // still says whether the child exited or was killed by a signal.
@@ -1033,21 +1141,43 @@ static void DrainNativeExits() {
 // that is not in procmap is skipped for the same reason rather than treated as an
 // error.
 //
-// One ending this hook does not catch: a stand-in killed outright, with SIGKILL or
-// by the machine going down. No handler runs in the client for SIGKILL, so nothing
-// is ever asked of this server and the child stays here as a live entry with
-// nobody left to collect it. What it would take is a check in this same loop --
-// the only place with the whole table in hand -- that drops the children of a
-// client that is gone: for every entry still alive, test whether the client that
-// asked for it is still there, and end the child if not. The pid to test is
-// ProcessInfo::standin_pid, which Spawn() fills from SpawnRequest::caller_pid, and
-// the request carries it now. Not implemented.
+// SIGKILL cannot be forwarded. Watch the kernel identity of each exec
+// stand-in even if it died before the first OP_WAIT.
 void ExecServer::onTick() {
     // Native child processes are not this process's children, so waitpid() below
     // never reports them; their endings arrive through the platform's callback and
     // are folded into the same table here.
     DrainNativeExits();
     PruneProcMap();
+
+    const int64_t tick = NowMillis();
+    poll_timeout_ms_ = 500;
+    std::vector<pid_t> abandoned;
+    for (auto& item : procmap) {
+        auto& process = item.second;
+        if (!process.alive || !process.check_owner_ms) continue;
+        // Stand-ins poll every 50 ms. If polling stops, don't sleep for
+        // the ordinary 500 ms idle interval before checking for SIGKILL.
+        poll_timeout_ms_ = 60;
+        if (tick < process.check_owner_ms) continue;
+        process.check_owner_ms = tick + 60;
+        if (!OwnerGone(process.standin_pid, process.standin_ticks)) continue;
+        const auto stamp = g_proc_start_ticks.find(process.pid);
+        if (stamp == g_proc_start_ticks.end() || !stamp->second ||
+            ReadProcStartTime(process.pid) != stamp->second) continue;
+        abandoned.push_back(process.pid);
+    }
+    if (!abandoned.empty()) {
+        CancelDescendants(abandoned, SIGKILL, 0);
+        SignalPids(abandoned, SIGKILL);
+    }
+    for (auto it = orphan_deadlines.begin(); it != orphan_deadlines.end();) {
+        const auto& pending = it->second;
+        if (tick < pending.due) { ++it; continue; }
+        if (ReadProcStartTime(it->first) == pending.ticks)
+            kill(it->first, SIGKILL);
+        it = orphan_deadlines.erase(it);
+    }
 
     // Escalate the SIGTERMs whose grace period has run out. Checked against the
     // table rather than fired blindly: by the time this passes, an entry that is
@@ -1127,6 +1257,7 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
     // command the shim launched a session leader of its own, which silently broke
     // the shell's job control: the program left the session the terminal signals.
     sr.controlling_tty = (flags & 4u) != 0;
+    sr.sync_wait = (flags & 1u) != 0;
     // Which exec the client called. Every value the shim can send is known here,
     // and anything else is a request this server cannot interpret: the field picks
     // the rule that decides where the program is filed, so guessing a method would
@@ -1300,9 +1431,6 @@ bool ExecServer::onExecute(const Packet& req, Reply& reply) {
     // log shows is what will be started.
     const std::string sysroot = SysrootForEnv(sr.env);
     if (!self_path) file = UnderFakeRoot(file, sysroot);
-    // The remaining fields keep their defaults: sync_wait is true (a foreground
-    // command on a terminal always waits), and no process name is carried by the
-    // request yet.
 
     std::string fd_map;
     for (const InheritedFd& fd : sr.stdio_fds)
@@ -1448,6 +1576,15 @@ bool ExecServer::onWait(const Packet& req, Reply& reply) {
             return false;
         }
     }
+    if (info.check_owner_ms && caller == info.standin_pid) {
+        if (info.launch_fd >= 0) {
+            ssize_t n;
+            do { n = send(info.launch_fd, "1", 1, MSG_NOSIGNAL); } while (n < 0 && errno == EINTR);
+            close(info.launch_fd);
+            info.launch_fd = -1;
+        }
+        info.check_owner_ms = NowMillis() + 60;
+    }
     if (info.alive && info.prikind != PrimaryLaunchKind::kNcp) {
         int status = 0;
         const pid_t reaped = waitpid(pid, &status, WNOHANG);
@@ -1540,7 +1677,8 @@ bool ExecServer::onPtySignal(const Packet& req, Reply& reply) {
         // first (it cannot run on without the stand-in noticing) and then the
         // stand-in. bg/fg sends SIGCONT, which the stand-in catches and relays.
         kill(process.pid, SIGSTOP);
-        kill(process.standin_pid, SIGTSTP);
+        // A pending TSTP would be forwarded and re-raised by the shim on
+        // resume, stopping the job a second time immediately after bg/fg.
         kill(process.standin_pid, SIGSTOP);
         found = true;
     }
@@ -1548,6 +1686,36 @@ bool ExecServer::onPtySignal(const Packet& req, Reply& reply) {
     Logger::GetInstance()->LogI("[exec] pty stop: group %d %s", (int)group,
                                 found ? "matched a stand-in" : "matched nothing");
     return found;
+}
+
+// Killing the proxy first makes waitpid()/Node's exit event observable
+// before the worker stops writing. Leave the proxy alive to mirror the
+// worker's wait status. A stale or unrelated pid gets ordinary kill semantics.
+bool ExecServer::onKillStandin(const Packet& req, Reply& reply) {
+    if (req.body.size() != 4) return false;
+    const pid_t proxy = static_cast<pid_t>(get32(req.body.data()));
+    const pid_t caller = static_cast<pid_t>(req.caller);
+    bool handled = false;
+    if (caller > 0 && proxy > 1 && proxy != getpid() && iec_parent_pid(proxy) == caller) {
+        for (const auto& item : procmap) {
+            const auto& p = item.second;
+            if (!p.alive || !p.check_owner_ms || p.standin_pid != proxy ||
+                !p.standin_ticks || ReadProcStartTime(proxy) != p.standin_ticks) continue;
+            const auto start = g_proc_start_ticks.find(p.pid);
+            if (start == g_proc_start_ticks.end() || !start->second ||
+                ReadProcStartTime(p.pid) != start->second) continue;
+            CancelDescendants({p.pid}, SIGKILL, 0);
+            SignalPids({p.pid}, SIGKILL);
+            // A stopped proxy cannot consume OP_WAIT until resumed.
+            char state = 0;
+            if (ReadProcStartTime(proxy, &state) == p.standin_ticks && state == 'T')
+                kill(proxy, SIGCONT);
+            handled = true;
+            break;
+        }
+    }
+    put32(reply.body, handled ? 1 : 0);
+    return true;
 }
 
 bool ExecServer::onSignal(const Packet& req, Reply& reply) {
@@ -1604,8 +1772,14 @@ bool ExecServer::onSignal(const Packet& req, Reply& reply) {
     // Every IEC exec creates another process group. Its members include
     // the stand-ins for foreground commands launched without job control.
     // They forward to the next IEC group, just as the outer stand-in did.
+    // A forwarded TERM may already be covered by the outer cancellation.
+    // Avoid walking procfs once per command in a deep chain.
+    const auto pending = orphan_deadlines.find(pid);
+    if (signo == SIGKILL || (signo == SIGTERM &&
+        (pending == orphan_deadlines.end() || pending->second.ticks != ReadProcStartTime(pid))))
+        CancelDescendants({pid}, signo, NowMillis() + 800);
     const bool cascade = signo == SIGINT || signo == SIGQUIT ||
-                         signo == SIGTERM || signo == SIGHUP;
+                         signo == SIGTERM || signo == SIGKILL || signo == SIGHUP;
     const pid_t target = cascade && pid > 1 && getpgid(pid) == pid &&
                          pid != getpgrp() ? -pid : pid;
     if (kill(target, signo) < 0 && errno != ESRCH) {
@@ -1696,11 +1870,12 @@ bool ExecServer::onTerminateJob(const Packet& req, Reply& reply) {
     }
 
     const std::vector<pid_t> pids = JobPids(job);
+    const int64_t due = NowMillis() + static_cast<int64_t>(grace_ms);
+    CancelDescendants(pids, grace_ms ? SIGTERM : SIGKILL, due);
     if (grace_ms == 0) {
         SignalPids(pids, SIGKILL);
     } else {
         SignalPids(pids, SIGTERM);
-        const int64_t due = NowMillis() + static_cast<int64_t>(grace_ms);
         for (pid_t pid : pids) {
             const auto it = procmap.find(pid);
             if (it == procmap.end()) continue;

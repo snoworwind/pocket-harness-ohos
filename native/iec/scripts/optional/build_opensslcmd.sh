@@ -27,7 +27,7 @@ SHIM_B="$IEC_ROOT/build/extra-cmds"
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld"
 
 if [ ! -f "$OSSL_BUILD/apps/openssl-bin-openssl.o" ] && [ ! -f "$SRC/apps/openssl-bin-openssl.o" ]; then
-	"$IEC_ROOT/scripts/optional/build_openssl.sh"
+	bash "$IEC_ROOT/scripts/optional/build_openssl.sh"
 fi
 APPS_DIR="$OSSL_BUILD/apps"
 [ -f "$APPS_DIR/openssl-bin-openssl.o" ] || APPS_DIR="$SRC/apps"
@@ -48,7 +48,7 @@ while IFS= read -r obj; do
 	OBJS+=("$obj")
 done < <(find "$APPS_DIR/lib" -maxdepth 1 -name '*.o' | sort)
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        chmod fchmod fchmodat

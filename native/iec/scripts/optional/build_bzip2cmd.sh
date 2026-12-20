@@ -25,7 +25,7 @@ CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld"
 
 # Ensure the library and source are available.
 [ -f "$IEC_DEPS_LIB/libbz2.a" ] && [ -f "$IEC_DEPS_INC/bzlib.h" ] \
-	|| "$IEC_ROOT/scripts/optional/build_bzip2.sh"
+	|| bash "$IEC_ROOT/scripts/optional/build_bzip2.sh"
 [ -f "$SRC/bzip2.c" ] || iec_err "bzip2 source not found: $SRC (run build_bzip2.sh first)"
 
 mkdir -p "$WORK" "$OUT_DIR"
@@ -39,7 +39,7 @@ $CC_TARGET -O2 -fPIC -D_FILE_OFFSET_BITS=64 \
 # recover.c is a standalone utility (bzip2recover), not needed for the CLI.
 # We only need the main bzip2 object plus libbz2.a.
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        chmod fchmod fchmodat

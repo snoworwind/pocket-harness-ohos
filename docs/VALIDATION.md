@@ -2,6 +2,94 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 一键原生构建回归
+
+- 用 `LINUXUSER_TEST_ALPINE=1` 执行 `--only-step linuxuser`，在新隔离 Docker 中交叉编译 OHOS 库并运行 Linux 宿主版 QEMU，922 秒完成，退出码 0。48 项会话检查、musl 与 glibc 客户程序、软 PTY、47 次启动时 TERM、5 次运行中 KILL、Go 编译取消和 13 组 Alpine 工具测试通过。Go 冷构建约 256 秒。
+- 在 WSL 的新隔离容器中执行 `--only-step iec-tests`。IEC 宿主 136 项和文件系统 15 项各跳过 1 项，均无失败。会话 31 项通过。Linux 宿主 IEC 中 Python 能区分显式退出 137、143 与信号终止 -9、-15。此结果不覆盖鸿蒙平台的子进程退出回调。
+- 用独立构建目录验证预编译路径。旧 QEMU 缺少源码指纹，在覆盖前被拒绝。新 ARM64 库通过指纹及两个入口检查，与现有命令库共同通过 38 个库的同步检查。重复执行时复用完成标记。
+- 调度测试用替身脚本模拟源码和参数变化、产物被替换、显式要求 Alpine、切换预编译库及构建失败。打包测试覆盖入口缺失、错误架构、补丁变化和未定义的读取函数。未从头执行全部 22 个阶段，未重新生成或安装 HAP。
+
+## 2026-12-20 · R12 真机复测
+
+报告中 Bash、Toybox、Python、QEMU、IEC Server 和 Node 的 SHA-256 前缀均与本地签名 HAP 中对应文件一致。下表只记录该安装包的真机样本，不覆盖后来新增源码指纹的 QEMU。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| Ctrl+D | Bash 阻塞读取 6/6、Linux ash 3/3 收到 EOF，下一次读取均成功。Python 分别读到空串、已有文本及原始模式的字节 04。两种 cat 均能返回提示符。 |
+| 终止和等待 | Python 主动强杀 0/10、TERM 0/5 发生等待后写入。Node 超时 TERM、KILL 各 5 次均无迟到写入。Linux Shell 20 次取消后未出现迟到标记，其中部分未开始运行。 |
+| 返回码 | Python 主动强杀返回 137，TERM 返回 143。依赖负信号编号的调用方仍有兼容风险。仅凭数值无法区分信号退出与显式 exit(137/143)，该轮未记录启动路径和原始等待状态。 |
+| 作业控制 | 暂停与恢复后中断、嵌套中断各 6/6，短时压力测试 134/134。未复测 APK 修复、tmux、GUI、Harness 的 job_kill 或完整编译生态。 |
+
+## 2026-12-20 · R11 终止时序、Ctrl+D 与 Docker 回归
+
+R11 真机报告对应 IEC Server `e976aabed9ab4bcb`、QEMU `491fc0a1c8b05b3b`、Node `84e09e3efee37a06`、Python `0a266f0f5f528c8a`。以下真机数据均来自本次修改前的安装包。**修改后的 HAP 尚未真机验收。**
+
+| 用例 | R11 真机 | 本次处理及隔离容器结果 |
+| --- | --- | --- |
+| Node execFile、spawn 强杀 | KILL 和 TERM 回调后各 0/5 写入，主动强杀后 0/5 继续增长 | 保留 Node 与 IEC 服务。宿主 execFile 再测 TERM、KILL 各 5 次均通过 |
+| Python 启动 Linux Shell 后立即取消 | 47 次均无迟到标记，21 次已启动 | ARM64 Alpine BusyBox 复测 47 次，等待返回后生成 gate，无 after 或 late |
+| 原生 Python 主动 kill | 5/5 在 wait 后继续写入，实际 PID 延后约 27–52 ms 消失 | Python 接入直接强杀请求。宿主 Python → Python 及宿主 Python → ARM64 Shell 各 5 次，等待后无新增写入 |
+| 空行 Ctrl+D | Bash 阻塞 read 0/6 正常返回，Python 和 Toybox 收到字节 04，Linux ash 3/3 正常 | Bash 的 zread 调用带边界检查的 __read_chk，新增该入口的包装。Python 和 Toybox 接入读取适配。链接级测试覆盖空行、已有输入、原始模式和普通 socket |
+| 作业控制及嵌套中断 | 6/6 恢复后中断，6/6 嵌套脚本中断，管道探针 105/105 | 宿主验证暂停、后台、前台、Ctrl+C、并行 Make 与独立任务 |
+
+修改后的本地 0.2.3.3 签名及未签名 HAP 内，Bash、Toybox、Python 和 QEMU 的 SHA-256 前缀依次为 `2bec209e7972e904`、`73dcec0065fd089f`、`17a56d32a72acb95`、`c40a7aeb703cd9c4`。IEC Server 和 Node 与 R11 真机包相同。交叉编译后核对 Python 的 109 个附加扩展及 `_lzma`、`_ssl`、`_ctypes`、zlib 等内置模块登记，保留已有标准库归档。独立构建脚本会在缺少 liblzma 时补建，并检查 CPython 已检测到 `_lzma`。
+
+两个独立构建的 QEMU 库相差 1,072 字节，包含代码段和只读数据段差异。补丁、终端和启动适配源码摘要一致，动态符号名称、类型和依赖列表也一致。构建尚未证明可逐字节复现，核验安装包时以最后一次实际打包的库摘要为准。
+
+### 可复用的 Linux 客户程序回归
+
+运行[扩展回归](LINUX-USER-MVP.md#在-wsl-中运行扩展回归)时，Ubuntu 容器内的 IEC 服务与宿主共享库执行 ARM64 程序。测试中发现 `readv` 会漏掉单次 EOF。加入首个向量长度为零的用例，修复后 musl、glibc 都能收到 EOF、继续读取，普通管道的 04 保持不变。IEC 执行会话 48 项通过。
+
+Alpine 3.22 ARM64 通过 8 路并发共 64 组管道与退出码、二进制传输、中文路径与链接、压缩归档、回环 TCP、SQLite WAL、Git 提交、Python 与 Node 子进程、Make 并行编译、C/C++ 链接运行、npm 离线安装并导入。一次 Go 1.24.13 冷构建编译、链接和执行共约 258 秒。另一次在编译期间强杀，已观察到的两个实际工作进程在等待返回时均已停止，1 秒后仍未发现残留。
+
+另用非特权用户复测 apk 离线重装流程，保留 musl、busybox、busybox-binsh、make 四条记录，Shell 正常启动。容器能使用 Linux 宿主提供的 PTY，tmux 3.5a 在私有 socket 上可创建和列出窗口。鸿蒙上曾出现的 Permission denied 尚未复现。真机优先抽查 Python 主动强杀、原生 Bash 空行 read 后再次输入、Python os.read、Toybox cat、GUI 终端和设备后台调度。测试 Ctrl+D 时单独发 04，不跟回车，超时时补发 xyz 和换行检查原始输出。
+
+## 2026-12-20 · R10 终止通知与实际停写
+
+真机报告对应 IEC Server `14f88cc0f6cbe6dc`。上轮的远期写入未再出现，作业控制 6/6 通过。但在 Node 回调或 Python wait **返回后**才创建 gate，仍能观察到实际程序发现 gate 并创建 after。以下为新代码在隔离 Docker 的结果，**新 HAP 尚未真机验收**。
+
+| 回归用例 | R10 真机旧包 | 修改后宿主 |
+| --- | --- | --- |
+| Node execFile → Python，每 2 ms 检查 gate | KILL 5/5 写入，TERM 0/5 | 各 0/5 写入，回调时实际 PID 已消失，独立对照完成 |
+| Python Popen → Linux Shell，terminate 后 wait | sleep(0) 组 7/8 写入，250 ms 组 0/4 | 旧版执行 shim 配合新服务和 QEMU ARM64 BusyBox，分别 0/8、0/4，延迟组确实启动 |
+| 空行 Ctrl+D 唤醒阻塞 read | R7–R9 失败，R10 未测 | Bash 和 QEMU 软 PTY 单次 EOF 后仍可读入下一行 |
+
+Node 对直接子进程发送 SIGKILL 时，由 IEC 核对父子关系与进程启动时刻，先对已识别的后代和实际进程发信号，替身等实际进程回收后再传回状态。同步 IEC 加载的程序在替身首次等待前暂停启动，覆盖旧客户端在启动期间退出的窗口。普通宿主 exec 和异步启动不加此屏障。不能由此推断所有脱离父进程的任务都已退出。
+
+真机复测沿用 `native/iec/tools/signal_timeout_test.cjs` 的 gate 判据，并在 Python 等待后分别检查即时标记和 1.25 秒后的远期标记。另测 Go 冷构建超时后是否还有编译器进程。
+
+宿主使用新 shim 的 `subprocess.run(timeout=1)` 模拟构建，超时返回时另开会话的孙进程已停止。此次 HAP 沿用原生 Python 库，Python 自己发 SIGKILL 的新包装需重建该库后另验。用旧 shim 启动 ARM64 BusyBox Shell 和 sleep 模拟超时，返回时两者仍存活，400 ms 后复查已退出，未出现迟到写入。旧客户端超时后仍应确认进程已退出再复用目录。
+
+Alpine 3.22.2 容器直接用 apk-tools 2.14.9 重现离线转在线修复时包数 4 → 3。保留签名索引并补齐 noarch 包路径后，x86_64 和 ARM64 QEMU 都保留 4 条记录，ARM64 Shell 启动成功。ARM64 Linux Node 22.24.0 配合 npm 11.6.4 在独立 HOME 离线安装本地 tgz 用时约 48 秒，退出 0，导入结果 42。以上只覆盖该组合，尚未复测手机上的 npm 超时、tmux 建窗或 chroot。
+
+<a id="iec-r7-r9"></a>
+
+## 2026-12-20 · R7–R9 真机回归与后续修复
+
+报告中的 ARM64 IEC Server 和 QEMU 摘要前缀分别为 `67634a582cc266ba` 和 `2f2140e74acd2d21`，与下节 0.2.3.3 构建相符。下列真机结果来自修改前的包。
+
+### 已通过的负载
+
+- 十层 Linux Shell 和含六个叶子的分支任务取消后无迟到写入，独立任务正常。100 轮共 500 项，包括 200 次正常结束、150 次就绪后取消、100 次显式非零退出和 50 次 Toybox 超时。未直接测量 IEC 服务内部进程表。另在同一 PTY 中连续中断嵌套 Shell，Bash 和 ash 各 25/25 返回 130。
+- Node → Bash → GNU Make `-j4` 的 GCC/G++ 小工程两次中断均无产物残留，首次中断后原地重建成功。提示符可能早于 Make 的错误输出。原生与 Linux 版 Node、Python 启动子命令后中断，均无迟到写入。另测原生 Git add 中断后索引锁清除、Linux Vim 保存退出后终端属性恢复。
+- Linux CMake 配合 Samurai 或 Ninja、Clang/LLVM 和 Rust 单文件编译运行通过。pip 离线安装纯 Python wheel 后可导入。npm 本地 tgz 的依赖可加载，但命令超时。Go 冷构建超时后残留三个进程，未验证链接。tmux 创建窗口失败。
+- Alpine 在线安装、重装、卸载、再次安装和 Make r2 → r3 单包升级通过。离线安装后首次改用在线 `fix` 仍可能丢包记录，即使链接可用也要检查数据库。五项 `audit` 的 `x` 对应扩展属性，内容摘要和模式一致；另加 `--check-permissions` 才检查权限及属主。包脚本和触发器仍受 chroot 限制。操作说明见[安装与审计](LINUX-USER-MVP.md#链接与软件包)。
+
+### 失败用例与本轮宿主验证
+
+下表右列来自隔离 Linux Docker 中的 IEC 服务和预加载 shim。新编译的 ARM64 `libiec_server.so` SHA-256 前缀为 `14f88cc0f6cbe6dc`，**尚未真机验收**。使用 `bash native/iec/scripts/test_iec_native_host.sh` 运行，Node 用例需容器内有 Node。
+
+| 修改前真机现象 | 修改后宿主结果 |
+| --- | --- |
+| Python Popen 后 sleep(0) 随即 terminate，5/5 迟到写入 | 同步 exec 在启动前检查替身，运行中核对其 PID、启动时刻和僵尸状态。5 次零延迟取消均无迟到写入 |
+| Node execFile 超时回调报告 KILL，3/3 实际 Python 进程仍写入 | TERM 和 KILL 各 3 次，均核对实际工作 PID 消失、超过任务期限无写入、并行对照完成。强杀后服务端异步回收，回调本身不能证明已回收 |
+| Harness 取消时忽略 TERM 或另建会话的 Python 任务仍写入 | 在发送终止信号前沿父子关系和 IEC 替身关系记录后代。嵌套忽略 TERM、替身被强杀、setsid 及 setsid 后忽略 TERM 均通过。正常父进程退出时独立后台任务仍可完成 |
+| Ctrl+Z 后 bg 仍为 Stopped，fg 后 Ctrl+C 无法恢复 | 去掉替身重复收到的暂停信号。宿主 Bash 验证 Stopped → Running → fg → Ctrl+C 返回 130 |
+
+取消只覆盖可识别的进程关系。转发 TERM 时对已识别的后代保留 800 ms 宽限期，显式作业终止沿用调用方设置；到期前再次核对启动时刻。取消前已脱离父子关系的进程、快照之后新建的后代及受限的 procfs 仍需单独验证。
+
+**未解决及未验收**：阻塞 `read` 空行 Ctrl+D 在真机上只回显，空提示符下 Ctrl+D 可以退出。双 PTY 测试应关闭其他进程继承的 master 副本。GUI、锁屏、应用强停、设备端 IEC 内建超时和长时资源曲线尚未验收。
+
 <a id="iec-termination"></a>
 
 ## 2026-12-20 · 0.2.3.3 终端中断和后台取消真机回归
