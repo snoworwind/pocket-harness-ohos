@@ -1492,14 +1492,19 @@ bool ExecServer::onPtyPgrp(const Packet& req, Reply& reply) {
     pid_t group = static_cast<pid_t>(get32(req.body.data()));
     pid_t sid = static_cast<pid_t>(get32(req.body.data() + 4));
 
-    const auto it = procmap.find(group);
-    if (it != procmap.end() && !it->second.terminal_root &&
-        it->second.standin_pid > 0 && it->second.standin_pid != group) {
-        const pid_t real_sid = getsid(it->second.standin_pid);
-        if (real_sid > 0) {
-            group = it->second.standin_pid;
-            sid = real_sid;
-        }
+    // With job control off the stand-in is a member, not the leader. Its
+    // pid becomes stale as soon as the command exits. Walk through any
+    // intermediate IEC groups to the group the interactive shell assigned.
+    for (size_t depth = 0; depth < procmap.size(); ++depth) {
+        const auto it = procmap.find(group);
+        if (it == procmap.end() || !it->second.alive || it->second.terminal_root ||
+            it->second.standin_pid <= 0) break;
+        const pid_t next = getpgid(it->second.standin_pid);
+        if (next <= 1 || next == group) break;
+        const pid_t real_sid = getsid(next);
+        if (real_sid <= 0) break;
+        group = next;
+        sid = real_sid;
     }
     put32(reply.body, static_cast<uint32_t>(group));
     put32(reply.body, static_cast<uint32_t>(sid));
@@ -1596,7 +1601,14 @@ bool ExecServer::onSignal(const Packet& req, Reply& reply) {
     // OP_WAIT reports, so there is nothing left to do and nothing wrong. Every
     // other failure (EINVAL for a signal number that does not exist, EPERM) is
     // reported to the client rather than swallowed.
-    if (kill(pid, signo) < 0 && errno != ESRCH) {
+    // Every IEC exec creates another process group. Its members include
+    // the stand-ins for foreground commands launched without job control.
+    // They forward to the next IEC group, just as the outer stand-in did.
+    const bool cascade = signo == SIGINT || signo == SIGQUIT ||
+                         signo == SIGTERM || signo == SIGHUP;
+    const pid_t target = cascade && pid > 1 && getpgid(pid) == pid &&
+                         pid != getpgrp() ? -pid : pid;
+    if (kill(target, signo) < 0 && errno != ESRCH) {
         Logger::GetInstance()->LogE("[exec] kill(%d, %d) failed: %s",
                                     (int)pid, signo, strerror(errno));
         return false;

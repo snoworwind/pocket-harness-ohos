@@ -61,7 +61,7 @@ ARM64 builds include QEMU. Use `linux ./hello` for a readable, static non-PIE ex
 
 When installing Alpine packages with absolute symlink targets, pass `--link-root "$sdk" --map-root-owner` to `linux`. Use the same directory for `apk --root "$sdk"`. The base directory used to load apk can be different (`linux --root "$base"`). The device test installed 51 packages with `--no-scripts`. Make and GCC LTO worked without manual symlink repairs. See [installation, recovery and auditing](LINUX-USER-MVP.md#链接与软件包) (Chinese).
 
-**Soft PTY limitation** — After an external command returns to BusyBox `sh -c`, pressing Ctrl+C may echo `^C` while the shell continues waiting for input. Check whether the job has actually stopped. See [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66).
+**Interrupting and cancelling tasks** — Press Ctrl+C to interrupt a foreground task. Run `echo $?` as soon as the prompt returns to check its exit status. Use `job_kill` for Harness background jobs. Version 0.2.3.3 passed [on-device tests](VALIDATION.md#iec-termination) for nested scripts, Make recipes and background subprocesses.
 
 <a id="wasm"></a>
 
