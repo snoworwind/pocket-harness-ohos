@@ -214,7 +214,7 @@ node scripts/runtime-manifest.mjs check
 
 - 固定使用 [QEMU 11.2.0](https://download.qemu.org/qemu-11.2.0.tar.xz)，版本和 SHA-256 见 [linuxuser-source.sh](../native/iec/scripts/lib/linuxuser-source.sh)。可设 `QEMU_ARCHIVE` 使用本地同摘要源码包。构建脚本新建 Ubuntu 24.04 容器，只读挂载 SDK，校验依赖后断网编译。输出目录须为空。
 - [补丁](../native/iec/scripts/optional/linuxuser/qemu.patch)和 [IEC 入口](../native/iec/scripts/optional/linuxuser/iec_linux.c)仅应用在容器内的源码副本上。目标为 `aarch64-linux-user`，必须启用 `CONFIG_TCG_INTERPRETER`。TCI 工作区设为读写，客户执行页按宿主可读页处理。构建保留 PIC 和 `IEC_PREFIX_MAP_FLAGS`。
-- `libqemu-aarch64.so` 仅导出 `iec_linux_main` 和 `qemu_entry`。原有的 `scripts/build_qemu.sh` 不提供这一对入口。Docker 同时独立编译 `libiec_server.so` 和 `libncploader.so` 供验证。HAP 通过 HAR 提供这两项，避免向 entry 重复复制。分发前核对 QEMU 及依赖声明、对应源码和构建说明。
+- `libqemu-aarch64.so` 仅导出 `iec_linux_main` 和 `qemu_entry`。原有的 `native/iec/scripts/build_qemu.sh` 不提供这一对入口。Docker 同时独立编译 `libiec_server.so` 和 `libncploader.so` 供验证。HAP 通过 HAR 提供这两项，避免向 entry 重复复制。分发前核对 QEMU 及依赖声明、对应源码和构建说明。
 
 ## 3. 复测清单
 

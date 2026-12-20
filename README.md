@@ -14,7 +14,7 @@
 - **开箱即用的工具链**　应用还自带 Bash、Git LFS、jq、gh、LibreOffice 等工具，可直接在设备上处理代码、文件和文档。
 - **[在设备上开发 Wasm](docs/USAGE.md#wasm)**（ARM64）：把 C/C++ 或 WAT 编译成 Wasm，在终端检查、优化和运行模块，也可从 Python 或 Node.js 调用导出函数。
 - **原生终端体验**：右侧栏内置基于 libghostty-vt 的 PTY 终端，支持作业控制和 `Ctrl-Z` / `fg` / `bg`，工作目录跟随工作区。
-- **Agent 可处理文档与网页**：通过 LibreOffice 工具转换、重算和渲染文档；隔离的 ArkWeb 浏览器支持表单、键盘、滚动、截图、上传下载、iframe 和 Shadow DOM 等操作。
+- **Agent 可处理文档与网页**：通过 LibreOffice 工具转换、重算和渲染文档；隔离的 ArkWeb 浏览器支持表单、键盘、滚动、截图、上传下载、iframe 和 Shadow DOM 等操作。XLSX、PPTX 转换成功时图表仍可能空白，请[目视检查输出](docs/USAGE.md#office-charts)。
 - **为鸿蒙操作习惯适配**：处理返回手势、输入法、系统栏、选区引用和原生图片，让官方界面在手机上更自然。
 - **后台也能继续工作**：Agent 浏览器独立于侧栏在后台运行，顶部状态条可随时查看或停止；可选后台保活让长任务不必一直停留在前台。
 
@@ -25,7 +25,7 @@
 ## 构建与签名
 
 - **安装到真机**：[下载 ARM64 未签名 HAP](https://github.com/snoworwind/pocket-harness-ohos/releases)，按[签名说明](docs/BUILD.md#hap)使用包含设备 UDID 的调试证书和 Profile。暂不计划上架应用市场。
-- **从源码构建**：[一键编译 ARM64、断点续跑与测试](docs/BUILD.md) · [LibreOffice 专项构建](docs/LIBREOFFICE-OHOS-BUILD.md) · [x86_64 模拟器](docs/X86_64-BUILD.md)
+- **从源码构建**：[一键编译 ARM64、断点续跑与测试](docs/BUILD.md) · [LibreOffice 专项构建](docs/LIBREOFFICE-OHOS-BUILD.md) · [x86_64 模拟器前提与缺口](docs/X86_64-BUILD.md)
 
 ## 文档导航
 

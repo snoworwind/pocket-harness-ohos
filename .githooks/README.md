@@ -29,11 +29,7 @@ node scripts/install-device-hooks.mjs   # 设备上随时可重跑
 它会从 `IEC_SYSROOT`（或 `files/runtime-*` 里最新的可用运行时）取绝对路径，重写
 `.git/hooks/pre-commit` 与 `pre-push`，并在 `core.hooksPath` 等于 `.githooks` 时清除它。
 
-手工等价步骤：
-
-```sh
-git config --unset core.hooksPath      # 确认 git config core.hooksPath 为空
-```
+手工安装前先检查 `git config --show-origin --get core.hooksPath`。仅当本仓库的值为 `.githooks` 时，执行 `git config --local --unset core.hooksPath`。确认 `git config --get core.hooksPath` 没有输出，避免覆盖其他自定义钩子。
 
 `.git/hooks/pre-commit`（`pre-push` 同理，末参换成 `--pre-push`）：
 
@@ -42,11 +38,16 @@ git config --unset core.hooksPath      # 确认 git config core.hooksPath 为空
 exec "<IEC_SYSROOT>/bin/node" .githooks/secret-scan.mjs --staged
 ```
 
-**应用升级会让钩子再次失效**：`runtime-<ver>` 会整棵重建、旧路径被清理，shebang 随即指向不存在的文件，`git commit` 报 127。升级后重跑上面的安装器即可。
+把 `<IEC_SYSROOT>` 替换为当前运行时的真实绝对路径。shebang 必须指向实际的 `bin/sh`，设备上不能用 `#!/bin/sh` 或 `/usr/bin/env`。两个包装脚本写好后，赋予执行权限并检查提交钩子。
 
-- shebang 必须是 `$IEC_SYSROOT/bin/sh` 的**真实绝对路径**（如 `.../files/runtime-<ver>/bin/sh`），不能写 `#!/bin/sh`，也不能用 `/usr/bin/env`（设备上没有）。
-- 钩子逻辑仍只有 `.githooks/secret-scan.mjs` 一份，包装脚本只做 `exec node`。
-- 验证：`git hook run pre-commit` 退出码为 0；故意 `git add` 一个假的 `AKIA...` 文件应被拦下。
+```sh
+chmod 0755 .git/hooks/pre-commit .git/hooks/pre-push
+git hook run pre-commit
+```
+
+暂存区无敏感内容时应返回 0。`git add` 只负责暂存，扫描发生在显式运行钩子或执行 `git commit` 时。推送时由 `pre-push` 扫描待推送提交。
+
+**运行时路径变更后重新安装。** 若升级后仍使用同一运行时目录，原有绝对路径继续有效。旧目录已清理时，重跑 `node scripts/install-device-hooks.mjs` 修复指向旧路径的包装脚本。
 
 ## 覆盖范围
 

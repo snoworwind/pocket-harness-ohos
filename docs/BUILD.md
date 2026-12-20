@@ -6,11 +6,13 @@
 
 **从源码一键构建 ARM64**：在独立的 Ubuntu 24.04 x86_64 容器或虚拟机中，进入本仓库的 Linux 工作副本（建议 `/build/pocket-harness-ohos`，使用 LF、路径不含空格）。[构建脚本](../scripts/build-all-native-linux.sh) 会使用 root 或 sudo 安装系统依赖、添加 LLVM 和 NodeSource 等软件源、下载 SDK 和工具链，并写入本地 IEC 配置。建议预留 150 GiB 磁盘、16 GiB 内存和额外交换空间。不要直接在存放签名材料的工作副本中运行。
 
+**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.0。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.3.0-rc.2 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
+
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
 ```
 
-脚本按 22 个阶段构建 Node、原生插件、命令库、QEMU 及 LibreOffice，再打包到 `entry/libs/arm64-v8a/` 和 `entry/src/main/resources/rawfile/tools/`，检查清单、SDK/Web 引擎配置和发布资产。**不生成或签名 HAP**。在另一台机器构建 HAP 时，同步这两处的构建产物和生成的运行时清单，保留源码插件。
+脚本按 22 个阶段构建 Node、原生插件、命令库、QEMU 及 LibreOffice，再检查清单、SDK / Web 配置和发布资产。此流程不生成或签名 HAP。跨机构建 HAP 时，一起同步 `entry/libs/arm64-v8a/` 和 `entry/src/main/resources/rawfile/tools/` 中的生成文件，含 ARM64 的六份归档、`official-engine.sha256` 和 `runtime-manifest.json`。保留源码插件，终端预编译文件按下文单独准备。
 
 - `linuxuser` 阶段默认调用[独立 Docker 构建脚本](LINUX-USER-MVP.md#build-linuxuser)，需要可访问本地 Docker 和 SDK。全量构建容器无法启动 Docker 时，先在外层用同一 SDK 运行该脚本，复制生成的库到全量构建容器内，设置 `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`。两条路径都校验架构、两个入口及源码指纹。旧库缺少指纹时须重编。用 `LINUXUSER_TEST_ALPINE=1` 可在源码构建时强制执行扩展回归，详情见 [Linux User](LINUX-USER-MVP.md)。
 - `iec-tests` 在宿主 Node 就绪后运行终端、进程取消和会话测试，可用 `--only-step iec-tests` 单独复测。命令库、QEMU、同步及打包阶段按关键源码、构建参数和产物摘要续跑。旧时间戳会触发这些阶段重跑。更换 SDK 或工具链时仍需干净构建目录。`--from-step` 跳过此前阶段，升级旧树涉及多个库时应从头执行。
@@ -28,10 +30,10 @@ JOBS=24 NODE_JOBS=10 LO_JOBS=10 \
 
 通用任务使用 24 路并行，Node 和 LibreOffice 分别设为 10。不要同时传 `-j`，否则会覆盖这三个值。内存紧张时优先降低 `NODE_JOBS` 和 `LO_JOBS`。
 
-**手动分步构建**（已配置工具链时）：
+**分步更新单个组件**　以下示例假设已有完整构建树，工具链已配置，其余命令库、引擎、原生插件、pnpm 和 LibreOffice 产物齐全。全程使用相同的 `NATIVE_ROOT`、`LO_WORK` 和 SDK。部分脚本写入仓库 HAR 目录，必须先用 `sync-libs` 把库同步到 `$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/` 再执行 `pack`，否则可能打入旧库或缺库。`--only-step` 不补前置依赖。
 
 ```bash
-bash native/toolchain/build-node24.sh        # Node 26.15.0（--jitless）
+bash scripts/build-all-native-linux.sh --only-step node  # Node 26.15.0 (--jitless)
 bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
@@ -40,44 +42,54 @@ bash native/iec/scripts/optional/build_wasm.sh # wasm（ARM64，WAMR 解释器�
 bash native/wasm-node/build.sh                # 无 JIT Node 桥，使用匹配的 Node 源码
 bash native/iec/scripts/optional/build_wasm_tools.sh # WABT + Binaryen，需 node 阶段准备 LLVM 22
 bash native/iec/scripts/optional/build_wasm_cc.sh    # 仅面向 Wasm 目标的 Clang/LLD 和 sysroot
-# 其它可选工具见 native/iec/scripts/optional/；ARM64 LibreOffice 见 docs/LIBREOFFICE-OHOS-BUILD.md
-bash scripts/build-all-native-linux.sh --only-step linuxuser  # 产出到同一个 NATIVE_ROOT
-bash scripts/pack-native.sh                  # 打包原生库与引擎归档到 entry/
+bash scripts/build-all-native-linux.sh --only-step linuxuser
+bash scripts/build-all-native-linux.sh --only-step sync-libs
+bash scripts/build-all-native-linux.sh --only-step pack
 ```
 
 **测试或更新解释器**：在 WSL 全新隔离的 Ubuntu 24.04 Docker 容器内，用 `bash native/iec/scripts/optional/build_wasm.sh --host-test` 编译并运行宿主测试（需 C 编译器、CMake、patch、curl、Python 3 和 wabt）。指定 Linux 版 `OHOS_SDK` 后，不加 `--host-test` 交叉编译。仅在其余 Wasm 产物已匹配时，才可单独复制 `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` 到 `entry/libs/arm64-v8a/`；`node scripts/runtime-manifest.mjs check` 只校验清单与归档，不能检查原生 ABI。
 
-从旧版首次升级不能只替换解释器：须更新 `build_python.sh` 生成的 Python 归档（含 `pocket_wasm.py`）、`libwasmcmd.so`、`libwasmtools.so`、`wasm-cc.tar.zst` 和 `wasm-bridge.tar.zst`。全量构建请确认 `node` 阶段可用，更新 `python-and-editors` 和 `cli-c-tools`，再执行 `pack`，不要复用旧完成标记。仅桥更新时可在构建后运行 `bash scripts/pack-wasm-bridge.sh`；任何归档变更都必须 `node scripts/runtime-manifest.mjs sync`。宿主回归另见 [Node](WASM-NODE.md)、[Python](WASM-PYTHON.md)、[组件](WASM-COMPONENT.md)、[开发工具](WASM-TOOLS.md) 和 [C/C++](WASM-CC.md)。
+从旧版首次升级不能只替换解释器：须更新 `build_python.sh` 生成的 Python 归档（含 `pocket_wasm.py`）、`libwasmcmd.so`、`libwasmtools.so`、`wasm-cc.tar.zst` 和 `wasm-bridge.tar.zst`。全量构建请确认 `node` 阶段可用，更新 `python-and-editors` 和 `cli-c-tools`，再依次执行 `sync-libs` 和 `pack`，不要复用旧完成标记。仅桥更新时可在构建后运行 `bash scripts/pack-wasm-bridge.sh`。任何归档变更都必须 `node scripts/runtime-manifest.mjs sync`。宿主回归另见 [Node](WASM-NODE.md)、[Python](WASM-PYTHON.md)、[组件](WASM-COMPONENT.md)、[开发工具](WASM-TOOLS.md) 和 [C/C++](WASM-CC.md)。
 
-x86_64 模拟器运行时构建见 [docs/X86_64-BUILD.md](X86_64-BUILD.md)。
+[x86_64 模拟器说明](X86_64-BUILD.md)依赖已有构建树，文中列出了从空目录构建仍缺少的步骤。
 
 <a id="hap"></a>
 
 ## 2. 构建、签名与安装 HAP
 
-**已有发行版**：跳过编译。用 DevEco Studio 的签名工具为未签名 HAP 签名，使用包名 `com.snoworwind.phoh` 对应的调试证书及包含目标设备 UDID 的调试 Profile。连接设备后运行 `hdc install -r <已签名的HAP路径>`。
+**已有发行版**：跳过编译。用 DevEco Studio 的签名工具为未签名 HAP 签名，使用包名 `com.snoworwind.phoh` 对应的调试证书及包含目标设备 UDID 的调试 Profile。连接设备后运行 `hdc install -r "entry-default-signed.hap"`，将文件名替换为已签名 HAP 的实际路径。
 
-**从源码构建**：在 Windows、macOS 或 Linux 上安装 Node 18+ 和 DevEco Studio，从仓库根目录执行：
+**终端准备**　新检出不含 `native/terminal/libghostty-vt/prebuilt/`。可从匹配的构建同步整个目录，包括头文件和静态库。仅在产物缺失、不可用，或终端原生源码、依赖版本、编译参数变化时重建。确认 WSL 内可访问 Docker，Linux 版 OHOS SDK 下的 `$OHOS_SDK/native/llvm/bin/clang++` 可执行。SDK 默认路径为 `/build/ohos/sdk`。在 WSL 的仓库根目录运行以下脚本，由全新 Docker 容器完成编译和自测。
 
 ```bash
-# 仅在终端预编译产物不可用或终端原生源码、依赖版本、编译参数变更时重建
-wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
-# 通常直接从这里构建 HAP，复用已有的终端静态库和头文件
-node scripts/build.mjs --deveco-home "<DevEco 安装目录>"
-node scripts/build.mjs --clean               # 改动原生库或归档后使用
+bash scripts/build-terminal-libghostty-vt-docker.sh
 ```
 
-- `libdsh_terminal.so` 现在由 `terminal_napi.cpp` + `terminal_core.cpp` 静态链接 `libghostty-vt.a`；`native/terminal/libghostty-vt/prebuilt/` 不存在时 hvigor/CMake 会报错并提示先运行上面的 Docker 脚本（详见 [终端文档](TERMINAL.md)）。
+**HAP 构建机**　在 Windows、macOS 或 Linux 上安装 Node 18+ 和 DevEco Studio。如在别处编译[终端](TERMINAL.md)，先同步完整 `prebuilt/` 目录。设置 `DEVECO_HOME` 或传入 `--deveco-home`，在仓库根目录按需选择一条命令。
+
+```bash
+node scripts/build.mjs                    # 常规构建，自动同步清单
+node scripts/build.mjs --clean            # 原生库或归档有改动时使用
+node scripts/build.mjs --release --clean  # 对外分发
+```
+
+构建模式、是否签名和签名 Profile 相互独立。`--clean` 只清理构建产物，`--strict-runtime-manifest` 只严格校验清单。使用 `--release` 或 `--build-mode release` 显式选择发布模式，同时要求清单匹配并执行资产审计。对外分发 `entry/build/default/outputs/default/entry-default-unsigned.hap` 前，核对包内 `module.json` 的版本及 `app.debug` 为 `false`。
+
 - `build-profile.json5` 已由 `.gitignore` 忽略，首次构建由 `build-profile.example.json5` 生成；需在本地配置调试签名（含设备 UDID）。
 - **release 签名的 HAP 无法通过 `hdc install` 安装**（会报 `9568322`）；GitHub Release 提供未签名 arm64 HAP，需自行用调试证书签名安装。
 
 ## 测试与校验
 
+在仓库根目录安装含 TypeScript 的测试依赖。完整 HTTPS 重定向测试需要 OpenSSL 和可用配置，必要时指定 `OPENSSL` 和 `OPENSSL_CONF`。发布审计处理压缩归档时需要 PATH 中的 `zstd`。Windows 环境若无法处理压缩流或创建符号链接，可在 Linux 或 WSL 复测。
+
 ```bash
+npm install --no-audit --no-fund
 node scripts/test.cjs                  # 宿主侧自动化测试
 node scripts/test-fetch-polyfill.cjs   # fetch 补丁测试
 node tests/fetch-redirect.cjs          # 重定向安全测试
-node scripts/runtime-manifest.mjs check # 有运行时归档时校验清单
+node scripts/runtime-manifest.mjs check # 要求运行时归档齐全
 npm run secrets:scan                   # 敏感信息扫描
 npm run audit:release
 ```
+
+仅无构建产物的 CI 使用 `node scripts/runtime-manifest.mjs check --allow-missing`。只有全部必需归档都缺失时才跳过，部分缺失会失败。打包与发布保留严格检查。

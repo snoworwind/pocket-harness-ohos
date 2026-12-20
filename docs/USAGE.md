@@ -14,6 +14,10 @@
 - **鸿蒙交互适配**：按浮层优先级响应返回手势、沉浸式/系统栏切换、选区引用避让、主线程附件上传及原生图片处理（`harmony_image.node`）。
 - **无 JIT 与 TLS 信任**：注入纯 JS `fetch` 补丁适配 `--jitless` Node；使用 Mozilla 根证书 + 可选 `extra-ca.pem` 校验 TLS。
 
+<a id="office-charts"></a>
+
+**转换后请检查图表。** [真机对照测试](VALIDATION.md#office-charts)中，带图表的 XLSX、PPTX 转换和渲染成功，但图表区域空白。手工构造的 DOCX、ODS 样本转换和渲染失败，XLSX、ODS 样本重算也失败。请逐个核对输出中的图表。如只需保留外观，可插入静态图片，例如用 Pillow 生成的 PNG。
+
 会话输入框默认按回车换行，点击发送按钮发送。可在「设置 → 通用设置 → 交互与快捷键」开启「回车发送」，开启后用 Shift+Enter 换行。
 
 ## Python 原生扩展
@@ -59,7 +63,7 @@ ARM64 版默认内置 QEMU。静态非 PIE 程序用 `linux ./hello`，文件可
 
 [真机复测](VALIDATION.md#linux-user-device)已通过静态、musl 和 glibc 样例的显式调用与直接执行。有执行权限时可用 `./hello` 或 `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`。运行 Linux 版 Node 或 Python 时，可用 `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` 让本次命令不继承宿主的 Node 和 Python 路径配置。详见[用法和限制](LINUX-USER-MVP.md)。
 
-用 Alpine 的 `apk --root "$sdk"` 安装带绝对链接的软件包时，在 `linux` 后加 `--link-root "$sdk" --map-root-owner`。加载 apk 的基础目录可另用 `linux --root "$base"` 指定。真机使用 `--no-scripts` 安装了 51 个包，无需手工补链接即可运行 Make 和 GCC LTO。详见[安装、修复与审计](LINUX-USER-MVP.md#链接与软件包)。
+用 Alpine 的 `apk --root "$sdk"` 安装带绝对链接的软件包时，在 `linux` 后加 `--link-root "$sdk" --map-root-owner`。加载 apk 的基础目录可另用 `linux --root "$base"` 指定。真机使用 `--no-scripts` 安装了 51 个包，在该 Alpine 环境中无需手工补链接即可运行 Make 和 GCC LTO。详见[安装、修复与审计](LINUX-USER-MVP.md#链接与软件包)。
 
 **中断与取消**　在终端按 Ctrl+C 中断前台任务。提示符恢复后可立即用 `echo $?` 检查退出状态。Harness 后台任务用 `job_kill` 取消。0.2.3.3 已在真机验证嵌套脚本、Make 配方及后台子任务，详见[验证范围](VALIDATION.md#iec-termination)。
 
@@ -116,6 +120,6 @@ wasm --mapdir-ro=/in::data --mapdir=/out::results app.wasm /in/a.txt /out/b.txt
 
 - 首次启动、运行时版本变化或安装校验失败时会解包。只更新原生库（如终端）或壳层插件时，覆盖安装后可复用已有运行时。Mate 80 Pro Max 实测普通冷启动（不含解包）约 6 秒，详细测量范围见[验证说明](VALIDATION.md)。
 - `dsh web` 仅监听 `127.0.0.1`；进程级沙箱（bwrap / Landlock）在鸿蒙不可用，能力边界依赖 permission preset 与工具开关。
-- 设备端无 `make`/`cc`/`gcc`，带原生扩展的 pip/npm 包需在构建机预编译。
+- 默认鸿蒙工具集不含 GNU Make 和面向鸿蒙的 C/C++ 编译器。可在另备的 ARM64 Linux 环境中运行 Linux 构建工具。内置 `wasm-cc` 和 `wasm-c++` 只生成 Wasm。内置 Python、Node 使用的原生扩展仍需在构建机预编译。
 - 后台保活采用定位连续任务（需授权模糊定位，拒绝仅影响后台存活）。
 - 暂不包含 MCP 控制台、语音、插件市场与后台常驻执行。

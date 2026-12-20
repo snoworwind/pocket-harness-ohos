@@ -11,7 +11,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 | 组件 | 版本 / 来源 | 许可证 | 提示文本 |
 | --- | --- | --- | --- |
-| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.2，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`；引擎归档内每个 npm 包另带自己的 `LICENSE` |
+| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.2，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`。各依赖的许可信息见其 `package.json`、随包许可文件及汇总声明，部分包没有独立的根目录许可文件 |
 | 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、浏览器插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
 | `@local/dsh-harmony-browser-v7`（Agent 浏览器插件与中继） | `plugins/dsh-harmony-browser` | MIT | `LICENSE` |
@@ -27,13 +27,14 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | zlib（静态链接进两个 git 库） | 1.4，<https://zlib.net> | zlib | `LICENSES/zlib.txt` |
 | Node.js | v26.15.0，<https://nodejs.org>（源码包） | MIT | `LICENSES/Node-MIT.txt` |
 | npm | 11.21.3（Node.js 源码树 `deps/npm`） | Artistic-2.0 | `LICENSES/Artistic-2.0.txt` |
+| pnpm（DSH 插件管理器使用） | 10.34.9，npm 发布包 `pnpm@10.34.9` | MIT | 引擎归档内 `node_modules/pnpm/LICENSE` |
 | toybox | 0.8.14 | 0BSD | `LICENSES/toybox.txt` |
 | libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.8.11 | BSD-2-Clause | `LICENSES/libarchive.txt` |
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |
 | ripgrep | 14.1.1 | Unlicense OR MIT | `LICENSES/ripgrep-UNLICENSE.txt`、`LICENSES/ripgrep-MIT.txt` |
 | CPython | 3.12.16，<https://www.python.org> | PSF-2.0 | `LICENSES/Python-PSF.txt` |
 | libffi（静态链接进 `libpython.so`） | commit `de7afe7aa9e8ab7ac36429428a7222caae1e7988`，<https://github.com/libffi/libffi> | MIT | 见上游源码树 `LICENSE` |
-| pip / setuptools / wheel | 26.3.1 / 75.6.0 / 0.48.0，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
+| pip / setuptools / wheel | 26.3.1 / 84.2.1 / 0.48.0，随 Python 标准库分发 | MIT | `LICENSES/pip.txt`、`LICENSES/setuptools.txt`、`LICENSES/wheel.txt` |
 | libxml2（静态链接进 `libpython.so`） | 2.15.4，<https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz> | MIT | `LICENSES/libxml2.txt` |
 | libxslt / libexslt（静态链接进 `libpython.so`） | 1.1.45，<https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz> | MIT | `LICENSES/libxslt.txt` |
 | lxml（C 扩展静态编入 `libpython.so`，纯 Python 部分随标准库分发） | 6.2.1，<https://pypi.org/project/lxml/> | BSD-3-Clause | `LICENSES/lxml.txt` |
@@ -265,10 +266,12 @@ MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
    - `@deepseek-ai/dsh-harmony-compat`：提供后台保活、系统栏切换、内网访问开关、返回手势浮层状态上报与引用浮层定位；
    - `@local/dsh-harmony-browser-v7`（`plugins/dsh-harmony-browser`）：提供隔离 ArkWeb 的 Agent 浏览器工具与中继；
 2. 在 profile 补丁里禁用自带 Web 终端插件（`ui-sidebar-terminal`），因为它依赖的常规 PTY 在鸿蒙沙箱内不可用；
-3. 在打包引擎归档时应用了 4 个引擎补丁脚本（位于 `scripts/engine-patch/`）：
+3. 打包引擎时，`scripts/pack-native.sh` 对以下三个组件应用补丁。
    - `scripts/engine-patch/attachment-pure-js.mjs`（含 `attachment-pure-js.epilogue.js`）：为附件与图片处理提供纯 JS 及原生 `harmony_image.node` 适配路径；
    - `scripts/engine-patch/boot-perf-cache.mjs`：优化冷启动配置与模块加载缓存；
-   - `scripts/engine-patch/libreoffice-ohos.mjs`：适配 HarmonyOS ARM64 LibreOffice headless 运行时与 Worker 启动路径；
-   - `scripts/engine-patch/ptc-ohos.mjs`：适配鸿蒙沙箱下的 PTC 进程与环境约束。
+   - `scripts/engine-patch/composer-enter.mjs`：适配会话输入框的回车换行设置。
+4. 另有两个按构建内容启用的补丁。
+   - 提供 `OFFICE_NATIVE_INSDIR` 时，`scripts/engine-patch/libreoffice-ohos.mjs` 适配 HarmonyOS ARM64 LibreOffice 无头运行时与 Worker 启动路径。
+   - 引擎包含 PTC Node 运行时入口时，`scripts/engine-patch/ptc-ohos.mjs` 适配鸿蒙沙箱下的进程与环境约束。
 
 DSH 采用 MIT 许可，上述修改与再分发均在许可范围内。

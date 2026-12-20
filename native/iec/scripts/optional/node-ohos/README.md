@@ -9,8 +9,7 @@ iec_node_entry.cc        C entry points exported by libnode.so
 patches/                 diffs against the upstream Node.js source
 ```
 
-`patches/` contains only diffs against upstream. The entry source is kept
-separate because it does not change when Node is upgraded.
+The entry wrapper lives outside the upstream source tree. The target version and source checksum come from `native/iec/scripts/lib/node-version.sh`. The current target is Node 26.15.0.
 
 ## Entry points
 
@@ -22,13 +21,14 @@ is C++ (`node::Start(int, char**)`), so the wrapper provides:
 | `iec_node_main` | run node |
 | `iec_npm_main` | `[node, <sysroot>/npm/bin/npm-cli.js, args...]` |
 | `iec_npx_main` | the same for npx |
+| `iec_pnpm_main` | run `<sysroot>/engine/node_modules/pnpm/bin/pnpm.cjs` with Node |
 
 The wrapper is self-contained and reads configuration from the environment:
 
-- `IEC_NODE_JITLESS` = `on|off|auto` (the legacy `BSH_NODE_JITLESS` is also
-  accepted). `on` adds `--jitless --no-expose-wasm`; `auto` probes whether
-  writable-executable memory is available.
-- `IEC_SYSROOT` locates `npm/` (the legacy `BSH_SYSROOT` is also accepted).
+- Set `IEC_NODE_JITLESS` to `on`, `off` or `auto`. Pocket Harness sets `on`,
+  which adds `--jitless`. The wrapper probes executable memory in automatic mode.
+- `IEC_SYSROOT` locates npm, npx and the pnpm bundled with the engine.
+  The legacy fallbacks are `BSH_NODE_JITLESS` and `BSH_SYSROOT`.
 
 The launchers in the application bootstrap should point at these symbols.
 
@@ -36,11 +36,16 @@ The launchers in the application bootstrap should point at these symbols.
 
 | Patch | Purpose |
 | --- | --- |
-| `0001-jit-prctl-sandwich.patch` | V8 needs the JitFort prctl sandwich around executable mappings |
+| `0001-jit-prctl-sandwich.patch` | Historical V8 JIT patch, explicitly skipped by `build_node.sh` |
 | `0002-exec-path-from-argv0.patch` | `process.execPath` must use argv[0], not the host appspawn |
-| `0003-make-unique-for-overwrite-cxx20.patch` | V8 12.4 with the SDK's clang 15 |
-| `0004-smallvector-avoid-std-pair.patch` | same toolchain workaround |
+| `0003-make-unique-for-overwrite-cxx20.patch` | Provide an OHOS fallback for V8 vector allocation |
+| `0004-smallvector-avoid-std-pair.patch` | Avoid `std::pair` in a V8 SmallVector that requires trivially copyable elements |
 | `0005-zlib-crc32-clang15-target-attr.patch` | zlib CRC32 target attribute under clang 15 |
+| `0006-cares-ohos-no-getservbyport-r.patch` | Disable the c-ares `getservbyport_r` feature on OHOS |
 
-Patch application is best-effort: a patch that is already applied is skipped.
-When bumping `NODE_VER`, re-create the patches from the new source tree.
+Configuration requires patch 0002. For each active patch, the script tests
+forward application with zero fuzz, then checks for an already applied diff.
+A mismatch or failed application stops the build. When updating `NODE_VERSION`,
+verify all active patches against the new source tree. Build with LLVM 22 and
+libc++ 22 headers configured for the SDK's `__n1` ABI. See the
+[toolchain notes](../../../../toolchain/README.md).

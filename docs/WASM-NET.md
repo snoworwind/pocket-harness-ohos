@@ -47,8 +47,9 @@ wasm --allow-net=127.0.0.1:8765 echo-client.wasm
 
 [0.2.3.0 真机测试](VALIDATION.md#v0-2-3-0)未建立 TCP 连接。下述回环与模拟解析测试不能证明真机网络连通或授权策略已在设备上验收。
 
-在隔离的 Linux 构建容器中运行以下命令，传入宿主命令路径和 WAMR 源码根目录（需 `cc`、`wat2wasm` 和 Python 3）。测试使用临时回环服务和本地模拟解析器，不访问公网，不修改 DNS 配置。
+在 WSL 的全新隔离 Linux 构建容器内，从仓库根目录运行 `bash native/iec/scripts/optional/build_wasm.sh --host-test`。它会构建宿主命令并执行网络回归。单独复测时在同一构建树运行以下命令（需 `cc`、`wat2wasm` 和 Python 3）。测试使用临时回环服务和本地模拟解析器，不访问公网，不修改 DNS 配置。
 
 ```bash
+BUILD=native/iec/build/wasm/host
 python3 native/wasm/network/test_network.py "$BUILD/wasm" "$BUILD/src"
 ```

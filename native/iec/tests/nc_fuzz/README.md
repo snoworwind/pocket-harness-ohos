@@ -1,24 +1,15 @@
 # nc_fuzz 属性 / 边界测试
 
-对自写 `iec/scripts/optional/cmd_nc.c` 做**宿主侧属性与边界测试**：在 x86_64 Linux
-（含 WSL）上用
+在 x86_64 Linux 或 WSL 宿主机上，将 `native/iec/scripts/optional/cmd_nc.c` 与本目录的 `wrap.c` 编译成普通可执行文件。测试只使用 `127.0.0.1` 回环，无需设备、HarmonyOS SDK 或外部网络。
+
+## 从仓库根目录运行
 
 ```bash
-cc -o nc cmd_nc.c wrap.c
+bash native/iec/tests/nc_fuzz/run.sh
+# 可用环境变量 NC_FUZZ_SRC 指向另一个含 cmd_nc.c 的源码目录
 ```
 
-编成普通可执行文件，只用 `127.0.0.1` 回环跑。**不连设备、不需要 HarmonyOS SDK、
-不访问外部网络。**
-
-## 运行
-
-```bash
-bash third_party/bettersh/iec/tests/nc_fuzz/run.sh
-NC_FUZZ_SRC=<dir> bash .../run.sh   # 指定别的源码目录（例如 git show 出的旧版本）
-```
-
-依赖 `cc`、`python3`、`bash`。全部通过退出 0，有失败退出 1；缺少依赖退出 77
-（`check-all.sh` 记为 SKIP）。总耗时约 6s（含 `-w 1` 的 1s 等待）。
+依赖 `cc`、`python3` 和 `bash`。全部通过退出 0，断言失败退出 1，缺少依赖退出 77 表示跳过。
 
 ## 用例
 
@@ -49,12 +40,12 @@ TCP 半关闭本来是两个独立的写方向，现在分别记录 `stdin_open`
 
 顺带把 `POLLNVAL` 按 EOF 处理（调用方关掉 stdin 时不再空转）。
 
-用旧版源码跑本套件时，第 3 个用例会失败（客户端只收到空数据），可用来确认测试
-确实能抓住这个回归：
+对于含该缺陷的旧源码，第 3 个用例中客户端只收到空数据。将 `revision` 设为要对照的提交，再从仓库根目录执行。
 
 ```bash
-git show HEAD~:third_party/bettersh/iec/scripts/optional/cmd_nc.c > /tmp/old/cmd_nc.c
-NC_FUZZ_SRC=/tmp/old bash third_party/bettersh/iec/tests/nc_fuzz/run.sh
+old_src=$(mktemp -d)
+git show "${revision:?请先设置待比较的提交}:native/iec/scripts/optional/cmd_nc.c" > "$old_src/cmd_nc.c" &&
+  NC_FUZZ_SRC="$old_src" bash native/iec/tests/nc_fuzz/run.sh
 ```
 
 ## 与系统 nc 有意不同的行为

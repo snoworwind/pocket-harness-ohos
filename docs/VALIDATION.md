@@ -698,6 +698,8 @@ wasm --invoke add math.wasm 10 20  # 预期输出 30
 - **宿主已验证**：Windows `node scripts/test.cjs` 280 通过 / 64 跳过（POSIX）/ 0 失败（含新增 `tests/release-asset-audit.cjs`）；`test-fetch-polyfill.cjs`、`fetch-redirect.cjs`、`npm run secrets:scan`、`runtime-manifest.mjs check` 与 `node scripts/build.mjs --clean --strict-runtime-manifest` 全部通过。
 - **真机已验证**：`hdc install -r entry-default-signed.hap` 覆盖安装成功（`0.2.1.0`，运行时 `0.3.0-rc.2-66add75155cc`），用户已在真机上启动复测，确认基本功能、LibreOffice 与 Agent 浏览器等深度功能均基本正常。
 
+<a id="dsh-rc2-validation"></a>
+
 ## 2026-12-14 · 0.2.1.0（17）升级至 DSH 0.3.0-rc.2
 
 - **发布版真机复测**：使用本地调试签名将脱敏后的 0.2.1.0 发布构建（运行时 `0.3.0-rc.2-0c8e1851d178`）覆盖安装到同版本测试构建上。用户确认应用启动成功，基本功能正常。
@@ -713,6 +715,8 @@ wasm --invoke add math.wasm 10 20  # 预期输出 30
 - #34 已验证安装版 `readPackageDocument` 从「自动授权审查」的中英文 locale 声明加载对应详情，无 invalid 错误；页面渲染未验收。
 - #35 手机上运行 `node tests/harmony-quote-toolbar.cjs`，模拟定位被覆盖、避让输入框、隐藏选区三项通过。用户已在真机 ArkWeb 中手动确认：选中文字后，「引用文本」按钮不再跳回选区上方。
 - #36 已验证本会话实际加载 `official-plugins` 和 `dsh-doc`，未出现 ENOENT。其他技能仅核对资源，未逐一触发。
+
+<a id="dsh-rc1-validation"></a>
 
 ## 2026-12-13 DSH 0.3.0-rc.1 + Node 26.15.0 升级构建与验证（`0.2.0.0`，真机覆盖安装与启动已验证，深度工具链未验收）
 
@@ -774,7 +778,7 @@ wasm --invoke add math.wasm 10 20  # 预期输出 30
 
 旧版优化由 `3e53c3a` 引入，发生在生成文件清单之后。因此本次清单删去的 17,353 行嵌套 Zod 路径，在旧归档中已经由一份共享目录和相对链接承载。不能据此推算安装包减少了 67 份 Zod 的体积。
 
-**复核过程**　在 WSL 中用 `tar` 将候选归档解包到临时目录，再用 Node 26.15.0 执行 `node scripts/engine-patch/dedup-zod.mjs <临时引擎目录>`，结果为 0 组、0 个链接。执行前后，按路径排序汇总的文件内容、目录及符号链接目标摘要一致。使用独立的 `DSH_HOME` 和 `--jitless` 分别运行 `--profile sdk --dump-config` 和 `--profile web --dump-config`，输出与完整依赖树逐字节一致（SDK 126 项，Web 333 项）。
+**复核过程**　当时在 WSL 中用 `tar` 将候选归档解包到临时目录，再用 Node 26.15.0 执行旧脚本 `scripts/engine-patch/dedup-zod.mjs`（后续已移除），结果为 0 组、0 个链接。执行前后，按路径排序汇总的文件内容、目录及符号链接目标摘要一致。使用独立的 `DSH_HOME` 和 `--jitless` 分别运行 `--profile sdk --dump-config` 和 `--profile web --dump-config`，输出与完整依赖树逐字节一致（SDK 126 项，Web 333 项）。
 
 **旧脚本的边界问题**　脚本按版本和内容哈希分组，但共享目录名只包含版本。用四个同版本模拟包复测，前两个内容为 A，后两个为 B。脚本识别出两组，却将四个链接都指向了内容 A。当前 RC.1 没有嵌套副本，不会触发此问题。后续处理建议见[升级方案](DSH-0.3.0-rc.1-UPGRADE.md#已核实的差异)。
 
@@ -835,6 +839,8 @@ wasm --invoke add math.wasm 10 20  # 预期输出 30
 - **宿主验证**：`node scripts/runtime-manifest.mjs check`（`0.2.2-rc.5-b0fab53749ae`）、`node scripts/test.cjs`（317 项中 253 通过 / 64 跳过 / 0 失败）、`npm run secrets:scan` 通过；`node scripts/build.mjs --clean --strict-runtime-manifest` 构建成功并已 `hdc install -r` 覆盖安装至真机。
 - **未验收**：`openpyxl`、`XlsxWriter`、`python-pptx`、`pypdf` 与 `Pillow` 尚未在真机终端完成功能回归。
 - **已知问题（原生图表全格式不可用）**：见下节真机对照测试；带图表的 `docx`/`ods` 直接失败，`xlsx`/`pptx` 图表空白，`xlsx`/`ods` `office_recalculate` 失败。
+
+<a id="office-charts"></a>
 
 ## 2026-12-09 LibreOffice 图表对照真机测试（xlsx / pptx / docx / ods）
 
@@ -1589,7 +1595,7 @@ gitignore 的构建产物，本机算 `2283e9c24fa0`、仓库里是 `74c42676208
 | M-04 原生二进制加固不足 | `native/iec/CMakeLists.txt` 按编译器能力启用 `-fstack-protector-strong`、`-D_FORTIFY_SOURCE=2`、PIE、RELRO/now；`build_git.sh`/`build_curl.sh` 默认打开 FORTIFY，仅 `IEC_NO_FORTIFY=1` 显式降级；审计脚本检查 ELF 加固标志 | 宿主 CMake Release 构建确认 `Type: DYN`、`BIND_NOW`、`__stack_chk_fail`、FORTIFY 宏；OHOS HAR 已用 DevEco NDK 重建，HAP 内 `libiec_server.so` 确认 `__n1` ABI、`BIND_NOW`、`__stack_chk_fail` |
 | M-05 运行时完整性只靠目录名 | `.installed` 改为 JSON schema 2：版本 + 6 个关键文件 SHA-256 + 随包清单摘要；启动时重算抽查，不符/旧格式整棵重解，不删 `harness-home`；安装标记改到最后一步写 | `node scripts/runtime-manifest.mjs check` 通过；Node 侧语法转译通过；真机启动耗时与哈希 API 行为未验证 |
 | M-06 日志含 token/argv/env 且无轮转 | 壳层 `appendLog`/`writeLog` 落盘前脱敏，`dsh.log`/`web-stderr.log` 4 MiB 轮转保留 2 份；原生 `Logger::Redact` 统一脱敏所有 sink，文件 sink 4 MiB 轮转；启动时清理旧的 `iec-*.log`（保留最近 10 个）；exec_server 完整 argv/env 降到 Debug（`IEC_LOG_DEBUG=1`） | 脱敏纯函数 10 组样例通过（临时脚本，未入库）；原生轮转/脱敏手写 7 MiB 验证；`node scripts/test.cjs` 通过 |
-| M-07 原生边界 DoS/完整性 | py_runner：输出 64 MiB 上限、并发 16、env/arg 256、单字符串 64 KiB、内联 stdin 16 MiB、文件 stdin 流式且 64 MiB 上限、读空闲 30s/写 60s 超时；归档硬链接/符号链接越界 fail-closed + `SECURE_SYMLINKS`/`SECURE_NOABSOLUTEPATHS`；`exec_so` 改单次 `open(O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC)` + `fstat`；fork 前构造环境、去掉子进程 `setenv`；延迟 kill 校验 `starttime`；TTY 归属校验；procmap 5 分钟 TTL + 1024 上限；`SO_PEERCRED` 不可用改拒绝 | WSL 宿主回归 `bash native/iec/scripts/test_iec_native_host.sh`：80 checks 通过、fs shim 15 checks（1 项既有 SKIP）；`native/iec/tests/py_runner/run.sh` 19 项通过；CMake 构建 iec_server 通过 |
+| M-07 原生边界 DoS/完整性 | py_runner：输出 64 MiB 上限、并发 16、env/arg 256、单字符串 64 KiB、内联 stdin 16 MiB、文件 stdin 流式且 64 MiB 上限、读空闲 30s/写 60s 超时；归档硬链接/符号链接越界 fail-closed + `SECURE_SYMLINKS`/`SECURE_NOABSOLUTEPATHS`；`exec_so` 改单次 `open(O_NONBLOCK\|O_NOFOLLOW\|O_CLOEXEC)` + `fstat`；fork 前构造环境、去掉子进程 `setenv`；延迟 kill 校验 `starttime`；TTY 归属校验；procmap 5 分钟 TTL + 1024 上限；`SO_PEERCRED` 不可用改拒绝 | WSL 宿主回归 `bash native/iec/scripts/test_iec_native_host.sh`：80 checks 通过、fs shim 15 checks（1 项既有 SKIP）；`native/iec/tests/py_runner/run.sh` 19 项通过；CMake 构建 iec_server 通过 |
 | L-01 终端 cwd 换行注入 | `Terminal.writeCd()` 拒绝含 `\n`/`\r`/`\0` 的 cwd，保留单引号转义 | Node 侧对照验证通过；真机未验收 |
 | L-02 URL 过滤偏宽/能力面 | 改用 `url.URL` 解析比较 origin；主框架只允许本地 http(s)；`data:`/`blob:`/`javascript:`/`file:` 拦截；关闭 `fileAccess`/`databaseAccess` | 未真机验证；`about:blank` 拦截是否影响首屏需真机确认 |
 | L-03 默认注册实验性 auto-review | 默认不注册；仅 `harmony-native.json` 里 `autoReview: true` 时注入，关闭时清掉旧插入行；`harmony-compat` 镜像文件改为合并写，保留其它字段 | 未真机验证 |
@@ -1631,7 +1637,11 @@ gitignore 的构建产物，本机算 `2283e9c24fa0`、仓库里是 `74c42676208
 - 删除 `.installed` 强制整棵重解包两次，进程均存活（观察 200s/240s），无 `THREAD_BLOCK`/`APP_FREEZE`；Web GUI 首屏正常显示，ArkWeb `ExecuteJavaScript` 轮询运行中。
 - **已知问题（未定位）**：覆盖安装后的第一次启动曾出现一次闪退；当时未保留日志。随后 3 次启动（含 2 次强制重解包）均未复现，暂记为偶发，后续真机回归时继续观察。
 
-## 已确认
+## 2026 年 11 月早期验证汇总
+
+以下四节保留当时的构建、验收和待办状态。后续版本请参阅[12 月 13 日 rc.1 升级验证](#dsh-rc1-validation)、[12 月 14 日 rc.2 真机复测](#dsh-rc2-validation)和本文开头的分版本记录。
+
+### 当时已确认
 
 | 项目 | 操作 | 结果 |
 | --- | --- | --- |
@@ -1660,7 +1670,7 @@ gitignore 的构建产物，本机算 `2283e9c24fa0`、仓库里是 `74c42676208
 | 宿主机测试 | `node scripts/test.cjs` | 39 项通过（含附件上传钩子、图片补丁与沙箱边界持久化的行为验证） |
 | fetch 回归 | `node scripts/test-fetch-polyfill.cjs` | 15 项通过 |
 
-## 未验收
+### 当时未验收
 
 - 首次安装/重解包提示：真机上确认安装后能看到「正在解包官方引擎与 npm」和首次启动说明，普通冷启动/未换运行时的覆盖升级不出现该提示；
 - 新包名 `com.snoworwind.phoh` 的 debug Profile 侧载安装（需要重新生成自动签名）；
@@ -1669,10 +1679,10 @@ gitignore 的构建产物，本机算 `2283e9c24fa0`、仓库里是 `74c42676208
 - 后台保活：授权模糊定位后切后台/锁屏，引擎是否持续运行、通知栏行为与持续时间；
 - 模型调用工具（`bash`/`rg`/文件工具）、工作区目录选择、文件上传、审批面板的完整链路；
 - 附件消息回看与重启持久化：真机已验证上传与附件卡 ready，但尚未发送消息让模型读取，也未验证重启后历史附件仍可回看；
-- 登录 / API Key 配置后的真实对话，以及各类网络环境下内置 CA 是否覆盖实际证书链；
+- 登录或配置 API Key 后的真实对话，以及不同网络环境的证书链覆盖。后续 0.2.1.0 真机复测已确认基本聊天正常，尚不能据此确认所有网络场景。
 - JIT-less V8 的长任务性能与内存占用。
 
-## 新增命令的构建验证
+### 当时新增命令的构建验证
 
 本机（macOS + DevEco SDK 的 OHOS clang 15 cross target）已重新构建以下 IEC 命令对象，全部为 `aarch64-linux-ohos` 共享库，入口符号用 `llvm-nm -D` 核对：
 
@@ -1689,14 +1699,14 @@ gitignore 的构建产物，本机算 `2283e9c24fa0`、仓库里是 `74c42676208
 - **尚未在真机运行**：Go c-shared 的运行时初始化、Python 交互式 REPL、`ssh` 首次连接、`vim` 终端渲染等仍需设备验证；本轮按要求未连接手机、未推送远程。
 - 调试证书签名已完成：`entry-default-signed.hap`（约 301 MB），`hap-sign-tool verify-app` 返回 `Verify success`，profile 与 `Pocket Harness DebugDebug.p7b` 逐字节一致；SHA-256 `2558ed9494db2793b5c4be2b69d1d9f52240a69b851c8300594b4af60b411226`。
 
-## 已知缺口与假设
+### 当时的已知缺口与假设
 
 1. **两套 C++ ABI 怎么对齐**：`libiec_server.so` 由 hvigor 用 SDK 头文件构建、引用 `__n1`；交叉编译的产物必须用同名空间。V8 又需要 libc++ 22 的 `<ranges>`，做法是「libc++ 22 头文件 + `__config_site` 改成 `__n1`」，用 `scripts/probe-ranges-n1.sh` 验证过 ranges 能编译且 `-z defs` 链接随包 `libc++_shared.so` 全解析。
 2. **引擎归档**只删 `.d.ts`、`.map`、`.ts` 源码、`.md`、`.pdb` 与 `prebuilds/`，不按 `doc`/`locale`/`test` 目录名删除——这些文件在真机上确实会被用到。生成与校验见 `scripts/engine-prune/finalize-ship-list.sh`。
 3. **追加进引擎树的三个原生插件**按运行期加载器的本地构建路径摆放（`node-addon-require-builtin/build/napi/…`、`@deepseek-ai/node-addon-system-linux-arm64/bin/{musl,gnu}/`、`node-pty/build/Release/`），两套 libc 目录各放一份。
 4. **引擎需要可写的 `DSH_HOME`**（`filesDir/harness-home`）；只读目录会在插件挂载前失败。
 5. 组件来源规则与逐项清单见 [组件来源](SOURCES.md)。
-6. **解包期间 UI 会停顿**：`unpackResource()` 是同步调用，启动页能显示「正在解包」，但进度圈动画会停住；要让动画持续需要把解包移出 UI 线程或增加原生进度回调。
+6. **同步解包造成界面停顿（后续已修复）**。当时 `unpackResource()` 同步执行，进度圈会停住。现行实现将读取与解包移到 NAPI 工作线程，界面异步等待，见[启动时序](ARCHITECTURE.md#启动时序)。
 7. **运行时清单自动化只覆盖命令行构建**：直接使用 DevEco IDE 的 Build 不经过 `scripts/build.mjs`，不会执行 sync/check；发布构建应统一使用 `build.mjs`，或给 hvigor 增加预构建任务。
 8. **`runtime-preload.cjs` 会改变无参 `process.report.getReport()` 的返回**：应用运行时里无参调用只返回 `{ header: {} }`，用于跳过约 30s 的 CPU/network 枚举；需要完整诊断报告时设 `DSH_LITE_REPORT=0`。带 options 的调用不受影响。
 

@@ -14,6 +14,10 @@ Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.1, CPython 3.12.16,
 - **HarmonyOS integration**: priority-based back gesture, immersive/system bar toggle, selection quote positioning, main-thread attachment upload hook, and native image processing (`harmony_image.node`).
 - **No-JIT & TLS trust**: pure-JS `fetch` polyfill for `--jitless` Node; full TLS verification with Mozilla roots plus optional `extra-ca.pem`.
 
+<a id="office-charts"></a>
+
+**Check charts after export.** In [device tests](VALIDATION.md#office-charts) (Chinese), XLSX and PPTX exports and renders succeeded with blank charts. Conversion and rendering failed for the hand-built DOCX and ODS samples. Recalculation also failed for the XLSX and ODS samples. Check each chart in the output. If you only need its appearance, insert a static image, for example a PNG generated with Pillow.
+
 In chat, Enter inserts a new line by default. Tap Send to send a message. To send with Enter, enable **Send with Enter** under **Settings → General → Interaction and shortcuts**. Shift+Enter still inserts a new line.
 
 ## Native Python extensions
@@ -59,7 +63,7 @@ ARM64 builds include QEMU. Use `linux ./hello` for a readable, static non-PIE ex
 
 [Device retests](VALIDATION.md#linux-user-device) passed for static, musl and glibc programs with both launch methods. Executable files also support `./hello` or `IEC_LINUX_ROOT=./alpine ./alpine/bin/busybox echo hello`. Use `linux --clean-env --root ./alpine ./alpine/usr/bin/node --jitless app.js` to omit `NODE_OPTIONS`, `NODE_PATH`, `PYTHONHOME` and `PYTHONPATH` for one invocation. See [examples and limitations](LINUX-USER-MVP.md) (Chinese).
 
-When installing Alpine packages with absolute symlink targets, pass `--link-root "$sdk" --map-root-owner` to `linux`. Use the same directory for `apk --root "$sdk"`. The base directory used to load apk can be different (`linux --root "$base"`). The device test installed 51 packages with `--no-scripts`. Make and GCC LTO worked without manual symlink repairs. See [installation, recovery and auditing](LINUX-USER-MVP.md#链接与软件包) (Chinese).
+When installing Alpine packages with absolute symlink targets, pass `--link-root "$sdk" --map-root-owner` to `linux`. Use the same directory for `apk --root "$sdk"`. The base directory used to load apk can be different (`linux --root "$base"`). The device test installed 51 packages with `--no-scripts`. Make and GCC LTO in that Alpine environment worked without manual symlink repairs. See [installation, recovery and auditing](LINUX-USER-MVP.md#链接与软件包) (Chinese).
 
 **Interrupting and cancelling tasks** — Press Ctrl+C to interrupt a foreground task. Run `echo $?` as soon as the prompt returns to check its exit status. Use `job_kill` for Harness background jobs. Version 0.2.3.3 passed [on-device tests](VALIDATION.md#iec-termination) for nested scripts, Make recipes and background subprocesses.
 
@@ -116,6 +120,6 @@ The guest gets standard streams but no host environment, directories or network 
 
 - The app unpacks the runtime on first launch, when the runtime version changes, or if installation checks fail. Updates limited to native libraries (including the terminal) or shell plugins can reuse the existing runtime. Normal cold start (excluding unpacking) is about 6 s on Mate 80 Pro Max; see the [validation notes](VALIDATION.md) for test coverage.
 - `dsh web` binds `127.0.0.1` only; OS-level process sandboxing (bwrap / Landlock) is unavailable on HarmonyOS, so boundaries rely on permission presets and tool switches.
-- No on-device `make`/`cc`/`gcc`; pip/npm packages with native extensions must be prebuilt on a build host.
+- The default HarmonyOS toolset omits GNU Make and a native HarmonyOS C/C++ compiler. A separately supplied ARM64 Linux environment can run Linux build tools. The bundled `wasm-cc` and `wasm-c++` target Wasm only. Prebuild native extensions for the bundled Python and Node on a build host.
 - Background keep-alive uses a location continuous task (requires approximate-location permission; denying it only affects background survival).
 - Not included: MCP console, voice, plugin marketplace, and persistent background execution.

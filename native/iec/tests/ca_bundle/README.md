@@ -1,19 +1,20 @@
-# CA bundle（cacert.pem）可用性与接线测试
+# CA bundle 宿主测试与旧版接线检查
 
-验证 IEC 随包的那份 CA bundle 本身能用，以及它从 CMake 嵌入到设备落盘、再到
-`git` / `curl` / `openssl` 环境变量的整条接线是对的。
+**移植状态**　脚本可用于检查证书内容和网络握手。上游的路径推导及 ArkTS 断言仍依赖 `service/IecRuntime.ets` 和 `IecShellService.ets`，本仓库没有这两个文件。`wire_grep` 会跳过缺失文件的检查，不能凭脚本退出码判定当前设备接线是否正确。
 
-被测文件：`third_party/bettersh/iec/assets/cacert.pem`（Mozilla 根证书，
-curl.se 的 `cacert.pem` 格式，构建期由 `tools/embed_file.py` 转成
+现行逻辑见 [NativeRuntime.ets](../../../../entry/src/main/ets/platform/NativeRuntime.ets)。应用在 `<sysroot>/certs/` 安装 `cacert.pem`。`buildEnv()` 优先选择合并后的 `bundle.pem`，缺失时使用 `cacert.pem`。`GIT_SSL_CAINFO`、`SSL_CERT_FILE` 和 `CURL_CA_BUNDLE` 指向同一份文件。
+
+被测文件为 `native/iec/assets/cacert.pem`（Mozilla 根证书，
+curl.se 的 `cacert.pem` 格式，构建期由 `native/iec/tools/embed_file.py` 转成
 `cacert_pem.h` 编进 `libiec_server.so`）。
 
-## 运行
+## 从仓库根目录运行上游测试
 
 ```bash
-bash third_party/bettersh/iec/tests/ca_bundle/run.sh
-
-CA_BUNDLE=/path/to/cacert.pem bash .../run.sh   # 验证别的 bundle（负向对照用）
-CA_REQUIRE_NET=1 bash .../run.sh                # 没有可达主机时也算 FAIL
+bash native/iec/tests/ca_bundle/run.sh
+# 可选的负向对照和严格联网测试
+CA_BUNDLE=/path/to/cacert.pem bash native/iec/tests/ca_bundle/run.sh
+CA_REQUIRE_NET=1 bash native/iec/tests/ca_bundle/run.sh
 ```
 
 依赖 `curl`、`openssl`、`python3`、`git`、`bash`。**不连设备、不需要 HarmonyOS
@@ -27,7 +28,7 @@ SDK**，但会访问 `pypi.org` / `gitcode.com` / `mirrors.tuna.tsinghua.edu.cn`
 | 1 | 有断言失败（**证书错误一定走这里**） |
 | 77 | SKIP：缺 curl/openssl/python3/git，或所有候选主机都不可达 |
 
-`check-all.sh` 把 77 记为 SKIP、1 记为 FAIL。
+检查各项输出，区分握手、证书内容与旧工程路径造成的失败。
 
 ## 判据：证书错误 vs 网络不可达
 
@@ -46,7 +47,7 @@ SKIP 就等于没测。脚本按下面这张表分类：
 `github.com` 在很多网络环境下直连不通，此时是 `rc=7`，只记 INFO；脚本会继续试
 `gitcode.com` / `gitee.com` / 清华镜像。
 
-## 用例
+## 上游脚本的断言
 
 | # | 用例 | 断言 |
 | --- | --- | --- |
@@ -62,8 +63,8 @@ SKIP 就等于没测。脚本按下面这张表分类：
 | 10 | python 能加载 | `ssl.create_default_context(cafile=…)` 加载的根数等于 PEM 块数 |
 | 11 | CMake 嵌入源 | `IEC_CA_SOURCE "${IEC_ROOT}/assets/cacert.pem"` 且符号名 `iec_cacert_pem` |
 | 12 | C++ 落盘路径 | 用的是嵌入数组的 `iec_cacert_pem_size`，文件名 `<dir>/cacert.pem` |
-| 13 | ArkTS 落盘目录 | `<sysroot>/etc/ssl/certs` + 调用 `installCaBundle(dir)` |
-| 14 | 三个环境变量 | `GIT_SSL_CAINFO` / `SSL_CERT_FILE` / `CURL_CA_BUNDLE` 都赋值为同一个 `ca` |
+| 13 | 旧 ArkTS 落盘目录 | 仍查找 `<sysroot>/etc/ssl/certs`，待移植到 `NativeRuntime` 的 `certs/` 目录 |
+| 14 | 旧环境变量检查 | 仍查找旧服务中的 `ca` 赋值，待移植到 `NativeRuntime.buildEnv()` |
 | 15 | 嵌入流程预演 | 真跑 `tools/embed_file.py`，把生成头的十六进制还原回字节，与源文件逐字节比对 |
 | 16 | curl 真握手 | `curl --cacert <bundle>` 对 pypi / gitcode / 清华镜像（GitHub 常不通） |
 | 17 | CURL_CA_BUNDLE | 用环境变量代替 `--cacert`，再验一台已通的主机 |
@@ -83,7 +84,7 @@ PASS。脚本因此额外传 `--capath` / `SSL_CERT_DIR` / `GIT_SSL_CAPATH` 指�
 `SSLCertVerificationError`、git `certificate signer not trusted`），确认脚本不是
 "怎么都能过"。
 
-## 当前 bundle 的事实
+## 上游证书快照（2026 年 10 月对照）
 
 - 大小 188900 字节，121 张根证书（全部 `CA:TRUE`，121 个不同 subject）
 - 头部时间戳 `Fri Sep 25 03:12:01 2026 GMT`，`mk-ca-bundle.pl version 1.33`

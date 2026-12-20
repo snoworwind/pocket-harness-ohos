@@ -6,7 +6,7 @@ status. A caller that runs commands on behalf of somebody else — an agent, a t
 runner, a UI that shows output while it appears — needs the other shape:
 
 * a child of its own, not a replacement,
-* pipes it can read at its own pace,
+* separate pipes or an interactive PTY,
 * a deadline that is enforced even if the caller stops polling,
 * a handle that cancels the whole process tree.
 
@@ -17,17 +17,17 @@ plumbing around the process differs.
 
 ```
 ArkTS                       exec_session.cpp                 exec_server.cpp
-execStart({...})  ───────►   three pipes + OP_EXECUTE   ───►  fork / NCP
+execStart({...})  ───────►   pipes or PTY + OP_EXECUTE  ───►  fork / NCP
                              ◄─── pid                          dup2 onto 0,1,2
-execPoll(id)      ───────►   read(stdout/stderr)               program runs
+execPoll(id)      ───────►   read pipes or PTY output         program runs
 execWait(id)      ───────►   OP_WAIT (poll)              ───►  waitpid(pid)
 execTerminate(id) ───────►   OP_TERMINATE_JOB            ───►  SIGTERM → SIGKILL
 ```
 
 ## API
 
-From ArkTS, the functions are re-exported by the HAR (`import { execStart } from
-'iec'`). The declarations are in
+The HAR re-exports the functions for ArkTS. Use `import { execStart } from 'iec'`.
+The declarations are in
 `platform/ohos/har/src/main/cpp/types/libiec_server/Index.d.ts`.
 
 ```ts
@@ -40,7 +40,7 @@ const handle = execStart({
 });
 
 const first = execPoll(handle.id, 64 * 1024, 64 * 1024);   // { out, err, running, … }
-const done  = await execWait(handle.id, 30_000);            // { code, signal, timedOut }
+const done  = await execWait(handle.id);                    // wait for exit before release
 execRelease(handle.id);
 ```
 
@@ -49,7 +49,8 @@ execRelease(handle.id);
 | `execStart(options)` | Starts a program. Returns `{ id, pid, job }`; throws when the service refuses. |
 | `execPoll(id, maxOut?, maxErr?, encoding?)` | Returns the bytes that arrived since the previous poll, plus the state. `encoding` is `"utf8"` (default) or `"base64"`. |
 | `execWait(id, timeoutMs?)` | Promise that resolves when the program ends or the caller's bound passes. Runs on the NAPI worker pool; never blocks the JS thread. |
-| `execWrite(id, data)` | Non-blocking write to stdin. Bytes accepted, `0` when the pipe is full, `-1` when stdin is closed. |
+| `execWrite(id, data)` | Non-blocking write to stdin. Returns bytes accepted, `0` when full or `-1` when closed. |
+| `execResize(id, cols, rows)` | Resize an active PTY. Returns `false` for a pipe session, a closed input handle or an invalid size. |
 | `execCloseStdin(id)` | How a program that reads to EOF is told there is no more. |
 | `execTerminate(id, graceMs?)` | Cancels the whole job: SIGTERM, SIGKILL after `graceMs` (default 800). |
 | `execSignal(id, signo)` | One signal to the program and its process group, no escalation. |
@@ -67,7 +68,7 @@ execRelease(handle.id);
 * **env.** Overlaid on this process's environment by default (`envReplace: true`
   makes it the whole environment). `PATH` and `HOME` are filled in when absent.
   `IEC_JOB` is always set by the engine and cannot be overridden.
-* **stdin.** `stdin` is fed by a detached thread, so `execStart` can return while
+* **stdin.** A feeder thread writes `stdin`, so `execStart` can return while
   a large payload is still being written; when `keepStdinOpen` is not set the
   write end is closed after the payload. Later writes go through `execWrite`.
 * **timeout.** Enforced by a thread inside the engine, not by the caller. A
@@ -94,17 +95,21 @@ execRelease(handle.id);
 
 ### Concurrency
 
-Each session owns three pipes and up to five small threads (one stdin feeder when
-input is supplied, two readers, one waiter, one deadline thread when a timeout is
-set). Sessions are independent; `execStart` from several ArkTS
-tasks at once is safe. `execCount()` reports how many are alive, and an app that
-runs many commands should release finished ones — the buffers are per session and
-are only freed on release.
+The default mode uses three pipes with separate stdout and stderr readers.
+For an interactive shell, pass `pty: true`, `keepStdinOpen: true` and the
+initial `cols` and `rows` to `execStart`. The child sees a terminal on all
+three descriptors. One reader collects merged output in `execPoll(...).out`.
+Use `execWrite` for input and `execResize(id, cols, rows)` when the viewport
+changes. See [Terminal.ets](../../../entry/src/main/ets/pages/Terminal.ets).
+
+Sessions have independent buffers and waiters. A stdin payload adds a feeder,
+and a deadline adds a timer thread. Use `execCount()` to track active sessions
+and `execRelease` to free each finished session.
 
 ## Integration
 
-1. The HAR must have started the services: `startIecServer()` from the
-   application's ability (BetterSH already does this in `EntryAbility`).
+1. Start the IEC services before launching a command. Pocket Harness calls
+   `startIecServer()` in `NativeRuntime.ensure()`.
 2. Import the functions from `'iec'` (they are re-exported by `Index.ets`).
 3. Prefer `sh -c "<command line>"` when the input is a command *line* rather than
    an argv: that is where pipes, redirection, globbing and `&&` live. The engine
@@ -112,8 +117,7 @@ are only freed on release.
 
 ## Limits
 
-* No pty: a program that insists on a terminal will see a pipe. Use the terminal
-  session for those.
+* A PTY combines stdout and stderr. Use the default pipe mode when the caller needs separate streams.
 * `NUL` cannot appear in an argument, an environment entry, or a job id (the wire
   format is NUL-terminated strings).
 * Static guests cannot be instrumented (the same limitation the shim has).
@@ -125,12 +129,14 @@ are only freed on release.
 
 ## Test
 
+Run this command from the repository root on a Linux host or in WSL.
+
 ```sh
-./scripts/test_exec_session.sh
+bash native/iec/scripts/test_exec_session.sh
 ```
 
-Builds `dist/iec_server` with the capability word a host needs
-(`0x11202`: fork + real `execve`, no fake root) and runs
-`tools/exec_session_selftest.cpp` against it: 21 checks covering stdout/stderr
-separation, both stdin paths, cwd/environment, deadline, tree cancellation,
-output cap, and the refused-program path.
+The script builds `native/iec/build-cmake/dist/iec_server` with host capability
+word `0x11202` and runs `tools/exec_session_selftest.cpp` from the IEC tree.
+Tests cover pipe separation, stdin, cwd, environment, deadlines, cancellation,
+output limits, launch failures, PTY job control, merged output and resizing.
+The [host validation log](../../../docs/VALIDATION.md) records the results for each build.

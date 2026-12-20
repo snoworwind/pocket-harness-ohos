@@ -1,6 +1,6 @@
 # diff_fuzz — diff 属性/边界对拍（100 对随机文件 + 选项/路径/边界/大文件）
 
-在宿主机（x86_64 Linux / WSL）上把 `iec/scripts/optional/cmd_diff.c` 编成普通可执行
+在宿主机（x86_64 Linux / WSL）上把 `native/iec/scripts/optional/cmd_diff.c` 编成普通可执行
 文件，与直接运行 `git diff --no-index` **逐字节**比较 stdout / stderr / 退出码。
 不连设备、不需要 HarmonyOS SDK、不访问外部网络。
 
@@ -8,12 +8,12 @@
 所以这里的判据是**翻译后的 git 调用**，而不是 GNU diffutils 的文本格式——两边都不是
 `git diff` 自己的输出格式差异。
 
-## 运行
+## 从仓库根目录运行
 
 ```bash
-bash third_party/bettersh/iec/tests/diff_fuzz/run.sh
-# 或
-python3 third_party/bettersh/iec/tests/diff_fuzz/run.py
+bash native/iec/tests/diff_fuzz/run.sh
+# 或直接运行 Python 入口
+python3 native/iec/tests/diff_fuzz/run.py
 ```
 
 - `--pairs N`：随机文件对数量（默认 100）。
@@ -22,7 +22,7 @@ python3 third_party/bettersh/iec/tests/diff_fuzz/run.py
 - `--max-failures N`：最多打印多少条失败（默认 10）。
 
 退出码：`0` 全部通过；`1` 存在差异/失败；`2` 编译/环境错误；`3` 宿主没有 git
-（`run.sh` 把它转成 `77`，`scripts/check-all.sh` 记为 SKIP）。
+（Shell 入口在启动前检查 Git，缺失时退出 `77`，表示跳过）。
 
 依赖：`python3`、`cc`、`git`（>= 2.20 的 `--no-index`）。
 
@@ -152,35 +152,3 @@ LeakSanitizer 报告。
    `Files a and b differ`。这是「转发给 git」的必然结果，仓库既有用例也按此语义断言。
 6. **目录递归里的个别不可读文件**：git 返回 1（`error: ...`），本实现只在**顶层操作数**
    上做权限检查，深层的仍按 git 的退出码透出。
-
-## 连到 check-all.sh
-
-`scripts/check-all.sh` 里新加一项（`--fast` 跳过），并把 `ITEM_NAMES` 的项数从 12 改到
-13（`ITEM_FAST_SKIP` 同步加一个 `1`）：
-
-```bash
-    ...
-    hexdump-fuzz
-    diff-fuzz          # 新增
-    iec-native-host
-    ...
-)
-
-    "IEC diff 属性/边界对拍（100 对随机文件 + 选项/路径/权限/8MB）"
-```
-
-```bash
-check_diff_fuzz() {
-    local script="$ROOT/third_party/bettersh/iec/tests/diff_fuzz/run.sh"
-    if [[ ! -f "$script" ]]; then
-        skip_msg "third_party/bettersh/iec/tests/diff_fuzz/run.sh 不存在"
-        return 77
-    fi
-    command -v bash >/dev/null 2>&1 || { skip_msg "找不到 bash"; return 77; }
-    command -v python3 >/dev/null 2>&1 || { skip_msg "找不到 python3"; return 77; }
-    command -v cc >/dev/null 2>&1 || { skip_msg "找不到 cc"; return 77; }
-    command -v git >/dev/null 2>&1 || { skip_msg "找不到 git"; return 77; }
-
-    bash "$script"
-}
-```

@@ -53,8 +53,9 @@ export PYTHON=/usr/bin/python3.12
 Ubuntu 22.04 的源里没有 clang 22，用 apt.llvm.org（国内可用镜像）：
 
 ```bash
-sudo curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.key
-sudo gpg --dearmor < /tmp/llvm.key > /etc/apt/keyrings/llvm.gpg
+set -euo pipefail
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --batch --yes --dearmor --output /etc/apt/keyrings/llvm.gpg
 echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://mirrors.tuna.tsinghua.edu.cn/llvm-apt/jammy/ llvm-toolchain-jammy-22 main" \
   | sudo tee /etc/apt/sources.list.d/llvm22.list
 sudo apt-get update
@@ -70,14 +71,24 @@ sudo apt-get install -y clang-22 lld-22 libc++-22-dev libc++abi-22-dev
 
 ### OpenHarmony SDK
 
+在空工作目录执行以下命令。示例使用本工程专用的 SDK 和 LibreOffice 目录。若目录已存在，请先确认用途和权限，不要递归更改共享 `/build` 的所有者。
+
 ```bash
-curl -LO https://repo.huaweicloud.com/openharmony/os/6.1.1-LTS/ohos-sdk-windows_linux-public.tar.gz
-# 校验（发布页提供 .sha256）：
-# b55665d9e625966def3cc47cc9f09ab5e694d01c0fd9826b5b1b2a653d7d8d3c
-tar -xzf ohos-sdk-windows_linux-public.tar.gz ohos-sdk/linux/native-linux-x64-*.zip
-sudo mkdir -p /build/ohos /build/libreoffice && sudo chown -R "$USER:$USER" /build
-unzip -q ohos-sdk/linux/native-linux-x64-*.zip -d /build/ohos/sdk
-export OHOS_SDK=/build/ohos/sdk        # 该目录下应有 native/sysroot
+set -euo pipefail
+sdk_archive=ohos-sdk-windows_linux-public.tar.gz
+curl -fL -o "$sdk_archive" "https://repo.huaweicloud.com/openharmony/os/6.1.1-LTS/$sdk_archive"
+printf '%s  %s\n' b55665d9e625966def3cc47cc9f09ab5e694d01c0fd9826b5b1b2a653d7d8d3c "$sdk_archive" | sha256sum -c -
+tar -xzf "$sdk_archive" --wildcards 'ohos-sdk/linux/native-linux-x64-*.zip'
+export OHOS_SDK=/build/ohos/sdk
+export LO_WORK=/build/libreoffice
+for dir in "$OHOS_SDK" "$LO_WORK"; do
+  if [ ! -d "$dir" ]; then
+    sudo install -d -o "$(id -u)" -g "$(id -g)" "$dir"
+  fi
+  test -w "$dir"
+done
+unzip -q ohos-sdk/linux/native-linux-x64-*.zip -d "$OHOS_SDK"
+test -d "$OHOS_SDK/native/sysroot"
 ```
 
 也可以用 DevEco Studio 的 `sdk/default/openharmony` 目录。
@@ -99,7 +110,7 @@ export OHOS_SDK=/build/ohos/sdk        # 该目录下应有 native/sysroot
 | `AIRWORD_REPO` / `AIRWORD_REVISION` | gitcode / `3c4c0a9…` | 移植补丁仓库 |
 | `KIT_REPO` / `KIT_REVISION` | GitHub / `103dba4…` | worker 与 core 补丁 |
 | `DOWNLOAD_PROXY` | 空 | 给源码包 URL 加前缀（如 `https://gh-proxy.com`） |
-| `LO_ENABLE_PDFIUM` | `1` | 默认启用 PDFium 页面渲染，设为 0 可关闭 |
+| `LO_ENABLE_PDFIUM` | `1` | 默认 ARM64 HAP 需要 PDFium。仅独立 Core 实验可设为 `0` |
 
 ## 3. 一键构建
 
@@ -214,15 +225,15 @@ python3 scripts/stage-libreoffice-ohos.py \
   --fonts-dir "$LO_WORK/fonts"
 ```
 
-把 HAP 原生库目录用的 `.so` 与引擎归档用的资源分开，并把 `unorc`/`fundamentalrc`
+把 HAP 原生库（含 `.so`、`.so.*`）与引擎归档资源分开，并把 `unorc`/`fundamentalrc`
 的库路径改成运行时注入的 `$POCKET_HARNESS_LO_LIBRARY_URL`；`--fonts-dir` 会把精简内置字体放入 `share/fonts/truetype/`。
 运行时还会通过 `libreoffice-ohos.mjs` 写入 Fontconfig 别名映射，并挂载 `/system/fonts`、随包字体目录与持久化的 `$DSH_HOME/fonts` 用户字体目录。
 
 ## 4. 产物
 
 ```
-$LO_WORK/stage/runtime/           # program/ + share/（2844 个资源文件）
-$LO_WORK/stage/libraries/         # 223 个 AArch64 .so（含 libsofficeapp.so、libdshoffice.so）
+$LO_WORK/stage/runtime/           # program/ + share/，数量随构建配置变化
+$LO_WORK/stage/libraries/         # AArch64 共享库，含 libsofficeapp.so、libdshoffice.so 和带版本后缀的库
 $LO_WORK/out/libdshoffice.so      # IEC worker
 $LO_WORK/logs/                    # 每步日志
 ```
@@ -231,18 +242,16 @@ $LO_WORK/logs/                    # 每步日志
 
 ## 5. 接入 HAP
 
-1. `stage/libraries/*.so` → `entry/libs/arm64-v8a/`
-2. `stage/runtime/{program,share}` → 引擎归档的 `libreoffice/` 目录
-3. `scripts/engine-patch/libreoffice-ohos.mjs` 让 kit 的 `discoverRuntime()` 认领
-   `<sysroot>/engine/libreoffice` 与 `<sysroot>/bin/dsh-office-worker`
-4. `node scripts/runtime-manifest.mjs sync` 后 `node scripts/build.mjs --clean`
+由 `scripts/pack-native.sh` 调用 `scripts/stage-libreoffice-ohos.py`，从 Core 的 `instdir` 和 worker 生成 `entry/libs/arm64-v8a/` 中的共享库和引擎归档中的 `libreoffice/` 资源。核对时以本次 staging 清单为准，手工转移须包含 `*.so` 和 `*.so.*`（如 `libcairo-lo.so.2`）。`libreoffice-ohos.mjs` 将 Kit 连接到 `<sysroot>/engine/libreoffice` 和 `<sysroot>/bin/dsh-office-worker`。
 
-构建完原生库后，直接运行 `bash scripts/pack-native.sh`。如使用不同的产物目录，可覆盖默认路径：
+在已有其余全部产物的 ARM64 构建树中，保持 `LO_WORK` 和 `NATIVE_ROOT` 与构建时一致。若更新过命令库，先执行同步步骤。
 
 ```bash
-OFFICE_NATIVE_INSDIR=<core>/instdir OFFICE_NATIVE_WORKER=<out>/libdshoffice.so \
-  bash scripts/pack-native.sh
+bash scripts/build-all-native-linux.sh --only-step sync-libs
+bash scripts/build-all-native-linux.sh --only-step pack
 ```
+
+若 Core 或 worker 使用自定义目录，可在完成库同步后设置 `OFFICE_NATIVE_INSDIR` 和 `OFFICE_NATIVE_WORKER`，直接运行 `bash scripts/pack-native.sh`。该脚本自动同步运行时清单。随后按[构建指南](BUILD.md#hap)在 HAP 构建机干净构建。
 
 打包机的 `$NATIVE_ROOT/official-engine/node_modules` 需包含与真机验收一致的
 `@deepseek-ai/libreoffice-kit@0.2.5`。旧的依赖快照请先更新，再按引擎文件清单校验完整性。
@@ -258,13 +267,14 @@ Core 构建目录分包时，也会自动过滤多余的主题。启用原生 wo
 | --- | --- | --- |
 | `--disable-nss` | NSS/NSPR/xmlsec 交叉编译成本高，与文档转换无关 | 数字签名/证书不可用；`xmlsecurity` 用 no-op 桩补缺失符号 |
 | OAuth2 交互 | 需要浏览器 + libcurl + boost.asio | `OAuth2Request` 为 no-op 桩 |
-| 核心文档工具真机验收 | 已通过 | 转换、按页和按表渲染、表格公式重算见 [验证记录](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过) |
+| 基础文档操作 | 已验证的样本 | 转换、按页和按表渲染、公式重算的范围见[验证记录](VALIDATION.md#2026-12-05-libreoffice-文档工具真机验收通过) |
+| 原生图表 | 无头运行时的图表处理受限 | [真机样本](VALIDATION.md#office-charts)中 XLSX、PPTX 输出成功但图表空白，手工构造的 DOCX、ODS 转换失败，XLSX、ODS 重算失败。逐一核对图表，必要时插入静态图 |
 
 ### PDF 页面渲染
 
 ARM64 目标默认启用 PDFium。源码准备阶段应用 `0002-dsh-pdf-rendering.patch`，
 将 DeepSeek Kit 的 PDF 栅格化和内存文档加载接口移植到锁定的 Core 版本。
-如需关闭 PDF 页面渲染，设置 `LO_ENABLE_PDFIUM=0`。
+`LO_ENABLE_PDFIUM=0` 仅适用于独立 Core 实验。默认 ARM64 HAP 构建会检查 `libpdfiumlo.so`，缺失时 `scripts/build.mjs` 直接退出。
 
 ## 7. 故障排查
 

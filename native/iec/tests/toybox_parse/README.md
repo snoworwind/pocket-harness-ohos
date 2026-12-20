@@ -1,39 +1,33 @@
-# toybox_parse — 用真实 toybox 输出交叉验证 applet 解析
+# toybox applet 解析对照（上游测试待移植）
 
-`IecRuntime` 不抄静态 applet 清单，而是在运行时跑一次 `<sysroot>/bin/toybox`
-（无参数），把输出解析成命令名，再给每个 applet 写一个指向 `libtoybox.so` 的
-launcher。显式注册的命令（`add(...)` / `writeSoLauncher(...)`）优先，绝不能被
-同名 toybox applet 覆盖 —— 最典型的是 `nc`：toybox 也带 `nc`，但我们要用自己
-编的 `libnc.so`。
+`check.py` 沿用上游工程的根目录、`service/IecRuntime.ets`、`service/IecParsing.ts` 和显式命令注册方式。本仓库不含这些服务文件。直接运行可能因路径或断言不匹配失败，即使使用 Python 回退也无法验证当前 ArkTS 实现。
 
-这个测试把同一份 toybox 源码在宿主 x86_64 上编出来，拿**真实输出**喂给解析器，
-验证解析规则、显式覆盖和最终 launcher 集合。解析器优先直接加载
-`entry/src/main/ets/service/IecParsing.ts` 的**真实现**（`node
---experimental-strip-types`）；Node 不可用或版本过旧时才退回 Python 复刻，并在
-输出里说明。不连设备、不需要 HarmonyOS SDK、不访问网络。
+## 当前应用的处理规则
 
-## 运行
+[NativeRuntime.ets](../../../../entry/src/main/ets/platform/NativeRuntime.ets) 需要刷新 applet 列表时执行 `toybox --long`，按空白拆分并取每项最后一段路径。名称须匹配 `^[a-z0-9][a-z0-9+_.-]*$`。显式命令来自[运行时清单](../../../../entry/src/main/resources/rawfile/tools/runtime-manifest.json)，同名项优先。其余有效名称写成指向 `libtoybox.so` 的启动器。移植检查时应覆盖带连字符的名称、路径前缀和显式命令优先级。
+
+## 从仓库根目录复现旧测试
+
+`run.sh` 需要 `native/iec/thirdparty/toybox/Makefile`。先按 `native/iec/scripts/build_toybox.sh` 的版本准备源码。以下指令用于诊断旧测试。
 
 ```bash
-# 自动构建（源码未变时复用 /tmp/toybox-host）后检查
-bash third_party/bettersh/iec/tests/toybox_parse/run.sh
+bash native/iec/tests/toybox_parse/run.sh
 
 # 已经手动构建过 /tmp/toybox-host
-python3 third_party/bettersh/iec/tests/toybox_parse/check.py
+python3 native/iec/tests/toybox_parse/check.py
 
 # 指定别的产物 / 强制重编
-TOYBOX_HOST=/tmp/my-toybox bash .../run.sh
-TOYBOX_PARSE_FORCE_BUILD=1 bash .../run.sh
+TOYBOX_HOST=/tmp/my-toybox bash native/iec/tests/toybox_parse/run.sh
+TOYBOX_PARSE_FORCE_BUILD=1 bash native/iec/tests/toybox_parse/run.sh
 ```
 
-依赖：`bash`、`python3`、`cc`、`make`、`tar`。缺少时 `run.sh` 退出 `77`
-（`scripts/check-all.sh` 记为 SKIP）；构建失败退出 `2`；断言失败退出 `1`。
+依赖 `bash`、`python3`、`cc`、`make` 和 `tar`。缺少工具时退出 `77`，构建失败退出 `2`，断言失败退出 `1`。
 
 `run.sh` 把源码复制到临时目录再 `make defconfig && make`，不改仓库里的 toybox
 源树（那里可能留着设备交叉构建的 `.config`/`generated/`）。产物默认
 `/tmp/toybox-host`，通过原子替换更新。
 
-## 被测的解析规则（与 ArkTS 逐条对应）
+## 上游解析规则（仅供移植对照）
 
 `IecRuntime.listToyboxApplets()`：
 
@@ -54,7 +48,7 @@ TOYBOX_PARSE_FORCE_BUILD=1 bash .../run.sh
    与 `writeSoLauncher(BIN_DIR + 'name', BUNDLE_LIBS + 'libX.so', ...)`
    注册的显式命令进入 `explicitNames`。
 
-## 断言
+## 上游断言
 
 1. 复刻解析出的 applet 集合 == `toybox --long`（剥掉 `bin/`、`usr/bin/` 等
    路径前缀后）的 applet 集合；`--long` 不可用时退回无参输出。另外断言无参
@@ -73,7 +67,7 @@ TOYBOX_PARSE_FORCE_BUILD=1 bash .../run.sh
 
 ## 宿主 defconfig 与设备 config 的差异
 
-设备侧 `scripts/build_toybox.sh` 先在 defconfig 上做开关：
+`native/iec/scripts/build_toybox.sh` 在 defconfig 基础上调整选项。
 
 - 打开：`MOUNT`、`UMOUNT`、`GZIP`、`GUNZIP`、`ZCAT`、`WGET`、`PING`、
   `NETSTAT`、`IFCONFIG`、`AWK`、`TR`、`STTY`；
@@ -91,7 +85,7 @@ TOYBOX_PARSE_FORCE_BUILD=1 bash .../run.sh
 其余开关在 defconfig 里已经是目标值，不产生差异。宿主版只是解析器的输入，
 不要求 applet 集合与设备完全相同；差异不影响解析规则本身。
 
-## 已知限制
+## 旧版检查器的已知限制
 
 - 显式注册名是从 ArkTS 源码**静态**提取的，相当于假定 `hasSo(...)` 都为真。
   它验证的是命名与优先级，不验证实际打包了哪些 `.so`；设备上缺 so 时该命令
@@ -105,7 +99,7 @@ TOYBOX_PARSE_FORCE_BUILD=1 bash .../run.sh
   先按方括号/空白规则分词，再取最后一个 `/` 之后的部分套正则；无参输出不做
   这一步。
 
-## 当前结果（defconfig，236 个 applet）
+## 上游历史结果（defconfig，236 个 applet）
 
 - `--long` 与无参输出集合完全一致；`[`、`nbd-client`、`nbd-server` 被规则
   丢弃（`[` 是 toybox 的测试命令；后两个带连字符，ArkTS 同样注册不了）。

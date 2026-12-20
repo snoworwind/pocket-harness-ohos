@@ -19,8 +19,9 @@ OHOS 的 libc 是 musl 系，但 Zig 0.17 不内置 `aarch64-linux-ohos` 的 lib
 
 ## 构建（必须在 WSL 的全新 Docker 容器里）
 
+在 WSL 仓库根目录检查 `docker info`，并确认 Linux 版 OHOS SDK 的 `native/llvm/bin/clang++` 可执行。`OHOS_SDK` 默认为 `/build/ohos/sdk`，可在 WSL 中导出其他路径。新检出没有预编译文件，可从匹配构建同步完整 `prebuilt/` 目录。仅当产物缺失、不可用，或原生终端源码、依赖版本、编译参数发生变化时重建。
+
 ```bash
-# 在仓库根目录；没有 Docker 权限时用 wsl -u root 执行
 bash scripts/build-terminal-libghostty-vt-docker.sh
 ```
 
@@ -40,4 +41,4 @@ bash scripts/build-terminal-libghostty-vt-docker.sh
 
 HAP 构建（`node scripts/build.mjs`）里的 `libdsh_terminal.so` 由 HAR 的 CMake 编译
 `terminal_napi.cpp` 与 `terminal_core.cpp`，并静态链接这里的 `libghostty-vt.a`；
-没有生成该静态库时 CMake 会直接报错并提示运行上述脚本。
+`build.mjs` 先检查 ARM64 静态库，CMake 再检查目标 ABI 的静态库和头文件。

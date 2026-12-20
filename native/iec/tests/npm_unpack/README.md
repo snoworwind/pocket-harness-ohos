@@ -1,29 +1,20 @@
-# npm.tar.gz 解包回归（宿主）
+# npm 解包宿主测试（上游断言待移植）
 
-验证设备首次启动时 `IecRuntime.unpackNpm()` 走的那条路径：
-`unpackResource('tools/npm.tar.gz', SYSROOT)` → 读 rawfile → libarchive 解包。
-这条路径原来只在设备上跑过，本目录把它搬到宿主：`UnpackResource()` 里与平台
-无关的核心已经抽到 `common/archive_extract.cpp` 的 `IecExtractTar()`，harness
-直接编译同一份源码，用真实的 `npm.tar.gz` 跑。
+`run.sh` 将 `harness.cpp` 与 `native/iec/common/archive_extract.cpp` 一同编译，调用 `IecExtractTar()` 后与参考解包树比较。`check.py` 固定断言 npm 10.9.3 和 2,697 个条目。当前 Node 26.15.0 携带 npm 11.21.3，旧断言无法验收当前包。
 
-被测文件：
-`third_party/bettersh/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`
-（npm 10.9.3 的 deps/npm 树，随包 rawfile，git 已跟踪）。
+## 区分两份输入
 
-被测实现：
-`third_party/bettersh/iec/common/archive_extract.cpp`
-（设备侧 `platform/ohos/har/src/main/cpp/napi_init.cpp` 的 `UnpackResource()`
-只保留 rawfile 读取与字符串参数转换）。
+- **Node 原始产物**　`run.sh` 默认读取 `native/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`。一键构建的产物位于 `$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`，可用 `NPM_TAR` 指定。
+- **应用随包产物**　`entry/src/main/resources/rawfile/tools/npm.tar.gz` 经过 `stage-npm.sh`、tar 规范化和 zstd 压缩，文件名保留历史后缀。两份归档都由构建生成，Git 不跟踪。核对随包版本应按[来源审计](../../../../docs/SOURCES.md)重放打包流程。不要把旧条目数套到随包归档上。
 
-## 运行
+## 在仓库根目录复现旧测试
+
+确认构建目录含原始 npm 归档。以下命令可用于诊断解包行为，固定版本或条目数的断言可能失败。`BSDTAR`、`CXX` 可指定工具路径，`IEC_NPM_TEST_VERBOSE=1` 打开详细日志。
 
 ```bash
-bash third_party/bettersh/iec/tests/npm_unpack/run.sh
-
-NPM_TAR=/path/to/npm.tar.gz bash .../run.sh   # 验证别的 tar（负向对照用）
-BSDTAR=/path/to/bsdtar bash .../run.sh        # bsdtar 不在 PATH 时
-CXX=clang++ bash .../run.sh                   # 指定 C++17 编译器
-IEC_NPM_TEST_VERBOSE=1 bash .../run.sh        # 打开 IecExtractTar 的 stderr 日志
+NATIVE_ROOT=${NATIVE_ROOT:-/var/tmp/deepseek-harmony-native}
+NPM_TAR="$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz" \
+  bash native/iec/tests/npm_unpack/run.sh
 ```
 
 依赖 `python3`、宿主 libarchive 运行库与 C++17 编译器；`bsdtar` 可选：
@@ -35,7 +26,7 @@ sudo apt-get install libarchive-tools libarchive13 python3 g++
 # 独立实现交叉验证）；装了 bsdtar 则优先用它：
 apt-get download libarchive-tools
 dpkg-deb -x libarchive-tools_*.deb /tmp/la-tools
-BSDTAR=/tmp/la-tools/usr/bin/bsdtar bash .../run.sh
+# 使用本地提取的工具时，在上面的测试命令前设置 BSDTAR=/tmp/la-tools/usr/bin/bsdtar
 ```
 
 **不需要 libarchive 头文件**：被测核心与设备一致，是运行期
@@ -51,9 +42,7 @@ BSDTAR=/tmp/la-tools/usr/bin/bsdtar bash .../run.sh
 | 1 | 有断言失败 |
 | 77 | SKIP：缺 python3 / bsdtar / libarchive 运行库 / C++ 编译器（或 tar 不存在以外的环境问题） |
 
-`check-all.sh` 把 77 记为 SKIP、1 记为 FAIL。
-
-## 用例
+## 上游样本与旧版断言（npm 10.9.3）
 
 | # | 用例 | 断言 |
 | --- | --- | --- |
@@ -69,21 +58,6 @@ BSDTAR=/tmp/la-tools/usr/bin/bsdtar bash .../run.sh
 | 10 | 截断 tar | 取前 1KB 的 tar 返回非 0，且不留 `.unpack-complete` 与 `npm-cli.js` |
 | 11 | 只读目标 | 目标目录 `chmod 0555` 时解包返回非 0（root 下跳过） |
 
-## 完成标记为什么由 harness 写
+## 与现行设备运行时的差异
 
-`.unpack-complete` 不是 C 核心写的：ArkTS 的 `IecRuntime.unpackNpm()` 在
-`unpackResource()` 返回 0 后写 `<sysroot>/npm/.unpack-complete`，失败或异常时
-`dropIncompleteNpm()` 删标记和 `npm-cli.js`。宿主没有 ArkTS，所以
-`harness.cpp` 原样复刻这段调用方协议，失败路径的"不留标记/入口"才有意义。
-`check.py` 比对归档树时会把这个标记文件排除（它不属于 tar 内容）。
-
-## 与设备行为的对应
-
-- 核心仍然用 `archive_read_open_memory()` 读内存里的 tar，filter/format 全开；
-  设备上 rawfile 读取失败在 `UnpackResource()` 里就会返回 1，不会进核心。
-- 核心仍然运行期 `dlopen` libarchive，候选名与原来一致（`libarchive.so.13`、
-  `libarchive.so`、HAR libs 下的绝对路径）。
-- `archive_write_disk_set_options(TIME | PERM | SECURE_NO_DOTDOT)` 未变；
-  条目路径仍过 `SafeJoin()` 的 `..` 检查，`ARCHIVE_WARN` 只记日志。
-- 设备上 libarchive 被 `fs/shim.c` 接管 `symlink()`；npm 树里没有符号链接，
-  宿主与设备的差异不影响本测试。日志文案未变，hilog grep 关键词不受影响。
+`harness.cpp` 模拟上游调用方写入和清理 `npm/.unpack-complete`。当前应用由 [NativeRuntime.ensure()](../../../../entry/src/main/ets/platform/NativeRuntime.ets) 并行解包运行时归档并检查整套 `.installed` 记录。宿主用例验证提取核心和旧标记协议，不覆盖 ArkTS 启动流程、设备文件系统或当前归档的安装校验。

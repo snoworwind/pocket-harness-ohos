@@ -49,7 +49,7 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 | `browser_upload` | `ref`, `paths` | 向 `<input type="file">` 注入 1–5 个本地绝对路径对应的文件（总大小 ≤4 MiB；读取后构造页面 `File`，经 `DataTransfer` 写入 `input.files` 并派发 `input`/`change`，不依赖 `onShowFileSelector` 用户手势） |
 | `browser_press` | `key` | 白名单按键及组合键（`Shift+Tab`、`Control+a/c/v/x/z/k`、`Meta+a/c/v/k`）；Enter 在表单控件上会额外请求提交 |
 | `browser_select` | `ref`, `value` | 按 value 或精确可见 label 选择原生 `<select>` 选项 |
-| `browser_wait` | `mode`, `text`?, `timeoutMs`? | 等待 SPA 渲染稳定（`dom_idle`）、目标文本出现（`text`）或 URL 命中（`url`），宿主侧安全轮询（上限 15 秒） |
+| `browser_wait` | `mode`, `value`?, `timeoutMs`? | `text` 和 `url` 需要非空的 `value`，例如 `{"mode":"text","value":"完成","timeoutMs":5000}`。等待 DOM 稳定用 `{"mode":"dom_idle"}`。超时范围 200–15000 ms，默认 5000 ms |
 | `browser_navigate` | `action: back/forward/refresh` | back/forward 用固定页面脚本调用 `history.back()/forward()`（绕开 ArkWeb 历史干预导致的一次跳多页），refresh 走原生刷新；全部使引用失效 |
 | `browser_screenshot` | 无 | 截取当前 Web 视图并压缩为 JPEG 写入私有缓存目录（最多保留最近 5 张）；可见前台用 `ComponentSnapshot`，隐藏或后台优先用 `webPageSnapshot` 取渲染进程当前帧，失败或尺寸比例不符时回退 ComponentSnapshot；返回 `{path, mimeType, bytes, imageWidth, imageHeight, viewportWidth?, viewportHeight?}` |
 | `browser_downloads` | 无 | 查询本次会话经 `WebDownloadDelegate` 接管的下载记录（文件名、本地路径、状态、百分比与字节进度，最多保留 20 条）；顶层导航转为附件下载时不会留下未确认的导航状态，下载开始即释放自动确认等待，后续请求仍逐次授权；空白页也可读取下载记录 |
@@ -72,53 +72,39 @@ Agent 首次调用浏览器工具时，如果中继尚未启动，插件会在�
 
 原生 JS 阻塞弹窗（`alert`/`confirm`/`prompt`）与网页硬件权限请求（`onPermissionRequest`，如相机/麦克风/定位）均已在 ArkWeb 层自动取消/拒绝以避免阻塞自动化流程；`.multiWindowAccess(false)` 保持单实例隔离并将 `<a target="_blank">` 原位导航经 `onLoadIntercept` 校验；`browser_open` 重绑已兼容 HTTP→HTTPS 与跨域名合法重定向；文件上传（页面内 `File` + `DataTransfer` 注入）、下载接管（`WebDownloadDelegate`）与视图截图（前台 `ComponentSnapshot`、隐藏/后台优先 `webPageSnapshot`，失败回退）均已接入。浏览器在应用启动时预挂载。即使从未展开侧栏，也会等控制器挂载且 Web 有实际布局后再启动中继。收起时 Web 位于窗口内的不透明主界面下方，不接收用户触摸和焦点。首次测量前或隐藏期间窗口尺寸变化后，按可用窗口估算面板大小；拿到有效面板矩形后，使用完整宽高而非动画裁剪宽高。首次展开或旋转、分屏后如尺寸变化，坐标点击前应重新截图。2026-12-16 的 21 工具真机全量回归已覆盖截图与坐标点击、同源 iframe、开放 Shadow DOM、鼠标/键盘/表单、滚动、拖拽、上传下载和错误拒绝；JS 对话框当前没有交互接口，本轮未触发。真机验证见 [VALIDATION.md](VALIDATION.md) 中 2026-12-16 的浏览器回归记录。
 
+## 工具权限与策略
 
+DSH 与浏览器插件分别检查请求。`auto` 下 DSH 先通过 `tools/pre-execute` 审查工具调用，必要时走 DSH 审批流程。浏览器插件再检查会话模式、实时预设和参数。`allow` 只表示插件允许自动执行，不能保证页面操作成功。
 
-通过会话模式检查后，插件每次调用还会读取**发起操作的 DSH 会话当前权限预设**：
-
-| 当前会话预设 | 浏览器操作 |
-| --- | --- |
-| `auto`（自动审查） | 可用；读操作与常规操作自动执行，危险参数由策略层直接拒绝 |
-| `danger-full-access`（完全权限） | 可用；包括危险参数在内的请求自动放行 |
-| `read-only`、`workspace-write`、`custom` 或读取失败 | 不可用；插件在取凭据、连中继前直接拒绝 |
-
-自动放行不跳过页面、会话、可见性和代数绑定检查；`browser_open` 之后由壳层自动确认并重绑，不需要用户点击。`auto` 预设下的工具调用仍会先经过 DSH 的 `tools/pre-execute` 自动审查，审查拒绝时由 DSH 自己的审批流程处理。
-
-判定规则（`plugins/dsh-harmony-browser/index.js`）刻意保守：
-
-- 预设只从实时 `permissionPresets.current(agent.session)` 读取，绝不接受工具参数、网页或 GUI 自报的模式。
-- 初次读取如果不是 `auto`/`danger-full-access`，直接拒绝，不提供手动确认回退。
-- 自动路径会在执行中再查一次；预设变化会让自动放行失效，退回原生确认或中止，避免回溯授权。
-- 服务缺失、抛错或返回未知值一律拒绝。
-
-在预设之上还有一层**策略分类**（`plugins/dsh-harmony-browser/policy.js`，借鉴 Codex 的三态决策），对每个已校验的请求先归入 `allow`/`prompt`/`forbid`：
-
-| 操作 | 影响 | 无危险参数时 |
+| 已通过参数校验的请求 | `auto` | `danger-full-access` |
 | --- | --- | --- |
-| `browser_observe`、`browser_text`、`browser_scroll`、`browser_scroll_element`、`browser_wait`、`browser_screenshot`、`browser_downloads` | 只读 | `allow`（隔离实例内不改变页面或外部状态） |
-| `browser_fill`、`browser_type`、`browser_select`、`browser_check`、`browser_set_value` | 改变表单状态 | `prompt` |
-| `browser_click`、`browser_click_at`、`browser_dblclick`、`browser_hover`、`browser_drag`、`browser_upload`、`browser_press`、`browser_navigate`、`browser_open` | 可能导航/提交/上传或触发页面脚本 | `prompt` |
+| 普通读取、滚动、等待、截图 | `allow` | `allow` |
+| 普通点击、输入、选择、上传和导航等可能改变页面的操作 | `allow` | `allow` |
+| 策略识别的危险请求，且不属于一律禁止的类别 | `forbid` | `prompt`，不能自动批准 |
+| 策略一律禁止的请求 | `forbid` | `forbid` |
 
-危险请求（非 `http(s)`、带凭据的 URL、缺失或畸形的编码文本/键/引用）**不会在任何预设下静默通过**：`auto` 预设直接 `forbid`；只有显式选择 `danger-full-access` 才放行（策略层记为 `prompt`，由完全权限的自动授权执行）。策略判定发生在取凭据和连接中继之前，拒绝不会产生任何网络或页面副作用。
+- 插件从 `permissionPresets.current(agent.session)` 读取实时预设。除表中两种预设外，其他预设、服务不可用或读取失败都会在获取凭据和连接中继前被拒绝，不提供手动确认回退。
+- 工具入口先校验参数。`browser_open` 只允许不带用户名和密码的 HTTP(S) URL，完全权限也不能绕过这项限制。参数校验失败时抛出错误并将审计结果记为 `invalid`，无需进入策略分类。
+- `policy.js` 的 `forbid` 在取凭据和连接中继前生效。只有 `allow` 且再次读取的预设与初始值相同，插件才提供自动批准。`prompt` 或预设变化会使自动批准失效，后续可能需要原生确认或中止。
+- 原生桥仍检查页面、会话、可见性和页面代数等绑定。`browser_open` 后壳层自动确认导航并重绑。这项确认只涉及页面状态。点击、输入、上传和导航仍可能触发提交或页面脚本。
 
 这减少了但**不能消除**跨进程竞态：权限读取与原生执行之间仍有窗口，页面内 JS 也可能在滚动的同一时刻改变状态。会话切换会让整个桥停止。
 
 ## 审计留痕
 
-每次请求产生一行 JSONL，写在 `$DSH_HOME/browser-audit.jsonl`（目录 0700、文件 0600），可用 `DSH_BROWSER_AUDIT=0` 关闭：
+默认向 `$DSH_HOME/browser-audit.jsonl` 追加 JSONL。设置 `DSH_BROWSER_AUDIT=0` 可停止后续写入，已有日志仍会保留。
 
-- 记录：时间、操作、策略决策（`allow`/`prompt`/`forbid`）及原因、结果（`ok`/`error`/`unknown`/`forbid`）、元素引用、滚动方向、导航动作、文本窗口、输入字节长度；
-- 对 URL 只记录 **scheme 与 hostname**，路径与查询串（可能含 token）一律丢弃；
-- 绝不记录页面内容、输入文本、凭据或会话标识；
-- 单个文件超过 512 KB 时轮转为 `browser-audit.jsonl.1`（覆盖上一份），磁盘占用上限约 1 MB；
-- 写入失败被吞掉，不影响请求。
+- **会话标识会写入日志。** `sessionId` 取自 `agent.id`，参数校验失败也可能记录。分享日志前请检查并遮盖会话标识和主机名。
+- 记录时间、操作和结果（`ok`、`error`、`unknown`、`forbid`、`invalid`）。按执行阶段和操作类型还可包含策略决策及原因、错误码、元素引用、坐标、文件数、等待模式、滚动方向、导航动作、文本窗口和输入字节数。
+- 导航 URL 只记录协议和主机名，丢弃路径与查询串。审计字段不包含页面正文、输入原文或连接凭据。
+- 创建目录和文件时分别请求 `0700` 和 `0600` 权限。写入前若文件已达 512 KiB，将其轮转为 `browser-audit.jsonl.1`，只保留上一份。审计写入失败不会中断请求。
 
 ## 参考的开源设计
 
 - [Vercel agent-browser](https://github.com/vercel-labs/agent-browser)：参考其先观察再操作、页面变化后刷新快照的交互模型，以及[不可信内容边界和输出上限](https://agent-browser.dev/security)。本项目的随机边界是纵深防御，不保证阻止提示注入。
 - [NexoAgent 浏览器快照](https://github.com/NexoBridge/NexoAgent/blob/b3ca6056d3b70fdb2768d2956e92c42ce745bf15/electron/server/browser-ax.ts)：参考页面生命周期与快照绑定的设计。其实现依赖 Electron/CDP，不能直接用于 ArkWeb；其中可能返回的表单值不应照搬。
 - [Browser Use 可见性与交互实现](https://github.com/browser-use/browser-use/blob/main/browser_use/ax.py)：参考 `display: contents` 元素无自身盒子但其文本可能可见的处理；该项目的 CDP 交互与自动接受对话框策略未在此照搬。
-- [OpenAI Codex 审批与沙箱策略](https://github.com/openai/codex)：参考 `codex-rs/core/src/safety.rs` 的 `SafetyCheck`（`AutoApprove`/`AskUser`/`Reject{reason}`）三态与 `codex-rs/core/src/exec_policy.rs` 的 `Decision`（`Allow`/`Prompt`/`Forbidden`）决策矩阵。据此新增 `policy.js`：危险请求在任何预设下都不会被静默放行（`danger-full-access` 最多降为 `Prompt`，其余一律 `Forbid`），且拒绝带有具体原因。只读操作在隔离实例内归为 `Allow`，会改变页面或对外产生副作用的操作归为 `Prompt`，再由实时预设决定放行或拒绝。Codex 的进程级沙箱（bwrap/Seatbelt）无法直接用于 ArkWeb，本项目的隔离依靠独立 Web 实例、loopback 绑定与按实时预设的三态策略判定。
+- [OpenAI Codex 审批与沙箱策略](https://github.com/openai/codex) 提供了三态决策的设计参考。此处的实际分类由 `policy.js` 根据操作、参数和实时预设决定。ArkWeb 使用独立 Web 实例和回环中继，隔离边界与进程级沙箱不同。
 
 - [Microsoft Playwright](https://github.com/microsoft/playwright)（Apache-2.0）：适配其 `packages/injected/src/` 中的 Shadow DOM 穿透命中检测（`expectHitTarget`）、祖先 `inert` / `<fieldset disabled>` 禁用继承（`isElementInert`）、安全无障碍名称计算（`aria-labelledby` / 关联 `<label>` / `img[alt]` / `svg > title`，严格不读取表单值与 `placeholder`），以及 Shadow DOM / 同源 iframe `activeElement` 穿透。
 

@@ -18,7 +18,7 @@
 - `entry/src/main/ets/pages/Terminal.ets`
   - `TerminalView` 绝对定位铺在 stage 矩形上，键盘弹出时压缩高度；
   - `libdsh_terminal.so` 负责屏幕单元、光标与回滚；
-  - 用 IEC `execStart` 起 `bin/bash -i`（`pty: true`，保持 stdin），25ms 轮询输出，输入与窗口尺寸通过 `execWrite` / `execResize` 下发。
+  - 用 IEC `execStart` 启动 `bin/bash -i`（`pty: true`，保持 stdin）。终端可见时每 25 ms 轮询输出，隐藏且会话仍存活时每 300 ms 轮询。输入和窗口尺寸分别通过 `execWrite`、`execResize` 下发。
 - `entry/src/main/ets/pages/Index.ets`
   - `onConsole` 解析 `DSH_TERM:<nonce>:` 桥消息（nonce 由文档起点脚本注入，每次启动随机生成，防止跨源页面伪造），维护 stage 矩形与浮层状态；
   - 返回手势：终端可见时先收起右侧栏，会话继续运行；只有 tab 的 × 才 `close` 并终止会话。
@@ -41,12 +41,16 @@
 
 ## libghostty-vt 的构建（WSL 全新 Docker）
 
-默认复用 `prebuilt/` 中目标 ABI 的静态库和头文件，普通升版或 HAP `--clean` 构建无需重编。仅当产物缺失或不可用，或终端原生源码、依赖版本、编译参数发生变化时，才运行以下脚本。重建必须在 WSL 全新隔离 Docker 容器中进行，**不在 Windows 或 WSL 宿主上直接编译**：
+默认复用 `prebuilt/` 中目标 ABI 的静态库和头文件，普通升版或 HAP `--clean` 构建无需重编。仅当产物缺失或不可用，或终端原生源码、依赖版本、编译参数发生变化时，才运行以下脚本。重建必须在 WSL 全新隔离 Docker 容器中进行，**不在 Windows 或 WSL 宿主上直接编译**。
+
+先确认 WSL 能运行 `docker info`，并已准备 Linux 版 OHOS SDK。`OHOS_SDK` 默认为 `/build/ohos/sdk`。从 WSL 仓库根目录执行以下命令，SDK 放在其他位置时先导出实际路径。
 
 ```bash
-# 仓库根目录；当前用户无 Docker 权限时用 wsl -u root
-wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
+test -x "${OHOS_SDK:-/build/ohos/sdk}/native/llvm/bin/clang++" &&
+  bash scripts/build-terminal-libghostty-vt-docker.sh
 ```
+
+若 HAP 在其他机器打包，请同步完整 `prebuilt/` 目录。`build.mjs` 会先检查 ARM64 静态库，HAR 的 CMake 还会检查目标 ABI 的静态库和头文件。
 
 - 每次启动并自动删除一个全新的 `ubuntu:24.04` 容器；容器内下载并校验 Zig `0.17.1`、libghostty-vt `1.1.0` 源码包与离线依赖包；
 - 用 `aarch64-linux-musl` / `x86_64-linux-musl` 目标（`-Dcpu=baseline`、`ReleaseSmall`、默认开启 SIMD、`-Dvt-features=-all,+render-state,+grid-introspection`）生成静态库，再由容器内挂载的 OHOS SDK clang 交叉链接 `libdsh_terminal.so` 做符号验证；同时编译并运行宿主自测（ASan/UBSan）；

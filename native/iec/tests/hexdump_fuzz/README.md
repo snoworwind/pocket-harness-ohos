@@ -1,15 +1,15 @@
 # hexdump_fuzz — hexdump 属性对拍（200 组随机输入）
 
-在宿主机（x86_64 Linux / WSL）上把 `iec/scripts/optional/cmd_hexdump.c` 编成普通
+在宿主机（x86_64 Linux / WSL）上把 `native/iec/scripts/optional/cmd_hexdump.c` 编成普通
 可执行文件，随机生成 200 组输入，与系统 `hexdump`（util-linux）**逐字节**比较 stdout /
 stderr / 退出码。不连设备、不需要 HarmonyOS SDK、不访问外部网络。
 
-## 运行
+## 从仓库根目录运行
 
 ```bash
-bash third_party/bettersh/iec/tests/hexdump_fuzz/run.sh
-# 或
-python3 third_party/bettersh/iec/tests/hexdump_fuzz/run.py
+bash native/iec/tests/hexdump_fuzz/run.sh
+# 或直接运行 Python 入口
+python3 native/iec/tests/hexdump_fuzz/run.py
 ```
 
 - `--cases N`：输入组数（默认 200）。
@@ -19,7 +19,7 @@ python3 third_party/bettersh/iec/tests/hexdump_fuzz/run.py
 - `--max-failures N`：最多打印多少条未知差异（默认 10）。
 
 退出码：`0` 全部通过（KNOWN-DIFF 不算失败）；`1` 存在未知差异；`2` 编译/环境错误；
-`77` 宿主没有系统 `hexdump`（`scripts/check-all.sh` 记为 SKIP）。
+`77` 表示宿主没有系统 `hexdump`，整组跳过。
 
 依赖：`python3`、`cc`、系统 `hexdump`。没有 `hexdump` 时按任务约定整体跳过，不改用
 golden 文本（golden 对拍已由相邻的 `cmd_tools` 覆盖；这里要的是随机属性测试）。

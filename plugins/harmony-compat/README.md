@@ -13,7 +13,7 @@ Host 半在设置页注册四个布尔开关（全部默认 `false`）：
 
 Client 半同时提供鸿蒙交互适配：上报当前浮层状态以配合系统返回手势优先级处理，以及调整选区引用浮层位置避让原生工具栏。
 
-开关本身不执行任何动作。Host 半只负责把当前值镜像到 `$DSH_HOME/harmony-native.json`；HarmonyOS 应用（`entry/src/main/ets/pages/Index.ets`）定期读取该文件：`keepAlive` 变化时启停后台定位连续任务（`NativeRuntime.ets` 的 `readKeepAlive()`，文件缺失按 `false` 处理），`showSystemBars` 变化时切换系统栏可见性（`readShowSystemBars()`；窗口始终全屏布局，只切换状态栏/导航栏的显示，避免非沉浸式底部出现系统白条），`browserAllowIntranet` 与 `browserAllowAllPrivate` 由 Agent 浏览器策略层读取。
+Host 把开关值镜像到 `$DSH_HOME/harmony-native.json`。`Index.ets` 定期通过 `NativeRuntime.readUiFlags()` 一次读取 `keepAlive` 和 `showSystemBars`，缺失时均按 `false` 处理。开启保活后才请求定位权限并尝试启动连续任务，关闭时停止任务。系统栏开关仅改变状态栏和导航栏的可见性，窗口保持全屏。浏览器网络开关由 `readBrowserNetworkFlags()` 单独读取。
 
 ## 文件镜像
 
@@ -47,22 +47,15 @@ DSH 没有 `settings.register(namespace, schema)` 这样的 API。真实实现�
 - **profile entry id 必须叫 `harmony-native`**，命名空间才会是 `harmony-native`；
 - Client 用 `ctx.configForms.get("harmony-native")`、`form.set(...)` 读写上述字段。
 
-这正是 `cordis.patch.yml` 里 id 用 `harmony-native`（而不是任务书初稿里的
-`harmony-compat`）的原因：包名仍是 `@deepseek-ai/dsh-harmony-compat`，但 entry id
-与 settings 命名空间是同一个字符串，无法分开命名。如果确实需要 entry id 为
-`harmony-compat`，把 `cordis.patch.yml` 的 id 和 `lib/client.js` 里的
-`namespace` 常量一起改掉即可，两边必须一致。
+包名为 `@deepseek-ai/dsh-harmony-compat`。壳层插入行、插件自带的 `cordis.patch.yml` 和 `lib/client.js` 使用同一个设置命名空间 `harmony-native`。
 
 Host 还调用了 `settings.configure({ auto: false }, ctx.fiber)`，避免设置页同时
 再生成一份自动配置页（与 `dsh-client-locale`、`dsh-client-ui-settings` 的 Host 半一致）。
 
-## 激活方式
+## 应用如何激活插件
 
-```bash
-dsh --profile web --patch <engine-archive>/patches/harmony-compat.cordis.patch.yml
-```
-
-`cordis.patch.yml` 只有一条 `- insert:`：
+1. `NativeRuntime.installHarmonyPlugin()` 在启动时从 `rawfile/tools/harmony-compat/` 同步包文件到 `$DSH_HOME/profiles/web/node_modules/@deepseek-ai/dsh-harmony-compat/`。仅当 rawfile 同步不可用时才尝试旧引擎归档中的副本。
+2. 壳层清理 profile 中旧的 bundles 登记，并在 `$DSH_HOME/profiles/web/cordis.patch.yml` 中补入可编辑的插件配置。
 
 ```yaml
 - insert:
@@ -70,27 +63,9 @@ dsh --profile web --patch <engine-archive>/patches/harmony-compat.cordis.patch.y
       name: '@deepseek-ai/dsh-harmony-compat'
 ```
 
-### 打包时必须满足的两个前提
+`dsh-client-modules` 读取包的 `dsh.client.platform` 和 `exports["./client"]`，向 Web 提供 `/plugins/@deepseek-ai/dsh-harmony-compat/client.js`。
 
-1. **包能被裸包名解析到。** Loader 在 profile 层用包名 import 该 entry；仅把目录拷进
-   `engine/node_modules/@deepseek-ai/dsh-harmony-compat/` 还不够，因为 profile 的模块
-   解析不会向上走到引擎目录。两条可用路径：
-   - **装进 profile（不改引擎文件，推荐）**：在
-     `$DSH_HOME/profiles/web/package.json` 的依赖里登记该包，并让
-     `$DSH_HOME/profiles/web/node_modules/@deepseek-ai/dsh-harmony-compat` 指向包目录
-     （复制或符号链接）。`dsh-app-boot` 会把 profile 直接依赖里已安装的包纳入
-     profile scope 的解析表。
-   - **纳入安装闭包（打包期编辑引擎清单）**：把该包加进 dsh 安装包
-     （`engine/node_modules/@deepseek-ai/dsh/package.json`）的 `dependencies`，使
-     `collectInstallationScopePackages()` 把它放进 installation scope。
-
-   若两者都不方便，可把 patch 的 `name:` 改成插件入口的绝对路径
-   （`.../dsh-harmony-compat/lib/index.js`）；`dsh-client-modules` 对路径形式也会
-   从模块位置向上找最近的 `package.json`，客户端半边通常仍能被发现，但裸包名更稳。
-2. **客户端半边随 entry 一起被发现。** `dsh-client-modules` 扫描活动 entry 的包清单，
-   读取 `dsh.client.platform === "web"` 和 `exports["./client"]`，把
-   `lib/client.js` 作为 `/plugins/@deepseek-ai/dsh-harmony-compat/client.js`
-   提供给浏览器（资源 id 是包名，不是 profile entry id）。
+维护时同步更新 `plugins/harmony-compat/` 和 `entry/src/main/resources/rawfile/tools/harmony-compat/`，在仓库根目录运行 `node --test tests/harmony-plugin-rawfile.cjs`。独立调试时确保 web profile 可以按包名解析插件，并使用上面的插入行。无需修改引擎依赖清单或额外传入引擎归档里的补丁路径。
 
 `dsh.client.inject` 声明了 `@deepseek-ai/dsh-client-locale`、`@deepseek-ai/dsh-client-ui-settings`、
 `@deepseek-ai/dsh-client-ui-settings-general`，保证 `locale`/`configForms` 服务与

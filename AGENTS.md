@@ -7,7 +7,7 @@
 ## 1. 项目形态
 
 - HarmonyOS 应用（bundleName 见 `AppScope/app.json5`）：ArkUI 外壳 + 官方 DeepSeek Harness Web GUI。
-- 进程模型：`Index` → `NativeRuntime` → 启动 IEC 原生执行/终端服务 → `node engine/bin.js --profile web` → ArkWeb 加载 `http://127.0.0.1:<port>`；右侧栏终端由 libghostty-vt 原生绘制。
+- 进程模型：`Index` → `NativeRuntime` → 启动 IEC 原生执行/终端服务 → `bin/node engine/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --patch <overlay> --port <port> --no-open` → ArkWeb 加载 `http://127.0.0.1:<port>`；右侧栏终端由 libghostty-vt 原生绘制。
 - 运行时目录：`filesDir/runtime-<manifest.version>/`，每次清单版本变化会在设备上整棵重解包并清理旧目录；`harness-home/` 保存会话/设置，升级不删。
 - 命令不是 ELF：每个命令是 `runtime-<ver>/bin/<name>` 的 `#IECSOv2` 文本启动器，指向随 HAP 安装的 `.so` 与入口符号，由 IEC 执行服务装载。
 - 应用启动时会往 `$DSH_HOME/AGENTS.md` 写入一份**内置全局说明**，并把 Pocket Harness 内置技能同步到 `$DSH_HOME/skills/pocket-harness-*/SKILL.md`（均校验并覆盖，内容相同则不重写）。`AGENTS.md` 只保留每次对话都需要的短信息和技能导航，详细用法放 `rawfile/agents/skills/`，由 DSH 官方 `$DSH_HOME/skills` 发现机制按需告知模型。用户/项目规则应写在工作区的 `AGENTS.md`，不要改这些内置文件。写说明时优先正写“能做什么、怎么做”；缺失项只在不说会导致踩坑时才点名。
@@ -37,7 +37,8 @@
 ```powershell
 node scripts/build.mjs                     # 构建 HAP（会先 sync 运行时清单）
 node scripts/build.mjs --clean             # 原生库/归档有改动时用，避免增量跳过
-node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配直接失败
+node scripts/build.mjs --strict-runtime-manifest   # 只加强清单校验，不选择发布模式
+node scripts/build.mjs --release --clean          # 发布模式，严格检查清单并审计产物
 ```
 
 - `build.mjs` 只调用命令行 hvigor，不打开 IDE；签名来自本地 `build-profile.json5`（git 忽略）。
@@ -62,18 +63,18 @@ node scripts/build.mjs --strict-runtime-manifest   # 发布/CI：清单不匹配
 - ARM64 默认内置 QEMU。`linuxuser` 阶段调用 `build_linuxuser.sh` 在全新 Docker 内构建。全量构建容器中没有 Docker 时，用 `LINUXUSER_PREBUILT` 指向外层隔离构建的库。`pack-native.sh` 对 ARM64 强制校验 QEMU 两个入口及源码指纹，并检查 Node、Bash、Toybox、Python 的关键符号，含 `--partial`。详见 [Linux User](docs/LINUX-USER-MVP.md)。
 - 单个命令库：`bash native/iec/scripts/optional/build_<tool>.sh`（如 `build_git.sh`、`build_gitlfs.sh`、`build_gh.sh`、`build_python.sh`）；ripgrep 用 `bash scripts/rg/build-ripgrep.sh`，node-pty 用 `bash scripts/pty/build-node-pty.sh`。
   - `build_python.sh` 依赖宿主同版本 `python3.12`（系统默认非 3.12 时通过 `HOST_PYTHON=/path/to/python3.12` 指定）；它会自动按需调用 `build_libxslt.sh`（含 `build_libxml2.sh`）与 `build_pillow_deps.sh`，将 `lxml`、`Pillow` 静态编入 `libpython.so` 并打包 `python-docx`、`openpyxl`、`et_xmlfile`、`XlsxWriter`、`python-pptx`、`pypdf` 等到 `python-stdlib.tar`，无需单独运行子依赖脚本。若构建树位于 `/home/<user>/...`，注意 `IEC_OPENSSL_DIR` 需避开 `/home/*/build/openssl`（如设为 `/tmp/iec-openssl`），否则 `build_openssl.sh` 会判定嵌入了构建机路径。
-- 打包回仓库：`bash scripts/pack-native.sh`（缺库会失败；`--partial` 仅用于分阶段验证），它会把 `.so` 复制到 `entry/libs/<abi>/`、复制运行时归档并调用 `runtime-manifest.mjs sync`。
-- 运行时清单版本由**实际随包字节**计算，禁止手改 `runtime-manifest.json` 的 `version`。哈希只在构建时临时算、不落盘：`build.mjs` 每次构建前自动 sync，`pack-native.sh` 末尾也会 sync；发布构建加 `--strict-runtime-manifest` 会在清单与归档不一致时直接失败。改原生库或壳层插件不需要 sync：`.so` 直接从 HAP 加载、插件随 rawfile 分发，都不在摘要域里；`pack-native.sh` 也不再把这些插件打进引擎归档。
+- 更新单库后，在同一完整构建树先运行 `bash scripts/build-all-native-linux.sh --only-step sync-libs`，再运行 `bash scripts/build-all-native-linux.sh --only-step pack`。前者把 HAR 输出同步到 `$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/`，后者调用 `pack-native.sh` 读取该目录，写入 entry 并同步清单。单独运行 `pack` 不补依赖，`--partial` 仅用于分阶段验证。
+- 运行时版本按实际随包归档和清单字段计算，禁止手改 `runtime-manifest.json` 的 `version`。`build.mjs` 默认在构建前执行 `sync`，传入 `--strict-runtime-manifest` 或 `--release` 时改为 `check`。单改原生库或壳层插件不影响版本，清单校验也无法发现打包时误用的旧库。
 
 ### 设备
 
 ```powershell
 # hdc 在 DevEco SDK 的 toolchains 下
 hdc list targets
-hdc install -r entry-default-signed.hap     # 覆盖安装，保留应用数据
-hdc shell aa force-stop <bundleName>
-hdc shell aa start -a EntryAbility -b <bundleName>
-hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
+hdc install -r entry/build/default/outputs/default/entry-default-signed.hap  # 覆盖安装，保留应用数据
+hdc shell aa force-stop com.snoworwind.phoh
+hdc shell aa start -a EntryAbility -b com.snoworwind.phoh
+hdc shell hilog -x | Select-String -Pattern "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 ```
 
 - 只有 **debug 签名**（Profile 含设备 UDID）的 HAP 能 `hdc install`；release 签名会报 `9568322`。
@@ -131,14 +132,18 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 
 改完代码至少跑：
 
+先在仓库根目录用 `npm install --no-audit --no-fund` 安装测试依赖。完整重定向回归需要 OpenSSL，审计压缩归档需要 `zstd`。详见[构建指南](docs/BUILD.md)。
+
 ```bash
 node scripts/test.cjs                 # 宿主测试：会话协议/SSE/路径沙箱/附件钩子/桥脚本顺序/门禁
-node scripts/test-fetch-polyfill.cjs  # fetch 补丁语义（16 项）
-node tests/fetch-redirect.cjs         # 重定向安全：跨源剥离认证头、HTTPS→HTTP 降级（12 项）
+node scripts/test-fetch-polyfill.cjs  # fetch 补丁语义
+node tests/fetch-redirect.cjs         # 跨源剥离认证头、HTTPS→HTTP 降级
 npm run secrets:scan                  # 全仓库敏感信息
 npm run audit:release                 # 发布资产隐私与完整性审计（含 TAR 所有者与二进制路径，Linux/WSL 含 zstd 归档）
 node .githooks/secret-scan.mjs --history  # 发版前：历史提交与提交信息
-node scripts/runtime-manifest.mjs check
+node scripts/runtime-manifest.mjs check  # 打包机要求归档齐全
+# 仅限无产物 CI，所有必需归档均缺失才会跳过，部分缺失仍失败
+# node scripts/runtime-manifest.mjs check --allow-missing
 ```
 
 改原生执行核（`native/iec`）额外在 WSL 里跑：
@@ -151,8 +156,8 @@ bash native/iec/scripts/test_iec_native_host.sh   # 路由/链接解析/cwd/NCP 
 
 ```bash
 # 覆盖安装后
-hdc shell aa force-stop <bundleName>
-hdc shell aa start -a EntryAbility -b <bundleName>
+hdc shell aa force-stop com.snoworwind.phoh
+hdc shell aa start -a EntryAbility -b com.snoworwind.phoh
 hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 ```
 
@@ -168,17 +173,17 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 
 1. `AppScope/app.json5`：`versionName` 与 `versionCode` 同时加一。
 2. `README.md` / `README.en.md` 的版本表。
-3. `node scripts/build.mjs --clean`。
+3. `node scripts/build.mjs --release --clean`。先确认归档与运行时清单匹配，构建后核对 HAP 内 `module.json` 的版本号和 `app.debug=false`。
 4. 提交并推送（tag 指向含版本号的提交）。
 
 ### 发布资产（GitHub Release）
 
 - 本地按 `dist/v<versionName>/` 归档发布包和 `SHA256SUMS`，不要把同名 ZIP 堆在 `dist/` 根目录。调试签名 HAP 留在构建输出，不上传。
 - 原生库有改动时，先用 GitHub Release 摘要确认上版 ZIP，再在副本上增删、替换变化条目，复用未变条目的压缩数据。逐文件核对新包与本次构建的库名及 SHA-256，核验 HAP 版本后仅保留最新一版本地发布产物；不要整目录清空，保留源码、签名配置和发布记录。
-- `PocketHarness-<version>-arm64-unsigned.hap`：取 `entry-default-unsigned.hap`，**未签名**。
+- `PocketHarness-<version>-arm64-unsigned.hap`：取 `entry-default-unsigned.hap`，**未签名**。构建模式与签名 Profile 独立，不能从文件名或是否签名推断是否已关闭调试。
 - `pocket-harness-native-arm64-v8a.zip`：扁平结构，包含 `entry/libs/arm64-v8a/*` 与 HAR 构建产物 `native/iec/platform/ohos/har/build/default/intermediates/libs/default/arm64-v8a/*`（`libc++_shared.so`、`libdsh_terminal.so`、`libiec_server.so`、`libncploader.so`），以及 `libarchive.so.13`。
-- 默认只发布 **arm64** 预编译包；需要 x86_64 运行时请按 `docs/X86_64-BUILD.md` 自行构建。
-- **原生库 zip 不要每个版本重打**：只有 `native/`（含 HAR 源码）变化时才重新生成；纯 ArkTS/JS/插件版本直接沿用上一个 Release 的同一份资产（SHA-256 不变），发布说明里注明“沿用”。HAP 仍然每个版本重新构建。
+- 默认只发布 **arm64** 预编译包。x86_64 模拟器的前置产物和未完成步骤见 `docs/X86_64-BUILD.md`。
+- HAP 每版重建。按本次实际库名与逐文件 SHA-256 决定是否复用原生 ZIP。纯 ArkTS、JS 或插件改动且库未变时，沿用上版 ZIP 和摘要并在发布说明注明。即使 `native/` 没有改动，也要考虑 `scripts/` 下的交叉编译脚本、构建参数、SDK 和工具链。库有变化时按上文更新对应条目。
 - Release 说明里附两个资产的 SHA-256，并注明“未签名、需自行签名安装”。
 
 ```bash
@@ -206,13 +211,13 @@ gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
 ## 7. 已知限制（不要误当 bug 修）
 
 - 鸿蒙上 Node 以 `--jitless` 运行，V8 不提供 WebAssembly，fetch 仍由 `harmony/fetch-polyfill.cjs` 提供。ARM64 按需用 `IEC_WASM_NODE=1 node …` 启用 [WAMR 兼容层](docs/WASM-NODE.md)，不要全局开启。WASI Preview 1 程序用[独立 `wasm` 命令](docs/USAGE.md#wasm)，不引入已有原生工具（如 LibreOffice）的 Wasm 副本。
-- 设备端没有 GNU Make 或面向鸿蒙的 C/C++ 编译器；ARM64 的 [`wasm-cc` / `wasm-c++`](docs/WASM-CC.md) 只生成 Wasm 目标，带原生扩展的 pip/npm 包仍需在构建机预编译。
+- 默认鸿蒙工具集不含 GNU Make 或面向鸿蒙的 C/C++ 编译器。另备的 ARM64 Linux 环境可运行 Linux 版 Make 和 GCC。ARM64 的 [`wasm-cc` / `wasm-c++`](docs/WASM-CC.md) 只生成 Wasm 目标，带原生扩展的 pip/npm 包仍需在构建机预编译。
 - Python `_uuid`、`_tkinter` 未编入；`uuid` 有纯 Python 回退，无 Tk。
 - `gh` 少数非 git 的直接 `exec.Command` 路径（`gh cs ssh`、内置 pager、扩展安装等）尚未接入执行桥；git 子命令已验证可用。
 - 应用市场分发暂不计划；release 签名 HAP 不能 `hdc install`。
-- 后台保活仍用 LOCATION 连续任务（隐私取舍有意保留，见 `docs/SECURITY.md`）；`auto` 预设默认不注册，需 `harmony-native.json` 显式开启 autoReview。
-- 原生图表（`chart2`）在无头 LibreOffice 运行时下全格式不可用（已真机对照验证）：`docx` 与 `ods` 含图表部件会直接报错失败；`xlsx` 与 `pptx` 的 `convert`/`render` 虽可完成但图表区域纯白（静默丢失）；`xlsx` 与 `ods` 带图表执行 `office_recalculate` 失败。需要呈现图表时应改用 `Pillow` 生成静态图片插入，仅重算 `xlsx` 公式时可先剥离图表再加回，待后续针对 `chart2` 无头链路专项修复。
-- 宿主测试不是全平台可跑：`mailbox`/`mailbox-v2`/`relay`/`credential-provider`/`bridge-guards`/`integration`/`harmony-browser-credentials` 依赖只读 fd 上的 `fsync`、符号/硬链接、`0600` 与 `process.getuid`。它们统一用 `tests/posix-only.cjs` 作入口：Windows 上整组 skip 并写明原因，Linux/CI/设备照旧执行。Windows 上 `node scripts/test.cjs` 是 216 通过 / 60 跳过 / 0 失败；新增这类用例时请用同一个入口，不要用裸 `node:test`。
+- 后台保活默认关闭，开启后使用 LOCATION 连续任务（隐私取舍有意保留，见 `docs/SECURITY.md`）；`auto` 预设默认不注册，需 `harmony-native.json` 显式开启 autoReview。
+- [无头 LibreOffice 原生图表（`chart2`）真机对照测试](docs/VALIDATION.md#office-charts)中，手工构造的 `docx` 与 `ods` 带图表样本处理失败。`xlsx` 与 `pptx` 的 `convert`/`render` 虽可完成但图表区域纯白（静默丢失）；`xlsx` 与 `ods` 带图表执行 `office_recalculate` 失败。需要呈现图表时应改用 `Pillow` 生成静态图片插入，仅重算 `xlsx` 公式时可先剥离图表再加回，待后续针对 `chart2` 无头链路专项修复。
+- 宿主测试不是全平台可跑：`mailbox`/`mailbox-v2`/`relay`/`credential-provider`/`bridge-guards`/`integration`/`harmony-browser-credentials` 依赖只读 fd 上的 `fsync`、符号/硬链接、`0600` 与 `process.getuid`。它们统一用 `tests/posix-only.cjs` 作入口：Windows 上整组 skip 并写明原因，Linux/CI/设备照旧执行。浏览器上传路径测试还会直接创建符号链接，Windows 缺少权限时可能报 `EPERM`，可在 WSL 复核。新增 POSIX 专用测试请用同一入口。测试数量以本次运行输出为准。
 
 ---
 

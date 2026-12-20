@@ -6,13 +6,15 @@
 
 Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../scripts/build-all-native-linux.sh) from a Linux checkout with LF line endings and no spaces in the path, such as `/build/pocket-harness-ohos`. It uses root or sudo to install packages, add LLVM and NodeSource repositories, download the SDK and toolchains, and configure IEC. Budget 150 GiB of disk, 16 GiB of memory and additional swap. Keep signing materials out of this checkout.
 
+**Host Node for the engine.** Preinstall Node 26.15.0 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.3.0-rc.2 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
+
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
 ```
 
-The 22 stages build Node, native addons, CLI libraries, QEMU and LibreOffice, then validate the manifest, SDK and Web profiles, and release assets. This **does not build or sign a HAP**. If building the HAP elsewhere, transfer the generated libraries in `entry/libs/arm64-v8a/` and the archives and generated manifest in `entry/src/main/resources/rawfile/tools/`. Keep the plugin source directories intact.
+The 22 stages build Node, native addons, CLI libraries, QEMU and LibreOffice, then check the manifest, SDK and Web profiles, and release assets. They do not build or sign a HAP. To build the HAP elsewhere, transfer `entry/libs/arm64-v8a/` and the generated files in `entry/src/main/resources/rawfile/tools/` together, including all six ARM64 archives, `official-engine.sha256` and `runtime-manifest.json`. Keep the plugin sources. Prepare the terminal files separately as described below.
 
-The `linuxuser` step runs the [isolated Docker build](LINUX-USER-MVP.md#build-linuxuser) with the local SDK. If Docker is unavailable inside your build container, run the script outside it with the same SDK, copy the resulting library into the container and set `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`. Both paths check the architecture, both entry points and a source fingerprint. Rebuild older libraries that lack this fingerprint. Set `LINUXUSER_TEST_ALPINE=1` for an extended regression run when building QEMU from source.
+The `linuxuser` step runs the [isolated Docker build](LINUX-USER-MVP.md#build-linuxuser) with the local SDK. If Docker is unavailable inside your build container, run the script outside it with the same SDK, copy the resulting library into the container and set `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`. Both paths check the architecture, both entry points and a source fingerprint. Rebuild older libraries that lack this fingerprint. Set `LINUXUSER_TEST_ALPINE=1` for an extended regression run when building QEMU from source. See [Linux User](LINUX-USER-MVP.md).
 
 The `iec-tests` stage runs terminal, cancellation and session tests after host Node is ready. Run it separately with `--only-step iec-tests`. The command library, QEMU, sync and packaging stages track key sources, build flags and outputs. Old timestamp markers trigger a rerun of these stages. Use a clean tree when changing the SDK or toolchain. Start from the beginning for upgrades affecting multiple libraries because `--from-step` skips earlier stages.
 
@@ -31,10 +33,10 @@ JOBS=24 NODE_JOBS=10 LO_JOBS=10 \
 
 This sets 24 general jobs and 10 each for Node and LibreOffice. Do not add `-j`: it overrides all three limits. Reduce `NODE_JOBS` and `LO_JOBS` first if memory is tight.
 
-**Individual build steps** (with a configured toolchain):
+**Rebuilding individual components.** These examples assume an existing full build with a configured toolchain, the other command libraries, engine, addons, pnpm and LibreOffice outputs. Use the same `NATIVE_ROOT`, `LO_WORK` and SDK throughout. Some scripts write to the checkout’s HAR directory. Run `sync-libs` before `pack` to copy these libraries to `$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/`. Otherwise the packager may pick up old libraries or fail. `--only-step` does not build prerequisites.
 
 ```bash
-bash native/toolchain/build-node24.sh        # Node 26.15.0 (--jitless)
+bash scripts/build-all-native-linux.sh --only-step node  # Node 26.15.0 (--jitless)
 bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
@@ -43,44 +45,54 @@ bash native/iec/scripts/optional/build_wasm.sh # wasm (ARM64, WAMR interpreter)
 bash native/wasm-node/build.sh                # jitless bridge, requires matching Node sources
 bash native/iec/scripts/optional/build_wasm_tools.sh # WABT + Binaryen, requires LLVM 22 from the node step
 bash native/iec/scripts/optional/build_wasm_cc.sh    # Wasm-target Clang/LLD and sysroot
-# Additional tools: native/iec/scripts/optional/ ; ARM64 LibreOffice: docs/LIBREOFFICE-OHOS-BUILD.md
-bash scripts/build-all-native-linux.sh --only-step linuxuser  # use the same NATIVE_ROOT
-bash scripts/pack-native.sh                  # stage native libs + engine archive into entry/
+bash scripts/build-all-native-linux.sh --only-step linuxuser
+bash scripts/build-all-native-linux.sh --only-step sync-libs
+bash scripts/build-all-native-linux.sh --only-step pack
 ```
 
-**Testing or updating the interpreter:** In a fresh, isolated Ubuntu 24.04 Docker container under WSL, run `bash native/iec/scripts/optional/build_wasm.sh --host-test` for Linux tests (C compiler, CMake, patch, curl, Python 3 and wabt required). Set `OHOS_SDK` to the Linux SDK and omit `--host-test` to cross-compile. Copy `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` to `entry/libs/arm64-v8a/` on its own only if the rest of the Wasm runtime already matches. `node scripts/runtime-manifest.mjs check` checks archives and the manifest, not the native ABI.
+**Testing or updating the interpreter.** In a fresh, isolated Ubuntu 24.04 Docker container under WSL, run `bash native/iec/scripts/optional/build_wasm.sh --host-test` for Linux tests (C compiler, CMake, patch, curl, Python 3 and wabt required). Set `OHOS_SDK` to the Linux SDK and omit `--host-test` to cross-compile. Copy `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` to `entry/libs/arm64-v8a/` on its own only if the rest of the Wasm runtime already matches. `node scripts/runtime-manifest.mjs check` checks archives and the manifest, not the native ABI.
 
-For the first upgrade from an older version, also update the Python archive from `build_python.sh` (including `pocket_wasm.py`), `libwasmtools.so`, `wasm-cc.tar.zst` and `wasm-bridge.tar.zst`. Make sure the `node` step is ready and rebuild the Python and `cli-c-tools` steps before `pack`, rather than reusing old completion markers. For a bridge-only update run `bash scripts/pack-wasm-bridge.sh` after building it. Run `node scripts/runtime-manifest.mjs sync` whenever archives change. See [Node](WASM-NODE.md), [Python](WASM-PYTHON.md), [components](WASM-COMPONENT.md), [tools](WASM-TOOLS.md) and [C/C++](WASM-CC.md) for host checks.
+For the first upgrade from an older version, also update the Python archive from `build_python.sh` (including `pocket_wasm.py`), `libwasmcmd.so`, `libwasmtools.so`, `wasm-cc.tar.zst` and `wasm-bridge.tar.zst`. Make sure the `node` step is ready and rerun `python-and-editors`, `cli-c-tools`, `sync-libs` and `pack` in that order. Ignore stale completion markers. For a bridge-only update run `bash scripts/pack-wasm-bridge.sh` after building it. Run `node scripts/runtime-manifest.mjs sync` whenever archives change. See [Node](WASM-NODE.md), [Python](WASM-PYTHON.md), [components](WASM-COMPONENT.md), [tools](WASM-TOOLS.md) and [C/C++](WASM-CC.md) for host checks.
 
-For x86_64 emulators, see [docs/X86_64-BUILD.md](X86_64-BUILD.md).
+The [x86_64 emulator notes](X86_64-BUILD.md) require an existing build tree and describe gaps in the clean build process.
 
 <a id="hap"></a>
 
 ## 2. Build, sign and install the HAP
 
-**Already downloaded a release?** Skip compilation. Use the DevEco Studio signing tools to sign the unsigned HAP with a debug certificate for `com.snoworwind.phoh` and a debug profile that includes your device UDID. Connect the device and run `hdc install -r <signed-hap-path>`.
+**Already downloaded a release?** Skip compilation. Use the DevEco Studio signing tools to sign the unsigned HAP with a debug certificate for `com.snoworwind.phoh` and a debug profile that includes your device UDID. Connect the device and run `hdc install -r "entry-default-signed.hap"` with the actual path to the signed HAP.
 
-**Building from source?** Install Node 18+ and DevEco Studio on Windows, macOS or Linux, then run from the repository root:
+**Terminal prerequisites.** A fresh checkout lacks `native/terminal/libghostty-vt/prebuilt/`. Reuse the complete directory from a matching build, including headers and static libraries. Rebuild only if the files are missing or unusable, or the native terminal sources, dependency versions or build flags changed. In WSL, check that Docker is accessible and the Linux OHOS SDK provides an executable `$OHOS_SDK/native/llvm/bin/clang++`. The default SDK path is `/build/ohos/sdk`. From the repository root in WSL, run the following script to build and test in a fresh Docker container.
 
 ```bash
-# Rebuild only if terminal artifacts are missing or unusable, or native terminal sources, dependency versions or build flags changed
-wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh
-# Normally start here: the HAP build reuses the terminal static library and headers
-node scripts/build.mjs --deveco-home "<DevEco install dir>"
-node scripts/build.mjs --clean               # after changing native libs or archives
+bash scripts/build-terminal-libghostty-vt-docker.sh
 ```
 
-- `libdsh_terminal.so` is now built from `terminal_napi.cpp` + `terminal_core.cpp` and statically links `libghostty-vt.a`; if `native/terminal/libghostty-vt/prebuilt/` is missing, hvigor/CMake fails and prompts you to run the Docker script above first (see [Terminal docs](TERMINAL.md)).
+**HAP host.** On Windows, macOS or Linux, install Node 18+ and DevEco Studio. If you built the [terminal](TERMINAL.md) elsewhere, copy the complete `prebuilt/` directory first. Set `DEVECO_HOME` or pass `--deveco-home`. Run the appropriate command from the repository root.
+
+```bash
+node scripts/build.mjs                    # regular build, syncs the manifest
+node scripts/build.mjs --clean            # after changing native libraries or archives
+node scripts/build.mjs --release --clean  # distribution build
+```
+
+Build mode, signing status and signing profile are separate. `--clean` clears build outputs. `--strict-runtime-manifest` checks the manifest without selecting release mode. `--release` (or `--build-mode release`) selects release mode, requires a matching manifest and runs the asset audit. Before distributing `entry/build/default/outputs/default/entry-default-unsigned.hap`, check its version and verify `app.debug` is `false` in the embedded `module.json`.
+
 - `build-profile.json5` is gitignored and generated from `build-profile.example.json5` on first build; configure local debug signing (including device UDID).
 - **Release-signed HAPs cannot be installed with `hdc install`** (`9568322`); GitHub Releases ship an unsigned ARM64 HAP for self-signing with a debug certificate.
 
 ## Tests
 
+Install test dependencies (including TypeScript) from the repository root. Full HTTPS redirect coverage requires OpenSSL and a usable configuration. Set `OPENSSL` and `OPENSSL_CONF` if needed. The release audit requires `zstd` on PATH for compressed archives. Use Linux or WSL if the Windows environment cannot handle the stream or create symlinks.
+
 ```bash
+npm install --no-audit --no-fund
 node scripts/test.cjs                  # host-side test suite
 node scripts/test-fetch-polyfill.cjs   # fetch polyfill tests
 node tests/fetch-redirect.cjs          # redirect security tests
-node scripts/runtime-manifest.mjs check # verify the manifest when archives are present
+node scripts/runtime-manifest.mjs check # requires all runtime archives
 npm run secrets:scan                   # secret scan
 npm run audit:release
 ```
+
+Only for CI without build outputs, use `node scripts/runtime-manifest.mjs check --allow-missing`. It skips the check only when all required archives are absent. Partial sets fail. Keep the strict check for packaging and release.

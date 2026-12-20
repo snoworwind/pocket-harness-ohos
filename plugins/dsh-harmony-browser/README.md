@@ -30,7 +30,7 @@
 
 ## 测试
 
-在仓库根目录或插件目录运行宿主测试（不包含 ArkWeb 真机渲染，POSIX 专用用例在 Windows 上自动跳过）：
+在仓库根目录运行插件宿主测试。已进入插件目录时直接运行 `npm test`。测试不包含 ArkWeb 真机渲染。Windows 会跳过标记为 POSIX 专用的用例，但上传路径测试还需要创建符号链接的权限，缺少权限时可能报 `EPERM`，可在 WSL 复核。
 
 ```bash
 npm --prefix plugins/dsh-harmony-browser test

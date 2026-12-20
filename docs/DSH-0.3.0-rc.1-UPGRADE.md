@@ -2,7 +2,11 @@
 
 2026-12-13 · 已完成 Node `26.15.0` + DSH `0.3.0-rc.1` 升级构建（应用 `0.2.0.0` / `versionCode` 15，运行时 `0.3.0-rc.1-732496f7a5fc`），全量宿主回归、产物审计与真机覆盖安装启动均已通过，详见[验证记录](VALIDATION.md)。基线为 `5223c02`（应用 `0.1.2.3`，运行时 `0.2.2-rc.5-8e1e5ca42124`）。首轮以 ARM64 真机为准，保留 Web 主入口和 SDK 兼容链路。
 
-**建议先验证 Node 26.15.0 LTS，再切引擎。** [官方发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)覆盖从当前引擎以来的变更。[目标 npm 包](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.3.0-rc.1)声明 Node `^24.22.3 || >=26.13.1`。随包的 `24.22.1` 和本次调查使用的 Windows Node `26.5.0` 均不满足。WSL 宿主验证和 OHOS 交叉编译固定同一版本。Windows 的 HAP 构建工具可继续用其兼容版本。
+## 升级前的评估与计划（2026-12-13）
+
+下文保留当时的评估、候选方案和实施顺序。文中的基线指 `5223c02`，完成情况以[rc.1 验收记录](VALIDATION.md#dsh-rc1-validation)为准。后续版本见[rc.2 升级记录](VALIDATION.md#dsh-rc2-validation)。
+
+当时计划先验证 Node 26.15.0，再切换引擎。[官方发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)覆盖基线之后的变更。[目标 npm 包](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.3.0-rc.1)要求 Node `^24.22.3 || >=26.13.1`。基线的 Node 24.22.1 和调查时的 Windows Node 26.5.0 均未满足要求。WSL 宿主验证与 OHOS 交叉编译选用同一版本，Windows HAP 工具继续用其兼容版本。
 
 ### Node 选型
 
@@ -13,15 +17,15 @@
 | 首选 | [26.15.0](https://nodejs.org/en/blog/release/v26.15.0) | 2029-04-30 | `8f9969be7f77b5814ac1981cd1f1c1b5bb1dce45f48f9d7632670f41611c648c` |
 | 兼容备选 | [24.24.0](https://nodejs.org/en/blog/release/v24.24.0) | 2028-04-30 | `df65a3fd8b2fb1a1b17f6d5dcc20c17345f702794784f41f1ca531273c893180` |
 
-[Node 26](https://nodejs.org/en/blog/release/v26.0.0) 引入新版 V8 和 Undici。对照两个候选版本的官方源码，仓库 `node-ohos/patches/` 的 0003–0005 原文上下文均匹配，0001 的部分上下文及 0002 的上下文有变化。这是逐段文本比对，尚未运行补丁试打或编译。若 26 在 OHOS 编译、重链、子进程或关键功能上遇到阻塞，用独立构建目录对照 24.24.0。只有确认问题特属于 26 且 24.24.0 通过同一套验收时，才采用备选方案。
+[Node 26](https://nodejs.org/en/blog/release/v26.0.0) 引入新版 V8 和 Undici。对照两个候选版本的官方源码，仓库 `node-ohos/patches/` 的 0003–0005 原文上下文均匹配，0001 的部分上下文及 0002 的上下文有变化。选型时仅完成逐段文本比对，补丁试打与编译安排在后续构建阶段。若 26 在 OHOS 编译、重链、子进程或关键功能上遇到阻塞，用独立构建目录对照 24.24.0。只有确认问题特属于 26 且 24.24.0 通过同一套验收时，才采用备选方案。
 
 ## 已核实的差异
 
 抽查了 npm 关键包并按发布元数据校验完整性，使用仓库的附件和两项启动缓存补丁函数在内存中试配。迁移指南位于目标包的 `docs/upgrade-guide/`，应在裁剪前查阅。
 
-当前版本的 Windows 基线实测为主测试集 263 通过、64 跳过、0 失败，fetch 补丁和重定向测试通过（含 HTTPS 降级端到端用例），敏感信息扫描和运行时清单检查通过。RC.1 尚未构建 HAP 或真机验收。
+升级前的 Windows 基线有 263 项通过、64 项跳过、0 失败，fetch 补丁、重定向（含 HTTPS 降级端到端用例）、敏感信息和运行时清单检查均通过。这组结果仅覆盖旧基线。rc.1 的 HAP 构建和真机覆盖安装启动随后完成。
 
-| 位置 | 目标版本与当前实现的差异 | 实施决定 |
+| 位置 | 目标版本与升级前基线的差异 | 实施决定 |
 | --- | --- | --- |
 | `native/toolchain/build-node24.sh`、`native/iec/scripts/optional/build_node.sh` | 外层脚本还试图替换旧的 v22 字符串，内层已经写死 v24.22.1 和对应摘要 | 统一版本和校验值，避免外层替换静默失效。重编 `libnode.so` 并生成配套 npm 归档 |
 | `scripts/pack-native.sh`、`scripts/engine-patch/libreoffice-ohos.mjs` | `dsh-office-kit` 锁定 `libreoffice-kit@0.2.5`，脚本只接受 0.2.3。新版 `lib/index.js` 和 `lib/cli.js` 的字体函数增加了 platform 参数，旧 `nativePreview` 和 `legacyInputPath` 匹配点已变化 | 重做两处入口的 OHOS 适配，保留匹配次数断言。先测 worker 协议，再决定是否重编 LibreOffice |
@@ -31,7 +35,7 @@
 | `NativeRuntime.ets`、`core/WebOrigin.ts` | `lib/bin.js` 仍在。Web 按 `webserver/entry-url` 事件输出多条候选地址，令牌插件仍提供 `dsh web` 标签 | 保留原启动参数做实测。只接受完整的本机回环登录 URL，验证分块输出、端口复用与脱敏 |
 | `plugins/` 与 rawfile 副本 | 浏览器插件锁定旧 `dsh-tools`，兼容插件声明 Cordis `~4.1.0`，目标 DSH 依赖 `@deepseek-ai/cordis ~4.2.0`。React 19 和前端动态插件影响加载顺序 | 对照真实依赖调整 peer 范围，按下文逐项验收。保留现有新增设置行使用的 `settings.general.item`，上游仍支持此用法 |
 
-## 实施顺序
+## 当时的实施顺序
 
 ### 1. 冻结基线，建立隔离环境
 
@@ -55,7 +59,7 @@ mkdir -p "${NATIVE_ROOT:?}/official-engine"
 ### 2. 单独验证 Node 运行时
 
 1. 按上表校验 `node-v26.15.0.tar.gz`。将 `native/toolchain/build-node24.sh` 和内层构建脚本的版本、校验值、源码和输出目录统一参数化，覆盖 `build-addons.sh`、`native/image-addon/build.sh`、`scripts/pty/build-node-pty.sh`、重链及 x86 构建脚本。检查实际使用的 WSL 源码和头文件版本。
-2. 在干净源码树逐个试打补丁，区分已应用、需要移植和可移除三种情况。现有脚本会把试打失败统一记为 skipped，必要补丁未生效时应停止构建。优先核实 0002，真机检查 `process.execPath` 能经 IEC 启动子 Node，避免指向宿主 appspawn。保留 libc++ 22、`__n1`、IEC shim 与 `--jitless`。确认 `node_relink.py` 正确解析新版 Ninja 链接规则后，用改造后的构建脚本执行 `all`。更新打包脚本的 Node 版本，检查 `libnode.so` 入口符号及同次构建生成的 `npm.tar.gz`。先在基线构建副本里只替换这两个产物及 Node 版本声明，用旧引擎快照和旧清单做一次对照启动，隔离 Node 回归。
+2. 在干净源码树逐个试打补丁，区分已应用、需要移植和可移除三种情况。基线脚本会把试打失败统一记为 skipped，必要补丁未生效时应停止构建。优先核实 0002，真机检查 `process.execPath` 能经 IEC 启动子 Node，避免指向宿主 appspawn。保留 libc++ 22、`__n1`、IEC shim 与 `--jitless`。确认 `node_relink.py` 正确解析新版 Ninja 链接规则后，用改造后的构建脚本执行 `all`。更新打包脚本的 Node 版本，检查 `libnode.so` 入口符号及同次构建生成的 `npm.tar.gz`。先在基线构建副本里只替换这两个产物及 Node 版本声明，用旧引擎快照和旧清单做一次对照启动，隔离 Node 回归。
 3. 切到新依赖树后核对 `require_builtin.node`、`system.node`、`pty.node`、`harmony_image.node` 的版本、路径、架构及加载结果。若使用通用 `build-addons.sh`，随后必须用专用 `scripts/pty/build-node-pty.sh` 覆盖暂存的 PTY，检查 `forkpty/openpty/posix_openpt/execvp` 均经 `--wrap`。确认设备端 Node 版本、npm、pnpm、子进程、终端输入和退出正常。
 
 ### 3. 重建 SDK 与 Web 文件清单
@@ -120,7 +124,7 @@ bash scripts/audit-sources.sh
 
 4. 用 debug 签名包在测试机分别跑全新安装、旧版覆盖安装、二次冷启动、回退四条路径。用 `hdc install -r` 覆盖安装，强停后启动 `EntryAbility`，检查 `IEC_LOGGER`、`DSH_TERM`、`THREAD_BLOCK`、`APP_FREEZE`。确认升级只重解包一次，Web 可用，会话可续聊，配置与工作区不丢失，授权边界不变。实测一次模型流式对话、审批与取消、文件编辑、rg、终端、图片、Office、浏览器及插件启停。记录未签名包体、解包和冷启动耗时，与[现有验证记录](VALIDATION.md)的约 3.27 秒解包、约 6 秒普通冷启动分开比较。
 
-## 回滚和发布条件
+## 当时的回滚和发布条件
 
 - **默认 JSONL** 先在副本上验证旧会话打开、续聊、重启、再次读取。保留升级前快照，回退前另存 RC 期间新增数据，避免覆盖新消息。不要假设旧引擎能读取新增事件。
 - **显式启用 SQLite** 按目标包 `docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.zh.md`，旧库首次打开会从 schema 1 升到 3，旧引擎无法打开新版库。停服后备份整套数据库及相关文件，检查已移除的 `frameEvents` 配置。没有可恢复备份时阻止该 profile 首次迁移。

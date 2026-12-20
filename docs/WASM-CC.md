@@ -24,12 +24,26 @@ wasm-c++ -std=c++20 count.cpp -o count.wasm && wasm count.wasm
 # 3
 ```
 
-多文件和分步编译：
+在同一目录准备一个头文件和两个源文件，再分步编译并链接。
 
 ```sh
+mkdir -p include src
+cat > include/add.h <<'EOF'
+int add(int x);
+EOF
+cat > src/add.c <<'EOF'
+#include "add.h"
+int add(int x) { return x + N; }
+EOF
+cat > src/main.c <<'EOF'
+#include <stdio.h>
+#include "add.h"
+int main(void) { printf("%d\n", add(40)); return 0; }
+EOF
 wasm-cc -c -Iinclude -DN=2 src/add.c -o add.o
-wasm-cc add.o src/main.c -o app.wasm
+wasm-cc -Iinclude add.o src/main.c -o app.wasm
 wasm app.wasm
+# 42
 ```
 
 - `wasm-cc` 按文件后缀选择 C（`.c`）或 C++（`.cpp`、`.cc`、`.cxx`、`.C`、`.c++`）；`wasm-c++` 将源码视为 C++，链接已有的 C++ `.o` 时也请用它。

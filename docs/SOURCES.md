@@ -4,16 +4,21 @@
 
 ARM64 的 [Wasm 编译工具链](WASM-CC.md) 使用上游预编译的 **Wasm 字节码及 wasm32 目标库**，不是本机从源码构建。该例外仅限下表固定摘要的 YoWASP Clang 包中选取的编译器和 sysroot；编译器由本机编译的 WAMR 解释执行，不含鸿蒙原生可执行文件。
 
-核对方式：`bash scripts/audit-sources.sh`。它解包 HAP，列出全部二进制，和预期集合比对，检查引擎归档里的原生插件与 `official-engine.sha256`，并把 `npm.tar.gz` 与本次 Node 构建的产物做逐字节比较；同时检查随包 ELF 的 RELRO / BIND_NOW / NX / stack canary 标志。`bash scripts/audit-binaries.sh` 独立审计引擎/npm 归档与 HAP 内的 ELF。
+`bash scripts/audit-sources.sh` 解包 HAP，核对二进制集合、引擎原生插件和 `official-engine.sha256`，并检查 ELF 的 RELRO / BIND_NOW / NX / stack canary。npm 比对先解开 HAP 中的 zstd 归档，再用 `stage-npm.sh` 从 Node 原始产物重放依赖调整，按打包规则规范化 tar 后逐字节比较。找不到 `$NATIVE_ROOT` 下对应的 Node 构建产物时，此项会跳过，需检查审计输出。`bash scripts/audit-binaries.sh` 可独立审计引擎、npm 归档与 HAP 内的 ELF。
 
 ## 来源固定与校验（M-03）
 
-统一实现位于 `native/iec/scripts/lib/common.sh`：
+IEC 脚本共用 `native/iec/scripts/lib/common.sh` 中的校验函数。
 
 - `iec_fetch_verified <url> <dest> <sha256|UNPINNED> [label]`：`curl -fL` 下载到 `.part`，按 SHA-256 校验，不匹配立即退出；已有文件先校验再决定是否重下。
-- `iec_clone_if_missing <dir> <url> [ref] [commit]`：git 依赖按 commit checkout/fetch 并核对 `HEAD`；已有 checkout 的 `HEAD` 与固定 commit 不一致时直接失败。
-- 所有校验值都可用同名环境变量覆盖（如 `IEC_LIBARCHIVE_SHA256`、`IEC_GIT_COMMIT`），默认必须校验。
-- 仍保留 `UNPINNED` 机制供未来新增依赖使用：普通构建打印警告后继续；`AUDIT_STRICT=1`（或 `CI`/`GITHUB_ACTIONS` 非空）时直接失败。当前仓库内所有构建脚本都已固定校验值或 commit，不再有 `UNPINNED` 条目。
+- `iec_clone_if_missing <dir> <url> [ref] [commit]` 在指定 commit 时校验检出的 `HEAD`。校验值可按脚本提供的环境变量覆盖，复现时应记录所用值。
+- 传入 `UNPINNED` 时，普通构建给出警告，严格模式或 CI 会拒绝。这个检查只覆盖使用该机制的下载。
+
+一键构建脚本还有三类需要单独核对的来源。
+
+- `REQUIRE_BUILTIN_REF` 默认为空，新建 `dsh-node-addon-require-builtin` 源码树时会浅克隆默认分支。复现时固定目标提交并检查实际 `HEAD`，尤其要检查复用的工作树。
+- 安装引擎时，构建目录同时存在 `package.json` 和 `package-lock.json` 才用 `npm ci`。缺少锁文件时用 `npm install --save-exact` 固定 DSH 主包版本，间接依赖可能变化。已有引擎目录也可能直接复用。
+- `pnpm@10.34.9` 默认由 `npm pack` 获取，构建脚本为本地归档生成 `.sha256`，只能据此发现生成摘要后的变化。`pack-native.sh` 优先使用外部提供的 `PNPM_SHA256`，需要独立核验时从可信来源预先取得该值。
 
 ### Python 扩展构建
 
@@ -148,9 +153,8 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 引擎与 npm 归档的完整性：
 
 - `pack-native.sh` 打包 `official-engine.tar.gz` 时生成归档内 `ENGINE-MANIFEST.sha256`（逐文件 SHA-256；若 `official-engine/package-lock.json` 存在也一并归档），并在 `rawfile/tools/official-engine.sha256` 写入归档自身的 SHA-256。
-- `scripts/runtime-manifest.mjs` 在归档存在时核对 `official-engine.sha256` 与归档字节一致，用随包运行时归档的摘要计算 `runtime-manifest.json` 的 `version`；哈希不写进清单，构建/打包时自动计算，不一致直接失败。干净 checkout 没有归档时跳过校验。
+- `scripts/runtime-manifest.mjs` 核对 `official-engine.sha256`，按随包字节计算版本。打包机用 `node scripts/runtime-manifest.mjs check`。仅无构建产物的 CI 使用 `check --allow-missing`，所有必需归档均缺失时才允许跳过。部分缺失或校验不符仍会失败。
 - `npm.tar.gz` 改为构建产物：`.gitignore` 已忽略 `native/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`；`pack-native.sh` 只接受本次 Node 构建产出的归档，缺失即失败，不再回退到旧副本（`--partial` 只对缺失的原生库生效）。
-- 旧的跟踪项已在本次改动中从索引移除（`git rm --cached native/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz`，工作区文件保留并被忽略）；提交时需带上这条删除记录。
 
 审计脚本的路径均可配置：`HAP`、`WORKDIR`、`NATIVE_ROOT`、`READELF`、`T`、`N`；不再写死 `/mnt/d` 或 `/var/tmp`。
 
@@ -161,8 +165,8 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | --- | --- | --- | --- |
 | `libnode.so` | Node.js v26.15.0 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译（含 `0006-cares-ohos-no-getservbyport-r.patch` 等补丁） | MIT |
 | `libbash.so` | GNU Bash 5.3（ftp.gnu.org） | `native/build-bash.sh`，`--host=aarch64-linux-ohos`，`bash_cv_dev_fd=absent` + `bash_cv_sys_named_pipes=present`，叠加 `native/patches/bash-5.3-fifo-enoent.patch` 和 `native/patches/bash-5.3-tty-read.patch` | GPL-3.0 |
-| `libtoybox.so` | toybox 0.8.14 | `native/iec/scripts/build_toybox.sh` | BSD |
-| `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.8.11 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 不再依赖不存在的 `bzip2` 命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
+| `libtoybox.so` | toybox 0.8.14 | `native/iec/scripts/build_toybox.sh` | 0BSD |
+| `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.8.11 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 无需调用外部压缩命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
 | `libarchive.so.13` | libarchive 3.8.11 | 同上脚本的 `--enable-shared` 产物（链 `fs/shim.c`，只依赖 `libc.so`）；`scripts/pack-native.sh` 复制进 `entry/libs`，供 `archive_extract.cpp` 在运行期 `dlopen` 解包引擎与 npm | BSD-2-Clause |
 | `libiec_server.so`、`libncploader.so` | `native/iec` 源码（Bettersh/Guncat，随仓库） | hvigor 的 `externalNativeOptions` 用 DevEco NDK 现场编译 | 见 `native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
 | `libc++_shared.so` | DevEco Studio SDK（华为官方） | hvigor 从 SDK 拷贝 | LLVM Apache-2.0-with-LLVM-exception |
@@ -207,8 +211,8 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 
 | 包里文件 | 来源 | 说明 |
 | --- | --- | --- |
-| `official-engine.tar.gz` | `npm install --ignore-scripts --save-exact @deepseek-ai/dsh@0.3.0-rc.2`（DeepSeek 官方发布物） | 按 `scripts/engine-ship-files.txt` 打包，叠加鸿蒙原生插件。在宿主 Node 26.15.0 的 `--jitless` 模式下，打包后的 SDK / Web profile 分别解析出 126 / 341 项。 |
-| `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计脚本校验与构建产物一致 |
+| `official-engine.tar.gz` | `@deepseek-ai/dsh@0.3.0-rc.2`，npm 官方发布物 | 按 `scripts/engine-ship-files.txt` 裁剪并加入鸿蒙原生插件。执行引擎的宿主 Node 须满足 `^24.22.3` 或 `>=26.13.1`。已验证宿主 Node 26.15.0 下 `--jitless` 的 SDK / Web 配置分别为 126 / 341 项。目标 Node 另由 `native/iec/scripts/lib/node-version.sh` 指定。 |
+| `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计时按上文规则比较整理后的 tar，缺源产物时跳过 |
 | `python-stdlib.tar` 内的 `pocket_wasm.py`（ARM64） | 本仓库 `native/wasm/python/`（MIT） | `build_python.sh` 安装纯 Python 绑定，以 `ctypes` 调用 `libwasmcmd.so`，没有另附原生扩展或 WAMR 副本，见 [WASM-PYTHON.md](WASM-PYTHON.md) |
 | `wasm-bridge.tar.zst`（ARM64） | 上述 `harmony_wasm.node`、本仓库的 `wasm-node.cjs`、组件命令与 jsco 0.2.0-preview.0（Apache-2.0 WITH LLVM-exception） | `native/wasm-component/stage.py` 校验 npm 归档，裁剪出仅接受字节的 `jsco.mjs`，移除 CLI、外部读取和动态宿主加载，修正 `wasmInstantiate`；上游 `LICENSE` 与 `THIRD-PARTY-NOTICES.TXT` 原样保留在 `harmony/component/`。见 [Node 兼容层](WASM-NODE.md) 和 [组件运行器](WASM-COMPONENT.md) |
 | `wasm-cc.tar.zst`（ARM64） | YoWASP Clang 21.1.4-3；LLVM、wasi-libc 对应提交及许可见 [WASM-CC.md](WASM-CC.md) 和 [wasm-cc.txt](../LICENSES/wasm-cc.txt) | `native/iec/scripts/optional/build_wasm_cc.sh` 校验 npm 归档，`native/wasm-cc/package.py` 只取 `llvm.core.wasm`（改名 `llvm.wasm`）、头文件、`crt1.o`、libc、libc++、libc++abi 和 compiler-rt builtins，等长重映射上游构建路径，配本仓库的 Python 驱动 `wasm-cc` / `wasm-c++`；不打包上游 JS 或运行 npm 脚本 |

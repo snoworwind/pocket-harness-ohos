@@ -17,11 +17,8 @@
 ## 运行
 
 ```bash
-# 在仓库里
-bash third_party/bettersh/iec/tests/py_runner/run.sh
-
-# 或者走脚本入口
-bash third_party/bettersh/scripts/test_py_runner_host.sh
+# 从仓库根目录运行
+bash native/iec/tests/py_runner/run.sh
 ```
 
 依赖：`gcc`/`g++`（或 `cc`/`c++`）、`python3`、宿主 `libpython3.x` 共享库

@@ -1,16 +1,16 @@
 # 架构与扩展
 
 ```text
-ArkUI Index（只留一个 Web 组件 + 启动状态）
+ArkUI Index（主 Web 视图、独立 Agent 浏览器、原生终端与启动状态）
   └─ NativeRuntime
       ├─ IEC HAR（libiec_server.so）── execStart/execPoll/execWrite/unpackResource
       │     └─ 原生子进程：bash / node / toybox / tar / unzip / rg / git / python / curl / ssh / jq / less / vim / gh / git-lfs 等
-      └─ node bin.js --profile web --port 0 --no-open
+      └─ bin/node engine/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --patch <overlay> --port <port> --no-open
             ↕ HTTP + SSE/WebSocket（仅 127.0.0.1）
           Web 组件加载 dsh 打印的 http://127.0.0.1:<port>/?token=…
 ```
 
-界面不是自己画的：HAP 里没有会话气泡、审批面板和终端页，只有官方 `@deepseek-ai/dsh` 的浏览器前端。Agent Loop、工具注册、审批、会话存储、工作区浏览、设置页全部由官方 Web GUI 提供；只有**侧栏终端**由本工程用 libghostty-vt 原生绘制。本工程负责四件事：把官方引擎解包到应用沙箱、起一个只监听回环地址的 `dsh web`、用 Web 组件把它显示出来、在右侧栏 tab 的位置叠加原生终端。
+官方引擎和 Web GUI 负责 Agent 循环、工具注册、会话、审批、工作区浏览和设置。ArkUI 壳层准备运行时，启动回环 Web 服务，并用主 Web 视图加载界面。侧栏终端由 libghostty-vt 原生绘制，Agent 浏览器使用独立 ArkWeb 实例，详见[浏览器说明](BROWSER.md)。
 
 ## 启动时序
 
@@ -19,10 +19,10 @@ ArkUI Index（只留一个 Web 组件 + 启动状态）
 1. `ensure()`：读 `rawfile/tools/runtime-manifest.json`，校验每个命令的 `.so` 已随包安装；
 2. `initIecResourceManager` + `probeCaps()`：确认设备允许创建原生子进程，不允许就直接报错，不做降级运行时；
 3. `startIecServer()`：启动执行/终端服务；
-4. 首次安装或校验未通过时，用 `onInstalling` 通知界面显示进度。NAPI 工作线程依次读取并解包引擎、npm、Python 和 Vim。启动器、CA、预加载补丁全部落盘后才写 `.installed`，记录版本号、关键文件 SHA-256 和清单摘要。
-5. 为每个命令写 `#IECSOv2` 启动器到 `runtime-<version>/bin`，toybox 的 applet 也逐个写；
-6. 合并 CA bundle（Mozilla 根证书 + 可选附加 CA），构造环境变量；
-7. 启动 `node <engine>/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --port <port> --no-open`。从 stdout 取得 `dsh web: <url>` 后停止解析启动地址，后续输出仍脱敏落盘。
+4. 首次安装或校验未通过时，用 `onInstalling` 通知界面显示进度。NAPI 工作线程并行读取和解包引擎、npm、Python、Vim，清单含 `wasm` 时还解包编译工具链和桥接归档。
+5. 解包期间准备 `#IECSOv2` 启动器、toybox 命令列表、CA 证书和预加载脚本。通过 `Promise.all` 等待归档任务完成。
+6. 安装完成后将版本号、关键文件 SHA-256 和清单摘要写入 `.installed`，准备运行环境和 profile。
+7. 启动上图中的 Node 进程。`--patch` 指向 `filesDir/pocket-loopback.patch.yml`，必须放在 `--port` 前。从 stdout 取得 `dsh web: <url>` 后停止解析启动地址，后续输出仍脱敏落盘。
 8. 把这个 URL 交给 `Web` 组件。URL 带一次性 `?token=`，服务端用它换 cookie 后重定向到干净的 `./`；
 9. **首屏门控**。URL 就绪后，`Index.startUiWatch()` 按 120 ms 间隔检查会话是否挂载。首屏就绪后改为每 500 ms 采样一次。
 10. **启动后维护**。`markWebReady()` 确认本轮启动无需重启后，延迟一秒同步第三方声明并分批清理旧运行时。停止 Web 服务时取消尚未开始的维护任务。
@@ -37,7 +37,7 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 ```
 
 - 运行时目录名、版本自动化和 `.installed` 校验见下文「启动页与阶段提示」「运行时版本自动化」两节。
-- 目录被改坏时的恢复分三层：三项存在性探测失败 → 整棵重解；引擎启动报 `Cannot find module` / `failed to import` → 自动重解一次（`NativeRuntime.repair()`）；仍失败 → 界面提供「重新解包运行时」按钮。`repair()` 只删 `runtime-*`，不碰 `harness-home`。
+- 复用运行时前先检查引擎 `lib/bin.js`、npm 的 `bin/npm-cli.js`、Python 的 `os.py` 和 Vim 的 `runtime/defaults.vim`，再校验安装记录。缺失或不一致会触发整棵重解。引擎启动报 `Cannot find module` / `failed to import` 时，`NativeRuntime.repair()` 自动重解一次，仍失败可在界面选择「重新解包运行时」。修复保留 `harness-home`。
 - `harness-home` 永不被应用删除：覆盖升级保留会话与设置，卸载才清空。
 - 启动时会往 `harness-home/AGENTS.md` 写入一份内置全局说明，并把 Pocket Harness 内置技能同步到 `harness-home/skills/pocket-harness-*/SKILL.md`（源文件是 `rawfile/agents/AGENTS.md` 与 `rawfile/agents/skills/`，启动时校验并覆盖，内容相同则不重写）。DSH 官方 `dsh-skill-filesystem` 默认发现 `$DSH_HOME/skills`，由 YAML frontmatter 的 `name`/`description` 告知模型何时加载，正文只在相关任务调用 `skill` 时读取。技能子目录有 Pocket Harness 归属标记；同名目录若已存在但不是本应用创建则跳过，不覆盖用户技能。用户规则应写在工作区的 `AGENTS.md`。
 - `pocket-harness-wasm` 先同步 `references/` 内白名单中的参考页，再更新主技能。安装到磁盘不等于加入模型上下文：主技能保留快速用法、权限边界与相对路径索引，Agent 仅在需要时读取相关页。新增主题须同时更新索引、参考文件和 `NativeRuntime.installWasmReferences` 的清单。
@@ -50,7 +50,7 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 
 `Index` 用一个 `webReady` 状态控制原生启动页，按三段时间推进：
 
-1. **运行时准备**。`NativeRuntime.ensure()` 检查 manifest、原生工具、IEC 能力和 `.installed`。需要解包时，先经 `onInstalling` 回调把「正在解包」状态交给界面，留出首帧渲染时间，再用 `await unpackResource()` 等待 NAPI 工作线程完成解包。
+1. **运行时准备**。`NativeRuntime.ensure()` 检查 manifest、原生工具、IEC 能力和 `.installed`。需要解包时，先经 `onInstalling` 回调把「正在解包」状态交给界面，留出首帧渲染时间，再用 `Promise.all` 等待 NAPI 工作线程完成解包。
 2. **Web 服务启动**：启动 Node、从 stdout 抓 `dsh web: <url>`，状态变为「正在启动官方 Web 服务」。
 3. **首屏门控**：`onPageEnd` 只代表静态资源加载完，官方前端还在恢复工作区/会话，输入框此时是 `inert` 的「选择一个工作区开始」，右栏也还没渲染。启动页继续盖住 Web（`HitTestMode.Block`），`startUiWatch()` 每 120ms 检查 `[data-conversation-session]`，首个非空会话挂载后才撤掉启动页。兜底不能从 URL 就绪时开始计时：冷启动的 Node/JITless 与插件加载本身可能超过 20 秒，过早放行会露出「选择一个工作区开始」的半成品页。现在的兜底是「官方首页挂载后 60 秒仍无会话」才放行，另有 120 秒绝对兜底处理 WebView 完全挂死；`failed` 非空时都不放行。
 
@@ -60,29 +60,26 @@ filesDir/harness-home/          DSH_HOME：profile、会话 JSONL、设置、凭
 | 覆盖升级后 manifest 版本未变且校验通过 | 复用已有运行时，跳过解包 |
 | 普通冷启动 | 「正在启动本地运行时…」→「正在启动官方 Web 服务」→「正在恢复上次会话与工作区…」，首个会话挂载后显示界面 |
 
-Mate 80 Pro Max 真机实测普通冷启动（不含首次解包或运行时变化重解压）到可用约 **6 秒**（此前测得约 **11–15 秒**）。首次安装和运行时版本变化还要解包引擎、npm、Python 标准库和 Vim，这部分时间单独统计。Node CPU profile 曾显示 `process.report.getReport()` 占约 32 秒，短路后 `/api/session/create` 从 32.4 秒降到约 0.3 秒。
+Mate 80 Pro Max 真机实测普通冷启动（不含首次解包或运行时变化重解压）到可用约 **6 秒**（此前测得约 **11–15 秒**）。首次安装和运行时版本变化还要解包基础归档及清单要求的 Wasm 归档，这部分时间单独统计。Node CPU profile 曾显示 `process.report.getReport()` 占约 32 秒，短路后 `/api/session/create` 从 32.4 秒降到约 0.3 秒。
 
 ### 运行时版本自动化
 
 `scripts/runtime-manifest.mjs` 是唯一的摘要实现：
 
-- 输入：`engineVersion`、`nodeVersion`、按命令名排序的 `commands`，以及四个运行时归档
-  （+ 可选 ELF 启动桩）的字节——哈希在构建/打包时临时计算，不写进清单；
-- 输出：`<engineVersion>-<sha256 前 12 位>`，写回
-  `entry/src/main/resources/rawfile/tools/runtime-manifest.json` 的 `version`；
-- 摘要域只覆盖**会被解包进 `runtime-<version>/` 的东西**：
-  `official-engine.tar.gz`、`npm.tar.gz`、`python-stdlib.tar`、`vim-runtime.tar.gz`。其中 Python 的 HAR 源归档为普通 tar，`pack-native.sh` 对其做 gzip 压缩并逐字节校验还原结果。entry 保留同名资源以覆盖 HAR 副本，libarchive 按文件内容自动识别两种格式；
+- 输入包括 `engineVersion`、`nodeVersion`、按命令名排序的 `commands` 和随包归档的摘要。脚本还识别历史可选启动桩，当前命令使用文本启动器。
+- 输出为 `<engineVersion>-<sha256 前 12 位>`，写回 `entry/src/main/resources/rawfile/tools/runtime-manifest.json` 的 `version`，各归档摘要不写入清单。
+- 基础归档有 `official-engine.tar.gz`、`npm.tar.gz`、`python-stdlib.tar` 和 `vim-runtime.tar.gz`。清单含 `wasm` 时另计 `wasm-cc.tar.zst` 和 `wasm-bridge.tar.zst`，当前 ARM64 共 6 份。
+- entry 里的这些归档都使用 zstd 压缩。为覆盖 HAR 同名资源而保留历史文件名，解包时 libarchive 按内容识别压缩格式。
 - `entry/libs/<abi>/*.so` 不计入：`.so` 直接从 HAP 的 `libs` 加载，启动器每次
   `ensure()` 都检查缓存标记，必要时按 `commands` 重写，原生库变化不需要换运行时目录；而且 hvigor
   打包会 strip 它们，构建树里的字节本来就不是设备字节；
 - 壳层插件（`plugins/harmony-compat`、终端插件）不计入：随 rawfile 分发、每次启动
   重新同步，`pack-native.sh` 也不再把它们打进引擎归档；
-- 校验只在有归档的机器上有意义（打包机 / 本地构建）；clean checkout 上 `check` 会跳过并
-  提示到打包机执行。发布时 `--strict-runtime-manifest` 会拒绝“清单与归档不一致”的包；
+- `check` 默认要求归档齐全。仅无产物的 CI 使用 `node scripts/runtime-manifest.mjs check --allow-missing`，所有必需归档均缺失才跳过。部分缺失、引擎校验和错误或版本不匹配仍会失败。
 - 不包含应用 `versionName`：只改 ArkTS/UI 时复用旧运行时；
 - 不包含绝对路径：换构建目录或构建机不会误换版本。
 
-例如，HAR 将 `native/terminal/terminal_napi.cpp`、`terminal_core.cpp` 与 `libghostty-vt/prebuilt/lib/<abi>/libghostty-vt.a` 链接为 `libdsh_terminal.so`，由 `Terminal.ets` 直接导入。libghostty-vt 静态库由 `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Docker 容器内生成（见 [docs/TERMINAL.md](TERMINAL.md)），不入库；缺失时 CMake 会直接失败并提示。修改终端实现后应干净构建并覆盖安装 HAP。验证更新时可对比 HAP 内的库与构建后已剥离符号的库，`runtime-manifest.json` 的版本只反映上述摘要输入的变化。下次发布需同步重建原生库 ZIP。
+例如，HAR 将 `native/terminal/terminal_napi.cpp`、`terminal_core.cpp` 与 `libghostty-vt/prebuilt/lib/<abi>/libghostty-vt.a` 链接为 `libdsh_terminal.so`，由 `Terminal.ets` 直接导入。libghostty-vt 静态库由 `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Docker 容器内生成（见 [docs/TERMINAL.md](TERMINAL.md)），不入库；缺失时 CMake 会直接失败并提示。修改终端实现后应干净构建并覆盖安装 HAP。验证更新时可对比 HAP 内的库与构建后已剥离符号的库，`runtime-manifest.json` 的版本只反映上述摘要输入的变化。发布时按实际库名和摘要核对原生 ZIP，更新发生变化的条目。
 
 工作流：
 
@@ -90,21 +87,28 @@ Mate 80 Pro Max 真机实测普通冷启动（不含首次解包或运行时变�
 # 生成归档后（pack-native.sh 末尾会自动调用）
 node scripts/runtime-manifest.mjs sync
 
-# 只校验，不写回；CI/发布门禁用
+# 打包机只读校验，要求归档完整
 node scripts/runtime-manifest.mjs check
 
-# 发布构建：清单与本次产物不一致时直接失败
-node scripts/build.mjs --strict-runtime-manifest --deveco-home "<DevEco>"
+# release 模式会同时启用严格清单检查和发布资产审计
+node scripts/build.mjs --release --clean --deveco-home "<DevEco>"
 ```
 
-`scripts/build.mjs` 默认在 hvigor 前执行 `sync`，`pack-native.sh` 也调用同一脚本，不再手算摘要；因此 `pack-native.sh` 现在要求构建机有 Node 18+。设备端 `ensure()` 读取 `.installed`（JSON，schema 2）：版本号必须等于当前 `manifest.version`，并对 `bin/node`、`bin/bash`、引擎 `bin.js`、npm CLI、Python stdlib 入口重算 SHA-256、核对随包清单摘要；任何不一致或旧格式标记都按未安装处理，整棵重解 `runtime-<version>`，不触碰 `harness-home`。同 UID 可改写 `.installed` 与运行时，因此这层校验只发现“只改文件、不改标记”的意外损坏或部分篡改，边界见 [SECURITY.md](SECURITY.md)。
+`scripts/build.mjs` 默认在 hvigor 前执行 `sync`，指定 `--strict-runtime-manifest` 或 `--release` 时改为 `check`。`pack-native.sh` 在打包后执行 `sync`。宿主 Node 版本要求见[构建说明](BUILD.md)。
+
+设备端 `ensure()` 校验 `.installed`（schema 2）的版本、随包清单摘要和以下文件的 SHA-256。
+
+- 6 个基础文件包括 DSH 的 `lib/bin.js` 和 `package.json`、`bin/node`、`bin/bash`、`npm/bin/npm-cli.js`、`python/lib/python3.12/os.py`。
+- 启用 Wasm 时另查 8 个文件，包括 `bin/` 下的 `wasm-cc`、`wasm-c++` 和 `wasm-component`，Python 的 `pocket_wasm.py`，`harmony/` 下的 `wasm-node.cjs`、`harmony_wasm.node`、`component/component.mjs` 和 `component/jsco.mjs`。
+
+旧格式标记或任何不一致均触发重解。同 UID 的进程可以同时改写标记和文件，抽查能力的边界见[安全说明](SECURITY.md)。
 
 注意：直接点 DevEco IDE 的 Build 不经过 `build.mjs`，不会自动 sync/check。发布流程应统一走命令行入口，或后续给 hvigor 增加预构建任务。
 
 ## 官方 Web 服务
 
 - `--profile web` 首次运行会在 `$DSH_HOME/profiles/web/` 生成 `package.json`、`cordis.patch.yml` 和 `pnpm-workspace.yaml`，**不安装任何依赖**：bundle 从安装目录的 `node_modules` 解析。
-- 引擎归档按 sdk profile 的插件表裁剪过，但包含了 web profile 需要的全部插件（`dsh-web-app`、`dsh-host-webserver`、`dsh-host-frontend-static`、`dsh-web-frontend` 与整套 `dsh-client-ui-*`）。`scripts/check-engine-web.sh` 用宿主 Node 跑 `--profile web --dump-config` 验证这一点：341 条插件、stderr 为空。
+- 引擎裁剪以 SDK 和 Web 两份配置为输入。打包后用 `scripts/check-engine-dump.sh` 对照完整依赖树核验两个 profile。DSH 0.3.0-rc.2 的记录为 SDK 126 项、Web 341 项，详见[裁剪说明](../scripts/engine-prune/README.md)。
 - 服务只绑 `127.0.0.1`，浏览器信任围栏接受回环地址；不要改成 `0.0.0.0`，那会把执行能力暴露到网络。
 
 ## 原生执行
@@ -117,7 +121,7 @@ IEC 的 `execStart` 拿到的不是普通 `fork`：鸿蒙应用进程不能直�
 
 `libnode.so` 重链接时用 `--wrap` 把 exec 家族换成了 IEC 的 RPC 版本（导出 64 个 `__wrap_*`），所以官方引擎里的 `child_process`（工具调用、终端、子代理）在设备上落到执行服务。`fork` 本身没有被拦截，是否允许由设备决定，`probeCaps().fork` 会先探测。`node-pty` 的 `pty.node` 用同一套 tty/exec shim 重新链接（`scripts/pty/build-node-pty.sh`）：`pty.cc` 里的 `forkpty/openpty/posix_openpt/execvp` 被 `--wrap` 换成服务端实现，因此它拿到的 master/slave 是 IEC 的虚拟 PTY，而不是沙箱里打不开的 `/dev/ptmx`。
 
-**Git**：`libgit.so` 用同一套 `--wrap` shim 接管文件与进程调用，静态链接 zlib/PCRE2；`libgit-remote-http.so` 额外静态链接 libcurl/OpenSSL，因此运行时只依赖 `libc.so`。`GIT_EXEC_PATH` 指到 `<sysroot>/bin`，`GIT_SSL_CAINFO` 指到合并后的 CA bundle，HTTPS 不做任何证书放宽。`git init` 的模板目录由启动时创建的 `<sysroot>/git-templates` 提供（`GIT_TEMPLATE_DIR`），不再警告缺模板。`git-lfs` 自己不 `execve` `git`：`subprocess.Cmd` 对 `$IEC_SYSROOT/bin/*` 的启动走`native/iec/tools/iec_fork_exec.c` 的 fork + IEC 执行桥，所以 `git lfs install/track/env` 能正常拿到 `git version`/`git config`；`gh` 同理，`internal/run.PrepareCmd` 已接到 `internal/ghohos`（同一套桥），`git.Client.Command` 的 `Run`/`Output` 都走它。
+**Git**：`libgit.so` 用同一套 `--wrap` shim 接管文件与进程调用，静态链接 zlib/PCRE2；`libgit-remote-http.so` 通过 libcurl 使用 TLS，`GIT_TLS_BACKEND` 默认 `gnutls`，脚本还支持 `mbedtls` 和 `openssl`。`GIT_EXEC_PATH` 指到 `<sysroot>/bin`，`GIT_SSL_CAINFO` 指到合并后的 CA bundle，HTTPS 不做任何证书放宽。`git init` 的模板目录由启动时创建的 `<sysroot>/git-templates` 提供（`GIT_TEMPLATE_DIR`），不再警告缺模板。`git-lfs` 自己不 `execve` `git`：`subprocess.Cmd` 对 `$IEC_SYSROOT/bin/*` 的启动走`native/iec/tools/iec_fork_exec.c` 的 fork + IEC 执行桥，所以 `git lfs install/track/env` 能正常拿到 `git version`/`git config`；`gh` 同理，`internal/run.PrepareCmd` 已接到 `internal/ghohos`（同一套桥），`git.Client.Command` 的 `Run`/`Output` 都走它。
 
 **Python**：stdlib 装在 `<sysroot>/python/lib/python3.12`，`PYTHONHOME=<sysroot>/python`。venv 的子进程会主动删掉 `PYTHONHOME`，所以 `python-stdlib.tar` 里还带一个 `<sysroot>/lib/python3.12 -> ../python/lib/python3.12` 的兼容链接（设备上落成 `.IEC_SYMLINK`，由 fs shim 透明解析）；venv 默认改为复制启动器而不是建符号链接。`_bz2` 与其余静态扩展一起编进 `libpython.so`。
 
@@ -125,7 +129,7 @@ IEC 的 `execStart` 拿到的不是普通 `fork`：鸿蒙应用进程不能直�
 
 ## 后台保活
 
-鸿蒙会把切到后台的应用进程冻结，Web 界面背后的 dsh 引擎也跟着停，正在跑的 Agent 轮次就断在半路。做法照 HiSH：`platform/BackgroundKeepAlive.ets` 在界面加载完成后申请「模糊定位」，订阅 `locationChange`，再起一个 `BackgroundMode.LOCATION` 的连续任务（`backgroundTaskManager.startBackgroundRunning`）。这样应用在后台被当作前台服务对待，引擎和 WebSocket 都还活着。
+后台保活默认关闭。`Index.syncUiFlags()` 通过 `NativeRuntime.readUiFlags()` 读取 `harmony-native.json`。只有 `keepAlive` 为真时，壳层才尝试请求模糊定位权限，订阅 `locationChange` 并启动 `BackgroundMode.LOCATION` 连续任务，降低后台冻结中断 Agent 的风险。关闭开关会停止任务。
 
 需要三样东西，缺一不可：
 
@@ -154,7 +158,7 @@ Windows 版的 DSH 退出时会停引擎；这里反过来——`aboutToDisappea
 - `@local/dsh-harmony-terminal`（`plugins/dsh-harmony-terminal`）：注册右侧栏终端 tab、上报 stage 矩形、`open/close/focus`，并从 `/api/session/list` 取当前会话的 `cwd` 下发，终端据此 `cd`。
 - `@deepseek-ai/dsh-harmony-compat`（`plugins/harmony-compat`）：鸿蒙平台适配——用 `MutationObserver` 采样左抽屉（`aria-modal`）、设置对话框（`role=dialog`）、菜单（`role=menu`）、右栏（`收起右侧边栏` 是否可见），变化时立即用 `DSH_TERM:<nonce>:{op:'ui'}` 推给壳层；同时把选区「引用文本」浮层按 `offsetParent` 移到选区下方。两个插件的桥消息都只从主框架发出，并带文档起点注入的 nonce。
 
-`Index.onBackPress()` 按浮层优先级消费返回：菜单 → 设置对话框 → 右侧栏/终端 → 左侧抽屉 → 系统。状态来自插件的 `ui` 推送，另有一个 500ms 轮询兜底，避免动画窗口期内误判。
+`Index.onBackPress()` 先取消待处理的浏览器确认，再收起可见的停靠浏览器，浮动浏览器跳过这一步。主 Web 视图若已跳到站外，先返回本地界面。界面状态仍有效时，依次处理菜单、对话框、右侧栏或终端、左侧抽屉。最后尝试回退主 Web 视图的历史，无法回退才交给系统。收起侧栏保留浏览器实例和会话。
 
 ## Linux User（ARM64）
 
@@ -188,7 +192,7 @@ IEC 通过 `#IECSOv2` 启动器调用 `libwasmcmd.so` 的 `iec_wasm_main(argc, a
 
   **执行桥**：Go 的 `os/exec` 直接发 `execve`，IEC 的 shim 拦不到，而平台又拒绝执行任何 ELF，因此 `git-lfs` 在编译时打补丁（`native/iec/scripts/optional/gitlfs-ohos/`）：cgo 里 `fork()`，子进程只跑 C 代码并调用链接进来的 `exec/shim.c` 走 IEC 执行服务、成为替身；Go 侧照常 `waitpid`、读管道。`subprocess.Cmd`（git-lfs）与 `internal/run.PrepareCmd`（gh）对所有以 `$IEC_SYSROOT/bin/` 开头的命令（`git`、`ssh` 等）都走这条桥。
 - **OpenSSL 配置**：`libcrypto` 的 `OPENSSLDIR` 编译为 `/etc/ssl`（绝不能再是构建机路径）。运行时的真实配置是随包的 `rawfile/harmony/openssl.cnf` → `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指过去；`openssl req`/`ca` 找不到配置是致命错误，所以这一步不能省。
-- **归档压缩后端**：`tar` 静态链入 bzip2/xz/zstd，`-j`/`-J`/`--zstd` 不再依赖设备上不存在的 `bzip2`/`xz` 命令。
+- **归档压缩后端**。`tar` 静态链入 bzip2、xz 和 zstd，`-j`、`-J`、`--zstd` 无需调用外部程序。ARM64 清单也提供独立的 `bzip2` 和 `xz` 命令。
 - **node-pty**：`pty.node` 直接调 libc 的 `forkpty/openpty`，而 `/dev/ptmx` 在沙箱里打不开。构建脚本把 tty+exec shim 编进 `pty.node`，用 `--wrap` 把 `forkpty/openpty/posix_openpt/execvp`改到 IEC 的虚拟 PTY 与执行服务；真机上 `pty.spawn()` 已能启动子进程并回显。
 
 ## 扩展顺序

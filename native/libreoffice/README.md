@@ -33,7 +33,7 @@ bash native/libreoffice/build.sh
 
 ```
 $LO_WORK/stage/runtime/       # program/ + share/
-$LO_WORK/stage/libraries/     # 223 个 AArch64 .so
+$LO_WORK/stage/libraries/     # AArch64 共享库，含 *.so 与 *.so.*，数量以本次构建为准
 $LO_WORK/out/libdshoffice.so  # IEC worker
 ```
 
@@ -50,8 +50,9 @@ $LO_WORK/out/libdshoffice.so  # IEC worker
 
 ## 限制
 
-页面渲染默认使用 PDFium，源码补丁提供内存文档加载接口。
-NSS 已关闭，OAuth2 交互不可用。详见构建手册。
+默认 ARM64 HAP 要求 `libpdfiumlo.so`，关闭 PDFium 只适用于独立 Core 实验。NSS 已关闭，OAuth2 交互不可用。
+
+[真机图表测试](../../docs/VALIDATION.md#office-charts)中，XLSX、PPTX 转换和渲染成功但图表空白。手工构造的 DOCX、ODS 样本处理失败，XLSX、ODS 重算也失败。请检查输出，需要保留外观时可使用静态图。
 
 ## 许可证
 

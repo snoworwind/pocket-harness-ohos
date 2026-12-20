@@ -1,17 +1,17 @@
 # cmd_tools 宿主行为测试（nc / hexdump / diff）
 
-对 `iec/scripts/optional/` 下三个自写命令做**宿主侧行为测试**：在 x86_64 Linux
+对 `native/iec/scripts/optional/` 下三个命令做**宿主侧行为测试**。在 x86_64 Linux
 （含 WSL）上把 `cmd_nc.c`、`cmd_hexdump.c`、`cmd_diff.c` 编成普通可执行文件直接跑，
 与系统 `hexdump` / `git diff --no-index` 逐字节对拍。**不连设备、不需要 HarmonyOS SDK、
 不访问外部网络**（nc 用例只走 127.0.0.1）。
 
-## 运行
+## 从仓库根目录运行
 
 ```bash
-bash third_party/bettersh/iec/tests/cmd_tools/run.sh
+bash native/iec/tests/cmd_tools/run.sh
 ```
 
-- `./run.sh --keep` 保留临时编译目录，便于排查。
+- 在上述命令后加 `--keep` 保留临时编译目录，便于排查。
 - 环境变量 `CMD_TOOLS_SRC=<dir>` 可指定别的源码目录（例如 `git show` 出来的旧版本，
   用来确认测试确实能抓住回归）。
 - 环境变量 `CMD_TOOLS_NO_HEXDUMP=1` 假装宿主没有 `hexdump`，只跑 `golden/` 期望文本比对。

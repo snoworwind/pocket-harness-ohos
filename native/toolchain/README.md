@@ -11,14 +11,12 @@
 | OHOS clang 15 工具链 | 华为 `repo.huaweicloud.com` 预编译包 | 一般工具（bash、toybox、libarchive）与 `sysroot` |
 | OHOS NDK sysroot（API 24） | DevEco Studio `sdk/default/openharmony/native/sysroot` | 目标系统头文件与库 |
 | SDK `libc++_shared.so` | 同上 `llvm/lib/aarch64-linux-ohos` | 设备上的 C++ 运行库（只导出 `std::__n1`） |
-| **SDK `libcxx-ohos` 头文件** | 同上 `llvm/include/libcxx-ohos/include/c++/v1` | **唯一与上面运行库 ABI 匹配的一套**（`_LIBCPP_ABI_NAMESPACE __n1`） |
+| libc++ 22 头文件 | LLVM 22，复制到 `$ROOT/libcxx22-n1/include/c++/v1` | 支持 V8 所需的 C++20 接口，将 `_LIBCPP_ABI_NAMESPACE` 调整为 `__n1` |
 | LLVM 22 驱动与内建头 | `clang-22`、`libclang-common-22-dev` 等 deb | V8 需要 C++20 与较新的内建头 |
 
 ## 为什么混用两套编译器
 
-Node 24 的 V8 使用 `std::ranges::lower_bound` + `std::views::iota` 等 C++20 设施，NDK 自带的 libc++ 15 完全没有这些，用 clang 15 直接编译会在 `transitions-inl.h`、`descriptor-array-inl.h` 处失败。
-
-做法是：**用 LLVM 22 的驱动和内建头 + SDK 的 libcxx-ohos 头文件，链接 OHOS sysroot 与 SDK 的 `libc++_shared.so`**。
+当前目标 Node 26.15.0 的 V8 依赖 `std::ranges::lower_bound`、`std::views::iota` 等 C++20 接口。Node 和原生插件使用 LLVM 22 驱动、内建头和调整过命名空间的 libc++ 22 头文件，链接 OHOS sysroot 与 SDK 的 `libc++_shared.so`。SDK 自带的旧 `libcxx-ohos` 头文件仅用于下文的 ABI 对照。
 
 ### 关键：ABI 命名空间必须对齐
 
@@ -35,7 +33,7 @@ ndk-cxx/include/c++/v1                         -> _LIBCPP_ABI_NAMESPACE __1
 
 所以现在的组合是：**libc++ 22 的完整头文件 + 把 `__config_site` 的 `_LIBCPP_ABI_NAMESPACE` 改成 `__n1`**。`build-node24.sh` 会把它复制到 `$ROOT/libcxx22-n1/include/c++/v1` 并改这一行，wrapper 用 `-nostdinc++ -isystem` 指过去。
 
-两种错配都会在真机上炸：
+两类错配分别影响构建和装载。
 
 - 用 `__1` 头文件（llvm22/ndk-cxx 默认）：`dlopen libnode.so` 报 `_ZNSt3__119__shared_weak_count14__release_weakEv: symbol not found`；
 - 用 SDK 的 `libcxx-ohos`（`__n1` 但旧）：V8 的 `std::ranges::lower_bound`、`std::views::iota` 编不过。
@@ -49,8 +47,8 @@ ndk-cxx/include/c++/v1                         -> _LIBCPP_ABI_NAMESPACE __1
 
 ## 脚本
 
-- `build-node24.sh`：准备 `libcxx-n1` 头文件与 wrapper、修 Node 版本与补丁、启动 `build_node.sh all`；
-- `build-addons.sh`：用同一个 wrapper 编 `require_builtin.node`、`system.node`、`pty.node`；
+- `build-node24.sh` 沿用历史文件名。版本由 `native/iec/scripts/lib/node-version.sh` 的 `NODE_VERSION` 指定。脚本生成 `libcxx22-n1` 头文件和编译器包装脚本，无参数时调用 `build_node.sh build` 续编。首次完整构建使用 `bash scripts/build-all-native-linux.sh --only-step node`（需已完成工具链等前置阶段），该阶段显式传入 `all`。
+- `build-addons.sh` 及相关插件构建脚本复用同一套头文件和包装脚本。重编前检查 `NATIVE_ROOT`、`IEC_NODE_SRC`、`IEC_NODE_BUILD` 与当前目标版本一致。
 - `fix-node-toolchain.sh`：只重写 compiler wrapper（调试用）；
 - `fix-crt-libs.sh` / `fix-crt-aliases.sh`：补 CRT 搜索路径与 `crtbeginS/crtendS` 别名；
 - `fix-pcre2.sh`：补 `oh-uni-package.json`（CMake 工具链要读它），否则 pcre2 配置失败。

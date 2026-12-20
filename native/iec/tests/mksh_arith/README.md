@@ -1,6 +1,6 @@
 # mksh_arith — mksh 64 位算术 / shell 语义回归
 
-随包 mksh 用 `-DMKSH_LEGACY_MODE` 重新编译后，`mksh_ari_t` 从 `int32_t` 变成
+IEC 的可选 mksh 构建使用 `-DMKSH_LEGACY_MODE` 后，`mksh_ari_t` 从 `int32_t` 变成
 `long`（宿主 LP64 / 设备 aarch64 下都是 64 位），修掉
 `$((2000000000+2000000000))` 溢出成 `-294967296` 的老问题。
 
@@ -9,18 +9,20 @@
 
 | 二进制 | 编译宏 | 算术位宽 | 角色 |
 | --- | --- | --- | --- |
-| `/tmp/mksh64` | 带 `-DMKSH_LEGACY_MODE` | 64 位（`long`） | 被验证对象（与随包 `libmksh.so` 同配置） |
+| `/tmp/mksh64` | 带 `-DMKSH_LEGACY_MODE` | 64 位（`long`） | 与可选的 `libmksh.so` 构建配置对照 |
 | `/tmp/mksh32` | 不带 | 32 位（`int32_t`） | 对照，`2e9+2e9` 应溢出为 `-294967296` |
 
-## 用法
+## 从仓库根目录运行
+
+当前应用的 `sh` 指向 Bash。本测试单独验证 mksh。首次编译前请在 `native/iec/thirdparty/mksh` 准备与 `native/iec/scripts/build_mksh.sh` 匹配的源码，或者将 `MKSH_SRC` 指向对应源码目录。
 
 ```bash
-bash third_party/bettersh/iec/tests/mksh_arith/run.sh          # 全绿退出 0
-bash third_party/bettersh/iec/tests/mksh_arith/run.sh --keep   # 保留临时目录排查
+bash native/iec/tests/mksh_arith/run.sh
+bash native/iec/tests/mksh_arith/run.sh --keep   # 保留临时目录排查
 ```
 
 - `/tmp/mksh64`、`/tmp/mksh32` 不存在时现场编译（约 20s）；之后热跑约 1s。
-- 宿主没有 `cc` 时退出 77，`scripts/check-all.sh` 记为 SKIP。
+- 宿主没有 `cc` 时退出 77，表示跳过。
 - 可用环境变量 `MKSH64` / `MKSH32` 指定现成二进制，`MKSH_SRC` 指定源码目录。
 
 ## 覆盖内容
@@ -55,5 +57,5 @@ bash third_party/bettersh/iec/tests/mksh_arith/run.sh --keep   # 保留临时目
 ## 文件
 
 - `run.sh` — 纯 bash 驱动，全部用例与断言。
-- `build_host.sh` — 宿主编译两份 mksh；DEFS 与 `iec/scripts/build_mksh.sh` 对齐。
+- `build_host.sh` 在宿主机编译两份 mksh，DEFS 与 `native/iec/scripts/build_mksh.sh` 对齐。
 - `oracle.py` — Python 大整数复算器（只实现测试用到的表达式子集）。

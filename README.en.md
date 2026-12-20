@@ -14,7 +14,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 - **A ready-to-use toolchain** — The app also includes Bash, Git LFS, jq, gh, LibreOffice and more for working with code, files and documents on your device.
 - **[On-device Wasm development](docs/USAGE.en.md#wasm)** (ARM64): Compile C/C++ or WAT to Wasm, inspect, optimize and run modules in the terminal, or call exported functions from Python or Node.js.
 - **A native terminal**: The sidebar includes a PTY rendered with libghostty-vt, supporting job control including `Ctrl-Z`, `fg` and `bg`, with its working directory following the workspace.
-- **Agent tools for documents and the web**: Convert, recalculate and render documents with the bundled LibreOffice tools, and use the isolated ArkWeb browser for forms, keyboard input, scrolling, screenshots, uploads, downloads, iframes and Shadow DOM.
+- **Agent tools for documents and the web**: Convert, recalculate and render documents with the bundled LibreOffice tools, and use the isolated ArkWeb browser for forms, keyboard input, scrolling, screenshots, uploads, downloads, iframes and Shadow DOM. XLSX and PPTX charts may appear blank even after a successful export. [Check the output visually](docs/USAGE.en.md#office-charts).
 - **Tuned for HarmonyOS**: Back gestures, keyboard insets, system bars, selection quoting and native image handling are integrated so the official interface feels natural on a phone.
 - **Background continuity**: The agent browser keeps running independently of the sidebar, with a top status bar to inspect or stop it. Optional background keepalive lets long-running tasks continue without staying in the foreground.
 
@@ -25,7 +25,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 ## Building & Signing
 
 - **Install on a device:** [Download the unsigned ARM64 HAP](https://github.com/snoworwind/pocket-harness-ohos/releases) and [sign it](docs/BUILD.en.md#hap) with a debug certificate and a profile containing your device UDID. No AppGallery release is planned.
-- **Build from source:** [One-command ARM64 build, recovery and tests](docs/BUILD.en.md) · [LibreOffice](docs/LIBREOFFICE-OHOS-BUILD.md) · [x86_64 emulator](docs/X86_64-BUILD.md)
+- **Build from source:** [One-command ARM64 build, recovery and tests](docs/BUILD.en.md) · [LibreOffice](docs/LIBREOFFICE-OHOS-BUILD.md) · [x86_64 emulator prerequisites and gaps](docs/X86_64-BUILD.md)
 
 ## Documentation
 

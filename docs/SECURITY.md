@@ -1,8 +1,6 @@
 # 安全与信任模型
 
-本文说明 Pocket Harness 实际保护的边界、依赖的信任假设，以及已知的接受风险。它配合
-2026-11-18 的安全审查整改（报告 `SECURITY-REVIEW-2026-11-18.md`）编写；逐项验证状态见
-[docs/VALIDATION.md](VALIDATION.md)。
+本文说明 Pocket Harness 的信任边界与已知风险。2026-11-18 的安全审查报告未随仓库发布，整改进度与复测范围见[验证记录](VALIDATION.md)。
 
 ## 1. 边界
 
@@ -36,12 +34,8 @@ DSH 引擎 + 原生运行时（同 UID）
   避免 pid 复用误杀。
 - **归档解包 fail-closed**。除 `..` 检查外，硬链接/符号链接目标越出目标目录时直接
   拒绝该条目；启用 libarchive 的 `SECURE_SYMLINKS`/`SECURE_NOABSOLUTEPATHS`。
-- **日志默认脱敏**。壳层 `dsh.log`/`web-error.log` 与原生 `iec-*.log` 在写盘前统一
-  抹掉 `token=`、`Authorization`、`Bearer`、`*_KEY`/`*_TOKEN`、`password`、`secret`
-  等值；文件 sink 按 4 MiB 轮转并限制历史文件数量。
-- **运行时完整性抽查**。`.installed` 记录版本号与关键文件（`bin/node`、`bin/bash`、
-  引擎 `bin.js`、npm CLI、Python stdlib 入口）的 SHA-256，启动时重算比对；不符时
-  整棵重解 `runtime-<version>`，不触碰 `harness-home` 用户数据。
+- **日志与留存**。壳层和原生 IEC 日志在写盘前对 token、认证头、密码等常见密钥格式做脱敏。`dsh.log` 和 `web-stderr.log` 按 4 MiB 轮转。Web 服务就绪前异常退出时，`web-error.log` 覆写上次的启动失败诊断。浏览器另有[审计日志](BROWSER.md#审计留痕)，默认包含 `sessionId`，分享前请检查。
+- **运行时完整性抽查**。启动时检查引擎入口、npm CLI、Python `os.py` 和 Vim `defaults.vim` 是否存在，再对照 `.installed` 核验版本、清单摘要和 6 个基础文件的 SHA-256。启用 Wasm 时还核验 8 个文件。校验失败会重解整个 `runtime-<version>`，保留 `harness-home`。具体范围见[架构说明](ARCHITECTURE.md)。
 
 ## 2. 信任假设
 
@@ -64,8 +58,7 @@ DSH 引擎 + 原生运行时（同 UID）
 - **模型与工具能力**：官方引擎的 permission preset / 审批策略是主要的能力闸门；
   默认保持 `workspace-write + ask`。实验性的 `auto` 预设（`danger-full-access` +
   LLM 自动批准）不再默认注册，需要显式设置。
-- **WebView 调试**：只在 debug 构建开启；release 构建显式关闭。能使用 `hdc`/DevTools
-  的人仍可调试 **debug 包**，不要把 debug 包分发给他人。
+- **WebView 调试**取决于 `BuildProfile.DEBUG`。签名状态和签名 Profile 都不能证明调试已关闭。对外分发前使用 `node scripts/build.mjs --release --clean` 并核实目标 HAP 的 `module.json` 中 `app.debug` 为 `false`。`--strict-runtime-manifest` 单独使用只校验清单。
 
 ## 3. 已知接受风险
 
@@ -76,7 +69,7 @@ DSH 引擎 + 原生运行时（同 UID）
 | 第三方插件无沙箱 | 见上“安装插件 = 完全信任”。 |
 | WebView 同源预览可读取 `window.__dshNonce` | nonce 防止跨源伪造，不隔离同源内容；若引擎以同源方式渲染不可信 HTML，仍可调用下载桥。后续应把预览放到独立 origin。 |
 | `auto` 预设可被显式开启 | 默认关闭；在 `harness-home/harmony-native.json` 写 `{"autoReview": true}` 并重启才注册，开启后由 LLM reviewer 自动裁决，存在提示注入绕过人工确认的风险。**开启状态跨更新保留**：只有显式写成 `false` 或删除插入行才会关闭；旧版本默认安装过的行会按「用户此前在用」沿用并固化选择。 |
-| 上游源码/二进制未全部固定 SHA-256 | **已补齐**：有官方 SHA-256/commit 的按官方值固定；上游只发布 PGP/SHA-512 的条目，固定“按官方下载地址计算”的可复现 SHA-256，并在 [SOURCES.md](SOURCES.md) 标注依据。任何上游字节变化都会让构建失败。 |
+| 上游源码与二进制来源 | [来源清单](SOURCES.md)列出了预先固定的摘要和提交。部分依赖仍取决于构建目录中的锁文件、默认分支或下载后生成的摘要。复现时应核对实际提交、锁文件和可信的预期摘要。 |
 | 历史提交含开发环境公开 CA 与早期构建模板 | 历史中发现一次提交过 `extra-ca.pem`（Kaspersky 公开根证书，1273 字节，无私钥）和两份无签名口令的 `build-profile.json5` 模板，均已移出版本库。`secret-scan --history` 按精确 blob SHA-256 豁免这两类历史内容；同名文件以不同内容再次出现仍会被拦截。 |
 
 ## 4. 报告问题
