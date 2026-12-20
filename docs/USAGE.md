@@ -61,7 +61,7 @@ ARM64 版默认内置 QEMU。静态非 PIE 程序用 `linux ./hello`，文件可
 
 用 Alpine 的 `apk --root "$sdk"` 安装带绝对链接的软件包时，在 `linux` 后加 `--link-root "$sdk" --map-root-owner`。加载 apk 的基础目录可另用 `linux --root "$base"` 指定。真机使用 `--no-scripts` 安装了 51 个包，无需手工补链接即可运行 Make 和 GCC LTO。详见[安装、修复与审计](LINUX-USER-MVP.md#链接与软件包)。
 
-**软终端限制**　BusyBox `sh -c` 执行外部命令返回后，Ctrl+C 可能只回显 `^C`，Shell 仍在等待输入。请检查任务状态，详见 [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66)。
+**中断与取消**　在终端按 Ctrl+C 中断前台任务。提示符恢复后可立即用 `echo $?` 检查退出状态。Harness 后台任务用 `job_kill` 取消。0.2.3.3 已在真机验证嵌套脚本、Make 配方及后台子任务，详见[验证范围](VALIDATION.md#iec-termination)。
 
 <a id="wasm"></a>
 

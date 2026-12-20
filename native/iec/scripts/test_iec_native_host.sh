@@ -67,3 +67,12 @@ trap cleanup EXIT
 IEC_SYSROOT="$FS_ROOT" \
 LD_PRELOAD="$PWD/$BUILD/dist/libiec_preload.so" \
     "$BUILD/test/iec_fs_shim_host_test" "$FS_ROOT"
+
+# Exercise the actual soft PTY, exec RPC and stand-ins together.
+(
+    "$BUILD/dist/iec_server" >"$FS_ROOT/server.log" 2>&1 &
+    server=$!
+    trap 'kill -KILL "$server" 2>/dev/null || :; wait "$server" 2>/dev/null || :' EXIT
+    timeout 30 env LD_PRELOAD="$PWD/$BUILD/dist/libiec_preload.so" \
+        python3 tools/signal_tree_test.py || { tail -40 "$FS_ROOT/server.log"; exit 1; }
+)

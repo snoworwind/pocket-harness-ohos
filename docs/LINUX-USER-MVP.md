@@ -110,7 +110,7 @@ linux --root ./alpine ./alpine/bin/busybox sh -c \
   'exec ./alpine/usr/bin/scanelf -i ./alpine/bin/busybox'
 ```
 
-软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。独立程序可捕获 Ctrl+C。BusyBox `sh -c` 运行外部命令返回后，Ctrl+C 可能只回显 `^C`，Shell 仍在等待输入。请确认命令是否确实结束，详见 [#66](https://github.com/snoworwind/pocket-harness-ohos/issues/66)。交互式作业控制和 Rust 工具链仍待验证。
+软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。0.2.3.3 起，IEC 沿替身进程所在的进程组查找前台组，并将中断和终止信号转发到经校验的执行进程组。BusyBox 执行外部命令后的 INT trap、嵌套脚本和 Make 配方中断、Harness 后台任务取消均已通过[真机核心用例](VALIDATION.md#iec-termination)。完整交互式作业控制和 Rust 工具链仍待验证。
 
 ### 直接执行
 
