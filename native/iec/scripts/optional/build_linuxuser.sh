@@ -22,7 +22,7 @@ support=native/iec/scripts/optional/linuxuser
 tar -cf - native/iec/{CMakeLists.txt,main.cpp,common,compat,exec,fs,loader,logger,misc,tty} \
     native/iec/tools/{exec_session_selftest.cpp,embed_file.py} native/iec/assets/cacert.pem \
     native/iec/platform/ohos/har/src/main/cpp \
-    native/iec/scripts/{env.sh.example,lib/linuxuser-source.sh,test_linuxuser_host.sh,test_exec_session.sh} \
+    native/iec/scripts/{env.sh.example,lib/linuxuser-{source,id}.sh,test_linuxuser_host.sh,test_exec_session.sh} \
     "$support" tests/linux-user | docker exec -i "$container" bash -ec \
     'mkdir /repo; tar -C /repo -xf -; find /repo -type f -exec sed -i "s/\\r$//" {} +'
 if [[ -n ${QEMU_ARCHIVE:-} ]]; then
@@ -31,5 +31,8 @@ fi
 docker exec "$container" bash "/repo/$support/sources.sh"
 docker network disconnect bridge "$container"
 docker exec -e JOBS="${JOBS:-6}" "$container" bash "/repo/$support/build.sh"
+if [[ ${LINUXUSER_TEST_ALPINE:-0} == 1 ]]; then
+    bash tests/linux-user/alpine-tools.sh "$container"
+fi
 docker cp "$container:/out/." "$out/"
 echo "Verified ARM64 QEMU, IEC service, NCP loader and guests: $out"

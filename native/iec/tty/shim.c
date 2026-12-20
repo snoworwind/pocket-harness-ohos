@@ -4,10 +4,9 @@
 // touch a real pty is rerouted to the out-of-process tty server over a Unix
 // domain socket. The server answers with real file descriptors (passed back with
 // SCM_RIGHTS), and those are returned to the caller as if it had opened them
-// locally. The fds are ordinary socketpair ends, so read()/write() work on them
-// with no further interception -- which is why nothing here hooks read(): the
-// server holds the far end of both socketpairs and runs the line discipline
-// itself, the moment input arrives.
+// locally. The server runs the line discipline on the other socketpair ends.
+// IEC_TTY_READ clients also translate a canonical EOF token into a single
+// zero-length read, leaving the socket available for subsequent input.
 //
 // What the client gets is not a tty, though, so the tty-flavoured calls are
 // answered here. They fall into two groups. The ones that ask which terminal an
@@ -110,6 +109,32 @@ static int (*real_ttyname_r)(int, char *, size_t);
 /* came from. Master and slave side of one pts share the number, so the */
 /* distinction is kept per fd, not per pts.                            */
 /* ------------------------------------------------------------------ */
+
+#ifdef IEC_TTY_READ
+#include "tty_eof.h"
+#ifdef INT_WARP
+extern ssize_t __real_read(int, void*, size_t);
+#endif
+static ssize_t tty_read_result(int fd, const void *buf, ssize_t n) {
+    if (n == 1 && *(const unsigned char *)buf == 4 && iec_slave_eof(fd)) return 0;
+    return n;
+}
+ssize_t IEC_EXPORT(read)(int fd, void *buf, size_t count) {
+    static ssize_t (*real_read)(int, void*, size_t);
+    return tty_read_result(fd, buf, IEC_REAL(real_read, read)(fd, buf, count));
+}
+// OHOS fortify lowers Bash zread() to this separate libc entry. Keep libc's
+// size check, then interpret EOF exactly as for the unfortified entry.
+#if defined(INT_WARP) || defined(__GLIBC__)
+#ifdef INT_WARP
+extern ssize_t __real___read_chk(int, void*, size_t, size_t);
+#endif
+ssize_t IEC_EXPORT(__read_chk)(int fd, void *buf, size_t count, size_t size) {
+    static ssize_t (*real_checked)(int, void*, size_t, size_t);
+    return tty_read_result(fd, buf, IEC_REAL(real_checked, __read_chk)(fd, buf, count, size));
+}
+#endif
+#endif
 
 struct shim_fd {
     int state;

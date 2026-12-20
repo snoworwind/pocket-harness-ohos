@@ -66,7 +66,7 @@ fi
 mapfile -t OBJS < <(ls "$SRC"/*.o "$SRC"/toolx/*.o \
 	| grep -vE '/(curl-tool_main|libcurltool_la-|curlinfo).*\.o$')
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        chmod fchmod fchmodat

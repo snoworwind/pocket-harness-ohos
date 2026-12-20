@@ -37,7 +37,7 @@ mkdir -p "$WORK" "$OUT_DIR"
 
 # 确保静态 PCRE2 就绪，使 GNU grep 启用 -P（Perl 正则）。
 if [ ! -f "$IEC_DEPS_LIB/libpcre2-8.a" ]; then
-	"$IEC_ROOT/scripts/optional/build_pcre2.sh"
+	bash "$IEC_ROOT/scripts/optional/build_pcre2.sh"
 fi
 [ -f "$IEC_DEPS_LIB/libpcre2-8.a" ] || iec_err "libpcre2-8.a not found"
 
@@ -66,7 +66,7 @@ make -j"$JOBS" -C src grep > "$WORK/src.log" 2>&1 \
 	|| { tail -30 "$WORK/src.log" >&2; iec_err "grep src build failed"; }
 
 # 2) 重命名入口并编译薄封装
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 "$CLANG_DIR/llvm-objcopy" --redefine-sym main=gnu_grep_main src/grep.o "$WORK/gnu_grep_main.o"
 $CC_TARGET -O2 -fPIC -ffile-prefix-map="$IEC_ROOT=." -ffile-prefix-map="$HOME=/build" -c "$ENTRY_SRC" -o "$WORK/grep_entry.o"
 

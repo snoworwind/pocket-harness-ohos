@@ -88,9 +88,11 @@ linux --root "$sdk" "$sdk/bin/sh" -c 'echo ready'
 
 #### 修复与审计
 
-后续操作沿用安装时的基础目录、安装目录、映射参数和可信包来源。在线安装的环境缺少 Shell 链接时，可用 `sdk_apk --no-scripts fix --reinstall busybox-binsh`，然后实际启动 `bin/sh`。离线安装失败后直接改用在线仓库可能报 `package mentioned in index not found`。此时核对包版本，改用已验签的原始本地包重新执行 `add`。详见 [#67](https://github.com/snoworwind/pocket-harness-ohos/issues/67)。
+后续操作沿用安装时的基础目录、安装目录、映射参数和可信包来源。在线安装的环境缺少 Shell 链接时，可用 `sdk_apk --no-scripts fix --reinstall busybox-binsh`。离线安装的目录即使能正常启动，切到在线仓库执行首次 `fix` 仍可能丢失数据库记录，原链接却继续存在。预先 `update` 也不能保证成功。先在独立目录用已验签的原始本地包重建，再分别检查 `sdk_apk info -e busybox-binsh`、链接目标和实际 Shell 启动。避免在唯一可用的目录盲目重试。详见 [#67](https://github.com/snoworwind/pocket-harness-ohos/issues/67)。
 
-用 `sdk_apk audit --system --details /bin /usr/lib/bfd-plugins` 抽查两处链接。路径须为客户绝对目录，传相对路径可能被跳过且仍返回 0。全量检查用 `sdk_apk audit --system --details`。核对输出中的链接目标、摘要、权限和属主。启用属主映射后，UID/GID 可能与包内 root 记录不同。真机抽查的两条链接无差异，另有两个文件报告属主差异，详见 [#68](https://github.com/snoworwind/pocket-harness-ohos/issues/68)。
+在 [apk-tools 2.14.9](https://github.com/alpinelinux/apk-tools/blob/v2.14.9/src/database.c#L600-L632) 中，离线安装的 busybox-binsh 可能按数据库里的 `noarch` 查找包，而仓库只在 `aarch64` 提供文件。可在独立副本上用本地仓库重装。将原始签名索引放在 `aarch64/APKINDEX.tar.gz`，将索引对应的原版包同时放入 `aarch64/` 和 `noarch/`，指定本地仓库并加 `--no-network`。记录已丢失时改用本地原包执行 `add`。见[内置技能中的完整命令](../entry/src/main/resources/rawfile/agents/skills/pocket-harness-linux/SKILL.md#离线修复-alpine-的-binsh)。
+
+用 `sdk_apk audit --system --details /bin /usr/lib/bfd-plugins` 抽查两处链接。路径须为客户绝对目录，传相对路径可能被跳过且仍返回 0。全量检查用 `sdk_apk audit --system --details`，逐行查看差异。apk-tools 2.14.9 的 `x` 表示扩展属性校验差异。加 `--check-permissions` 再检查权限和属主，另行核对内容摘要与链接目标。不要为消除审计差异移除 SELinux 或 ACL 属性。详见 [#68](https://github.com/snoworwind/pocket-harness-ohos/issues/68)。
 
 apk 会比对链接目标的原始字符串。文件系统支持用户扩展属性时，`--link-root` 会让客户的 `readlink` 和 `lstat` 保留包内写法，包括开头的双斜杠。仅当原文与磁盘上的相对目标仍然一致时才这样显示。缺少扩展属性、复制时丢失属性或省略该参数时，链接仍按相对路径工作，审计可能报告 `U`。遇到差异请核对实际目标。
 
@@ -110,7 +112,7 @@ linux --root ./alpine ./alpine/bin/busybox sh -c \
   'exec ./alpine/usr/bin/scanelf -i ./alpine/bin/busybox'
 ```
 
-软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。0.2.3.3 起，IEC 沿替身进程所在的进程组查找前台组，并将中断和终止信号转发到经校验的执行进程组。BusyBox 执行外部命令后的 INT trap、嵌套脚本和 Make 配方中断、Harness 后台任务取消均已通过[真机核心用例](VALIDATION.md#iec-termination)。完整交互式作业控制和 Rust 工具链仍待验证。
+软 PTY 上的标准终端属性、前台进程组和窗口尺寸通过 IEC 服务处理，普通管道与内核终端仍使用宿主接口。0.2.3.3 起，IEC 沿替身进程所在的进程组查找前台组，并将中断和终止信号转发到经校验的执行进程组。普通嵌套脚本和 Make 配方中断已通过[真机核心用例](VALIDATION.md#iec-termination)。启动竞态、强杀、跨会话取消和阻塞 read 的边界见[后续回归](VALIDATION.md#iec-r7-r9)。Rust 单文件编译链接已验证，Cargo 和第三方 crate 未验收。
 
 ### 直接执行
 
@@ -163,7 +165,7 @@ echo "$?"  # 0
 
 ## 2. 构建与打包
 
-[全量 ARM64 构建](BUILD.md)中的 `linuxuser` 阶段默认运行[隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)，将库安装到 `NATIVE_ROOT` 下的 ARM64 输入目录，随后由 `sync-libs` 和 `pack` 检查。旧构建树可以从 `--from-step linuxuser` 续跑。
+[全量 ARM64 构建](BUILD.md)中的 `linuxuser` 阶段默认运行[隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)，将库安装到 `NATIVE_ROOT` 下的 ARM64 输入目录，随后由 `sync-libs` 和 `pack` 检查。仅更新 QEMU 时可从 `--from-step linuxuser` 续跑。库中嵌入的 SHA-256 指纹覆盖 QEMU 版本、构建脚本、补丁和 IEC 适配源码。预编译库和分阶段打包同样检查该指纹。旧库无指纹或指纹不符时应重新构建。指纹用于判断源码是否一致，不能验证发布者身份或 SDK 版本。
 
 如果全量构建在无 Docker 的容器内运行，先在外层用同一 Linux 版 SDK 执行以下命令。将生成的 `libqemu-aarch64.so` 复制或只读挂载到全量构建容器内，并用 `LINUXUSER_PREBUILT` 指向容器内该文件。无需共享 Docker socket。
 
@@ -172,6 +174,26 @@ export OHOS_SDK=/path/to/sdk
 export LINUXUSER_OUT="$(mktemp -d)"
 JOBS=12 bash native/iec/scripts/optional/build_linuxuser.sh
 ```
+
+### 在 WSL 中运行扩展回归
+
+可运行 `LINUXUSER_TEST_ALPINE=1 bash scripts/build-all-native-linux.sh --only-step linuxuser`。显式开启时即使已有完成标记也会重跑。指定 `LINUXUSER_PREBUILT` 或跳过该阶段时不能同时开启此选项。无 Docker 的内层构建请在外层完成以下测试后再传入预编译库。
+
+改动 QEMU、进程回收、终端或文件映射时，可在同一次隔离构建中运行真实 ARM64 工具。以下命令从仓库根目录执行。SDK 路径指向包含 `native/` 的 Linux SDK 目录。
+
+```sh
+export OHOS_SDK=/path/to/sdk
+export LINUXUSER_OUT="$(mktemp -d)"
+LINUXUSER_TEST_ALPINE=1 JOBS=8 bash native/iec/scripts/optional/build_linuxuser.sh
+```
+
+默认构建已经覆盖静态 ELF、musl 和 glibc、线程、子进程、信号、软 PTY、链接及权限映射。额外开启的[应用测试](../tests/linux-user/alpine-tools.sh)使用单独的 Alpine 3.22.2 容器从 v3.22 的 main 和 community 获取带签名的 ARM64 软件包，禁用安装脚本。仓库修订号随时间变化，复测时保留安装日志。客户程序在已断网的 Ubuntu 构建容器中以普通用户身份运行。测试 SDK 和临时 HOME 不进入 HAP。
+
+- [进程测试](../tests/linux-user/alpine-cancel.py)通过 IEC 启动 Linux Shell，覆盖启动时取消、就绪后强杀及 Go 冷构建期间取消。等待返回后才创建标记，检查程序有无继续写入。
+- [工具测试](../tests/linux-user/alpine-tools.py)覆盖并发管道、二进制输入输出、中文路径、符号链接、压缩、SQLite WAL、回环网络、Git、Python 和 Node 子进程、本地 npm 包、Make、C/C++ 和 Go。Go 冷构建单独留出 900 秒。失败时按用例输出退出状态和错误信息，构建命令返回非零。
+- 测试执行的是同一份补丁生成的 Linux 宿主版 QEMU 共享库，通过 TCI 运行 ARM64 ELF。另行交叉编译并检查 OHOS 共享库。鸿蒙应用权限、实际打包后的原生库、GUI 按键与后台调度仍需真机抽查。
+
+### 更新打包输入
 
 已有完整打包输入时，也可以手动更新该库并打包。
 

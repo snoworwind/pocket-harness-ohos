@@ -30,4 +30,5 @@ int iec_guest_fchownat(int, const char *, uid_t, gid_t, int);
 const char *iec_guest_open_path(int, const char *, int, char *);
 int iec_guest_ioctl(int, unsigned long, void *, size_t, int *);
 void iec_guest_foreground(void);
+int iec_guest_eof(int);
 #endif

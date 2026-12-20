@@ -69,10 +69,22 @@ LD_PRELOAD="$PWD/$BUILD/dist/libiec_preload.so" \
     "$BUILD/test/iec_fs_shim_host_test" "$FS_ROOT"
 
 # Exercise the actual soft PTY, exec RPC and stand-ins together.
+cc -std=gnu11 -O2 -I. -Icommon -D_GNU_SOURCE -DINT_WARP -DIEC_TTY_READ \
+    -ffunction-sections -Wl,--gc-sections -Wl,--wrap=read,--wrap=__read_chk \
+    -Wl,--wrap=openpty,--wrap=tcgetattr,--wrap=tcsetattr \
+    tools/tty_read_test.c tty/shim.c common/rpc.c common/sock_client.c \
+    -pthread -o "$BUILD/test/tty_read_test"
 (
     "$BUILD/dist/iec_server" >"$FS_ROOT/server.log" 2>&1 &
     server=$!
     trap 'kill -KILL "$server" 2>/dev/null || :; wait "$server" 2>/dev/null || :' EXIT
     timeout 30 env LD_PRELOAD="$PWD/$BUILD/dist/libiec_preload.so" \
         python3 tools/signal_tree_test.py || { tail -40 "$FS_ROOT/server.log"; exit 1; }
+    "$BUILD/test/tty_read_test"
+    if command -v node >/dev/null; then
+        timeout 15 env LD_PRELOAD="$PWD/$BUILD/dist/libiec_preload.so" \
+            node tools/signal_timeout_test.cjs || { tail -40 "$FS_ROOT/server.log"; exit 1; }
+    else
+        echo "SKIP Node execFile timeout test (node unavailable)"
+    fi
 )

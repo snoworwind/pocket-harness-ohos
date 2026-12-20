@@ -23,7 +23,7 @@ AT_HOST="${AT_HOST:-aarch64-linux-musl}"
 CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu || echo 4)}"
 
-[ -f "$IEC_DEPS_LIB/libz.a" ] || "$IEC_ROOT/scripts/optional/build_zlib.sh"
+[ -f "$IEC_DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
 mkdir -p "$SOURCE_CACHE" "$IEC_DEPS_LIB" "$IEC_DEPS_INC"
 
 CMAKE_GEN="Unix Makefiles"

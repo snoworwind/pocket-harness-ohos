@@ -84,7 +84,7 @@ make -j"${JOBS:-8}" libjq.la > "$WORK/jq-make.log" 2>&1 \
 [ -f .libs/libjq.a ] || iec_err "libjq build failed"
 
 # 3) 链接成命令 so（复用 extra-cmds 的 shim 对象）
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 OBJ="$WORK/jq_main.o"
 $CC_TARGET -O2 -fPIC $IEC_PREFIX_MAP_FLAGS -I. -Isrc -I"$PREFIX/include" -Dmain=iec_jq_main -D_GNU_SOURCE \
 	-c src/main.c -o "$OBJ"

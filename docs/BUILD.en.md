@@ -10,9 +10,13 @@ Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../sc
 bash scripts/build-all-native-linux.sh -j 4
 ```
 
-The 21 stages build Node, native addons, CLI libraries, QEMU and LibreOffice, then validate the manifest, SDK and Web profiles, and release assets. This **does not build or sign a HAP**. If building the HAP elsewhere, transfer the generated libraries in `entry/libs/arm64-v8a/` and the archives and generated manifest in `entry/src/main/resources/rawfile/tools/`. Keep the plugin source directories intact.
+The 22 stages build Node, native addons, CLI libraries, QEMU and LibreOffice, then validate the manifest, SDK and Web profiles, and release assets. This **does not build or sign a HAP**. If building the HAP elsewhere, transfer the generated libraries in `entry/libs/arm64-v8a/` and the archives and generated manifest in `entry/src/main/resources/rawfile/tools/`. Keep the plugin source directories intact.
 
-The `linuxuser` step runs the [isolated Docker build](LINUX-USER-MVP.md#build-linuxuser) with the local SDK. If Docker is unavailable inside your build container, run the script outside it with the same SDK, copy the resulting library into the container and set `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`. Both paths check the architecture and both entry points. Resume an older build with `--from-step linuxuser`.
+The `linuxuser` step runs the [isolated Docker build](LINUX-USER-MVP.md#build-linuxuser) with the local SDK. If Docker is unavailable inside your build container, run the script outside it with the same SDK, copy the resulting library into the container and set `LINUXUSER_PREBUILT=/path/to/libqemu-aarch64.so`. Both paths check the architecture, both entry points and a source fingerprint. Rebuild older libraries that lack this fingerprint. Set `LINUXUSER_TEST_ALPINE=1` for an extended regression run when building QEMU from source.
+
+The `iec-tests` stage runs terminal, cancellation and session tests after host Node is ready. Run it separately with `--only-step iec-tests`. The command library, QEMU, sync and packaging stages track key sources, build flags and outputs. Old timestamp markers trigger a rerun of these stages. Use a clean tree when changing the SDK or toolchain. Start from the beginning for upgrades affecting multiple libraries because `--from-step` skips earlier stages.
+
+Sync and packaging check function definitions in Node, Bash, Toybox and Python for signal forwarding, terminal reads, compression and SQLite support. Rebuild any library flagged by these checks.
 
 - `--use-cn-mirror` switches LLVM, Go and Rustup mirrors. GitHub and npm access is still required. For separate job limits, use `JOBS=8 NODE_JOBS=4 LO_JOBS=4` instead of `-j 4`.
 - To resume, rerun the same command in the same environment. Keep the container and its `/build` and `/var/tmp` data. Check `/var/tmp/deepseek-harmony-native/logs/build-all/master.log` and `/build/libreoffice/logs/make.log`.

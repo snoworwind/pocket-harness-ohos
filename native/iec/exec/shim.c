@@ -65,6 +65,25 @@ extern char **environ;
 
 static void body_put32(uint8_t *p, uint32_t v) { iec_put32(p, v); }
 
+#ifdef IEC_KILL_STANDIN
+#ifdef INT_WARP
+extern int __real_kill(pid_t, int);
+#endif
+int IEC_EXPORT(kill)(pid_t pid, int sig) {
+    static int (*real_kill)(pid_t, int);
+    if (sig == SIGKILL && pid > 1 && pid != getpid()) {
+        int saved = errno;
+        uint8_t req[4], reply[4];
+        body_put32(req, (uint32_t)pid);
+        int rc = iec_rpc_fixed(EXEC_SOCK_PATH, OP_KILL_STANDIN, req,
+                               sizeof req, reply, sizeof reply);
+        errno = saved;
+        if (!rc && iec_get32(reply) == 1) return 0;
+    }
+    return IEC_REAL(real_kill, kill)(pid, sig);
+}
+#endif
+
 /* OP_EXECUTE is the one request in this program that sends fds. The reply body is
  * the remote pid, copied into out, or empty when the server started nothing. */
 static int rpc_call_fds(uint32_t op, const void *body, uint32_t len,
@@ -201,9 +220,8 @@ static void on_signal(int sig) {
  * send, and nothing else: SIGTSTP and SIGCONT because job control is the shell's
  * view of this process, SIGWINCH because the program owns the terminal's size
  * wherever it runs, and the four that end a foreground job. SIGKILL and SIGSTOP
- * cannot be caught at all, so a stand-in killed with either does leave its program
- * behind; see the note in ExecServer::onTick() for where that would be cleaned
- * up, and why it is not done here. */
+ * cannot be caught. ExecServer monitors the stand-in for unexpected death
+ * and handles soft-PTY stops on both sides. */
 static const int g_forwarded[] = {
     SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP, SIGCONT, SIGWINCH,
 };
@@ -320,17 +338,6 @@ __attribute__((noreturn)) static void become_stand_in(uint32_t remote_pid) {
     uint8_t req[4];
     uint32_t len, state, status;
     struct timespec left, rem;
-    int i;
-
-    /* execve's dispositions first, so the host's handlers cannot run in this
-     * process; see reset_signal_handlers(). */
-    reset_signal_handlers();
-
-    /* Before the first request goes out: a ^C arriving in between would end this
-     * process through the default action, which is the ending this whole section
-     * exists to prevent. */
-    for (i = 0; i < FORWARDED_COUNT; i++)
-        signal(g_forwarded[i], on_signal);
 
     body_put32(req, remote_pid);
     for (;;) {
@@ -617,6 +624,11 @@ static int exec_common(enum CallMethod method, const char *file,
      * is left is to take that program's place, which never returns. Close the
      * descriptors execve would have closed first, and drop our own copies of
      * forwarded extra fds (> stderr) so the stand-in does not keep pipes open. */
+    /* Closing the CLOEXEC error pipe releases Popen/uv_spawn. A caller may
+     * signal immediately, before this process even starts its wait loop. */
+    reset_signal_handlers();
+    for (i = 0; i < FORWARDED_COUNT; i++)
+        signal(g_forwarded[i], on_signal);
     close_cloexec_fds();
     for (i = 0; i < (size_t)nfds; i++) {
         if (targets[i] > (uint32_t)STDERR_FILENO) close(send_fds[i]);

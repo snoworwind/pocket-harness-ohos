@@ -53,7 +53,7 @@ mkdir -p "$IEC_DEPS_LIB" "$IEC_DEPS_INC"
 "$CLANG_DIR/llvm-ar" rcs "$IEC_DEPS_LIB/libsqlite3.a" "$WORK/sqlite3.o"
 cp -f "$SRC/sqlite3.h" "$SRC/sqlite3ext.h" "$IEC_DEPS_INC/"
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 WRAPS=(symlink symlinkat readlink readlinkat lstat stat fstatat fstat
        chmod fchmod fchmodat

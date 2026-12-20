@@ -36,7 +36,7 @@ if [ ! -f "$SRC/tree.c" ]; then
 	tar xzf "$TAR" -C "$SRC" --strip-components=1
 fi
 
-[ -f "$SHIM_B/iec_fs_shim.o" ] || "$IEC_ROOT/scripts/build_extra_commands.sh"
+[ -f "$SHIM_B/iec_fs_shim.o" ] || bash "$IEC_ROOT/scripts/build_extra_commands.sh"
 
 # tree is split across several translation units (tree.c, file.c, color.c,
 # html.c, json.c, list.c, ...); compile them all.  Only tree.c has main().

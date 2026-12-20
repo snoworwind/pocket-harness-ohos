@@ -29,9 +29,18 @@ int main(int argc, char **argv)
         int n = read(master, line + used, sizeof line - 1 - used);
         if (n <= 0) break;
         used += n;
-        if (strchr(line, '\n')) break;
+        if (strstr(line, "ready")) break;
+        if (strstr(line, "again")) {
+            if (write(master, "ok\n", 3) != 3) return 7;
+            used = 0;
+            memset(line, 0, sizeof line);
+        } else if (strstr(line, "eof")) {
+            if (write(master, "\004", 1) != 1) return 8;
+            used = 0;
+            memset(line, 0, sizeof line);
+        }
     }
-    if (strncmp(line, "ready", 5)) { fprintf(stderr, "%s", line); return 4; }
+    if (!strstr(line, "ready")) { fprintf(stderr, "%s", line); return 4; }
     w.ws_row = 31;
     w.ws_col = 99;
     if (ioctl(master, TIOCSWINSZ, &w) || write(master, "\003", 1) != 1) return 5;

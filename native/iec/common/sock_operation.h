@@ -146,6 +146,9 @@ enum OpExec {
     // with the stand-in's group and session turns the claim into the one the
     // shell actually made, which is what ^C, ^Z and SIGWINCH must be aimed at.
     OP_PTY_PGRP = OP_EXEC_START + 7,
+    // Direct parent requests SIGKILL for its exec stand-in. Return 1 if
+    // the server took responsibility for delivering it to the real child.
+    OP_KILL_STANDIN = OP_EXEC_START + 8,
 
     OP_EXEC_END,
 };

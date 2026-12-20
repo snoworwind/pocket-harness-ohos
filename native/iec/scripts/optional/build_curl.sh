@@ -84,7 +84,7 @@ if [ "$CURL_TLS_BACKEND" = "gnutls" ]; then
 	done
 elif [ "$CURL_TLS_BACKEND" = "mbedtls" ]; then
 	if [ ! -f "$MBEDTLS_DIR/lib/libmbedtls.a" ] || [ ! -f "$MBEDTLS_DIR/lib/libmbedx509.a" ] || [ ! -f "$MBEDTLS_DIR/lib/libmbedcrypto.a" ]; then
-		"$IEC_ROOT/scripts/optional/build_mbedtls.sh"
+		bash "$IEC_ROOT/scripts/optional/build_mbedtls.sh"
 	fi
 	for f in libmbedtls.a libmbedx509.a libmbedcrypto.a; do
 		[ -f "$MBEDTLS_DIR/lib/$f" ] || iec_err "mbedtls is missing $MBEDTLS_DIR/lib/$f (run build_mbedtls.sh first)"

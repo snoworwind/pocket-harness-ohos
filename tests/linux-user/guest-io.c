@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -140,6 +141,17 @@ static int terminal(void)
     REQUIRE((saved.c_lflag ^ t.c_lflag) & ECHO);
     REQUIRE(!tcsetattr(0, TCSADRAIN, &saved) && !tcgetattr(0, &t));
     REQUIRE(t.c_lflag == saved.c_lflag);
+    char input[8];
+    puts("eof");
+    fflush(stdout);
+    REQUIRE(read(0, input, sizeof input) == 0);
+    struct iovec parts[] = {{input, 0}, {input, 1}, {input + 1, sizeof input - 1}};
+    puts("eof");
+    fflush(stdout);
+    REQUIRE(readv(0, parts, 3) == 0);
+    puts("again");
+    fflush(stdout);
+    REQUIRE(read(0, input, sizeof input) == 3 && !memcmp(input, "ok\n", 3));
     signal(SIGWINCH, signal_received);
     signal(SIGINT, signal_received);
     puts("ready");
@@ -149,6 +161,8 @@ static int terminal(void)
     REQUIRE(!ioctl(0, TIOCGWINSZ, &w) && w.ws_row == 31 && w.ws_col == 99);
     int p[2];
     REQUIRE(!pipe(p) && dup2(p[0], 0) == 0 && !isatty(0));
+    REQUIRE(write(p[1], "\004", 1) == 1);
+    REQUIRE(readv(0, parts, 3) == 1 && input[0] == 4);
     return 0;
 }
 

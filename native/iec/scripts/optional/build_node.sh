@@ -256,7 +256,7 @@ do_build() {
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/tty/shim.c" -o "$BUILD/iec_tty_shim.o"
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_SHIM_MERGED_OPEN \
 		-c "$IEC_ROOT/fs/shim.c" -o "$BUILD/iec_fs_shim.o"
-	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/exec/shim.c" -o "$BUILD/iec_exec_shim.o"
+	$CC_TARGET "${SHIM_CFLAGS[@]}" -DIEC_KILL_STANDIN -c "$IEC_ROOT/exec/shim.c" -o "$BUILD/iec_exec_shim.o"
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/common/rpc.c" -o "$BUILD/iec_rpc.o"
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/common/sock_client.c" -o "$BUILD/iec_sock_client.o"
 	$CC_TARGET "${SHIM_CFLAGS[@]}" -c "$IEC_ROOT/compat/exit_wrap.c" -o "$BUILD/iec_exit_wrap.o"
@@ -284,7 +284,7 @@ do_build() {
 		close dup dup2 dup3 fcntl ioctl isatty ttyname ttyname_r
 		tcgetattr tcsetattr tcgetpgrp tcsetpgrp getpt grantpt unlockpt ptsname
 		openpty login_tty forkpty
-		execve execv execvp execvpe execl execlp execle
+		execve execv execvp execvpe execl execlp execle kill
 		exit)
 	local WRAP_FLAGS=()
 	for name in "${WRAPS[@]}"; do

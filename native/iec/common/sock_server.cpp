@@ -218,7 +218,7 @@ void SockServer::run() {
         for (const auto& kv : conns) fds.push_back(pollfd{kv.first, POLLIN, 0});
         addPollFds(fds);
 
-        int n = poll(fds.data(), fds.size(), 500);
+        int n = poll(fds.data(), fds.size(), poll_timeout_ms_);
         if (n < 0) { if (errno == EINTR) continue; break; }
         if (n == 0) continue;
 
