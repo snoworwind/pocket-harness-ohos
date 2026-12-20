@@ -2,6 +2,39 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+<a id="qemu-r13"></a>
+
+## 2026-12-20 · R13 QEMU 源码指纹与真机回归
+
+**真机验收通过。** 0.2.3.3 的 ARM64 安装包中，带源码指纹的 QEMU 在本轮双入口、终端和进程测试中未发现回退。与 R12 相比，`libqemu-aarch64.so` 从 6,663,832 B 增至 6,664,392 B（增加 560 B），旧文件摘要前缀为 `c40a7aeb703cd9c4`。IEC Server、Bash、Toybox、Python 和 Node 的文件摘要均未变化。
+
+真机库中仅找到一条源码指纹。以下两个值分别用于核对构建输入和最终文件。
+
+| 核对项 | 真机结果 |
+| --- | --- |
+| 内嵌源码指纹 | `IEC_LINUXUSER_SHA256=32d95eef51bb089be98404530cdfc81bd2e7de6b5221c41941977a93f8c8377c` |
+| QEMU 文件 SHA-256 | `1f3cd606e391eff72d94f0171d1fc7d631ff486dbd85a9b9a755370c6d6d9d52` |
+
+### 真机运行结果
+
+补齐客户环境后，四并发混合执行共通过 48/48 次。
+
+| ARM64 Linux 程序 | 显式 `linux` | 直接执行 ELF |
+| --- | ---: | ---: |
+| Debian 静态 BusyBox | 8/8 | 8/8 |
+| Alpine musl BusyBox | 8/8 | 8/8 |
+| Debian glibc GNU Hello | 8/8 | 8/8 |
+
+- **参数和进程** 通过中文及含空格参数、不同动态加载器并发、子进程、管道、标准输出与错误输出分离、退出码 37 透传测试。错误加载器目录被拒绝，后续命令可正常运行。
+- **glibc 环境** 首次仅提供加载器和 libc 时，GNU Hello 英文正常，中文参数发生字符转换错误。补齐同一 Debian 版本的 UTF-8 locale 数据后通过。
+- **终端** Linux ash 阻塞读取时 Ctrl+D 收到 EOF，随后正常读取，均为 3/3。Ctrl+Z → bg → fg → Ctrl+C 各 3/3，中断返回 130。空提示符按 Ctrl+D 正常退出。
+- **超时回收** Python 终止嵌套 Linux 任务 4/4，均未观察到延迟写入。R12 的 [Python 信号返回码兼容性](https://github.com/snoworwind/pocket-harness-ohos/issues/72)不在本轮验收范围内。
+
+### 构建机交叉核对
+
+- 从提交 `e337110` 导出的源码运行 [linuxuser-id.sh](../native/iec/scripts/lib/linuxuser-id.sh)，结果与真机指纹完全一致。本地签名 HAP、0.2.3.3 草稿的未签名 HAP 和原生库 ZIP 中的 QEMU 均只含这一条指纹，大小和文件 SHA-256 与真机一致。
+- 隔离目录中分别以默认模式和 `--partial` 执行 [pack-native.sh](../scripts/pack-native.sh)。两种模式均在覆盖前明确拒绝 R12 的无指纹库。换回 R13 库后均通过 QEMU 及命令库校验，随后按预期停在未配置的 LibreOffice 检查。此次仅复测打包前置检查，未重新全量打包。此前带指纹库的 Hvigor 干净构建和发布资产审计均已通过。
+
 ## 一键原生构建回归
 
 - 用 `LINUXUSER_TEST_ALPINE=1` 执行 `--only-step linuxuser`，在新隔离 Docker 中交叉编译 OHOS 库并运行 Linux 宿主版 QEMU，922 秒完成，退出码 0。48 项会话检查、musl 与 glibc 客户程序、软 PTY、47 次启动时 TERM、5 次运行中 KILL、Go 编译取消和 13 组 Alpine 工具测试通过。Go 冷构建约 256 秒。
@@ -11,7 +44,7 @@
 
 ## 2026-12-20 · R12 真机复测
 
-报告中 Bash、Toybox、Python、QEMU、IEC Server 和 Node 的 SHA-256 前缀均与本地签名 HAP 中对应文件一致。下表只记录该安装包的真机样本，不覆盖后来新增源码指纹的 QEMU。
+报告中 Bash、Toybox、Python、QEMU、IEC Server 和 Node 的 SHA-256 前缀均与当时的本地签名 HAP 中对应文件一致。带源码指纹的 QEMU 见 [R13](#qemu-r13)。
 
 | 场景 | 观察结果 |
 | --- | --- |

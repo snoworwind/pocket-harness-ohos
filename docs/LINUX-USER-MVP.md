@@ -2,7 +2,11 @@
 
 ARM64 版默认内置 QEMU 11.2.0 Linux User，使用 TCI 解释执行，无需 JIT 或独立 Linux 内核。应用不附带客户程序的 musl、glibc 或完整发行版。x86_64 模拟器包不包含该命令。
 
-[第五轮真机复测](VALIDATION.md#linux-user-device)确认静态、musl、glibc 样例可显式调用和直接执行。启用 `--link-root` 和 `--map-root-owner`、禁用安装脚本后，Alpine apk 可在独立目录安装本轮 51 个包。默认 Shell 配方、C/C++ 增量构建和 GCC LTO 均通过。原生库随 HAP 加载，单独更新它不会改变运行时目录名。
+[第十三轮真机复测](VALIDATION.md#qemu-r13)确认带源码指纹的 QEMU 能通过 `linux` 命令和直接执行两种方式运行静态、musl、glibc 程序，四并发混合测试 48/48 通过。原生库随 HAP 加载，单独更新它不会改变运行时目录名。
+
+如果 glibc 程序英文正常、中文参数却报字符转换错误，请检查客户环境是否具备匹配的 UTF-8 locale 数据。第十三轮中，Debian GNU Hello 在补齐同版本发行版的 locale 数据后通过了中文测试。
+
+[第五轮真机复测](VALIDATION.md#linux-user-device)中，启用 `--link-root` 和 `--map-root-owner`、禁用安装脚本后，Alpine apk 在独立目录安装了 51 个包。默认 Shell 配方、C/C++ 增量构建和 GCC LTO 均通过。
 
 ## 1. 运行程序
 
