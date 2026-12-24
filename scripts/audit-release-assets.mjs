@@ -70,7 +70,7 @@ const FORBIDDEN_FILE_PATTERNS = [
 
 const SECRET_PATTERNS = [
   // Require actual PEM body characters after the header so format constants in
-  // OpenSSL/Dropbear/Node/LibreOffice binaries do not trigger false positives.
+  // OpenSSL/OpenSSH/Node/LibreOffice binaries do not trigger false positives.
   { name: 'private-key', regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[\r\n]+[A-Za-z0-9+/=\r\n]{24,}/ },
   { name: 'github-token', regex: /\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|gho_[A-Za-z0-9]{36})\b/ },
   { name: 'aws-access-key', regex: /\bAKIA[0-9A-Z]{16}\b/ },

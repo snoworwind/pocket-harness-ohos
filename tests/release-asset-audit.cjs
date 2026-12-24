@@ -134,7 +134,7 @@ test('auditBuffer detects ASCII and UTF-16LE personal paths and secrets while al
 
   // Bare PEM header constants inside crypto binaries should not false-positive.
   const pemConstBuf = Buffer.from(pemHeader + '\0' + pemFooter + '\0', 'utf8');
-  assert.deepEqual(auditBuffer(pemConstBuf, 'libdropbear.so', { denyUsers: [] }), []);
+  assert.deepEqual(auditBuffer(pemConstBuf, 'libopenssh.so', { denyUsers: [] }), []);
 });
 
 test('auditTarBuffer enforces normalized TAR ownership and ENGINE-MANIFEST.sha256', async () => {

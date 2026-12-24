@@ -1,0 +1,297 @@
+--- a/ssh-agent.c
++++ b/ssh-agent.c
+@@ -2285,3 +2285,6 @@
+-	/* drop */
+-	(void)setegid(getgid());
+-	(void)setgid(getgid());
++	/*
++	 * IEC loads this client in an unprivileged app child. OHOS filters
++	 * even redundant setgid calls. Refuse a privileged invocation.
++	 */
++	if (getgid() != getegid() || getuid() != geteuid())
++		fatal("unexpected privileged ssh-agent invocation");
+--- a/misc.c
++++ b/misc.c
+@@ -2958,15 +2958,5 @@
+-		if (geteuid() == 0 &&
+-		    initgroups(pw->pw_name, pw->pw_gid) == -1) {
+-			error("%s: initgroups(%s, %u): %s", tag,
+-			    pw->pw_name, (u_int)pw->pw_gid, strerror(errno));
+-			_exit(1);
+-		}
+-		if (setresgid(pw->pw_gid, pw->pw_gid, pw->pw_gid) == -1) {
+-			error("%s: setresgid %u: %s", tag, (u_int)pw->pw_gid,
+-			    strerror(errno));
+-			_exit(1);
+-		}
+-		if (setresuid(pw->pw_uid, pw->pw_uid, pw->pw_uid) == -1) {
+-			error("%s: setresuid %u: %s", tag, (u_int)pw->pw_uid,
+-			    strerror(errno));
+-			_exit(1);
++		/* IEC helpers may run only as the current sandbox account. */
++		if (getuid() != pw->pw_uid || geteuid() != pw->pw_uid ||
++		    getgid() != pw->pw_gid || getegid() != pw->pw_gid) {
++			error("%s: cannot change sandbox identity", tag);
++			_exit(1);
+--- a/authfile.c
++++ b/authfile.c
+@@ -46 +46,16 @@
+-/* Save a key blob to a file */
++#include "atomicio.h"
++#include "xmalloc.h"
++
++#ifdef __OHOS__
++/* IEC may emulate chmod via sidecars. Require kernel permissions for keys. */
++extern int __real_fstat(int, struct stat *);
++extern int __real_fchmod(int, mode_t);
++#define key_fstat __real_fstat
++#define key_fchmod __real_fchmod
++#else
++#define key_fstat fstat
++#define key_fchmod fchmod
++#endif
++
++/* The sandbox may ignore umask. Check the empty file before writing any
++ * private data and leave the old key intact on failure (including -p). */
+@@ -50,7 +65,42 @@
+-	int r;
+-	mode_t omask;
+-
+-	omask = umask(077);
+-	r = sshbuf_write_file(filename, keybuf);
+-	umask(omask);
+-	return r;
++	char *tmp;
++	struct stat st;
++	int fd, saved;
++
++	if (lstat(filename, &st) == 0) {
++		if (!S_ISREG(st.st_mode)) {
++			errno = EINVAL;
++			return SSH_ERR_SYSTEM_ERROR;
++		}
++	} else if (errno != ENOENT)
++		return SSH_ERR_SYSTEM_ERROR;
++	xasprintf(&tmp, "%s.XXXXXX", filename);
++	if ((fd = mkstemp(tmp)) == -1) {
++		free(tmp);
++		return SSH_ERR_SYSTEM_ERROR;
++	}
++	if (key_fchmod(fd, 0600) == -1 || key_fstat(fd, &st) == -1)
++		goto fail;
++	if (!S_ISREG(st.st_mode) || (st.st_mode & 07777) != 0600) {
++		errno = EACCES;
++		goto fail;
++	}
++	if (atomicio(vwrite, fd, sshbuf_mutable_ptr(keybuf),
++	    sshbuf_len(keybuf)) != sshbuf_len(keybuf))
++		goto fail;
++	if (close(fd) == -1) {
++		fd = -1;
++		goto fail;
++	}
++	fd = -1;
++	if (rename(tmp, filename) == -1)
++		goto fail;
++	free(tmp);
++	return 0;
++ fail:
++	saved = errno;
++	if (fd != -1)
++		close(fd);
++	unlink(tmp);
++	free(tmp);
++	errno = saved;
++	return SSH_ERR_SYSTEM_ERROR;
+@@ -86 +136 @@
+-	if (fstat(fd, &st) == -1)
++	if (key_fstat(fd, &st) == -1)
+--- a/mux.c
++++ b/mux.c
+@@ -28,0 +29 @@
++#include <fcntl.h>
+@@ -1375,7 +1376,9 @@
+-	/* Now atomically "move" the mux socket into position */
+-	if (link(options.control_path, orig_control_path) != 0) {
+-		if (errno != EEXIST) {
+-			fatal_f("link mux listener %s => %s: %s",
+-			    options.control_path, orig_control_path,
+-			    strerror(errno));
+-		}
++	/* OHOS disallows hard links to sockets. Publish only after listen(),
++	 * atomically and without replacing a concurrent master or other file. */
++	if (renameat2(AT_FDCWD, options.control_path, AT_FDCWD,
++	    orig_control_path, RENAME_NOREPLACE) == -1) {
++		oerrno = errno;
++		unlink(options.control_path);
++		if (oerrno != EEXIST)
++			fatal_f("publish mux listener %s: %s",
++			    orig_control_path, strerror(oerrno));
+@@ -1384 +1386,0 @@
+-		unlink(options.control_path);
+@@ -1387 +1388,0 @@
+-	unlink(options.control_path);
+@@ -2369,0 +2371 @@
++	struct stat st;
+@@ -2414 +2416,2 @@
+-		    options.control_master != SSHCTL_MASTER_NO) {
++		    options.control_master != SSHCTL_MASTER_NO &&
++		    lstat(path, &st) == 0 && S_ISSOCK(st.st_mode)) {
+--- a/ssh.c
++++ b/ssh.c
+@@ -646 +646,24 @@
+-	closefrom(STDERR_FILENO + 1);
++	/*
++	 * IEC's exec_server.cpp replaces host fds below 1024 with CLOEXEC
++	 * /dev/null placeholders. OHOS fork callbacks still use the old
++	 * numbers. Freeing those slots here lets a callback overwrite the
++	 * authenticated transport when a ControlMaster backgrounds (-f).
++	 */
++	{
++		struct stat nullst, fdst;
++		int fd, flags, limit = 1024;
++
++		if (stat(_PATH_DEVNULL, &nullst) == -1 || !S_ISCHR(nullst.st_mode))
++			limit = STDERR_FILENO + 1;
++		for (fd = STDERR_FILENO + 1; fd < limit; fd++) {
++			flags = fcntl(fd, F_GETFD, NULL);
++			if (flags == -1 && errno == EBADF)
++				continue;
++			if (flags == FD_CLOEXEC && fstat(fd, &fdst) == 0 &&
++			    S_ISCHR(fdst.st_mode) && fdst.st_rdev == nullst.st_rdev &&
++			    (fcntl(fd, F_GETFL, NULL) & O_ACCMODE) == O_RDWR)
++				continue;
++			close(fd);
++		}
++		closefrom(limit);
++	}
+@@ -1889,0 +1913,92 @@
++/* IEC runs ssh inside a fork of the app. Detach a sessionless master
++ * once, like ssh-agent, and report success only after the fork callbacks
++ * and stdio redirection. A local mux listener alone cannot prove that the
++ * authenticated transport or the -E log survived the fork. */
++static void
++background_mux_master(struct ssh *ssh)
++{
++	int fds[] = { log_stderr_fileno(), muxserver_sock,
++	    ssh_packet_get_connection_in(ssh), ssh_packet_get_connection_out(ssh) };
++	struct stat before[sizeof(fds) / sizeof(fds[0])], after;
++	int ready[2], status, timeout, saved;
++	sigset_t block, prev;
++	pid_t pid, waited;
++	size_t i;
++	char ok;
++	ssize_t n;
++
++	debug3_f("parent pid %ld: log %d listener %d transport %d/%d",
++	    (long)getpid(), fds[0], fds[1], fds[2], fds[3]);
++	for (i = 0; i < sizeof(fds) / sizeof(fds[0]); i++) {
++		if (fstat(fds[i], &before[i]) == -1)
++			fatal_f("fstat fd %d: %s", fds[i], strerror(errno));
++	}
++	if (pipe2(ready, O_CLOEXEC) == -1)
++		fatal_f("pipe: %s", strerror(errno));
++	/* Keep main_sigchld_handler from consuming a startup failure. */
++	sigemptyset(&block);
++	sigaddset(&block, SIGCHLD);
++	if (sigprocmask(SIG_BLOCK, &block, &prev) == -1)
++		fatal_f("block SIGCHLD: %s", strerror(errno));
++	if ((pid = fork()) == -1)
++		fatal_f("fork: %s", strerror(errno));
++	if (pid != 0) {
++		close(ready[1]);
++		debug3_f("waiting for child pid %ld", (long)pid);
++		timeout = options.connection_timeout > 0 ?
++		    MINIMUM(options.connection_timeout, INT_MAX / 1000) * 1000 : 30000;
++		if (waitrfd(ready[0], &timeout, NULL) == -1) {
++			saved = errno;
++			kill(pid, SIGKILL);
++			fatal_f("child %ld: %s", (long)pid, strerror(saved));
++		}
++		do {
++			n = read(ready[0], &ok, 1);
++		} while (n == -1 && errno == EINTR);
++		if (n == 1 && ok == 1)
++			_exit(0);
++		if (n == -1)
++			error_f("read from child %ld: %s", (long)pid, strerror(errno));
++		/* EOF may precede waitpid readiness. Abort a child that lost
++		 * the pipe without exiting, then collect its actual status. */
++		if (kill(pid, SIGKILL) == -1 && errno != ESRCH)
++			fatal_f("stop child %ld: %s", (long)pid, strerror(errno));
++		do {
++			waited = waitpid(pid, &status, 0);
++		} while (waited == -1 && errno == EINTR);
++		if (waited == pid && WIFSIGNALED(status))
++			fatal_f("child %ld killed by signal %d",
++			    (long)pid, WTERMSIG(status));
++		if (waited == pid && WIFEXITED(status))
++			fatal_f("child %ld exited with status %d",
++			    (long)pid, WEXITSTATUS(status));
++		fatal_f("child %ld lost startup pipe", (long)pid);
++	}
++	close(ready[0]);
++	if (sigprocmask(SIG_SETMASK, &prev, NULL) == -1 || setsid() == -1) {
++		error_f("detach: %s", strerror(errno));
++		_exit(255);
++	}
++	for (i = 0; i < sizeof(fds) / sizeof(fds[0]); i++) {
++		if (fstat(fds[i], &after) == -1 ||
++		    before[i].st_dev != after.st_dev ||
++		    before[i].st_ino != after.st_ino) {
++			if (i != 0)
++				error_f("fd %d changed during fork", fds[i]);
++			_exit(255);
++		}
++	}
++	if (stdfd_devnull(1, 1, !(log_is_on_stderr() && debug_flag)) == -1) {
++		error_f("stdfd_devnull: %s", strerror(errno));
++		_exit(255);
++	}
++	debug3_f("child pid %ld ready: log %d listener %d transport %d/%d",
++	    (long)getpid(), fds[0], fds[1], fds[2], fds[3]);
++	do {
++		n = write(ready[1], "\1", 1);
++	} while (n == -1 && errno == EINTR);
++	if (n != 1)
++		cleanup_exit(255);
++	close(ready[1]);
++}
++
+@@ -1892 +2007 @@
+-fork_postauth(void)
++fork_postauth(struct ssh *ssh)
+@@ -1897,0 +2013,5 @@
++	if (muxserver_sock != -1 && !need_controlpersist_detach &&
++	    options.session_type == SESSION_TYPE_NONE) {
++		background_mux_master(ssh);
++		return;
++	}
+@@ -1905 +2025 @@
+-forwarding_success(void)
++forwarding_success(struct ssh *ssh)
+@@ -1912 +2032 @@
+-			fork_postauth();
++			fork_postauth(ssh);
+@@ -1989 +2109 @@
+-	forwarding_success();
++	forwarding_success(ssh);
+@@ -2016 +2136 @@
+-	forwarding_success();
++	forwarding_success(ssh);
+@@ -2346 +2466 @@
+-			fork_postauth();
++			fork_postauth(ssh);
+--- a/log.h
++++ b/log.h
+@@ -57,0 +58 @@
++int      log_stderr_fileno(void);
+--- a/log.c
++++ b/log.c
+@@ -304,0 +305,6 @@
++int
++log_stderr_fileno(void)
++{
++	return log_stderr_fd;
++}
++

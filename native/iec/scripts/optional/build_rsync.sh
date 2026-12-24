@@ -3,7 +3,7 @@
 #
 # rsync's bundled popt is used so the device does not need an external popt.
 # TLS/zstd/lz4 support is left out to keep the object small and dependency-free;
-# rsync:// and ssh transports still work, and ssh/scp come from dropbear.
+# rsync:// and ssh transports still work, and ssh/scp come from OpenSSH.
 #
 # Output: platform/ohos/har/libs/arm64-v8a/librsynccmd.so
 set -euo pipefail

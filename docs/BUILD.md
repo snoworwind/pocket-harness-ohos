@@ -47,6 +47,8 @@ bash scripts/build-all-native-linux.sh --only-step sync-libs
 bash scripts/build-all-native-linux.sh --only-step pack
 ```
 
+**OpenSSH**　在新的隔离 Docker 容器中用同一版 OHOS SDK 准备 `build_zlib.sh` 和 `build_openssl.sh` 的静态库，再执行 `bash native/iec/scripts/optional/build_openssh.sh`。七个客户端工具共用 `libopenssh.so`，各自保留独立的入口与清理函数。未打包 PKCS#11、FIDO 辅助程序和 SSH 服务端。首次从旧版迁移时，`env.sh.example` 的变化也会更新 QEMU 源码指纹，须按上文在独立容器中重建 QEMU，然后依次执行 `sync-libs` 和 `pack`。同步打包结果时一并移除旧的 `libdropbear.so` 和 `libsftpcmd.so`。
+
 **测试或更新解释器**：在 WSL 全新隔离的 Ubuntu 24.04 Docker 容器内，用 `bash native/iec/scripts/optional/build_wasm.sh --host-test` 编译并运行宿主测试（需 C 编译器、CMake、patch、curl、Python 3 和 wabt）。指定 Linux 版 `OHOS_SDK` 后，不加 `--host-test` 交叉编译。仅在其余 Wasm 产物已匹配时，才可单独复制 `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` 到 `entry/libs/arm64-v8a/`；`node scripts/runtime-manifest.mjs check` 只校验清单与归档，不能检查原生 ABI。
 
 从旧版首次升级不能只替换解释器：须更新 `build_python.sh` 生成的 Python 归档（含 `pocket_wasm.py`）、`libwasmcmd.so`、`libwasmtools.so`、`wasm-cc.tar.zst` 和 `wasm-bridge.tar.zst`。全量构建请确认 `node` 阶段可用，更新 `python-and-editors` 和 `cli-c-tools`，再依次执行 `sync-libs` 和 `pack`，不要复用旧完成标记。仅桥更新时可在构建后运行 `bash scripts/pack-wasm-bridge.sh`。任何归档变更都必须 `node scripts/runtime-manifest.mjs sync`。宿主回归另见 [Node](WASM-NODE.md)、[Python](WASM-PYTHON.md)、[组件](WASM-COMPONENT.md)、[开发工具](WASM-TOOLS.md) 和 [C/C++](WASM-CC.md)。

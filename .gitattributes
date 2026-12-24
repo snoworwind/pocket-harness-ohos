@@ -4,6 +4,7 @@
 .githooks/*.mjs text eol=lf
 *.sh text eol=lf
 native/iec/scripts/optional/linuxuser/* text eol=lf
+native/iec/scripts/optional/openssh/* text eol=lf
 tests/linux-user/* text eol=lf
 native/iec/scripts/optional/python-ohos/*.lock text eol=lf
 native/wasm/wamr.patch text eol=lf

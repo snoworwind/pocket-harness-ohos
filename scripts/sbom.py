@@ -46,7 +46,7 @@ NATIVE = {
     OPT + "build_bzip2.sh": "BZ2_VER bzip bzip2",
     OPT + "build_grep.sh": "VER gnu grep",
     OPT + "build_less.sh": "LESS_VER gnu less",
-    OPT + "build_sftp.sh": "VER openbsd openssh",
+    OPT + "build_openssh.sh": "VER openbsd openssh",
 }
 PY_PACKAGES = dict(LXML="lxml", DOCX="python-docx", TYPING_EXT="typing-extensions",
                    PILLOW="pillow", OPENPYXL="openpyxl", ET_XMLFILE="et-xmlfile",

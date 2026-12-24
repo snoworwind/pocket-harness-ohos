@@ -808,8 +808,7 @@ step_cli_c_tools() {
   run_logged build-wasm-cc    bash "$PROJECT/native/iec/scripts/optional/build_wasm_cc.sh" || die "build_wasm_cc 失败"
   run_logged build-bc         bash "$PROJECT/native/iec/scripts/optional/build_bc.sh" || die "build_bc 失败"
   run_logged build-grep       bash "$PROJECT/native/iec/scripts/optional/build_grep.sh" || die "build_grep 失败"
-  run_logged build-dropbear   bash "$PROJECT/native/iec/scripts/optional/build_dropbear.sh" || die "build_dropbear 失败"
-  run_logged build-sftp       bash "$PROJECT/native/iec/scripts/optional/build_sftp.sh" || die "build_sftp 失败"
+  run_logged build-openssh    bash "$PROJECT/native/iec/scripts/optional/build_openssh.sh" || die "build_openssh 失败"
   run_logged build-tree       bash "$PROJECT/native/iec/scripts/optional/build_tree.sh" || die "build_tree 失败"
   run_logged build-rsync      bash "$PROJECT/native/iec/scripts/optional/build_rsync.sh" || die "build_rsync 失败"
   run_logged build-bzip2cmd   bash "$PROJECT/native/iec/scripts/optional/build_bzip2cmd.sh" || die "build_bzip2cmd 失败"
@@ -880,6 +879,7 @@ step_sync_libs() {
       base="$(basename "$f")"
       case "$base" in
         libnode.so|librg.so|libbatcmd.so|libqemu-aarch64.so) continue ;;
+        libdropbear.so|libsftpcmd.so) continue ;; # 旧树中的 SSH 库在新库核验后清理
       esac
       cp -af "$f" "$dest_libs/$base"
     done
@@ -893,7 +893,7 @@ step_sync_libs() {
     libnode.so libpython.so librg.so libarchive.so.13
     libgit.so libgit-remote-http.so libgitlfscmd.so
     libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so
-    libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so
+    libopenssh.so liblesscmd.so libvimcmd.so libghcmd.so
     libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so
     libxzcmd.so libzstdcmd.so
     libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so
@@ -907,6 +907,7 @@ step_sync_libs() {
   fi
   bash "$PROJECT/scripts/check-iec-libs.sh" "$dest_libs" "" readelf
   bash "$PROJECT/scripts/check-linuxuser.sh" "$dest_libs/libqemu-aarch64.so" readelf
+  rm -f -- "$proj_libs"/{libdropbear,libsftpcmd}.so "$dest_libs"/{libdropbear,libsftpcmd}.so
   ok "全部 ${#expected_libs[@]} 个核心/命令行原生库已汇集至 $dest_libs"
 }
 

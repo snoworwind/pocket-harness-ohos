@@ -105,7 +105,6 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | zstd 源码包 | 1.5.7 | `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3` | <https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz.sha256> |
 | git | 2.56.1 | commit `03b41523c576f26ad34085378717a0c1b287470f` | <https://api.github.com/repos/git/git/commits/v2.56.1> |
 | PCRE2 | 10.49 | commit `6f9d7c1373262c541324a16a358785b33ef116cf` | <https://api.github.com/repos/PCRE2Project/pcre2/commits/pcre2-10.49> |
-| Dropbear | main（审查基线） | commit `99baf1828c13e88de048e641d03694bfe8923251` | <https://api.github.com/repos/mkj/dropbear/git/ref/heads/main> |
 | toybox | main（审查基线） | commit `6a0c0ef5eeb2c43e4feef9781398c1718b8bddcb` | <https://api.github.com/repos/landley/toybox/commits/master> |
 | GitHub CLI | v2.100.0 | commit `45437bc7eeeb3359bbfddd1742f79de7652fd3e2` | <https://api.github.com/repos/cli/cli/commits/v2.100.0> |
 | Git LFS | v3.7.1 | commit `b84b33847fe6458f36ef521534dc0eac953cb379` | <https://api.github.com/repos/git-lfs/git-lfs/git/tags/v3.7.1> |
@@ -143,7 +142,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | bc | 1.07.1 | `62adfca89b0a1c0164c2cdca59ca210c1d44c3ffc46daf9931cf4942664cb02a` | <https://ftp.gnu.org/gnu/bc/> |
 | GNU grep | 3.12 | `2649b27c0e90e632eadcd757be06c6e9a4f48d941de51e7c0f83ff76408a07b9` | <https://ftp.gnu.org/gnu/grep/> |
 | tree 源码包 | 2.2.1（commit 归档） | `6daa27cd1f01f1b2d806f1c71b3cb78f896987e197d4215ea834f09373ff5fdf` | <https://github.com/Old-Man-Programmer/tree/tree/d501b58ff9cbfd64272c8cbcad0bda36a3fada06> |
-| OpenSSH sftp | 10.6p2 | `9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b` | <https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/> |
+| OpenSSH Portable | 10.6p2 | `9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b` | <https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/> |
 | readline | 8.2 | `3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35` | <https://ftp.gnu.org/gnu/readline/> |
 | OpenSSL | 3.5.10（commit 归档） | commit `938b2b47eb2a7c2d12fd0f23aa14b560249883ca` / `d02b6e969838d102887af8f3956e2710472dae2a070b4d943f5c76d1885a5672` | <https://github.com/openssl/openssl/tree/938b2b47eb2a7c2d12fd0f23aa14b560249883ca> |
 | Carlito（字体数据，SIL OFL 1.1） | 20130920 | `4bd12b6cbc321c1cf16da76e2c585c925ce956a08067ae6f6c64eff6ccfdaf5a` | <https://dev-www.libreoffice.org/src/c74b7223abe75949b4af367942d96c7a-crosextrafonts-carlito-20130920.tar.gz> |
@@ -189,8 +188,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | `libbccmd.so` | GNU bc 1.07.1 | `native/iec/scripts/optional/build_bc.sh` | GPL-3.0 |
 | `libgrepcmd.so` | GNU grep 3.12（静态链 PCRE2 10.49） | `native/iec/scripts/optional/build_grep.sh`，入口 `iec_grep_main` / `iec_egrep_main` / `iec_fgrep_main` | GPL-3.0；静态依赖见 `LICENSES/pcre2.txt` |
 | `libnc.so`、`libhexdump.so`、`libdiff.so` | 本仓库 `native/iec/scripts/optional/cmd_*.c` | `native/iec/scripts/build_extra_commands.sh` | MIT |
-| `libdropbear.so` | Dropbear SSH（含 bundled libtomcrypt/libtommath） | `native/iec/scripts/optional/build_dropbear.sh`，入口 `iec_dropbear_main`，按 argv[0] 提供 ssh/scp/ssh-keygen 等 | MIT / public domain |
-| `libsftpcmd.so` | OpenSSH 10.6p2 sftp | `native/iec/scripts/optional/build_sftp.sh`，入口 `iec_sftp_main` | BSD-style |
+| `libopenssh.so` | OpenSSH Portable 10.6p2（`ssh`、`scp`、`sftp`、`ssh-keygen`、`ssh-agent`、`ssh-add`、`ssh-keyscan`） | `native/iec/scripts/optional/build_openssh.sh`，每个命令独立入口，共享静态链接的 libcrypto 和 zlib | BSD-style |
 | `liblesscmd.so` | less 668 | `native/iec/scripts/optional/build_less.sh`，静态链 ncursesw | Less License |
 | `libvimcmd.so` | Vim 9.2.1547（small） | `native/iec/scripts/optional/build_vim.sh`，入口 `iec_vim_main`，运行时单独打包 | Vim License |
 | `libtreecmd.so` | tree 2.2.1 | `native/iec/scripts/optional/build_tree.sh` | GPL-2.0 |

@@ -100,7 +100,7 @@ else:
         "python-and-editors": "optional/build_python.sh optional/python-ohos/**/* optional/build_lib*.sh "
                               "optional/python_entry.c optional/build_pillow_deps.sh "
                               "optional/build_vim.sh optional/build_less.sh",
-        "cli-c-tools": "optional/build_*.sh optional/compat_*.c optional/grep_entry.c",
+        "cli-c-tools": "optional/build_*.sh optional/compat_*.c optional/grep_entry.c optional/openssh/*",
         "go-tools": "optional/build_gh.sh optional/build_gitlfs.sh optional/build_shfmt.sh "
                     "optional/build_yq.sh optional/*-ohos/*.go",
         "rust-tools": "optional/build_bat.sh",
@@ -138,7 +138,7 @@ else:
         "core-libs": "nc hexdump diff xzcmd zstdcmd sqlite3cmd",
         "shell-and-archive": "bsdcpio bsdunzip zipcmd",
         "python-and-editors": "lesscmd vimcmd",
-        "cli-c-tools": "git git-remote-http curlcmd jqcmd bccmd dropbear sftpcmd opensslcmd "
+        "cli-c-tools": "git git-remote-http curlcmd jqcmd bccmd openssh opensslcmd "
                        "treecmd rsynccmd bzip2cmd grepcmd wasmcmd wasmtools",
         "go-tools": "ghcmd gitlfscmd shfmtcmd yqcmd",
         "rust-tools": "batcmd rg",

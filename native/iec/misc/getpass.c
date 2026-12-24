@@ -1,8 +1,7 @@
 // misc/getpass.c — terminal password prompt and fatal-signal reporting.
 //
-// The IEC sandbox's libc has no getpass(), while dropbear's cli-auth.c calls it
-// unconditionally (it is not behind HAVE_GETPASS). Without this the client can
-// only authenticate through $DROPBEAR_PASSWORD.
+// The IEC preload library supplies getpass() for libc implementations
+// without it. OpenSSH uses its own readpassphrase() implementation.
 //
 // The pty here is a socketpair with no kernel line discipline (no ICANON), so
 // the prompt reads bytes itself, handles backspace, and treats both \r and \n

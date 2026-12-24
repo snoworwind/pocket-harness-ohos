@@ -102,14 +102,13 @@ bc|libbccmd.so|iec_bc_main
 nc|libnc.so|iec_nc_main
 hexdump|libhexdump.so|iec_hexdump_main
 diff|libdiff.so|iec_diff_main
-ssh|libdropbear.so|iec_dropbear_main
-scp|libdropbear.so|iec_dropbear_main
-ssh-keygen|libdropbear.so|iec_dropbear_main
-dbclient|libdropbear.so|iec_dropbear_main
-dropbear|libdropbear.so|iec_dropbear_main
-dropbearkey|libdropbear.so|iec_dropbear_main
-dropbearconvert|libdropbear.so|iec_dropbear_main
-sftp|libsftpcmd.so|iec_sftp_main
+ssh|libopenssh.so|iec_ssh_main
+scp|libopenssh.so|iec_scp_main
+sftp|libopenssh.so|iec_sftp_main
+ssh-keygen|libopenssh.so|iec_ssh_keygen_main
+ssh-agent|libopenssh.so|iec_ssh_agent_main
+ssh-add|libopenssh.so|iec_ssh_add_main
+ssh-keyscan|libopenssh.so|iec_ssh_keyscan_main
 less|liblesscmd.so|iec_less_main
 more|liblesscmd.so|iec_less_main
 vi|libvimcmd.so|iec_vim_main
@@ -151,7 +150,7 @@ linux|libqemu-aarch64.so|iec_linux_main'
 # libarchive.so.13 不是命令行工具，而是 archive_extract.cpp 用 dlopen 加载的共享库：
 # 设备上的 unpackResource()（首次启动解官方引擎和 npm）少了它就会返回非 0。
 # libgit-remote-http.so 同时承载 git-remote-http 与 git-remote-https 两个启动器。
-LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libdropbear.so libsftpcmd.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
+LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libopenssh.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
 if [ "$LIB_ARCH" = arm64-v8a ]; then
   COMMANDS="$COMMANDS"$'\n'"$ARM64_COMMANDS"
   LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so"
@@ -178,7 +177,7 @@ if [ "$PARTIAL" -eq 0 ]; then
   rm -f "$PROJECT/entry/libs/$LIB_ARCH/"*.so "$PROJECT/entry/libs/$LIB_ARCH/"*.so.*
 else
   # 移除旧库，切换目标架构时不保留 ARM64 QEMU。
-  rm -f "$PROJECT/entry/libs/$LIB_ARCH/liblinuxuser.so"
+  rm -f "$PROJECT/entry/libs/$LIB_ARCH/"{liblinuxuser,libdropbear,libsftpcmd}.so
   if [ "$LIB_ARCH" != arm64-v8a ]; then
     rm -f "$PROJECT/entry/libs/$LIB_ARCH/libqemu-aarch64.so"
   fi

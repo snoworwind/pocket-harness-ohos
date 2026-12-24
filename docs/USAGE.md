@@ -22,6 +22,24 @@
 
 会话输入框默认按回车换行，点击发送按钮发送。可在「设置 → 通用设置 → 交互与快捷键」开启「回车发送」，开启后用 Shift+Enter 换行。
 
+## OpenSSH
+
+应用终端提供 `ssh`、`scp`、`sftp`、`ssh-keygen`、`ssh-keyscan`、`ssh-agent` 和 `ssh-add`。Git 的 SSH 远端使用同一个客户端。配置、已信任主机和密钥保存在持久化的 `~/.ssh/` 中，更新运行时不会删除该目录。首次连接时请通过可信渠道核对服务器主机密钥指纹。
+
+**从旧版升级**　旧版的 `dbclient`、`dropbear`、`dropbearkey` 和 `dropbearconvert` 命令已移除。请将脚本改为调用 OpenSSH 并检查选项，例如 OpenSSH 的 `-J` 指定跳板机。应用不会自动转换旧格式的私钥。仅有 Dropbear 格式私钥时，请在升级前转换，或另建 OpenSSH 密钥并在服务器上登记新公钥。应用不提供 `sshd`。
+
+**私钥权限**　新版 `ssh-keygen` 保存私钥时会检查权限为 `0600`。已经存在的私钥不会被批量修改。若旧版生成的私钥仍为 `0644`，请对相应私钥执行一次 `chmod 600 ~/.ssh/id_ed25519`，将路径换成实际文件名。公钥文件无需修改。
+
+**临时启用密钥代理**　在自己的交互终端手动运行以下命令。示例使用已有的 OpenSSH 私钥，授权期限为一小时。
+
+```bash
+eval "$(ssh-agent -s -t 1h)"
+ssh-add ~/.ssh/id_ed25519
+ssh-add -l
+```
+
+这个终端及其子进程会继承 `SSH_AUTH_SOCK`。应用不会自动启动代理，也不会把它全局注入其他会话。能访问套接字的同 UID 进程（包括插件和 AI 运行的命令）仍可能请求签名，详见[安全边界](SECURITY.md)。`ssh-add -D` 可清空代理里的密钥。用完执行 `eval "$(ssh-agent -k)"` 结束该代理，关闭终端不保证代理退出。
+
 ## Python 原生扩展
 
 在应用终端用 `python3` 即可导入下列库。新建虚拟环境时，使用 `python3 -m venv --system-site-packages .venv` 让它也能访问随包的 Python 模块。

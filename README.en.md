@@ -11,7 +11,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 - **Official Harness runs locally on your phone** — Keep the official Web GUI, agent loop, tool calls, approvals, sessions and workspaces. No Termux, adb or remote server required.
 - **Native tools keep everyday tasks responsive** — Harness runs on a native HarmonyOS build of Node.js. Git, Python 3.12 and ripgrep also run natively, so the agent can search code, review changes and run scripts without emulation overhead.
 - **[Run Linux software with built-in QEMU](docs/USAGE.en.md#linux-user)** — On ARM64 devices, the QEMU compatibility layer lets you use supported ARM64 Linux command-line tools without recompiling them for HarmonyOS. Dynamically linked programs require matching musl or glibc libraries.
-- **A ready-to-use toolchain** — The app also includes Bash, Git LFS, jq, gh, LibreOffice and more for working with code, files and documents on your device.
+- **A ready-to-use toolchain** — The app also includes Bash, Git LFS, OpenSSH, jq, gh, LibreOffice and more for working with code, files and documents on your device.
 - **[On-device Wasm development](docs/USAGE.en.md#wasm)** (ARM64): Compile C/C++ or WAT to Wasm, inspect, optimize and run modules in the terminal, or call exported functions from Python or Node.js.
 - **A native terminal**: The sidebar includes a PTY rendered with libghostty-vt, supporting job control including `Ctrl-Z`, `fg` and `bg`, with its working directory following the workspace.
 - **Agent tools for documents and the web**: Convert, recalculate and render documents with the bundled LibreOffice tools, and use the isolated ArkWeb browser for forms, keyboard input, scrolling, screenshots, uploads, downloads, iframes and Shadow DOM. XLSX and PPTX charts may appear blank even after a successful export. [Check the output visually](docs/USAGE.en.md#office-charts).
@@ -20,7 +20,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 
 | Version | Minimum / target API | Engine |
 | --- | --- | --- |
-| `0.2.3.4` (versionCode 29) | HarmonyOS 5.1.0 (API 18) / API 24 | `@deepseek-ai/dsh` 0.3.0-rc.5 |
+| `0.2.3.5` (versionCode 30) | HarmonyOS 5.1.0 (API 18) / API 24 | `@deepseek-ai/dsh` 0.3.0-rc.5 |
 
 ## Building & Signing
 

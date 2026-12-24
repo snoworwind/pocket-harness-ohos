@@ -18,7 +18,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | `@deepseek-ai/dsh-harmony-compat`（鸿蒙适配：后台保活、系统栏、返回手势、引用浮层） | `plugins/harmony-compat` | MIT | `LICENSE` |
 | GNU Bash | 5.3，<https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz>，含下述两项补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU Git（`libgit.so`、`libgit-remote-http.so`） | 2.56.1，<https://github.com/git/git>，未打补丁 | GPL-2.0 | `LICENSES/GPL-2.0.txt` |
-| OpenSSL（静态链接进 `libpython.so`、`libsftpcmd.so` 与 `libopensslcmd.so`；不再链接进 Git） | 3.5.10，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
+| OpenSSL（静态链接进 `libpython.so`、`libopenssh.so` 与 `libopensslcmd.so`；不再链接进 Git） | 3.5.10，<https://github.com/openssl/openssl> | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
 | GnuTLS（静态链接进 `libgit-remote-http.so` 与 `libcurlcmd.so`，含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1） | 3.8.14，<https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz> | GnuTLS/libtasn1 为 LGPL-2.1-or-later；Nettle/GMP 选用 GPL-2.0-or-later；leancrypto 项目整体为 GPL-2.0 OR BSD-3-Clause，逐文件条款见聚合许可证 | [gnutls.txt](LICENSES/gnutls.txt)、[LGPL-2.1.txt](LICENSES/LGPL-2.1.txt)、[leancrypto.txt](LICENSES/leancrypto.txt)、[leancrypto-BSD.txt](LICENSES/leancrypto-BSD.txt)、[leancrypto-GPL-2.0.txt](LICENSES/leancrypto-GPL-2.0.txt) |
 | GnuTLS 内嵌的 unistring/gnulib 辅助代码（启用 `--with-included-unistring` 时静态编入） | 随 GnuTLS 3.8.14 源码分发，逐文件头部标注 | LGPL-3.0-or-later OR GPL-2.0-or-later | [LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)、[GPL-2.0.txt](LICENSES/GPL-2.0.txt) |
 | mbedTLS（可选回退 TLS 后端，默认构建不链接） | 3.6.6 LTS，<https://github.com/Mbed-TLS/mbedtls> | Apache-2.0 OR GPL-2.0-or-later | `LICENSES/mbedtls.txt` |
@@ -114,8 +114,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | `@pavelsavara/jsco`（`wasm-component` 的组件解析器，移除上游 CLI、外部读取和动态宿主加载，修正实例化钩子） | [0.2.0-preview.0](https://registry.npmjs.org/@pavelsavara/jsco/0.2.0-preview.0) | Apache-2.0 WITH LLVM-exception；内嵌依赖另见上游声明 | 随 `wasm-bridge.tar.zst` 分发，见运行时 `harmony/component/LICENSE`、`harmony/component/THIRD-PARTY-NOTICES.TXT` |
 | GNU bc | 1.07.1，<https://ftp.gnu.org/gnu/bc/> | GPL-3.0 | `LICENSES/GPL-3.0.txt` |
 | GNU grep（`grep`/`egrep`/`fgrep`，`libgrepcmd.so`，静态链 PCRE2） | 3.12，<https://ftp.gnu.org/gnu/grep/grep-3.12.tar.xz>，未打补丁 | GPL-3.0 | `LICENSES/GPL-3.0.txt`、`LICENSES/pcre2.txt` |
-| Dropbear SSH（`ssh`/`scp`/`ssh-keygen` 等） | 源码，<https://github.com/mkj/dropbear> | MIT；libtomcrypt/libtommath 为 public domain | `LICENSES/dropbear.txt`、`LICENSES/libtomcrypt.txt`、`LICENSES/libtommath.txt` |
-| OpenSSH sftp | 10.6p2，<https://www.openssh.com> | BSD-style | `LICENSES/openssh.txt` |
+| OpenSSH Portable（`ssh`、`scp`、`sftp`、`ssh-keygen`、`ssh-agent`、`ssh-add`、`ssh-keyscan`） | 10.6p2，<https://www.openssh.com> | BSD-style | `LICENSES/openssh.txt` |
 | less | 668，<https://www.greenwoodsoftware.com/less/> | Less License（BSD 风格） | `LICENSES/less.txt` |
 | GNU Readline / ncurses | 8.2 / 6.4 | GPL-3.0 / MIT-style | `LICENSES/GPL-3.0.txt`、`LICENSES/ncurses.txt` |
 | Vim | 9.2.1547，tiny/small 构建 | Vim License | `LICENSES/vim.txt` |

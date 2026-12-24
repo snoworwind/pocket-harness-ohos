@@ -78,7 +78,17 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
   assert.equal(fs.readFileSync(join(dir, output), 'utf8'), 'previous');
   fs.unlinkSync(join(dir, shell));
   assert.match(run(arm, false), /Missing IEC library.*libnode/);
+  const ssh = 'entry/libs/arm64-v8a/libopenssh.so';
+  const old = ['libdropbear.so', 'libsftpcmd.so'].map(file => 'entry/libs/arm64-v8a/' + file);
+  for (const file of old) write(file, 'old');
+  const entries = ['ssh', 'scp', 'sftp', 'ssh_keygen', 'ssh_agent', 'ssh_add', 'ssh_keyscan'];
+  const symbols = entries.map(name => '1: 0 1 FUNC GLOBAL DEFAULT 12 iec_' + name + '_main\n').join('');
+  write(ssh, header + symbols.replace('12 iec_ssh_agent_main', 'UND iec_ssh_agent_main'));
+  assert.match(run(arm), /missing defined function iec_ssh_agent_main/);
+  assert.equal(fs.readFileSync(join(dir, output), 'utf8'), 'previous');
+  write(ssh, header + symbols);
   assert.match(run(arm), /engine-ship-files\.txt/);
+  for (const file of old) assert.equal(fs.existsSync(join(dir, file)), false);
   assert.equal(fs.readFileSync(join(dir, output), 'utf8'), valid);
   const stale = 'entry/libs/x86_64/' + library;
   write(stale, 'previous');

@@ -49,7 +49,6 @@ vgcore.*
 /thirdparty/mksh/
 /thirdparty/toybox/
 /thirdparty/git/
-/thirdparty/dropbear/
 /thirdparty/pcre2/
 /thirdparty/pcre2-*/
 /thirdparty/zlib-*/

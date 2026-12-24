@@ -31,3 +31,5 @@ check libbash.so iec_bash_main __wrap_read __wrap___read_chk
 check libtoybox.so bsh_toybox_main __wrap_read __wrap___read_chk
 check libpython.so Py_BytesMain __wrap_kill __wrap_read __wrap___read_chk \
   PyInit__bz2 PyInit__sqlite3 PyInit__lzma
+check libopenssh.so iec_ssh_main iec_scp_main iec_sftp_main iec_ssh_keygen_main \
+  iec_ssh_agent_main iec_ssh_add_main iec_ssh_keyscan_main

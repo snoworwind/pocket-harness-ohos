@@ -48,8 +48,13 @@ test('native resume invalidates stale products and honors explicit Alpine tests'
     return r.stdout + r.stderr;
   }
   write('patch', 'first');
+  const oldSsh = ['libdropbear.so', 'libsftpcmd.so'].flatMap(name => [
+    libs + name, 'native/iec/platform/ohos/har/libs/arm64-v8a/' + name,
+  ]);
+  for (const file of oldSsh) write(file, 'old');
   write(state + 'linuxuser.done', 'legacy');
   run();
+  for (const file of oldSsh) assert.equal(fs.existsSync(join(dir, file)), false);
   run();
   const alpine = { LINUXUSER_TEST_ALPINE: '1' };
   run(alpine);

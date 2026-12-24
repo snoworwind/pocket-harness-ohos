@@ -142,6 +142,18 @@ const abiFilters = harProfile.match(/\babiFilters["']?\s*:\s*\[([^\]]*)\]/)?.[1]
 // Prebuilt HAR builds may omit externalNativeOptions entirely.
 if (abiFilters ? /["']arm64-v8a["']/.test(abiFilters) : existsSync(join(root, 'entry', 'libs', 'arm64-v8a'))) {
   const manifest = JSON.parse(readFileSync(join(root, 'entry', 'src', 'main', 'resources', 'rawfile', 'tools', 'runtime-manifest.json'), 'utf8'));
+  const entryLibs = join(root, 'entry', 'libs', 'arm64-v8a');
+  const harLibs = join(root, 'native', 'iec', 'platform', 'ohos', 'har', 'libs', 'arm64-v8a');
+  const ssh = statSync(join(entryLibs, 'libopenssh.so'), { throwIfNoEntry: false });
+  if (!ssh?.isFile() || !ssh.size || !manifest.commands?.some(command =>
+      command.name === 'ssh' && command.library === 'libopenssh.so' && command.entry === 'iec_ssh_main')) {
+    fail('ARM64 HAP 缺少 OpenSSH 库或启动器，请按 docs/BUILD.md 同步原生库和清单');
+  }
+  for (const dir of [entryLibs, harLibs]) {
+    for (const name of ['libdropbear.so', 'libsftpcmd.so']) {
+      if (existsSync(join(dir, name))) fail(`请先移除旧版 SSH 库 ${join(dir, name)}`);
+    }
+  }
   const linux = manifest.commands?.filter(command => command.name === 'linux');
   const qemu = statSync(join(root, 'entry', 'libs', 'arm64-v8a', 'libqemu-aarch64.so'), { throwIfNoEntry: false });
   if (linux?.length !== 1 || linux[0].library !== 'libqemu-aarch64.so' ||

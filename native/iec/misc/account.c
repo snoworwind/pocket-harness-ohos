@@ -1,29 +1,8 @@
 // misc/account.c — synthetic passwd entries for the sandbox.
 //
-// The sandbox's /etc/passwd contains system accounts only, so
-// getpwuid(getuid()) returns NULL. dropbear's fill_passwd() then has no
-// pw_name, checkusername() rejects every login, and the client warns that it
-// cannot identify the current user.
-//
-// The entries are deliberately conservative:
-//   - getpwuid(uid) answers only for this process's own uid;
-//   - getpwnam(name) answers only for IEC_SSH_USER (default "user").
-// dropbear's rule that a non-root server may authenticate only its own uid
-// therefore still holds: asking for root still gets no entry.
-//
-// seteuid/setegid: the sandbox does not allow changing identity and kills the
-// process instead of returning an error. The synthetic entry names the current
-// uid/gid, so the calls dropbear makes around authorized_keys are no-ops;
-// short-circuit them. Any other target fails, because there is no privilege to
-// gain here.
-//
-// pw_shell is the bare name "sh", not "/bin/sh":
-//   - dropbear's run_shell_command() execs this string, and a bare name goes
-//     through the exec shim to the IEC exec service, which finds the launcher
-//     in the fake root (the sandbox's /bin is EACCES);
-//   - dropbear's checkusername() validates it against getusershell(), which
-//     falls back to COMPAT_USER_SHELLS when /etc/shells is missing; the build
-//     sets that constant to the same name.
+// OpenSSH looks up the local uid before reading ~/.ssh/config and keys.
+// The app uid has no system passwd record. Expose just this uid, its stable
+// HOME and the IEC shell. Identity changes are forbidden by the sandbox.
 #include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
