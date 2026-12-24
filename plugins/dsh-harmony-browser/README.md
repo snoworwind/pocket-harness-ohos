@@ -1,6 +1,6 @@
 # `@local/dsh-harmony-browser-v7` — HarmonyOS Agent 浏览器插件
 
-此目录提供 DeepSeek Harness（`0.3.0-rc.2`）的 HarmonyOS Agent 浏览器插件、本地中继（`relay.cjs`）与宿主测试套件。插件已接入应用壳层的独立 ArkWeb `incognitoMode: true` 实例，详细架构与真机回归结果见 [docs/BROWSER.md](../../docs/BROWSER.md) 与 [docs/VALIDATION.md](../../docs/VALIDATION.md)。
+此目录提供 DeepSeek Harness（`0.3.0-rc.5`）的 HarmonyOS Agent 浏览器插件、本地中继（`relay.cjs`）与宿主测试套件。插件已接入应用壳层的独立 ArkWeb `incognitoMode: true` 实例，详细架构与真机回归结果见 [docs/BROWSER.md](../../docs/BROWSER.md) 与 [docs/VALIDATION.md](../../docs/VALIDATION.md)。
 
 ## 启用与权限控制
 

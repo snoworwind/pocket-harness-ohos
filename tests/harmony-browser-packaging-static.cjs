@@ -13,7 +13,10 @@ for (const file of files) {
 // DSH checks engines.dsh before falling back to the tool peer requirement.
 const browser = JSON.parse(fs.readFileSync(path.join(raw, 'package.json'), 'utf8'));
 const toolsVersion = browser.peerDependencies['@deepseek-ai/dsh-tools'];
-assert.equal(toolsVersion, '0.3.0-rc.2');
+const packer = fs.readFileSync(path.join(root, 'scripts', 'pack-native.sh'), 'utf8');
+const engineVersion = packer.match(/^ENGINE_VERSION="([^"]+)"/m)[1];
+assert.equal(toolsVersion, engineVersion);
+assert.equal(require('../entry/src/main/resources/rawfile/tools/runtime-manifest.json').engineVersion, engineVersion);
 assert.equal(browser.engines?.dsh ?? toolsVersion, toolsVersion);
 const runtime = fs.readFileSync(path.join(root, 'entry/src/main/ets/platform/NativeRuntime.ets'), 'utf8');
 // Explicit false disables registration; native checks still guard the relay.

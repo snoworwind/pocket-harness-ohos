@@ -11,7 +11,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 | 组件 | 版本 / 来源 | 许可证 | 提示文本 |
 | --- | --- | --- | --- |
-| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.2，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`。各依赖的许可信息见其 `package.json`、随包许可文件及汇总声明，部分包没有独立的根目录许可文件 |
+| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.3.0-rc.5，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`。各依赖的许可信息见其 `package.json`、随包许可文件及汇总声明，部分包没有独立的根目录许可文件 |
 | 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、浏览器插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
 | `@local/dsh-harmony-browser-v7`（Agent 浏览器插件与中继） | `plugins/dsh-harmony-browser` | MIT | `LICENSE` |
@@ -259,7 +259,7 @@ MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
 
 ## 对上游 DSH 的修改
 
-本应用在打包 `@deepseek-ai/dsh` `0.3.0-rc.2` 引擎归档与配置 profile 时做了以下调整：
+本应用在打包 `@deepseek-ai/dsh` `0.3.0-rc.5` 引擎归档与配置 profile 时做了以下调整：
 
 1. 在 profile 里新增客户端/宿主插件：
    - `@local/dsh-harmony-terminal`：把右侧栏终端交给系统原生 libghostty-vt 渲染；

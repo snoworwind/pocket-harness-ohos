@@ -1,6 +1,6 @@
 {
-  "version": "0.3.0-rc.2-aab5644921e1",
-  "engineVersion": "0.3.0-rc.2",
+  "version": "0.3.0-rc.5-42667bf03afd",
+  "engineVersion": "0.3.0-rc.5",
   "nodeVersion": "26.15.0",
   "commands": [
     { "name": "bash", "library": "libbash.so", "entry": "iec_bash_main", "arity": 3 },

@@ -4094,6 +4094,8 @@
 @deepseek-ai/dsh-credentials/package.json
 @deepseek-ai/dsh-cua-animations/LICENSE
 @deepseek-ai/dsh-cua-animations/README.i18n.yaml
+@deepseek-ai/dsh-cua-animations/lib/assets/pointer-ae4570a9c7c6.svg
+@deepseek-ai/dsh-cua-animations/lib/client.js
 @deepseek-ai/dsh-cua-animations/lib/index.js
 @deepseek-ai/dsh-cua-animations/locale/de.json
 @deepseek-ai/dsh-cua-animations/locale/en.json
@@ -4107,6 +4109,7 @@
 @deepseek-ai/dsh-cua-animations/native/build.mjs
 @deepseek-ai/dsh-cua-animations/native/macos/Animator.swift
 @deepseek-ai/dsh-cua-animations/native/macos/BorderLighting.swift
+@deepseek-ai/dsh-cua-animations/native/macos/CursorSharing.swift
 @deepseek-ai/dsh-cua-animations/native/macos/FeedbackPointer.swift
 @deepseek-ai/dsh-cua-animations/native/macos/PointerMotion.swift
 @deepseek-ai/dsh-cua-animations/native/macos/Presence.swift
@@ -4147,6 +4150,9 @@
 @deepseek-ai/dsh-cua-animations/native/windows/tests/ShaderCacheChecks.cs
 @deepseek-ai/dsh-cua-animations/native/windows/tests/packages.lock.json
 @deepseek-ai/dsh-cua-animations/package.json
+@deepseek-ai/dsh-cua-animations/src/client/Pointer.module.css
+@deepseek-ai/dsh-cua-animations/src/client/Pointer.tsx
+@deepseek-ai/dsh-cua-animations/src/client/assets/pointer.svg
 @deepseek-ai/dsh-cua-mcp/LICENSE
 @deepseek-ai/dsh-cua-mcp/README.i18n.yaml
 @deepseek-ai/dsh-cua-mcp/cordis.patch.yml
@@ -4180,6 +4186,7 @@
 @deepseek-ai/dsh-cua/assets/computer-use.md
 @deepseek-ai/dsh-cua/icon.svg
 @deepseek-ai/dsh-cua/lib/api.js
+@deepseek-ai/dsh-cua/lib/assets/icon-b3f315d2c5e4.svg
 @deepseek-ai/dsh-cua/lib/assets/preview-b0c3b25c50a9.svg
 @deepseek-ai/dsh-cua/lib/assets/preview.zh-7193bd6482a5.svg
 @deepseek-ai/dsh-cua/lib/bridge.js
@@ -4206,10 +4213,13 @@
 @deepseek-ai/dsh-cua/package.json
 @deepseek-ai/dsh-cua/src/client/ApplicationApproval.tsx
 @deepseek-ai/dsh-cua/src/client/ComputerUseSettings.tsx
+@deepseek-ai/dsh-cua/src/client/FirstUseNotice.module.css
+@deepseek-ai/dsh-cua/src/client/FirstUseNotice.tsx
 @deepseek-ai/dsh-cua/src/client/PermissionPanel.module.css
 @deepseek-ai/dsh-cua/src/client/PermissionPanel.tsx
 @deepseek-ai/dsh-cua/src/client/actions/ActionRow.module.css
 @deepseek-ai/dsh-cua/src/client/actions/ActionRow.tsx
+@deepseek-ai/dsh-cua/src/client/assets/icon.svg
 @deepseek-ai/dsh-cua/src/client/assets/preview.svg
 @deepseek-ai/dsh-cua/src/client/assets/preview.zh.svg
 @deepseek-ai/dsh-deepseek-account/LICENSE
@@ -7766,6 +7776,7 @@
 @deepseek-ai/dsh-user-questions/lib/typert.remote-client.js
 @deepseek-ai/dsh-user-questions/lib/types/index.js
 @deepseek-ai/dsh-user-questions/lib/types/projection.js
+@deepseek-ai/dsh-user-questions/lib/types/question-deadline.js
 @deepseek-ai/dsh-user-questions/lib/types/timed-wait.js
 @deepseek-ai/dsh-user-questions/lib/types/types.js
 @deepseek-ai/dsh-user-questions/locale/de.json
@@ -8119,6 +8130,7 @@
 @earendil-works/pi-ai/dist/api/google-interactions-errors.js
 @earendil-works/pi-ai/dist/api/google-interactions.js
 @earendil-works/pi-ai/dist/api/google-interactions.lazy.js
+@earendil-works/pi-ai/dist/api/google-model-id.js
 @earendil-works/pi-ai/dist/api/google-shared.js
 @earendil-works/pi-ai/dist/api/google-vertex.js
 @earendil-works/pi-ai/dist/api/google-vertex.lazy.js
@@ -8151,7 +8163,7 @@
 @earendil-works/pi-ai/dist/api/pi-messages.js
 @earendil-works/pi-ai/dist/api/pi-messages.lazy.js
 @earendil-works/pi-ai/dist/api/simple-options.js
-@earendil-works/pi-ai/dist/api/strict-tool-limits.js
+@earendil-works/pi-ai/dist/api/strict-tool-rejections.js
 @earendil-works/pi-ai/dist/api/system-one-shared.js
 @earendil-works/pi-ai/dist/api/transform-messages.js
 @earendil-works/pi-ai/dist/api/typesafe-system-one.js
@@ -8179,6 +8191,7 @@
 @earendil-works/pi-ai/dist/bedrock-provider.js
 @earendil-works/pi-ai/dist/bun-oauth.js
 @earendil-works/pi-ai/dist/cache-warming.js
+@earendil-works/pi-ai/dist/classifier-api-registry.js
 @earendil-works/pi-ai/dist/cli.js
 @earendil-works/pi-ai/dist/compat.js
 @earendil-works/pi-ai/dist/compat/extension-oauth-types.js
@@ -8208,6 +8221,7 @@
 @earendil-works/pi-ai/dist/providers/baseten.models.js
 @earendil-works/pi-ai/dist/providers/cerebras.js
 @earendil-works/pi-ai/dist/providers/cerebras.models.js
+@earendil-works/pi-ai/dist/providers/classifiers/register-builtins.js
 @earendil-works/pi-ai/dist/providers/cloudflare-ai-gateway.js
 @earendil-works/pi-ai/dist/providers/cloudflare-ai-gateway.models.js
 @earendil-works/pi-ai/dist/providers/cloudflare-auth.js
@@ -8288,6 +8302,7 @@
 @earendil-works/pi-ai/dist/providers/minimax.models.js
 @earendil-works/pi-ai/dist/providers/mistral.js
 @earendil-works/pi-ai/dist/providers/mistral.models.js
+@earendil-works/pi-ai/dist/providers/model-data-generated-at.js
 @earendil-works/pi-ai/dist/providers/model-schema.js
 @earendil-works/pi-ai/dist/providers/moonshotai-cn.js
 @earendil-works/pi-ai/dist/providers/moonshotai-cn.models.js
@@ -8305,6 +8320,7 @@
 @earendil-works/pi-ai/dist/providers/opencode.js
 @earendil-works/pi-ai/dist/providers/opencode.models.js
 @earendil-works/pi-ai/dist/providers/openrouter-api.js
+@earendil-works/pi-ai/dist/providers/openrouter-user-models.js
 @earendil-works/pi-ai/dist/providers/openrouter.js
 @earendil-works/pi-ai/dist/providers/openrouter.models.js
 @earendil-works/pi-ai/dist/providers/qwen-token-plan-cn.js
@@ -11972,7 +11988,6 @@ json-schema-traverse/spec/fixtures/schema.js
 json-schema-traverse/spec/index.spec.js
 jwa/LICENSE
 jwa/index.js
-jwa/opslevel.yml
 jwa/package.json
 jws/LICENSE
 jws/index.js

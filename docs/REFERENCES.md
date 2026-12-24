@@ -10,7 +10,7 @@
 
 ## 与官方引擎的关系
 
-以上表格记录 2026-11-15 的调研。应用 0.2.3.4 使用 npm 的 `@deepseek-ai/dsh@0.3.0-rc.2`，以 `--profile web` 启动。主界面由 ArkWeb 加载引擎输出的本地地址。仓库保留的 [JSON-RPC 适配](../entry/src/main/ets/core/OfficialRpc.ts)用于宿主测试与旧链路。
+以上表格记录 2026-11-15 的调研。应用 0.2.3.4 使用 npm 的 `@deepseek-ai/dsh@0.3.0-rc.5`，以 `--profile web` 启动。主界面由 ArkWeb 加载引擎输出的本地地址。仓库保留的 [JSON-RPC 适配](../entry/src/main/ets/core/OfficialRpc.ts)用于宿主测试与旧链路。
 
 打包脚本会按 SDK 和 Web 配置裁剪依赖，并适配附件、启动缓存和输入框。引擎包含对应组件时还会处理 PTC 和 LibreOffice。修改明细见[第三方声明](../THIRD_PARTY_NOTICES.md#对上游-dsh-的修改)。
 

@@ -108,7 +108,7 @@ node scripts/build.mjs --release --clean --deveco-home "<DevEco>"
 ## 官方 Web 服务
 
 - `--profile web` 首次运行会在 `$DSH_HOME/profiles/web/` 生成 `package.json`、`cordis.patch.yml` 和 `pnpm-workspace.yaml`，**不安装任何依赖**：bundle 从安装目录的 `node_modules` 解析。
-- 引擎裁剪以 SDK 和 Web 两份配置为输入。打包后用 `scripts/check-engine-dump.sh` 对照完整依赖树核验两个 profile。DSH 0.3.0-rc.2 的记录为 SDK 126 项、Web 341 项，详见[裁剪说明](../scripts/engine-prune/README.md)。
+- 引擎裁剪以 SDK 和 Web 两份配置为输入。打包后用 `scripts/check-engine-dump.sh` 对照完整依赖树核验两个 profile。DSH 0.3.0-rc.5 的记录为 SDK 126 项、Web 343 项，详见[裁剪说明](../scripts/engine-prune/README.md)。
 - 服务只绑 `127.0.0.1`，浏览器信任围栏接受回环地址；不要改成 `0.0.0.0`，那会把执行能力暴露到网络。
 
 ## 原生执行

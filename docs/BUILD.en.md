@@ -6,7 +6,7 @@
 
 Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../scripts/build-all-native-linux.sh) from a Linux checkout with LF line endings and no spaces in the path, such as `/build/pocket-harness-ohos`. It uses root or sudo to install packages, add LLVM and NodeSource repositories, download the SDK and toolchains, and configure IEC. Budget 150 GiB of disk, 16 GiB of memory and additional swap. Keep signing materials out of this checkout.
 
-**Host Node for the engine.** Preinstall Node 26.15.0 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.3.0-rc.2 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
+**Host Node for the engine.** Preinstall Node 26.15.0 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.3.0-rc.5 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
 
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
