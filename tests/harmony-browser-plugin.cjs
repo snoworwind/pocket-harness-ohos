@@ -161,6 +161,7 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
       });
       plugin.apply({
         effect(fn) { fn(); },
+        inject() { /* 此环境没有 DSH 终端服务，原生标签仍应可用。 */ },
         sidebarRightTabs: { register(value) { registrations.push(value); } },
         sidebarRight: {
           registerCloseHandler(kind, fn) {
