@@ -1064,12 +1064,6 @@ export class NativeRuntime {
       if (changed) {
         this.writeFileAtomic(patchPath, text);
       }
-      // DSH 通过 require.async 按需加载插件同目录的 client.*.js。复用引擎
-      // 自带的 CommonJS 终端解析器，快照和增量与 Host 使用相同的 VT 语义。
-      const parser = fs.readTextSync(this.root + '/engine/node_modules/@xterm/headless/lib-headless/xterm-headless.js');
-      const chunk = "window.__ModuleLoader__.load({id:'" + name +
-        "',chunk:'client.vt.js',factory:function(){const exports={};\n" + parser + "\nreturn exports;}});\n";
-      this.writeTextIfChanged(dest + '/client.vt.js', chunk);
     } catch (error) { /* 插件没装上只是没有侧栏终端入口 */ }
   }
   // browserAgent 默认为启用，harmony-native.json 可用 false 显式关闭。目录 mkdir 是唯一

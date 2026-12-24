@@ -1,9 +1,9 @@
 /**
- * 右侧栏终端。原生 Bash 由鸿蒙壳层绘制，Agent 终端在页面内连接 DSH。
+ * 右侧栏的 Bash 和 Agent 终端共用壳层 TerminalView 与 libghostty-vt。
  *
  * 分工（与 pocket-harness 相同的边界）：
  *  - 原生终端渲染一块透明的 stage，并把 stage 的矩形上报给壳层；
- *  - 壳层在这块矩形上铺自己的终端视图，会话、PTY、键盘都归壳层；
+ *  - Bash 的 PTY 归壳层，Agent 终端经页面里的 DSH 双向连接收发；
  *  - 原生 tab 的 × 停止 Bash。Agent tab 的 × 只释放订阅。
  *
  * 页面 → 壳层没有 JS 桥对象可用，走
@@ -22,8 +22,7 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'terminal-harmony';
     const AGENT_TAB = 'harmony-agent-terminal';
     const TERMINAL_BUNDLE = '@deepseek-ai/dsh-experimental-terminal-bundle';
-    // 壳层只有一路原生终端（一个 PTY + 一块 libghostty-vt 画面），所以所有桥消息
-    // 都用固定 owner：标签 id 由页面内核生成，随版本/恢复策略变化，不能当键用。
+    // 本地 Bash 始终共用一个 PTY，使用固定 owner。Agent 终端按 attach 分配独立的 stageId。
     const OWNER = TAB_ID;
 
     function send(op, payload) {
@@ -306,7 +305,9 @@ window.__ModuleLoader__.load({
 
     /** tab 的内容区：一块透明的 stage，矩形变化就回报给壳层。 */
     function Stage(props) {
-      const info = props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : null;
+      const agent = props && props.agent;
+      const info = agent ? { tab: { visible: props.visible } } :
+        props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : null;
       const ownerRef = React.useRef(OWNER);
       ownerRef.current = OWNER;
       const tabInfoRef = React.useRef(info);
@@ -330,7 +331,8 @@ window.__ModuleLoader__.load({
             const signature = 'hidden';
             if (signature === last) return;
             last = signature;
-            send('visible', { owner: ownerRef.current, visible: false });
+            if (agent) agent.place(false);
+            else send('visible', { owner: ownerRef.current, visible: false });
             return;
           }
           const rect = element.getBoundingClientRect();
@@ -340,6 +342,7 @@ window.__ModuleLoader__.load({
           // 只在签名变化时发，避免每 300ms 刷一条控制台消息。
           if (signature === last) return;
           last = signature;
+          if (agent) { agent.place(visible, rect); return; }
           send('bounds', {
             owner: ownerRef.current,
             left: rect.left,
@@ -363,9 +366,9 @@ window.__ModuleLoader__.load({
           window.visualViewport.addEventListener('scroll', report);
         }
         // 先 open 再报矩形：壳层拿到矩形才把视图铺开，open 只负责建会话。
-        send('open', { owner: ownerRef.current, cols: 80, rows: 24 });
+        if (!agent) send('open', { owner: ownerRef.current, cols: 80, rows: 24 });
         report();
-        syncSessionCwd(activeSessionId());
+        if (!agent) syncSessionCwd(activeSessionId());
         const timer = window.setInterval(function () {
           if (document.hidden) return;
           report();
@@ -388,9 +391,10 @@ window.__ModuleLoader__.load({
           }
           // 跨面板重挂（停靠↔浮动）会触发 React unmount；只隐藏视图，不误杀 PTY，
           // 停止会话统一走 registerCloseHandler(TAB_KIND)。
-          send('visible', { owner: ownerRef.current, visible: false });
+          if (agent) agent.place(false);
+          else send('visible', { owner: ownerRef.current, visible: false });
         };
-      }, []);
+      }, [agent]);
 
       const tabVisible = info && info.tab ? info.tab.visible : undefined;
       const sidebarExpanded = info && info.sidebar ? info.sidebar.expanded : undefined;
@@ -467,12 +471,8 @@ window.__ModuleLoader__.load({
             for await (const hold of api.retain(sessionId, id, signal)) {
               if (hold.type !== 'retained' || signal.aborted) return;
               const handle = api.attach(sessionId, id, signal);
-              const input = { handle, signal, limits: limits.value, sequence: 0, pending: false, writable: false };
-              try {
-                for await (const frame of handle) yield { frame, input };
-              } finally {
-                input.writable = false;
-              }
+              const input = { handle, signal, limits: limits.value };
+              for await (const frame of handle) yield { frame, input };
               return;
             }
           },
@@ -483,113 +483,158 @@ window.__ModuleLoader__.load({
       };
     }
 
-    // 一次只提交一条输入。仅显式发送和按键会携带 typed，聚焦、回看、解析
-    // 终端控制序列时都不会转移输入权。由 Host 的 state 帧决定交还按钮状态。
-    function AgentInput({ source, id, connection, visible, reconnect }) {
-      const editor = React.useRef(null);
-      const [message, setMessage] = React.useState('');
-      const [returning, setReturning] = React.useState(false);
-      const [confirming, setConfirming] = React.useState(false);
-      const [sent, setSent] = React.useState(0);
-      const [sendFailed, setSendFailed] = React.useState(false);
-      const { info, input, writable, refused } = connection;
-      const canReturn = writable && info.control === 'user' && !info.agentReleased;
-      const blocked = !visible || !writable || sendFailed || returning || (confirming && canReturn);
-      const busy = blocked || sent > connection.ack;
-      function send(data) {
-        if (blocked || input.signal.aborted || !input.writable || input.pending || !data) return;
-        const command = { type: 'write', sequence: input.sequence + 1, data, typed: true };
-        const encoder = new TextEncoder();
-        const bytes = encoder.encode(JSON.stringify(command)).byteLength + (input.window?.frameOverheadBytes ?? 0);
-        if (encoder.encode(data).byteLength > input.limits.maxInputBytes || bytes > input.limits.maxBufferedBytes ||
-            (input.window && bytes > input.window.maxBytes)) {
-          setMessage('输入过长，请分段发送');
-          return;
-        }
-        try {
-          input.handle.send(command);
-          input.sequence = command.sequence;
-          input.pending = true;
-          setSent(command.sequence);
-          setMessage('');
-        } catch (error) {
-          setSendFailed(true);
-          setMessage('输入发送失败，请重新连接');
-        }
-      }
-      function submit(enter) {
-        const field = editor.current;
-        if (!field || input.pending) return;
-        send(field.value + (enter ? '\r' : ''));
-        if (input.pending) field.value = '';
-      }
-      async function handBack(confirmed) {
-        if (!visible || !canReturn || !input.writable || returning || input.pending || input.signal.aborted) return;
-        setReturning(true);
-        setMessage('');
-        try {
-          const result = await source.handBack(id, confirmed);
-          setConfirming(result.ok && result.value === 'needs-confirmation');
-          if (!result.ok || result.value === 'unavailable') setMessage('无法交还终端，请检查 Agent 状态');
-        } catch (error) { setMessage('交还失败，请重试'); }
-        finally { setReturning(false); }
-      }
-      const button = (label, action, disabled = false) => h('button', {
-        type: 'button', disabled, onClick: action,
-        style: { flexShrink: 0, padding: '6px 9px', font: 'inherit', borderRadius: 6,
-          border: '1px solid currentColor', opacity: disabled ? 0.5 : 1 },
-      }, label);
-      if (info.state !== 'running') return null;
-      const row = { display: 'flex', gap: 6, alignItems: 'center', overflowX: 'auto' };
-      return h('div', { style: { display: 'grid', gap: 6, padding: 8, minWidth: 0 } },
-        h('div', { role: 'status' }, refused ? '输入被拒绝，当前连接只读' : message ||
-          (!writable ? '其他连接持有输入权' : info.control === 'agent' ? '发送输入后将接管终端' : '你正在控制终端')),
-        (!writable || sendFailed) && button('重新连接', reconnect),
-        confirming && canReturn && h('div', null,
-          '前台可能有程序正在运行，交还后它将直接收到 Agent 的输入。',
-          button('取消', () => setConfirming(false), returning),
-          button('确认交还', () => handBack(true), returning)),
-        writable && h('div', { style: row },
-          h('input', { ref: editor, 'aria-label': 'Agent 终端输入', placeholder: '输入内容', autoComplete: 'off',
-            autoCapitalize: 'off', spellCheck: false, disabled: blocked,
-            style: { minWidth: 0, flex: 1, font: '14px monospace', padding: 7, border: '1px solid currentColor', borderRadius: 6 },
-            onKeyDown: event => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                event.stopPropagation();
-                submit(true);
-              }
-            } }),
-          button('发送', () => submit(false), busy),
-          button('回车', () => submit(true), busy)),
-        writable && h('div', { style: row },
-          canReturn && !confirming && button('交还 Agent', () => handBack(false), busy),
-          button('Ctrl+C', () => send('\x03'), busy),
-          button('Tab', () => send('\t'), busy),
-          button('Esc', () => send('\x1b'), busy),
-          button('↑', () => send('\x1b[A'), busy),
-          button('↓', () => send('\x1b[B'), busy),
-          button('Ctrl+D', () => send('\x04'), busy)));
-    }
+    // 每条 attach 连接一个独立的原生屏幕。控制台只报位置和可读通知，
+    // 原始 VT 数据通过主页面脚本返回值分批交给壳层，不进入日志或 React 状态。
+    const surfaces = new Map();
+    function agentSurface(input, inputWindow, update, fail) {
+      const stageId = 'at-' + window.crypto.randomUUID();
+      const { signal, handle, limits } = input;
+      const encoder = new TextEncoder();
+      const pending = [], frames = [];
+      let visible = false, disposed = false, writable = false, busy = false;
+      let sequence = 0, queuedBytes = 0, buffered = 0, resume;
+      let info, inFlight, message = '', confirming = false, returning = false;
 
-    // xterm 按 Host 网格解析 VT（包括回车、清屏和跨帧转义序列）。合并软折行，
-    // 在窄侧栏中按实际宽度换行。只显示文本，终端输出不会作为 HTML 或桥消息执行。
-    function screenText(buffer) {
-      const lines = [];
-      for (let i = 0; i < buffer.length; i++) {
-        const next = buffer.getLine(i + 1);
-        const wraps = next && next.isWrapped;
-        lines.push(buffer.getLine(i).translateToString(!wraps));
-        if (!wraps) lines.push('\n');
+      function publish() {
+        update({ surface, info, writable, busy, message, confirming, returning });
       }
-      return lines.join('').replace(/\n+$/, '');
+      function close() {
+        if (disposed) return;
+        disposed = true;
+        surfaces.delete(stageId);
+        signal.removeEventListener('abort', close);
+        if (resume) resume();
+        frames.length = pending.length = 0;
+        send('agentClose', { stageId });
+      }
+      function place(shown, rect) {
+        if (disposed) return;
+        visible = shown;
+        if (!shown) { send('agentHidden', { stageId }); return; }
+        send('agentBounds', { stageId, left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+      }
+
+      // 快照可能包含整段回滚区。保留主机尺寸直到快照完整送达，避免把
+      // 光标定位序列应用到手机网格。按 UTF-16 码点边界拆分，VT 序列由原生核续读。
+      function enqueue(data, snapshot = false) {
+        if (disposed) return;
+        const last = frames[frames.length - 1];
+        if (last && !last.snapshot && last.cols === info.cols && last.rows === info.rows && last.data.length < 16384) {
+          last.data += data;
+        } else {
+          frames.push({ data, snapshot, cols: info.cols, rows: info.rows });
+        }
+        buffered += data.length;
+        if (frames.length === 1 && !last) send('agentData', { stageId });
+        if (!resume && (buffered >= 262144 || frames.length >= 128)) {
+          return new Promise(resolve => { resume = resolve; });
+        }
+      }
+      function read() {
+        const frame = frames[0];
+        if (!frame) return null;
+        let end = Math.min(frame.data.length, 16384);
+        if (end < frame.data.length && /[\uD800-\uDBFF]/.test(frame.data[end - 1])) end--;
+        const data = frame.data.slice(0, end);
+        frame.data = frame.data.slice(end);
+        buffered -= end;
+        if (!frame.data) frames.shift();
+        if (resume && buffered < 131072 && frames.length < 64) { resume(); resume = undefined; }
+        return { data, cols: frame.cols, rows: frame.rows, writable: writable && !confirming && !returning,
+          initializing: frame.snapshot && !!frame.data, more: frames.length > 0 };
+      }
+
+      // 写入和 resize 共用 DSH 的连接内序号。一个 ACK 窗口内可以继续打字，
+      // 交还前等待所有已接受的按键落地。重连、失去写权限时不重发。
+      function flush() {
+        if (disposed || signal.aborted || !writable || inFlight || !pending.length) return;
+        inFlight = pending.shift();
+        const command = { ...inFlight.command, sequence: ++sequence };
+        try { handle.send(command); }
+        catch (error) { close(); fail(); }
+      }
+      function submit(command) {
+        if (disposed || signal.aborted || !visible || !writable || confirming || returning) return false;
+        let request, bytes = 0;
+        if (command.type === 'write' && typeof command.data === 'string' && command.data) {
+          bytes = encoder.encode(command.data).byteLength;
+          request = { type: 'write', data: command.data, typed: true };
+        } else if (command.type === 'resize' && Number.isInteger(command.cols) && Number.isInteger(command.rows)) {
+          request = { type: 'resize', cols: Math.max(2, Math.min(limits.maxCols, command.cols)),
+            rows: Math.max(1, Math.min(limits.maxRows, command.rows)) };
+          if (pending.length && pending[pending.length - 1].command.type === 'resize') pending.pop();
+        } else return false;
+        const size = encoder.encode(JSON.stringify({ ...request, sequence: sequence + pending.length + 1 })).byteLength
+          + (inputWindow?.frameOverheadBytes ?? 0);
+        if (bytes + queuedBytes > limits.maxInputBytes || size > limits.maxBufferedBytes ||
+            size > (inputWindow?.maxBytes ?? Infinity) || pending.length >= 1024) {
+          message = '输入过长或发送繁忙，请分段输入';
+          publish();
+          return false;
+        }
+        queuedBytes += bytes;
+        pending.push({ command: request, bytes });
+        if (!busy || message) { busy = true; message = ''; publish(); }
+        flush();
+        return true;
+      }
+      function acknowledge(frame) {
+        if (!inFlight || frame.sequence !== sequence) throw new Error('输入确认不连续');
+        queuedBytes -= inFlight.bytes;
+        inFlight = undefined;
+        if (frame.refusal) {
+          writable = false;
+          pending.length = queuedBytes = 0;
+          message = '当前连接已失去输入权';
+          enqueue('');
+        }
+        flush();
+        if (!inFlight) { busy = false; publish(); }
+      }
+      function state(frame) {
+        info = frame.info;
+        writable = frame.writable === true && info.state === 'running';
+        if (!writable) {
+          pending.length = 0;
+          queuedBytes = inFlight?.bytes ?? 0;
+        }
+        if (!writable || info.control !== 'user' || info.agentReleased) confirming = false;
+        message = '';
+        publish();
+        return enqueue(frame.type === 'snapshot' ? frame.screen : '', frame.type === 'snapshot');
+      }
+      async function handBack(source, confirmed) {
+        if (!visible || disposed || signal.aborted || !writable || busy || returning ||
+            info.control !== 'user' || info.agentReleased || confirming !== confirmed) return;
+        returning = true;
+        message = '';
+        publish();
+        enqueue('');
+        try {
+          const result = await source.handBack(info.id, confirmed);
+          confirming = result.ok && result.value === 'needs-confirmation' && writable &&
+            info.control === 'user' && !info.agentReleased;
+          if (!result.ok || result.value === 'unavailable') message = '无法交还终端，请检查 Agent 状态';
+        } catch (error) { message = '交还失败，请重试'; }
+        finally {
+          returning = false;
+          if (!disposed) { publish(); enqueue(''); }
+        }
+      }
+      const surface = { stageId, close, place, state, enqueue, acknowledge, handBack,
+        cancel() { confirming = false; publish(); enqueue(''); },
+        exchange(command) {
+          if (disposed || signal.aborted) return null;
+          if (command.type === 'read') return read();
+          if (command.type === 'failed') { close(); fail(); return null; }
+          return submit(command);
+        } };
+      surfaces.set(stageId, surface);
+      signal.addEventListener('abort', close, { once: true });
+      return surface;
     }
 
     function AgentScreen({ source, id, visible }) {
-      const output = React.useRef(null);
-      const shown = React.useRef(visible);
-      const repaint = React.useRef(null);
       const [status, setStatus] = React.useState('正在连接…');
       const [connection, setConnection] = React.useState(null);
       const [failed, setFailed] = React.useState(false);
@@ -601,107 +646,87 @@ window.__ModuleLoader__.load({
         setAttempt(value => value + 1);
       }
       React.useEffect(() => {
-        shown.current = visible;
-        if (visible && repaint.current) repaint.current();
-      }, [visible]);
-      React.useEffect(() => {
-        const element = output.current;
         let active = true;
-        let stream, vt, timer;
-        let generation, sequence;
-        function paint() {
-          timer = undefined;
-          if (!active || !vt || !shown.current) return;
-          const atBottom = element.scrollHeight - element.clientHeight - element.scrollTop <= 4;
-          element.textContent = screenText(vt.buffer.active);
-          if (atBottom) element.scrollTop = element.scrollHeight;
+        let stream, surface, generation, sequence;
+        function reset() {
+          if (surface) surface.close();
+          surface = undefined;
+          if (active) setConnection(null);
         }
-        repaint.current = paint;
-        async function read() {
-          const { Terminal } = await require.async('./client.vt.js');
+        function fail() {
           if (!active) return;
+          reset();
+          setStatus('终端连接已断开');
+          setFailed(true);
+          if (stream) void stream.dispose();
+        }
+        async function read() {
           stream = source.follow(id, () => {
             if (!active) return;
-            setConnection(null);
+            reset();
             setStatus('正在重连…');
           });
           for await (const item of stream) {
             if (!active) return;
             const { frame, input } = item.value;
+            if (input.signal.aborted) continue;
             if (frame.info && (frame.info.id !== id || frame.info.origin !== 'agent')) throw new Error('终端不匹配');
             if (frame.type === 'snapshot') {
-              input.window = frame.inputWindow;
-              if (vt) vt.dispose();
-              vt = new Terminal({ cols: frame.info.cols, rows: frame.info.rows,
-                scrollback: 1000, allowProposedApi: true });
+              reset();
               generation = item.generation;
               sequence = frame.sequence;
-            } else if (!vt || generation !== item.generation) {
-              throw new Error('缺少终端快照');
-            } else if (frame.type === 'ack') {
-              if (!input.pending || frame.sequence !== input.sequence) throw new Error('输入确认不连续');
-              input.pending = false;
-              if (frame.refusal) input.writable = false;
-              const writable = input.writable;
-              setConnection(prev => prev?.input === input ?
-                { ...prev, writable, refused: !!frame.refusal, ack: frame.sequence } : prev);
-              continue;
-            } else if (frame.type === 'state') {
-              vt.resize(frame.info.cols, frame.info.rows);
-            } else if (frame.type === 'output' && frame.sequence === sequence + 1) {
-              sequence = frame.sequence;
-            } else {
-              throw new Error('终端输出不连续');
-            }
-            if (frame.type !== 'state') {
-              const data = frame.type === 'snapshot' ? frame.screen : frame.data;
-              if (data) await new Promise(resolve => vt.write(data, resolve));
-              if (!active) return;
-              if (input.signal.aborted) continue;
-            }
-            if (frame.type === 'snapshot') {
+              surface = agentSurface(input, frame.inputWindow, setConnection, fail);
               item.accept();
               setStatus('');
-            }
-            if (frame.type === 'snapshot' || frame.type === 'state') {
-              input.writable = frame.info.state === 'running' && frame.writable === true;
-              setConnection({ input, generation, info: frame.info, writable: input.writable,
-                ack: input.pending ? input.sequence - 1 : input.sequence });
-            }
-            // 等待解析完成再读下一帧，合并密集输出时的 DOM 更新。
-            if (shown.current && timer === undefined) timer = window.setTimeout(paint, 60);
+              await surface.state(frame);
+            } else if (!surface || generation !== item.generation) {
+              throw new Error('缺少终端快照');
+            } else if (frame.type === 'ack') {
+              surface.acknowledge(frame);
+            } else if (frame.type === 'state') {
+              await surface.state(frame);
+            } else if (frame.type === 'output' && frame.sequence === sequence + 1) {
+              sequence = frame.sequence;
+              await surface.enqueue(frame.data);
+            } else throw new Error('终端输出不连续');
           }
         }
-        read().catch(() => {
-          if (!active) return;
-          setConnection(null);
-          setStatus('无法读取终端输出');
-          setFailed(true);
-        });
+        read().catch(fail);
         return () => {
           active = false;
-          repaint.current = null;
-          window.clearTimeout(timer);
+          reset();
           if (stream) void stream.dispose();
-          if (vt) vt.dispose();
         };
       }, [source.sessionId, id, attempt]);
 
+      const button = (label, onClick, disabled = false) => h('button', {
+        type: 'button', disabled, onClick, style: { flexShrink: 0, padding: '4px 8px',
+          borderRadius: 6, border: '1px solid currentColor', opacity: disabled ? 0.5 : 1 },
+      }, label);
+      if (!connection) return h('div', { role: 'status', style: { padding: '6px 12px' } },
+        status, failed && button('重试', reconnect));
+      const { surface, info, writable, busy, message, confirming, returning } = connection;
+      const running = info.state === 'running';
+      const canReturn = writable && info.control === 'user' && !info.agentReleased;
       return h(React.Fragment, null,
-        status && h('div', { role: 'status', style: { padding: '6px 12px' } }, status,
-          failed && h('button', { type: 'button', onClick: reconnect }, '重试')),
-        h('pre', { ref: output, tabIndex: 0, 'aria-label': 'Agent 终端输出', style: {
-          flex: 1, minHeight: 0, margin: 0, padding: 12, overflow: 'auto', userSelect: 'text',
-          background: '#101113', color: '#d6d6d6', font: '13px/1.5 monospace',
-          whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', overscrollBehavior: 'contain',
-        } }),
-        connection && h(AgentInput, { key: attempt + ':' + connection.generation,
-          source, id, connection, visible, reconnect }));
+        running && h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, padding: '0 12px 6px' } },
+          h('span', { role: 'status', style: { flex: 1 } }, message || (confirming ?
+            '前台可能有程序正在运行，交还后它将直接收到 Agent 的输入。' :
+            !writable ? '其他连接持有输入权' : info.control === 'agent' ? '输入后将接管终端' : '你正在控制终端')),
+          !writable && button('重新连接', reconnect),
+          confirming && button('取消', surface.cancel, returning),
+          canReturn && button(confirming ? '确认交还' : '交还 Agent',
+            () => surface.handBack(source, confirming), !visible || returning || busy)),
+        h('div', { style: { position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' } },
+          h(Stage, { key: surface.stageId, agent: surface, visible })));
     }
 
     function AgentTerminals({ source, visible }) {
       const [items, setItems] = React.useState(null);
       const [selected, select] = React.useState('');
+      // DSH 将最新的 attach 设为可写连接。恢复隐藏标签时先看列表，等用户打开才连接。
+      const [viewed, setViewed] = React.useState('');
+      React.useEffect(() => { if (visible) setViewed(selected); }, [visible, selected]);
       const [failed, setFailed] = React.useState(false);
       const [attempt, setAttempt] = React.useState(0);
       React.useEffect(() => {
@@ -742,11 +767,16 @@ window.__ModuleLoader__.load({
           items.map((info, index) => h('option', { key: info.id, value: info.id },
             (index + 1) + '. ' + (info.title || info.id) + ' · ' +
             (info.state === 'running' ? '运行中' : info.state === 'exited' ? '已退出' : '失败'))))),
-        selected && h(AgentScreen, { key: selected, source, id: selected, visible }));
+        selected && (visible || viewed === selected) && h(AgentScreen, { key: selected, source, id: selected, visible }));
     }
 
     // 只让这个入口依赖终端服务。裁剪过的 profile 仍能使用原生终端和共享浏览器。
     function registerAgentTerminals(ctx) {
+      const exchange = (stageId, command) => {
+        const surface = surfaces.get(stageId);
+        return surface ? JSON.stringify(surface.exchange(command)) : '';
+      };
+      window.__dshAgentTerminal = exchange;
       const unregisterType = ctx.effect(() => ctx.sidebarRightTabs.register({
         id: AGENT_TAB, kind: AGENT_TAB, priority: 'extension', multiple: false, keepMounted: true,
         title: () => 'Agent 终端',
@@ -761,7 +791,12 @@ window.__ModuleLoader__.load({
         if (!source.sessionId) return null;
         return h(AgentTerminals, { key: source.sessionId, source, visible });
       })), 'harmony-agent-terminal.body');
-      return () => { unregisterBody(); unregisterType(); };
+      return () => {
+        if (window.__dshAgentTerminal === exchange) delete window.__dshAgentTerminal;
+        for (const surface of surfaces.values()) surface.close();
+        unregisterBody();
+        unregisterType();
+      };
     }
 
     // 浏览器视图由壳层持有；切换 tab、收起侧栏或 stage 卸载仅退到后台，不应销毁或停止 Agent。

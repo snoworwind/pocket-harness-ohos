@@ -8,6 +8,7 @@ import { KeyboardAvoidMode as UIKeyboardAvoidMode } from '@ohos.arkui.UIContext'
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { execStart, execPoll, execRelease, execWrite, execResize, execTerminate } from 'iec';
 import { NativeRuntime } from '../platform/NativeRuntime';
+import { AgentTerminal, AgentTerminalFrame } from '../platform/AgentTerminal';
 import terminal from 'libdsh_terminal.so';
 import { TerminalSelection } from './TerminalSelection';
 
@@ -140,9 +141,14 @@ class TerminalSession {
   }
 }
 
+// 原生 Bash 和 DSH 终端可同时挂载，共享同一窗口的键盘避让设置。
+let mountedTerminals: number = 0;
+let previousKeyboardMode: UIKeyboardAvoidMode = UIKeyboardAvoidMode.OFFSET;
+
 @Component
 export struct TerminalView {
   runtime?: NativeRuntime;
+  agent?: AgentTerminal;
   onClose: () => void = () => {};
   // 页面 tab body 的矩形（vp == CSS 像素）与可见性，由 Index 从桥消息里更新。
   // 名字带 stage 前缀：width/height 与组件自身的同名属性方法冲突。
@@ -162,6 +168,12 @@ export struct TerminalView {
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private handle: number = 0;
   private session?: TerminalSession;
+  private encoder = new util.TextEncoder();
+  @State private agentWritable: boolean = false;
+  private hostCols: number = 0;
+  private hostRows: number = 0;
+  private requestedCols: number = 0;
+  private requestedRows: number = 0;
   private screenBuf: ArrayBuffer = new ArrayBuffer(0);
   private cellBuf: ArrayBuffer = new ArrayBuffer(0);
   private cols: number = 80;
@@ -193,7 +205,6 @@ export struct TerminalView {
   private viewH: number = 0;
   @State private keyboardHeight: number = 0;
   private win?: window.Window;
-  private previousKeyboardMode: UIKeyboardAvoidMode = UIKeyboardAvoidMode.OFFSET;
   private active: boolean = false;
   private keyboardChanged = (height: number): void => {
     this.keyboardHeight = this.getUIContext().px2vp(height);
@@ -206,8 +217,10 @@ export struct TerminalView {
   aboutToAppear(): void {
     this.active = true;
     try { this.context = this.getUIContext().getHostContext() as common.UIAbilityContext; } catch (error) { /* 无上下文 */ }
-    this.previousKeyboardMode = this.getUIContext().getKeyboardAvoidMode();
-    this.getUIContext().setKeyboardAvoidMode(UIKeyboardAvoidMode.NONE);
+    if (mountedTerminals++ === 0) {
+      previousKeyboardMode = this.getUIContext().getKeyboardAvoidMode();
+      this.getUIContext().setKeyboardAvoidMode(UIKeyboardAvoidMode.NONE);
+    }
     const context = this.context;
     if (context) window.getLastWindow(context).then((win: window.Window) => {
       if (!this.active) return;
@@ -224,9 +237,10 @@ export struct TerminalView {
   aboutToDisappear(): void {
     this.active = false;
     this.win?.off('keyboardHeightChange', this.keyboardChanged);
-    this.getUIContext().setKeyboardAvoidMode(this.previousKeyboardMode);
+    if (--mountedTerminals === 0) this.getUIContext().setKeyboardAvoidMode(previousKeyboardMode);
     if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
     this.clearSelection();
+    this.agent?.close();
     this.session?.close();
     if (this.handle !== 0) { term.destroy(this.handle); this.handle = 0; }
   }
@@ -274,7 +288,45 @@ export struct TerminalView {
     this.session?.write("cd '" + cwd.replace(/'/g, "'\\''") + "'\n");
   }
 
+  private createScreen(): void {
+    this.handle = term.create(this.cols, this.rows) as number;
+    if (this.handle === 0) throw new Error('libghostty-vt 初始化失败');
+    this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
+  }
+
+  private applyAgentFrame(frame: AgentTerminalFrame): void {
+    if (!this.active) return;
+    if (!this.handle) {
+      this.cols = frame.cols;
+      this.rows = frame.rows;
+      this.createScreen();
+    } else if (frame.cols !== this.hostCols || frame.rows !== this.hostRows) {
+      this.resizeGrid(frame.cols, frame.rows);
+    }
+    this.hostCols = frame.cols;
+    this.hostRows = frame.rows;
+    if (frame.data) {
+      term.input(this.handle, this.encoder.encodeInto(frame.data));
+      // DSH 持有 PTY。只把用户的操作作为 typed 输入，不能因回放快照或查询光标而接管。
+      term.readOutput(this.handle);
+    }
+    if (frame.initializing) return;
+    if (!this.agentWritable && frame.writable) {
+      this.requestedCols = frame.cols;
+      this.requestedRows = frame.rows;
+    }
+    this.agentWritable = frame.writable;
+    this.status = '';
+    this.ready = true;
+    this.dirty = true;
+  }
+
   private async start(): Promise<void> {
+    if (this.agent) {
+      this.status = '正在连接终端';
+      this.agent.start((frame: AgentTerminalFrame) => this.applyAgentFrame(frame));
+      return;
+    }
     const context = this.context;
     if (!context) { this.exited = true; this.status = '没有应用上下文'; return; }
     const runtime = this.runtime;
@@ -288,10 +340,8 @@ export struct TerminalView {
       if (this.root === '') { this.exited = true; this.status = '运行时目录为空'; return; }
       this.status = '正在启动 bash';
       hilog.info(0, 'DSH_TERM', 'create screen');
-      this.handle = term.create(this.cols, this.rows) as number;
+      this.createScreen();
       hilog.info(0, 'DSH_TERM', 'screen created: %{public}s', this.handle.toString());
-      if (this.handle === 0) { this.exited = true; this.status = 'libghostty-vt 初始化失败'; return; }
-      this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
       hilog.info(0, 'DSH_TERM', 'start bash');
       const env: Record<string, string> = {};
       const baseEnv = runtime.environment;
@@ -375,6 +425,16 @@ export struct TerminalView {
     };
   }
 
+  private resizeGrid(cols: number, rows: number): void {
+    if (cols === this.cols && rows === this.rows) return;
+    this.clearSelection();
+    this.cols = cols;
+    this.rows = rows;
+    term.resize(this.handle, cols, rows);
+    this.sbOffset = 0;
+    this.screenBuf = new ArrayBuffer(cols * rows * CELL_BYTES);
+  }
+
   private draw(): void {
     if (this.handle === 0) return;
     // The canvas is the authority on the usable area. Resizing it is reported
@@ -395,19 +455,20 @@ export struct TerminalView {
     this.ctx.textBaseline = 'alphabetic';
     this.cellW = Math.max(1, this.ctx.measureText('M').width);
     this.cellH = Math.round(FONT_SIZE * 1.35);
-    const visibleRows = Math.max(1, Math.floor(height / this.cellH));
-    const visibleCols = Math.max(2, Math.floor(width / this.cellW));
+    const visibleRows = Math.min(1024, Math.max(1, Math.floor(height / this.cellH)));
+    const visibleCols = Math.min(1024, Math.max(2, Math.floor(width / this.cellW)));
 
     if (visibleCols !== this.cols || visibleRows !== this.rows) {
-      this.clearSelection();
-      this.cols = visibleCols;
-      this.rows = visibleRows;
+      this.resizeGrid(visibleCols, visibleRows);
       hilog.info(0, 'DSH_TERM', 'resize view %{public}s x %{public}s -> %{public}d x %{public}d',
         this.viewW.toString(), this.viewH.toString(), this.cols, this.rows);
-      term.resize(this.handle, this.cols, this.rows);
       this.session?.resize(this.cols, this.rows);
-      this.sbOffset = 0;
-      this.screenBuf = new ArrayBuffer(this.cols * this.rows * CELL_BYTES);
+    }
+    if (this.agent && this.agentWritable && this.visible &&
+      (this.requestedCols !== this.cols || this.requestedRows !== this.rows)) {
+      this.agent.resize(this.cols, this.rows);
+      this.requestedCols = this.cols;
+      this.requestedRows = this.rows;
     }
 
     // 隐藏时继续处理 PTY 输入和尺寸变化，重新显示后再取最新画面。
@@ -473,16 +534,18 @@ export struct TerminalView {
 
   private send(text: string): void {
     if (!this.visible || !this.active || this.exited || !text) return;
+    if (this.agent && !this.agentWritable) return;
     this.clearSelection();
     this.sbOffset = 0;
-    this.session?.write(text);
+    if (this.agent) this.agent.write(text);
+    else this.session?.write(text);
     this.dirty = true;
   }
 
   private openKeyboard(): void {
-    if (this.exited || !this.visible) return;
+    if (this.exited || !this.visible || (this.agent && !this.agentWritable)) return;
     if (!this.inputFocused) {
-      this.getUIContext().getFocusController().requestFocus('term-input');
+      this.getUIContext().getFocusController().requestFocus(this.agent ? this.agent.key : 'term-input');
     } else if (this.keyboardHeight === 0) {
       inputMethod.getController().showTextInput().catch(() => {});
     }
@@ -677,10 +740,10 @@ export struct TerminalView {
         Stack() {
           // 仅用空格作为退格锚点，拦截编辑操作，不保存命令或密码。
           TextInput({ text: ' ' })
-            .id('term-input')
+            .id(this.agent ? this.agent.key : 'term-input')
             .width(1).height(1).opacity(0)
             .hitTestBehavior(HitTestMode.None)
-            .focusable(this.visible && !this.exited)
+            .focusable(this.visible && !this.exited && (!this.agent || this.agentWritable))
             .enablePreviewText(false)
             .enableAutoFill(false)
             .onFocus(() => { this.inputFocused = true; })
@@ -771,6 +834,7 @@ export struct TerminalView {
               this.keyButton('Ctrl-D', '\u0004')
               this.keyButton('Ctrl-Z', '\u001a')
               Button('键盘')
+                .enabled(!this.agent || this.agentWritable)
                 .focusOnTouch(false)
                 .fontSize(12)
                 .height(30)
@@ -836,6 +900,7 @@ export struct TerminalView {
   @Builder
   keyButton(label: string, seq: string) {
     Button(label)
+      .enabled(!this.agent || this.agentWritable)
       .focusOnTouch(false)
       .fontSize(12)
       .height(30)
