@@ -285,7 +285,7 @@ test('build scripts enforce compiler path-prefix mapping, normalized TARs, neutr
     'native/iec/CMakeLists.txt',
     'native/iec/platform/ohos/har/src/main/cpp/CMakeLists.txt',
     'native/iec/scripts/lib/common.sh',
-    'native/iec/scripts/env.sh.example',
+    'native/iec/scripts/lib/ohos-toolchain.sh',
     'scripts/configure-libreoffice-ohos.sh',
     'scripts/build-libreoffice-ohos-helper.sh',
     'native/libreoffice/prepare-toolchain.sh',

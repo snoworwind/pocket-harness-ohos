@@ -47,7 +47,7 @@ bash scripts/build-all-native-linux.sh --only-step sync-libs
 bash scripts/build-all-native-linux.sh --only-step pack
 ```
 
-**OpenSSH**　在新的隔离 Docker 容器中用同一版 OHOS SDK 准备 `build_zlib.sh` 和 `build_openssl.sh` 的静态库，再执行 `bash native/iec/scripts/optional/build_openssh.sh`。七个客户端工具共用 `libopenssh.so`，各自保留独立的入口与清理函数。未打包 PKCS#11、FIDO 辅助程序和 SSH 服务端。首次从旧版迁移时，`env.sh.example` 的变化也会更新 QEMU 源码指纹，须按上文在独立容器中重建 QEMU，然后依次执行 `sync-libs` 和 `pack`。同步打包结果时一并移除旧的 `libdropbear.so` 和 `libsftpcmd.so`。
+**OpenSSH**　在新的隔离 Docker 容器中用同一版 OHOS SDK 准备 `build_zlib.sh` 和 `build_openssl.sh` 的静态库，再执行 `bash native/iec/scripts/optional/build_openssh.sh`。七个客户端工具共用 `libopenssh.so`，各自保留独立的入口与清理函数。未打包 PKCS#11、FIDO 辅助程序和 SSH 服务端。用 `bash scripts/check-linuxuser.sh <libqemu-aarch64.so 路径> readelf` 核对 QEMU。旧指纹迁移时需在独立容器中重建一次，之后仅调整 OpenSSH 等无关配置可复用已通过校验的 QEMU。再依次执行 `sync-libs` 和 `pack`。同步打包结果时一并移除旧的 `libdropbear.so` 和 `libsftpcmd.so`。
 
 **测试或更新解释器**：在 WSL 全新隔离的 Ubuntu 24.04 Docker 容器内，用 `bash native/iec/scripts/optional/build_wasm.sh --host-test` 编译并运行宿主测试（需 C 编译器、CMake、patch、curl、Python 3 和 wabt）。指定 Linux 版 `OHOS_SDK` 后，不加 `--host-test` 交叉编译。仅在其余 Wasm 产物已匹配时，才可单独复制 `native/iec/platform/ohos/har/libs/arm64-v8a/libwasmcmd.so` 到 `entry/libs/arm64-v8a/`；`node scripts/runtime-manifest.mjs check` 只校验清单与归档，不能检查原生 ABI。
 

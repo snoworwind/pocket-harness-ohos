@@ -225,10 +225,13 @@ esac
 
 stage_key() {
   local name=$1 fn=$2
+  local -a recipe=("$fn")
+  # QEMU's Docker build uses its own toolchain environment.
+  if [[ "$name" != linuxuser ]]; then recipe+=(export_build_env); fi
   case "$name" in
     iec-tests|node|addons|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser|sync-libs|pack)
       NATIVE_ROOT="$NATIVE_ROOT" OHOS_SDK="$OHOS_SDK" LO_WORK="$LO_WORK" \
-        python3 "$PROJECT/scripts/native-build-key.py" "$name" "$(declare -f "$fn" export_build_env)"
+        python3 "$PROJECT/scripts/native-build-key.py" "$name" "$(declare -f "${recipe[@]}")"
       ;;
     *) echo legacy ;;
   esac
@@ -849,13 +852,13 @@ step_rust_tools() {
 }
 
 step_linuxuser() {
-  export_build_env
   local dest="$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/libqemu-aarch64.so"
   local lib="${LINUXUSER_PREBUILT:-}" out
   if [[ -z "$lib" ]]; then
     command -v docker >/dev/null || die "请在外层运行 build_linuxuser.sh 并通过 LINUXUSER_PREBUILT 传入 libqemu-aarch64.so，详见 docs/BUILD.md"
     out=$(mktemp -d "$NATIVE_ROOT/linuxuser.XXXXXXXX")
-    run_logged build-linuxuser env LINUXUSER_OUT="$out" LINUXUSER_TEST_ALPINE="${LINUXUSER_TEST_ALPINE:-0}" \
+    run_logged build-linuxuser env OHOS_SDK="$OHOS_SDK" JOBS="$JOBS" \
+      LINUXUSER_OUT="$out" LINUXUSER_TEST_ALPINE="${LINUXUSER_TEST_ALPINE:-0}" \
       bash "$PROJECT/native/iec/scripts/optional/build_linuxuser.sh" || die "QEMU 隔离构建失败"
     lib="$out/libqemu-aarch64.so"
   fi

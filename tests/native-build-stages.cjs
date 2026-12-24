@@ -63,7 +63,11 @@ test('native resume invalidates stale products and honors explicit Alpine tests'
   run();
   write(libs + 'libqemu-aarch64.so', 'stale');
   run();
-  run({ CFLAGS: '-O1' });
+  write('native/iec/scripts/env.sh.example', 'IEC_OPENSSL_VER=unrelated\n');
+  run({ CFLAGS: '-O1', PY_VER: 'unrelated' });
+  assert.equal(fs.readFileSync(join(dir, 'calls'), 'utf8'), '0\n1\n0\n0\n');
+  write('sdk/native/oh-uni-package.json', '{"version":"new-sdk"}');
+  run();
   const prebuilt = { LINUXUSER_PREBUILT: join(dir, 'prebuilt') };
   write('prebuilt', 'one');
   run(prebuilt);

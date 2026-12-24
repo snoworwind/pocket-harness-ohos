@@ -48,15 +48,19 @@ def dependencies(*names):
 field(stage)
 field(recipe)
 add(Path(__file__))
-for var in ("OHOS_SDK", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "IEC_PREFIX_MAP_FLAGS",
-            "CLANG", "CLANGXX", "LIBCXX22_INCLUDE", "PY_VER", "PY_RECONFIGURE",
-            "BASH_TARBALL_SHA256", "TOYBOX_COMMIT", "TOYBOX_CC", "LIBARCHIVE_SHARED",
-            "GO_TOOLCHAIN_VERSION", "GOFLAGS", "RUSTFLAGS", "CGO_CFLAGS", "CGO_LDFLAGS"):
-    field((var, os.getenv(var)))
+# The isolated linuxuser build receives the SDK and explicit build inputs.
+# Host compiler overrides and command-specific defaults never enter Docker.
+if stage != "linuxuser":
+    for var in ("OHOS_SDK", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "IEC_PREFIX_MAP_FLAGS",
+                "CLANG", "CLANGXX", "LIBCXX22_INCLUDE", "PY_VER", "PY_RECONFIGURE",
+                "BASH_TARBALL_SHA256", "TOYBOX_COMMIT", "TOYBOX_CC", "LIBARCHIVE_SHARED",
+                "GO_TOOLCHAIN_VERSION", "GOFLAGS", "RUSTFLAGS", "CGO_CFLAGS", "CGO_LDFLAGS"):
+        field((var, os.getenv(var)))
+    files(iec, "scripts/env.sh scripts/env.sh.example scripts/lib/ohos-toolchain.sh "
+               "scripts/lib/node-version.sh scripts/lib/common.sh")
 sdk = Path(os.environ["OHOS_SDK"]) / "native"
 add(sdk / "oh-uni-package.json")
 add(sdk / "sdk-pkg.json")
-files(iec, "scripts/env.sh scripts/env.sh.example scripts/lib/node-version.sh scripts/lib/common.sh")
 
 if stage in ("linuxuser", "sync-libs", "pack"):
     # --from-step can bypass linuxuser. Never skip validation after a patch change.

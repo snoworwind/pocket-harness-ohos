@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 hash=(sha256sum)
 if ! command -v sha256sum >/dev/null; then hash=(shasum -a 256); fi
 {
-    for file in scripts/lib/linuxuser-{id,source}.sh scripts/env.sh.example \
+    for file in scripts/lib/linuxuser-{id,source}.sh scripts/lib/ohos-toolchain.sh \
         scripts/optional/linuxuser/{sources.sh,deps.sh,build.sh,qemu.patch,iec_*.[ch]} \
         common/{*.h,rpc.c,sock_client.c} fs/*.[ch] exec/shim.c; do
         printf '%s\0' "$file"

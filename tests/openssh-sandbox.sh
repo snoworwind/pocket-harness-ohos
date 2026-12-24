@@ -41,14 +41,15 @@ int fchmod(int fd, mode_t mode) {
 /* IEC leaves safe placeholders at host fd numbers. Mimic an inherited
  * runtime callback reusing those numbers after ssh forks. A separate
  * inherited pipe must still be discarded, even though it is CLOEXEC. */
-static int slots[3], extra[2], failure, listener = -1;
+static int slots[3], extra[2], failure;
+enum role { LOG, LISTENER, TRANSPORT, NROLES };
+static int target[NROLES], spare[NROLES];
 static struct stat original;
 static void child(void) {
     struct stat st;
     int sv[2];
     if (failure == 1) _exit(86);
     if (failure == 2) kill(getpid(), SIGKILL);
-    if (listener != -1) close(listener);
     if (!fstat(extra[0], &st) && st.st_dev == original.st_dev &&
         st.st_ino == original.st_ino) _exit(87);
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) _exit(88);
@@ -56,16 +57,47 @@ static void child(void) {
      * the first and third can become the log and listener instead. */
     if (dup2(sv[0], slots[0]) == -1 || dup2(sv[0], slots[2]) == -1) _exit(89);
     close(sv[0]);
-}
-static void find_listener(void) {
-    if (failure != 3) return;
-    for (int fd = 3; fd < 1024; fd++) {
-        int listening;
-        socklen_t len = sizeof(listening);
-        if (!getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) &&
-            listening) { listener = fd; return; }
+    /* Also clobber active fds outside the inherited placeholder set.
+     * Use a different kernel object, even for the log; writes to the
+     * damaged log must not be needed to diagnose a failed recovery. */
+    if (failure == 3) close(target[LISTENER]);
+    if ((failure == 4 || failure == 6) && dup2(sv[1], target[TRANSPORT]) == -1)
+        _exit(93);
+    if ((failure == 5 || failure == 6) && dup2(sv[1], target[LOG]) == -1)
+        _exit(94);
+    if (failure == 6) close(target[LISTENER]);
+    if (failure == 7 || failure == 8) {
+        int role = failure == 7 ? LOG : LISTENER;
+        if (dup2(sv[1], target[role]) == -1 ||
+            dup2(sv[1], spare[role]) == -1) _exit(95);
     }
-    _exit(92);
+    close(sv[1]);
+}
+static void find_targets(void) {
+    if (failure < 3) return;
+    for (int fd = 3; fd < 1100; fd++) {
+        struct stat st;
+        int listening, role;
+        socklen_t len = sizeof(listening);
+        if (fstat(fd, &st)) continue;
+        if (S_ISREG(st.st_mode) && (fcntl(fd, F_GETFL) & O_APPEND))
+            role = LOG;
+        else if (!getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len)) {
+            struct sockaddr_storage addr;
+            len = sizeof(addr);
+            if (getsockname(fd, (struct sockaddr *)&addr, &len)) continue;
+            if (listening && addr.ss_family == AF_UNIX) role = LISTENER;
+            else if (!listening && addr.ss_family == AF_INET) role = TRANSPORT;
+            else continue;
+        } else continue;
+        if (!target[role]) target[role] = fd;
+        else spare[role] = fd;
+    }
+    if (!target[LISTENER] || !target[TRANSPORT] ||
+        ((failure == 5 || failure == 6 || failure == 7) && !target[LOG]))
+        _exit(92);
+    if ((failure == 7 && !spare[LOG]) || (failure == 8 && !spare[LISTENER]))
+        _exit(96);
 }
 __attribute__((constructor)) static void setup(void) {
     if (!getenv("TEST_IEC_FORK")) return;
@@ -75,7 +107,7 @@ __attribute__((constructor)) static void setup(void) {
         if (slots[i] < 3) _exit(90);
     }
     if (pipe2(extra, O_CLOEXEC) || fstat(extra[0], &original) ||
-        pthread_atfork(find_listener, NULL, child)) _exit(91);
+        pthread_atfork(find_targets, NULL, child)) _exit(91);
 }
 C
 sandbox() { LD_PRELOAD="$work/ohos.so" "$@"; }
@@ -130,7 +162,8 @@ if [[ -n ${2:-} ]]; then
     echo "Both failures reproduced on baseline"
 fi
 
-ssh_test() { timeout 6 env LD_PRELOAD="$work/ohos.so" "$bin/ssh" "${opts[@]}" "$@"; }
+# Keep the client in the foreground process group when stdin is a PTY.
+ssh_test() { timeout --foreground -k 2 6 env LD_PRELOAD="$work/ohos.so" "$bin/ssh" "${opts[@]}" "$@"; }
 # A pre-existing regular file must survive auto-mode's stale-socket check.
 printf keep > "$sock"
 ssh_test -oControlMaster=auto "$host" true 2>"$work/collision.log"
@@ -142,7 +175,16 @@ for i in {1..100}; do [[ -S $sock ]] && break; sleep .05; done
 [[ -S $sock ]] || { cat "$work/master.log"; exit 1; }
 ssh_test -O check "$host"
 # Force direct reconnections to fail. Two commands must share the same TCP tuple.
-reuse() { ssh_test -oProxyCommand=false "$host" 'echo "$SSH_CONNECTION"'; }
+reuse() { ssh_test -oProxyCommand=false -oIdentityAgent=none -T -n "$host" 'echo "$SSH_CONNECTION"'; }
+check_background() {
+    local first
+    ssh_test -O check "$host"
+    first=$(reuse)
+    [[ -n $first && $(reuse) == "$first" ]]
+    ssh_test -O exit "$host"
+    for i in {1..100}; do [[ ! -e $sock ]] && break; sleep .02; done
+    [[ ! -e $sock ]]
+}
 first=$(reuse)
 [[ -n $first && $(reuse) == "$first" ]]
 inode=$(stat -c %i "$sock")
@@ -171,15 +213,10 @@ for log in stderr file; do
             extra+=(-oIdentityAgent=none)
         fi
         TEST_IEC_FORK=1 ssh_test -MNf "${extra[@]}" "$host" </dev/null >/dev/null
-        ssh_test -O check "$host"
         [[ $(ssh_test -oProxyCommand=false "$host" 'id -un') == root ]]
         [[ $(ssh_test -vvv -E "$work/client.log" -oProxyCommand=false -T -n "$host" \
             'printf "mux-probe-ok\n"') == mux-probe-ok ]]
-        first=$(reuse)
-        [[ -n $first && $(reuse) == "$first" ]]
-        ssh_test -O exit "$host"
-        for i in {1..100}; do [[ ! -e $sock ]] && break; sleep .02; done
-        [[ ! -e $sock ]]
+        check_background
         if [[ $log == file ]]; then
             grep -q 'Offering public key: .* agent' "$work/$label.log"
             grep -q 'child pid .* ready:' "$work/$label.log"
@@ -190,7 +227,28 @@ for log in stderr file; do
     done
 done
 
-for failure in 1 2 3; do
+# A successful startup must mean the original connection actually works.
+for failure in 3 4 5 6; do
+    log=$work/recover-$failure.log
+    persist=45s
+    if [[ $failure == 5 ]]; then persist=no; fi
+    TEST_IEC_FORK=1 TEST_FAILURE=$failure ssh_test -MNf -vvv -E "$log" \
+        -oControlPersist="$persist" "$host" </dev/null >/dev/null
+    check_background
+    grep -q 'Entering interactive session' "$log"
+done
+grep -Eq 'listener fd [0-9]+ changed during fork: parent fstat=0 .*child fstat=-1 errno=9 .*restored' "$work/recover-3.log"
+grep -Eq 'transport-in/out fd [0-9]+ changed during fork: .*child fstat=0 errno=0 .*restored' "$work/recover-4.log"
+grep -Eq 'log fd [0-9]+ changed during fork: .*child fstat=0 errno=0 .*restored' "$work/recover-5.log"
+[[ $(grep -c 'changed during fork: .*restored' "$work/recover-6.log") == 3 ]]
+echo "Closed listener, replaced transport and log recovered; repeated reuse passed"
+
+# No -E or debug mode: the transport may now occupy the first free fd.
+# Also cover systems where high-numbered duplicates are unavailable.
+(ulimit -Sn 256; TEST_IEC_FORK=1 TEST_FAILURE=4 ssh_test -MNf -oControlPersist=45s "$host")
+check_background
+
+for failure in 1 2 7 8; do
     rc=0
     TEST_IEC_FORK=1 TEST_FAILURE=$failure ssh_test -MNf -vvv \
         -E "$work/failure-$failure.log" "$host" || rc=$?
@@ -198,5 +256,6 @@ for failure in 1 2 3; do
 done
 grep -q 'exited with status 86' "$work/failure-1.log"
 grep -q 'killed by signal 9' "$work/failure-2.log"
-grep -q 'changed during fork' "$work/failure-3.log"
-echo "Early child exit, signal and listener loss reported, failed listener removed"
+grep -Eq 'log fd [0-9]+ changed during fork: .*child fstat=0 .*restore_errno=[1-9]' "$work/failure-7.log"
+grep -Eq 'listener fd [0-9]+ changed during fork: .*child fstat=0 .*restore_errno=[1-9]' "$work/failure-8.log"
+echo "Early exit, signal and double loss reported by parent; failed listener removed"

@@ -165,32 +165,143 @@
 +		}
 +		closefrom(limit);
 +	}
-@@ -1889,0 +1913,92 @@
-+/* IEC runs ssh inside a fork of the app. Detach a sessionless master
-+ * once, like ssh-agent, and report success only after the fork callbacks
-+ * and stdio redirection. A local mux listener alone cannot prove that the
-+ * authenticated transport or the -E log survived the fork. */
+@@ -1889,0 +1913,217 @@
++/* The OHOS fs shim can apply permission sidecars. Inspect the kernel
++ * object directly, as for private keys in authfile.c. */
++#ifdef __OHOS__
++extern int __real_fstat(int, struct stat *);
++#define mux_fstat __real_fstat
++#else
++#define mux_fstat fstat
++#endif
++
++struct mux_fd {
++	const char *role;
++	int fd, spare, flags;
++	struct stat before;
++};
++
++struct mux_change {
++	int changed, stat_errno, restore_errno;
++	dev_t dev;
++	ino_t ino;
++};
++
++/* Keep temporary copies outside IEC's low placeholder range when possible.
++ * A low RLIMIT_NOFILE still permits recovery using any free descriptor. */
++static int
++mux_dup(int fd)
++{
++	int copy;
++
++	copy = fcntl(fd, F_DUPFD_CLOEXEC, 1024);
++	if (copy == -1 && (errno == EINVAL || errno == EMFILE))
++		copy = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
++	if (copy == -1)
++		fatal_f("dup fd %d: %s", fd, strerror(errno));
++	return copy;
++}
++
++static int
++mux_same_fd(int fd, const struct stat *before, struct stat *st)
++{
++	if (mux_fstat(fd, st) == -1)
++		return -1;
++	if (st->st_dev != before->st_dev || st->st_ino != before->st_ino) {
++		errno = ESTALE;
++		return 0;
++	}
++	return 1;
++}
++
++/* Never reopen a pathname or reconnect. Only restore a verified duplicate
++ * of the original open file description, including its descriptor flags. */
++static int
++mux_restore_fd(const struct mux_fd *f, struct mux_change *change)
++{
++	struct stat st;
++	int match = mux_same_fd(f->fd, &f->before, &st);
++
++	if (match == 1)
++		return 0;
++	change->changed = 1;
++	if (match == -1) {
++		change->stat_errno = errno;
++		if (errno != EBADF)
++			goto fail;
++	} else {
++		change->dev = st.st_dev;
++		change->ino = st.st_ino;
++	}
++	if (mux_same_fd(f->spare, &f->before, &st) != 1 ||
++	    dup3(f->spare, f->fd, (f->flags & FD_CLOEXEC) ? O_CLOEXEC : 0) == -1 ||
++	    mux_same_fd(f->fd, &f->before, &st) != 1)
++		goto fail;
++	return 0;
++ fail:
++	change->restore_errno = errno;
++	return -1;
++}
++
++static void
++mux_report_fd(const struct mux_fd *f, const struct mux_change *c)
++{
++	do_log2(c->restore_errno ? SYSLOG_LEVEL_ERROR : SYSLOG_LEVEL_DEBUG1,
++	    "background_mux_master: %s fd %d changed during fork: "
++	    "parent fstat=0 dev=%llu ino=%llu child fstat=%d errno=%d "
++	    "dev=%llu ino=%llu spare=%d restore_errno=%d (%s)",
++	    f->role, f->fd, (unsigned long long)f->before.st_dev,
++	    (unsigned long long)f->before.st_ino, c->stat_errno ? -1 : 0,
++	    c->stat_errno, (unsigned long long)c->dev, (unsigned long long)c->ino,
++	    f->spare, c->restore_errno,
++	    c->restore_errno ? strerror(c->restore_errno) : "restored");
++}
++
++/* Detach once. A listening socket alone does not prove that the
++ * authenticated transport and the -E log survived app fork callbacks. */
 +static void
 +background_mux_master(struct ssh *ssh)
 +{
-+	int fds[] = { log_stderr_fileno(), muxserver_sock,
-+	    ssh_packet_get_connection_in(ssh), ssh_packet_get_connection_out(ssh) };
-+	struct stat before[sizeof(fds) / sizeof(fds[0])], after;
-+	int ready[2], status, timeout, saved;
++	struct mux_fd fds[] = {
++		{ .role = "log", .fd = log_stderr_fileno() },
++		{ .role = "listener", .fd = muxserver_sock },
++		{ .role = "transport-in", .fd = ssh_packet_get_connection_in(ssh) },
++		{ .role = "transport-out", .fd = ssh_packet_get_connection_out(ssh) }
++	};
++	struct {
++		int ready;
++		struct mux_change fd[sizeof(fds) / sizeof(fds[0])];
++	} report = { 0 };
++	struct stat pipe_st, st;
++	size_t count = sizeof(fds) / sizeof(fds[0]), i;
++	int ready[2], status, timeout, saved, pipefd[2];
 +	sigset_t block, prev;
 +	pid_t pid, waited;
-+	size_t i;
-+	char ok;
 +	ssize_t n;
 +
++	_Static_assert(sizeof(report) <= PIPE_BUF, "mux report must be atomic");
 +	debug3_f("parent pid %ld: log %d listener %d transport %d/%d",
-+	    (long)getpid(), fds[0], fds[1], fds[2], fds[3]);
-+	for (i = 0; i < sizeof(fds) / sizeof(fds[0]); i++) {
-+		if (fstat(fds[i], &before[i]) == -1)
-+			fatal_f("fstat fd %d: %s", fds[i], strerror(errno));
++	    (long)getpid(), fds[0].fd, fds[1].fd, fds[2].fd, fds[3].fd);
++	if (fds[2].fd == fds[3].fd) {
++		fds[2].role = "transport-in/out";
++		count--;
 +	}
-+	if (pipe2(ready, O_CLOEXEC) == -1)
++	for (i = 0; i < count; i++) {
++		if (mux_fstat(fds[i].fd, &fds[i].before) == -1)
++			fatal_f("%s fd %d parent fstat=-1 errno=%d",
++			    fds[i].role, fds[i].fd, errno);
++		if ((fds[i].flags = fcntl(fds[i].fd, F_GETFD, NULL)) == -1)
++			fatal_f("%s F_GETFD: %s", fds[i].role, strerror(errno));
++		fds[i].spare = mux_dup(fds[i].fd);
++	}
++	if (pipe2(pipefd, O_CLOEXEC) == -1)
 +		fatal_f("pipe: %s", strerror(errno));
++	for (i = 0; i < 2; i++) {
++		ready[i] = mux_dup(pipefd[i]);
++		close(pipefd[i]);
++	}
++	if (mux_fstat(ready[1], &pipe_st) == -1)
++		fatal_f("startup pipe fstat: %s", strerror(errno));
 +	/* Keep main_sigchld_handler from consuming a startup failure. */
 +	sigemptyset(&block);
 +	sigaddset(&block, SIGCHLD);
@@ -209,15 +320,23 @@
 +			fatal_f("child %ld: %s", (long)pid, strerror(saved));
 +		}
 +		do {
-+			n = read(ready[0], &ok, 1);
++			n = read(ready[0], &report, sizeof(report));
 +		} while (n == -1 && errno == EINTR);
-+		if (n == 1 && ok == 1)
-+			_exit(0);
++		/* The child's log itself may have been replaced. Only the
++		 * parent can safely report the original and observed identities. */
++		if (n == sizeof(report)) {
++			for (i = 0; i < count; i++) {
++				if (report.fd[i].changed)
++					mux_report_fd(&fds[i], &report.fd[i]);
++			}
++			if (report.ready == 1)
++				_exit(0);
++		}
 +		if (n == -1)
 +			error_f("read from child %ld: %s", (long)pid, strerror(errno));
 +		/* EOF may precede waitpid readiness. Abort a child that lost
 +		 * the pipe without exiting, then collect its actual status. */
-+		if (kill(pid, SIGKILL) == -1 && errno != ESRCH)
++		if (n != sizeof(report) && kill(pid, SIGKILL) == -1 && errno != ESRCH)
 +			fatal_f("stop child %ld: %s", (long)pid, strerror(errno));
 +		do {
 +			waited = waitpid(pid, &status, 0);
@@ -230,56 +349,62 @@
 +			    (long)pid, WEXITSTATUS(status));
 +		fatal_f("child %ld lost startup pipe", (long)pid);
 +	}
-+	close(ready[0]);
++	if (mux_same_fd(ready[0], &pipe_st, &st) == 1)
++		close(ready[0]);
++	for (i = 0; i < count; i++) {
++		if (mux_restore_fd(&fds[i], &report.fd[i]) == -1)
++			goto notify;
++		/* A callback may have repurposed an unused spare too. */
++		if (mux_same_fd(fds[i].spare, &fds[i].before, &st) == 1)
++			close(fds[i].spare);
++	}
 +	if (sigprocmask(SIG_SETMASK, &prev, NULL) == -1 || setsid() == -1) {
 +		error_f("detach: %s", strerror(errno));
-+		_exit(255);
-+	}
-+	for (i = 0; i < sizeof(fds) / sizeof(fds[0]); i++) {
-+		if (fstat(fds[i], &after) == -1 ||
-+		    before[i].st_dev != after.st_dev ||
-+		    before[i].st_ino != after.st_ino) {
-+			if (i != 0)
-+				error_f("fd %d changed during fork", fds[i]);
-+			_exit(255);
-+		}
++		goto notify;
 +	}
 +	if (stdfd_devnull(1, 1, !(log_is_on_stderr() && debug_flag)) == -1) {
 +		error_f("stdfd_devnull: %s", strerror(errno));
-+		_exit(255);
++		goto notify;
 +	}
 +	debug3_f("child pid %ld ready: log %d listener %d transport %d/%d",
-+	    (long)getpid(), fds[0], fds[1], fds[2], fds[3]);
++	    (long)getpid(), fds[0].fd, fds[1].fd, fds[2].fd, fds[3].fd);
++	report.ready = 1;
++ notify:
++	/* One atomic pipe write. Failure must not log via an unverified fd. */
++	if (mux_same_fd(ready[1], &pipe_st, &st) != 1)
++		_exit(255);
 +	do {
-+		n = write(ready[1], "\1", 1);
++		n = write(ready[1], &report, sizeof(report));
 +	} while (n == -1 && errno == EINTR);
-+	if (n != 1)
++	if (!report.ready)
++		_exit(255);
++	if (n != sizeof(report))
 +		cleanup_exit(255);
 +	close(ready[1]);
 +}
 +
-@@ -1892 +2007 @@
+@@ -1892 +2132 @@
 -fork_postauth(void)
 +fork_postauth(struct ssh *ssh)
-@@ -1897,0 +2013,5 @@
+@@ -1897,0 +2138,5 @@
 +	if (muxserver_sock != -1 && !need_controlpersist_detach &&
 +	    options.session_type == SESSION_TYPE_NONE) {
 +		background_mux_master(ssh);
 +		return;
 +	}
-@@ -1905 +2025 @@
+@@ -1905 +2150 @@
 -forwarding_success(void)
 +forwarding_success(struct ssh *ssh)
-@@ -1912 +2032 @@
+@@ -1912 +2157 @@
 -			fork_postauth();
 +			fork_postauth(ssh);
-@@ -1989 +2109 @@
+@@ -1989 +2234 @@
 -	forwarding_success();
 +	forwarding_success(ssh);
-@@ -2016 +2136 @@
+@@ -2016 +2261 @@
 -	forwarding_success();
 +	forwarding_success(ssh);
-@@ -2346 +2466 @@
+@@ -2346 +2591 @@
 -			fork_postauth();
 +			fork_postauth(ssh);
 --- a/log.h

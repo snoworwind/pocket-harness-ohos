@@ -169,7 +169,7 @@ echo "$?"  # 0
 
 ## 2. 构建与打包
 
-[全量 ARM64 构建](BUILD.md)中的 `linuxuser` 阶段默认运行[隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)，将库安装到 `NATIVE_ROOT` 下的 ARM64 输入目录，随后由 `sync-libs` 和 `pack` 检查。仅更新 QEMU 时可从 `--from-step linuxuser` 续跑。库中嵌入的 SHA-256 指纹覆盖 QEMU 版本、构建脚本、补丁和 IEC 适配源码。预编译库和分阶段打包同样检查该指纹。旧库无指纹或指纹不符时应重新构建。指纹用于判断源码是否一致，不能验证发布者身份或 SDK 版本。
+[全量 ARM64 构建](BUILD.md)中的 `linuxuser` 阶段默认运行[隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)，将库安装到 `NATIVE_ROOT` 下的 ARM64 输入目录，随后由 `sync-libs` 和 `pack` 检查。仅更新 QEMU 时可从 `--from-step linuxuser` 续跑。库中嵌入的 SHA-256 指纹覆盖 QEMU 版本、构建脚本、补丁和 IEC 适配源码。QEMU 和其他原生库共用 [OHOS 工具链默认配置](../native/iec/scripts/lib/ohos-toolchain.sh)，指纹包含编译器、目标、sysroot 与路径映射的定义。隔离容器不读取通用的 `env.sh.example` 或宿主的 `env.sh`，调整其他命令的版本、下载地址和宿主编译参数不会触发 QEMU 重编。预编译库和分阶段打包同样检查该指纹。旧库无指纹或指纹不符时应重新构建。指纹用于判断源码是否一致，不能验证发布者身份或 SDK 版本。
 
 如果全量构建在无 Docker 的容器内运行，先在外层用同一 Linux 版 SDK 执行以下命令。将生成的 `libqemu-aarch64.so` 复制或只读挂载到全量构建容器内，并用 `LINUXUSER_PREBUILT` 指向容器内该文件。无需共享 Docker socket。
 

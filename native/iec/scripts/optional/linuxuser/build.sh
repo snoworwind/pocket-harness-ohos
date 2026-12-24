@@ -6,7 +6,8 @@ scripts=/repo/native/iec/scripts
 support=$scripts/optional/linuxuser
 export OHOS_SDK=/sdk
 export PIP_NO_INDEX=1
-source "$scripts/env.sh.example"
+export IEC_ROOT=/repo/native/iec PARENT=/repo/native
+source "$scripts/lib/ohos-toolchain.sh"
 set -u
 export QEMU_SRC=$(realpath /tmp/qemu)
 source "$scripts/lib/linuxuser-source.sh"

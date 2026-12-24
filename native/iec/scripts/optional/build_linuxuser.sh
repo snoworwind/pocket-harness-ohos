@@ -22,7 +22,7 @@ support=native/iec/scripts/optional/linuxuser
 tar -cf - native/iec/{CMakeLists.txt,main.cpp,common,compat,exec,fs,loader,logger,misc,tty} \
     native/iec/tools/{exec_session_selftest.cpp,embed_file.py} native/iec/assets/cacert.pem \
     native/iec/platform/ohos/har/src/main/cpp \
-    native/iec/scripts/{env.sh.example,lib/linuxuser-{source,id}.sh,test_linuxuser_host.sh,test_exec_session.sh} \
+    native/iec/scripts/{lib/ohos-toolchain.sh,lib/linuxuser-{source,id}.sh,test_linuxuser_host.sh,test_exec_session.sh} \
     "$support" tests/linux-user | docker exec -i "$container" bash -ec \
     'mkdir /repo; tar -C /repo -xf -; find /repo -type f -exec sed -i "s/\\r$//" {} +'
 if [[ -n ${QEMU_ARCHIVE:-} ]]; then

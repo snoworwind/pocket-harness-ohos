@@ -20,12 +20,20 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
   }
   const identity = 'native/iec/scripts/lib/linuxuser-id.sh';
   for (const file of [identity, 'native/iec/scripts/lib/linuxuser-source.sh',
-    'native/iec/scripts/env.sh.example', 'native/iec/scripts/optional/linuxuser',
+    'native/iec/scripts/lib/ohos-toolchain.sh', 'native/iec/scripts/optional/linuxuser',
     'native/iec/common', 'native/iec/fs', 'native/iec/exec/shim.c',
     'native/iec/scripts/lib/node-version.sh', 'scripts/check-linuxuser.sh', 'scripts/check-iec-libs.sh']) {
     fs.cpSync(join(root, file), join(dir, file), { recursive: true });
   }
-  const id = execFileSync('bash', [join(dir, identity)], { encoding: 'utf8' });
+  const fingerprint = () => execFileSync('bash', [join(dir, identity)], { encoding: 'utf8' });
+  const id = fingerprint();
+  write('native/iec/scripts/env.sh.example', 'IEC_OPENSSL_VER=unrelated:1\n');
+  assert.equal(fingerprint(), id);
+  const toolchain = 'native/iec/scripts/lib/ohos-toolchain.sh';
+  const defaults = fs.readFileSync(join(dir, toolchain), 'utf8');
+  write(toolchain, defaults.replace('aarch64-linux-ohos', 'different-target'));
+  assert.notEqual(fingerprint(), id);
+  write(toolchain, defaults);
   assert.match(id.trim(), /^IEC_LINUXUSER_SHA256=[0-9a-f]{64}$/);
   const pack = join(root, 'scripts/pack-native.sh');
   const engine = fs.readFileSync(pack, 'utf8').match(/^ENGINE_VERSION="([^"]+)"/m)[1];
