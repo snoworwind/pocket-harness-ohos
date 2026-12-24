@@ -1011,8 +1011,7 @@ export class NativeRuntime {
     } catch (error) { /* 清理失败只意味着旧插入行仍在 */ }
   }
   // 原生终端插件：随 HAP 以 rawfile 分发，启动时同步进 profile 的 node_modules，
-  // 并往 cordis.patch.yml 写一行插入。它只在浏览器侧注册右侧栏的终端 tab，
-  // 画面和会话都归壳层（见 plugins/dsh-harmony-terminal）。
+  // 交互式 Bash 归壳层。启用「持久终端」后，Web 插件可接管 DSH 的已有终端。
   private installTerminalPlugin(): void {
     const name = '@local/dsh-harmony-terminal';
     const profileDir = this.context.filesDir + '/harness-home/profiles/web';
@@ -1044,9 +1043,8 @@ export class NativeRuntime {
 
       const patchPath = profileDir + '/cordis.patch.yml';
       const row = "- insert:\n    - id: harmony-native-terminal\n      name: '" + name + "'\n";
-      // 自带的终端 tab 换成原生终端：上游那条只提供 Web 终端界面，它的 PTY 在
-      // 鸿蒙沙箱里起不来。行 id 取自 web-app bundle 的 cordis.patch.yml
-      // （ui-sidebar-terminal），按 package 名写是匹配不到的。
+      // 保持禁用上游交互界面，避免重复的 shell 入口和自动打开 Agent 标签。
+      // web-app 中独立的 terminal-controller 仍为 Agent 终端提供双向流。
       const upstreamName = '@deepseek-ai/dsh-client-ui-sidebar-terminal';
       const upstream = "- id: 'ui-sidebar-terminal'\n  disabled: true\n";
       const stale = "- id: '" + upstreamName + "'\n  disabled: true\n";
@@ -1066,6 +1064,12 @@ export class NativeRuntime {
       if (changed) {
         this.writeFileAtomic(patchPath, text);
       }
+      // DSH 通过 require.async 按需加载插件同目录的 client.*.js。复用引擎
+      // 自带的 CommonJS 终端解析器，快照和增量与 Host 使用相同的 VT 语义。
+      const parser = fs.readTextSync(this.root + '/engine/node_modules/@xterm/headless/lib-headless/xterm-headless.js');
+      const chunk = "window.__ModuleLoader__.load({id:'" + name +
+        "',chunk:'client.vt.js',factory:function(){const exports={};\n" + parser + "\nreturn exports;}});\n";
+      this.writeTextIfChanged(dest + '/client.vt.js', chunk);
     } catch (error) { /* 插件没装上只是没有侧栏终端入口 */ }
   }
   // browserAgent 默认为启用，harmony-native.json 可用 false 显式关闭。目录 mkdir 是唯一

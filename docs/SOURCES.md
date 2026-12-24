@@ -211,7 +211,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 
 | 包里文件 | 来源 | 说明 |
 | --- | --- | --- |
-| `official-engine.tar.gz` | `@deepseek-ai/dsh@0.3.0-rc.2`，npm 官方发布物 | 按 `scripts/engine-ship-files.txt` 裁剪并加入鸿蒙原生插件。执行引擎的宿主 Node 须满足 `^24.22.3` 或 `>=26.13.1`。已验证宿主 Node 26.15.0 下 `--jitless` 的 SDK / Web 配置分别为 126 / 341 项。目标 Node 另由 `native/iec/scripts/lib/node-version.sh` 指定。 |
+| `official-engine.tar.gz` | `@deepseek-ai/dsh@0.3.0-rc.5`，npm 官方发布物 | 按 `scripts/engine-ship-files.txt` 裁剪并加入鸿蒙原生插件。执行引擎的宿主 Node 须满足 `^24.22.3` 或 `>=26.13.1`。已验证宿主 Node 26.15.0 下 `--jitless` 的 SDK / Web 配置分别为 126 / 343 项。目标 Node 另由 `native/iec/scripts/lib/node-version.sh` 指定。 |
 | `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计时按上文规则比较整理后的 tar，缺源产物时跳过 |
 | `python-stdlib.tar` 内的 `pocket_wasm.py`（ARM64） | 本仓库 `native/wasm/python/`（MIT） | `build_python.sh` 安装纯 Python 绑定，以 `ctypes` 调用 `libwasmcmd.so`，没有另附原生扩展或 WAMR 副本，见 [WASM-PYTHON.md](WASM-PYTHON.md) |
 | `wasm-bridge.tar.zst`（ARM64） | 上述 `harmony_wasm.node`、本仓库的 `wasm-node.cjs`、组件命令与 jsco 0.2.0-preview.0（Apache-2.0 WITH LLVM-exception） | `native/wasm-component/stage.py` 校验 npm 归档，裁剪出仅接受字节的 `jsco.mjs`，移除 CLI、外部读取和动态宿主加载，修正 `wasmInstantiate`；上游 `LICENSE` 与 `THIRD-PARTY-NOTICES.TXT` 原样保留在 `harmony/component/`。见 [Node 兼容层](WASM-NODE.md) 和 [组件运行器](WASM-COMPONENT.md) |

@@ -12,7 +12,7 @@
 2. `regenerate-ship-list.sh` 合并两份导出。`ship-from-dump.mjs` 遍历依赖，按 `filter.mjs` 等规则选择随包文件。生成器按 `node_modules` 相对路径列出文件。
 3. `check-ship-list.mjs` 检查已登记包的文件完整性，成功后才替换有差异的清单。打包后再次对照完整树检查两份配置。
 
-应用 0.2.3.3 对应的打包前清单有 640 个顶层包、14,382 行路径。此统计不含后续单独加入的 pnpm 等内容。[DSH 0.3.0-rc.2 验证记录](../../docs/VALIDATION.md#dsh-rc2-validation)中 SDK / Web 配置分别为 126 / 341 项。清单行数与配置项数使用不同口径。
+应用 0.2.3.4 对应的打包前清单有 640 个顶层包、14,397 行路径。此统计不含后续单独加入的 pnpm 等内容。[DSH 0.3.0-rc.5 验证记录](../../docs/VALIDATION.md#dsh-rc5-validation)中 SDK / Web 配置分别为 126 / 343 项。清单行数与配置项数使用不同口径。
 
 ## 校验
 

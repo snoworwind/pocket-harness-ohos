@@ -1,6 +1,6 @@
 # @deepseek-ai/dsh-harmony-compat
 
-DeepSeek Harness（当前适配 `0.3.0-rc.2`，沿用 `0.2.2-rc.1` 起的 volatile 设置投影机制）的鸿蒙适配插件（Host 半 + Web Client 半）。
+DeepSeek Harness（当前适配 `0.3.0-rc.5`，沿用 `0.2.2-rc.1` 起的 volatile 设置投影机制）的鸿蒙适配插件（Host 半 + Web Client 半）。
 
 ## 提供的开关与能力
 

@@ -6,7 +6,7 @@
 
 `scripts/build-x86-runtime.sh` 使用两个目录：
 
-- `NATIVE_BASE`（默认 `/var/tmp/deepseek-harmony-native`）需已有 IEC 源码、Node 源码树和下载包、OHOS Linux SDK、LLVM 22、libc++ 22 的 `__n1` 头文件、Rust 工具链和 `official-engine` 依赖树。当前目标为 Node 26.15.0、DSH 0.3.0-rc.2。
+- `NATIVE_BASE`（默认 `/var/tmp/deepseek-harmony-native`）需已有 IEC 源码、Node 源码树和下载包、OHOS Linux SDK、LLVM 22、libc++ 22 的 `__n1` 头文件、Rust 工具链和 `official-engine` 依赖树。当前目标为 Node 26.15.0、DSH 0.3.0-rc.5。
 - `X86_ROOT`（默认 `/var/tmp/deepseek-harmony-x86`）存放 x86_64 构建结果。`setup` 会链接到基础树的 SDK 和引擎目录，并在基础树内补建 CRT 和 LLVM 链接。两棵树需要匹配且可写。
 - 两个根目录可分别设置，但 `setup` 另从脚本中写死的 Windows DevEco Studio 挂载路径复制 x86_64 C++ 库。先核对 `scripts/build-x86-runtime.sh` 的 `cp -a` 源目录和 SDK 中的 Clang 15.0.4 路径，单改根目录不能替换这些依赖。
 
