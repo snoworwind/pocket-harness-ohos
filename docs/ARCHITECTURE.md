@@ -155,7 +155,7 @@ Windows 版的 DSH 退出时会停引擎；这里反过来——`aboutToDisappea
 
 两个客户端插件，职责分开：
 
-- `@local/dsh-harmony-terminal`（`plugins/dsh-harmony-terminal`）：注册右侧栏终端 tab、上报 stage 矩形、`open/close/focus`，并从 `/api/session/list` 取当前会话的 `cwd` 下发，终端据此 `cd`。
+- `@local/dsh-harmony-terminal`（`plugins/dsh-harmony-terminal`）负责侧栏终端布局。两种终端复用 ArkUI `TerminalView` 和 libghostty-vt，各有独立屏幕。本地 Bash 通过 IEC 启动，跟随当前会话的 `cwd`。启用持久终端实验插件后，Agent 终端通过 DSH 的 `watch/retain/attach` 连接已有任务，原生键入和尺寸变化经同一连接提交，控制权由 DSH 管理。详见[侧栏终端](TERMINAL.md)。
 - `@deepseek-ai/dsh-harmony-compat`（`plugins/harmony-compat`）：鸿蒙平台适配——用 `MutationObserver` 采样左抽屉（`aria-modal`）、设置对话框（`role=dialog`）、菜单（`role=menu`）、右栏（`收起右侧边栏` 是否可见），变化时立即用 `DSH_TERM:<nonce>:{op:'ui'}` 推给壳层；同时把选区「引用文本」浮层按 `offsetParent` 移到选区下方。两个插件的桥消息都只从主框架发出，并带文档起点注入的 nonce。
 
 `Index.onBackPress()` 先取消待处理的浏览器确认，再收起可见的停靠浏览器，浮动浏览器跳过这一步。主 Web 视图若已跳到站外，先返回本地界面。界面状态仍有效时，依次处理菜单、对话框、右侧栏或终端、左侧抽屉。最后尝试回退主 Web 视图的历史，无法回退才交给系统。收起侧栏保留浏览器实例和会话。

@@ -4,6 +4,7 @@ import { window, mediaquery } from '@kit.ArkUI';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { util, url } from '@kit.ArkTS';
 import { TerminalView } from './Terminal';
+import { AgentTerminal, AgentTerminalCommand } from '../platform/AgentTerminal';
 import { BrowserControl, BrowserView } from './Browser';
 import { BrowserConsentControl, BrowserConsentView } from './BrowserConsent';
 import { BrowserBridge, BrowserBridgeApproval, BrowserBridgeHost } from '../platform/BrowserBridge';
@@ -351,6 +352,13 @@ struct Index {
   // 这里记录 owner 只是为了忽略旧 tab / 迟到消息，避免它们改掉现有终端的几何
   // 或把它关掉。
   private termOwner: string = '';
+  private agentChannels: Map<string, AgentTerminal> = new Map<string, AgentTerminal>();
+  @State private agentKeys: string[] = [];
+  @State private activeAgentKey: string = '';
+  @State private agentLeft: number = 0;
+  @State private agentTop: number = 0;
+  @State private agentWidth: number = 0;
+  @State private agentHeight: number = 0;
   @State private status: string = '正在准备原生运行时';
   @State private detail: string = '';
   @State private failed: string = '';
@@ -681,6 +689,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.destroyed = true;
+    this.clearAgentTerminals();
     this.stopBrowserAgent('页面已销毁，浏览器 Agent 已停止。');
     this.browserConsent.destroy();
     if (this.barTimer >= 0) { clearInterval(this.barTimer); this.barTimer = -1; }
@@ -762,7 +771,7 @@ struct Index {
       // 按浮层优先级逐层关闭：菜单 → 对话框（设置）→ 右侧栏/终端 → 左侧抽屉。
       if (this.webMenu) { this.closeMenu(); return true; }
       if (this.webDialog) { this.pressEscape(); return true; }
-      if (this.termVisible || this.webRight) { this.collapseRightSidebar(); return true; }
+      if (this.termVisible || this.activeAgentKey !== '' || this.webRight) { this.collapseRightSidebar(); return true; }
       if (this.webNav) { this.clickSidebarToggle(); return true; }
     }
     try {
@@ -1132,8 +1141,7 @@ struct Index {
   // 页面 → 壳层：DSH 客户端插件把终端 tab 的 open/bounds/visible/close 以
   // `console.log('DSH_TERM:<nonce>:' + json)` 发过来，没有 JS 代理也能用。
   //
-  // 页面插件注册为单实例（multiple:false），所以壳层只需维护一路终端；owner
-  // 仍然参与判断：迟到的旧 tab 消息不能改几何，更不能把现有终端关掉。
+  // 本地 Bash 为单实例，按 owner 隔离。Agent 终端按 attach 的 stageId 独立管理。
   private termOwnerMatches(owner: string): boolean {
     return owner === '' || this.termOwner === '' || owner === this.termOwner;
   }
@@ -1241,6 +1249,7 @@ struct Index {
   }
 
   private resetBrowserStageState(): void {
+    this.clearAgentTerminals();
     if (this.backFallbackTimer >= 0) { clearTimeout(this.backFallbackTimer); this.backFallbackTimer = -1; }
     this.browserStageId = '';
     this.browserStageGeneration = 0;
@@ -1290,6 +1299,58 @@ struct Index {
     return true;
   }
 
+  private clearAgentTerminals(): void {
+    this.agentChannels.forEach((channel: AgentTerminal) => channel.close());
+    this.agentChannels.clear();
+    this.agentKeys = [];
+    this.activeAgentKey = '';
+  }
+
+  private async exchangeAgentTerminal(key: string, command: AgentTerminalCommand): Promise<string> {
+    if (this.destroyed || !this.agentChannels.has(key) || !this.isLocalUrl(this.controller.getUrl())) return '';
+    if ((command.type === 'write' || command.type === 'resize') &&
+      (key !== this.activeAgentKey || !this.webReady || this.webOverlayOpen || !this.browserHostForeground)) return '';
+    // 页面可能在 runJavaScript 排队期间发生导航。只在原主文档对应的 attach 上交换数据。
+    const script = '(window.top===window && location.origin===' + JSON.stringify(this.localOrigin()) +
+      ' && window.__dshNonce===' + JSON.stringify(this.bridgeNonce) +
+      ' && typeof window.__dshAgentTerminal==="function") ? window.__dshAgentTerminal(' +
+      JSON.stringify(key) + ',' + JSON.stringify(command) + ') : ""';
+    return await this.controller.runJavaScript(script);
+  }
+
+  private onAgentStage(op: string, key: string, message: Record<string, Object>): void {
+    if (!/^at-[a-f0-9-]{36}$/i.test(key)) return;
+    const channel = this.agentChannels.get(key);
+    if (op === 'agentData') {
+      channel?.wake();
+      return;
+    }
+    if (op === 'agentHidden' || op === 'agentClose') {
+      if (this.activeAgentKey === key) this.activeAgentKey = '';
+      if (op === 'agentClose' && channel) {
+        channel.close();
+        this.agentChannels.delete(key);
+        this.agentKeys = this.agentKeys.filter((id: string) => id !== key);
+      }
+      return;
+    }
+    const left = this.parseFiniteCoord(message['left'], -100000, 100000);
+    const top = this.parseFiniteCoord(message['top'], -100000, 100000);
+    const width = this.parseFiniteCoord(message['width'], 0, 100000);
+    const height = this.parseFiniteCoord(message['height'], 0, 100000);
+    if (left === null || top === null || width === null || height === null || width <= 1 || height <= 1) return;
+    if (!channel) {
+      this.agentChannels.set(key, new AgentTerminal(key, (id: string, command: AgentTerminalCommand): Promise<string> =>
+        this.exchangeAgentTerminal(id, command)));
+      this.agentKeys = this.agentKeys.concat([key]);
+    }
+    this.agentLeft = left;
+    this.agentTop = top;
+    this.agentWidth = width;
+    this.agentHeight = height;
+    this.activeAgentKey = key;
+  }
+
   private onTermBridge(text: string): void {
     const prefix = 'DSH_TERM:' + this.bridgeNonce + ':';
     if (text.length > 8192 || text.indexOf(prefix) !== 0) { return; }
@@ -1302,7 +1363,10 @@ struct Index {
       const stageId = this.parseBrowserStageId(message['stageId']);
       const stageGeneration = this.parsePositiveInt(message['generation'], 1000000);
       const stageSeq = this.parsePositiveInt(message['seq'], 10000000);
-      if (op === 'browserOpen') {
+      if (op === 'agentBounds' || op === 'agentHidden' || op === 'agentClose' || op === 'agentData') {
+        this.onAgentStage(op, stageId, message);
+        return;
+      } else if (op === 'browserOpen') {
         // 页面只能请求展示空面板，不能指定原生浏览器的初始地址。
         if (!this.acceptBrowserStage(stageId, stageGeneration, stageSeq, true)) { return; }
         this.showBrowser = true;
@@ -2046,6 +2110,17 @@ struct Index {
           onClose: () => { this.showTerminal = false; this.termVisible = false; this.termOwner = ''; }
         })
       }
+      // 每个 attach 独占屏幕和输入焦点。切换标签只隐藏，重连则从新快照创建屏幕。
+      ForEach(this.agentKeys, (key: string) => {
+        TerminalView({
+          agent: this.agentChannels.get(key) as AgentTerminal,
+          stageLeft: this.agentLeft,
+          stageTop: this.agentTop + this.insetTop + this.browserStatusBarHeight(),
+          stageWidth: this.agentWidth,
+          stageHeight: this.agentHeight,
+          visible: this.webReady && this.activeAgentKey === key && !this.webOverlayOpen && this.browserHostForeground
+        })
+      }, (key: string) => key)
     }
     .width('100%')
     .height('100%')

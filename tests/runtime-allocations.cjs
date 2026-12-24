@@ -62,7 +62,7 @@ test('UI flags share one read per refresh and only accept explicit booleans', ()
 test('hidden terminal keeps PTY size current and repaints the latest screen on reveal', () => {
   const file = 'pages/Terminal';
   const events = [];
-  const host = loadMethod(file, 'private draw()', {
+  const globals = {
     DEFAULT_BG: '#101113', FONT_SIZE: 14, CELL_BYTES: 16,
     hilog: { info() {} },
     term: {
@@ -74,9 +74,11 @@ test('hidden terminal keeps PTY size current and repaints the latest screen on r
       },
       scrollbackCount: () => 0, cursor: () => 0,
     },
-  });
+  };
+  const host = loadMethod(file, 'private draw()', globals);
   Object.assign(host, {
     ready: true, dirty: true, visible: false, handle: 1, cols: 0, rows: 0,
+    resizeGrid: loadMethod(file, 'private resizeGrid(', globals).resizeGrid,
     getUIContext: () => ({ vp2px: n => n }),
     ctx: { width: 16, height: 20, measureText: () => ({ width: 8 }), fillRect() {} },
     session: { resize(cols, rows) { events.push([cols, rows]); } },

@@ -14,7 +14,7 @@ const second = { ...agent, id: 'two', state: 'exited' };
 // A single component instance. Effects run after refs are attached, as in the sidebar.
 function mount(component, props, react) {
   const hooks = [];
-  const output = { textContent: '', scrollTop: 0, scrollHeight: 10, clientHeight: 10 };
+  const element = { getBoundingClientRect: () => ({ left: 12, top: 24, right: 412, bottom: 324, width: 400, height: 300 }) };
   function render(extra) {
     let index = 0;
     const effects = [];
@@ -33,17 +33,16 @@ function mount(component, props, react) {
       });
     };
     const tree = component({ ...props, ...extra });
-    const pre = tree?.children.find(child => child?.type === 'pre');
-    if (pre) pre.props.ref.current = output;
+    if (tree?.props?.ref) tree.props.ref.current = element;
     effects.forEach(effect => effect());
     return tree?.children;
   }
   render();
-  return { output, render, unmount() { for (const hook of hooks) hook?.cleanup?.(); } };
+  return { render, unmount() { for (const hook of hooks) hook?.cleanup?.(); } };
 }
 
-async function harness(vt, enabled = true) {
-  const streams = [], calls = [], timers = new Set(), bridge = [], closed = [];
+async function harness(enabled = true) {
+  const streams = [], calls = [], bridge = [], closed = [];
   let registration, slot, Tab, revoke, changed, reset;
   const react = { createElement: (type, props, ...children) => ({ type, props, children }) };
   const channels = new Map();
@@ -66,7 +65,7 @@ async function harness(vt, enabled = true) {
       },
     },
     terminal: {
-      environment() { return { ok: true, value: { maxInputBytes: 20, maxBufferedBytes: 512 } }; },
+      environment() { return { ok: true, value: { maxInputBytes: 20, maxCols: 240, maxRows: 100, maxBufferedBytes: 512 } }; },
       watch(session, signal) { calls.push(['watch', session]); return frames(signal); },
       retain(session, id) { calls.push(['retain', session, id]); return [{ type: 'retained' }]; },
       attach(session, id, signal) {
@@ -112,22 +111,12 @@ async function harness(vt, enabled = true) {
     },
   };
   const req = name => { assert.equal(name, 'react'); return react; };
-  req.async = async file => {
-    assert.equal(file, './client.vt.js');
-    if (vt) return vt;
-    return { Terminal: class {
-      text = '';
-      buffer = { active: { length: 1, getLine: i => i ? undefined : { translateToString: () => this.text } } };
-      write(data, done) { this.text += data; done(); }
-      resize() {}
-      dispose() {}
-    } };
-  };
+  let listener;
+  const events = { addEventListener() {}, removeEventListener() {} };
   const window = {
-    __dshNonce: 'nonce',
-    setInterval() {},
-    setTimeout(fn) { timers.add(fn); return fn; },
-    clearTimeout(fn) { timers.delete(fn); },
+    __dshNonce: 'nonce', ...events, crypto: require('node:crypto'),
+    innerWidth: 500, innerHeight: 600,
+    setInterval() {}, clearInterval() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
     __ModuleLoader__: { load(module) {
       module.factory(req).apply({
         remote, effect: fn => fn(), inject(deps, fn) { assert.ok(deps.includes('remote.terminal')); fn(this); },
@@ -165,20 +154,22 @@ async function harness(vt, enabled = true) {
     } },
   };
   window.top = window;
-  vm.runInNewContext(client, { window, TextEncoder, console: { log: msg => bridge.push(msg) } });
+  vm.runInNewContext(client, { window, document: events, TextEncoder, console: {
+    log(msg) { bridge.push(msg); listener?.(msg); },
+  } });
   await settle();
   return {
     get registration() { return registration; },
     calls, streams, bridge, revoke, closed,
     toggle(value, reconnect = false) { enabled = value; return reconnect ? reset() : changed(); },
-    tab: session => Tab({ ...slot.inject(session), useTabInfo: () => ({ tab: { visible: true } }) }),
+    tab: (session, visible = true) => Tab({ ...slot.inject(session), useTabInfo: () => ({ tab: { visible } }) }),
     mount: child => mount(child.type, child.props, react),
-    paint() { for (const fn of timers) fn(); timers.clear(); },
+    window, listen(fn) { listener = fn; },
   };
 }
 
 test('Agent tab follows the experimental bundle, connection resets and access revocation', async () => {
-  const app = await harness(null, false);
+  const app = await harness(false);
   assert.equal(app.registration, undefined);
   assert.deepEqual(app.closed, [['a', 'saved']]);
   await app.toggle(true);
@@ -218,129 +209,242 @@ test('Agent tab scopes its roster to the slot, follows the chosen ID and release
   assert.deepEqual(app.calls, [['watch', 'a']]);
 });
 
-test('Agent screen restores history, follows live output across collapse, and resets on reconnect', async () => {
+test('a restored hidden tab does not claim the writable connection until shown', async () => {
   const app = await harness();
-  const list = app.mount(app.tab('a'));
+  const list = app.mount(app.tab('session', false));
   await app.streams[0].push([agent]);
-  const screen = app.mount(list.render().at(-1));
-  await settle();
-  const stream = app.streams[1];
-  const snapshot = { type: 'snapshot', info: agent, screen: 'history', sequence: 5 };
-  assert.equal(await stream.push(snapshot), true);
-  await stream.push({ type: 'output', data: '<script>', sequence: 6 });
-  app.paint();
-  assert.equal(screen.output.textContent, 'history<script>');
-  screen.render({ visible: false });
-  await stream.push({ type: 'output', data: 'hidden', sequence: 7 });
-  app.paint();
-  assert.equal(screen.output.textContent, 'history<script>');
-  screen.render({ visible: true });
-  assert.equal(screen.output.textContent, 'history<script>hidden');
-  assert.equal(stream.signal.aborted, false);
-  assert.equal(app.streams.length, 2);
-  assert.equal(await stream.push({ ...snapshot, screen: 'restored' }, 2), true);
-  await stream.push({ type: 'output', data: 'gap', sequence: 8 }, 2);
-  app.paint();
-  assert.equal(screen.output.textContent, 'restored');
-  assert.equal(screen.render()[0].children[1].type, 'button');
-  screen.unmount();
+  assert.equal(list.render().at(-1), false);
+  assert.equal(list.render({ visible: true }).at(-1).props.id, 'one');
+  assert.equal(list.render({ visible: false }).at(-1).props.id, 'one');
   list.unmount();
-  assert.equal(stream.signal.aborted, true);
-  const attached = [['retain', 'a', 'one'], ['attach', 'a', 'one']];
-  assert.deepEqual(app.calls, [['watch', 'a'], ...attached, ...attached]);
-  assert.deepEqual(app.bridge, []);
 });
 
-// Follow the real retain / attach generator. Only the duplex transport is simulated.
-async function interactive() {
+// Run the actual ArkTS channel, bridge and TerminalView methods with only platform APIs stubbed.
+const ts = require('typescript');
+const ets = name => fs.readFileSync('entry/src/main/ets/' + name, 'utf8');
+const compile = source => ts.transpileModule(source, { compilerOptions: {
+  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS,
+} }).outputText;
+const moduleExports = {};
+vm.runInNewContext(compile(ets('platform/AgentTerminal.ts')), { exports: moduleExports });
+const { AgentTerminal } = moduleExports;
+const index = ets('pages/Index.ets');
+const terminal = ets('pages/Terminal.ets');
+const bridgeMethods = index.slice(index.indexOf('  private parseBrowserStageId('), index.indexOf('  private applyBars('));
+const hostScript = compile('class Host {' + bridgeMethods + '}');
+const viewScript = compile('class View {' +
+  terminal.slice(terminal.indexOf('  private createScreen('), terminal.indexOf('  private cellAt(')) + '}');
+const snapshot = { type: 'snapshot', screen: '$ ', sequence: 9, info: agent, writable: true };
+
+async function interactive(initial = snapshot) {
   const app = await harness();
   const list = app.mount(app.tab('session'));
   await app.streams[0].push([agent]);
   const screen = app.mount(list.render().at(-1));
   await settle();
   const stream = app.streams[1];
-  const snapshot = { type: 'snapshot', screen: '$ ', sequence: 9, info: agent, writable: true };
-  await stream.push(snapshot);
-  const pane = visible => screen.render({ visible }).at(-1);
-  const controls = app.mount(pane(true));
-  const render = (visible = true) => controls.render(pane(visible).props);
-  const find = (tree, name) => tree?.flatMap(row => row?.children || [])
-    .find(child => child?.type === name || child?.children?.[0] === name);
-  const field = { value: '' };
-  find(render(), 'input').props.ref.current = field;
+  const origin = 'http://127.0.0.1:1234';
+  const host = vm.runInNewContext(hostScript + '\nnew Host()', { AgentTerminal });
+  Object.assign(host, {
+    bridgeNonce: 'nonce', webReady: true, browserHostForeground: true,
+    agentChannels: new Map(), agentKeys: [], activeAgentKey: '',
+    localOrigin: () => origin, isLocalUrl: url => url === origin,
+    controller: {
+      getUrl: () => origin,
+      runJavaScript: async script => JSON.stringify(vm.runInNewContext(script, {
+        window: app.window, location: { origin },
+      })),
+    },
+  });
+  app.listen(line => host.onTermBridge(line));
+  const push = stream.push(initial);
+  await settle();
+  await settle();
+  const pane = () => screen.render().at(-1).children[0];
+  const stage = app.mount(pane());
+  const key = host.activeAgentKey;
+  const input = [], sizes = [], focus = [];
+  const view = vm.runInNewContext(viewScript + '\nnew View()', {
+    CELL_BYTES: 16, FONT_SIZE: 14, DEFAULT_BG: '#000', hilog: { info() {} },
+    term: {
+      create(cols, rows) { sizes.push([cols, rows]); return 7; },
+      input(handle, bytes) { assert.equal(handle, 7); input.push(Buffer.from(bytes).toString()); },
+      readOutput() { return '\x1b[1;1R'; }, // VT replies must never be treated as user input
+      resize(handle, cols, rows) { sizes.push([cols, rows]); },
+      copyScreen() { return 0; },
+    },
+  });
+  Object.assign(view, {
+    agent: host.agentChannels.get(key), active: true, visible: true,
+    encoder: { encodeInto: text => new TextEncoder().encode(text) },
+    getUIContext: () => ({ getFocusController: () => ({ requestFocus: id => focus.push(id) }), vp2px: n => n }),
+    ctx: { width: 400, height: 190, measureText: () => ({ width: 8 }), fillRect() {} },
+  });
+  assert.ok(view.agent);
+  await view.start();
+  assert.equal(await push, true);
+  await settle();
+  const find = name => screen.render()[0]?.children?.find(child => child?.children?.[0] === name);
   return {
-    stream, snapshot, render, find, field, app, pane, screen,
-    click: name => find(render(), name).props.onClick(),
-    writes: () => app.calls.filter(call => call[0] === 'write'),
-    close() { controls.unmount(); screen.unmount(); list.unmount(); },
+    app, stream, host, view, key, pane, input, sizes, focus, find, screen,
+    show: visible => stage.render({ visible }),
+    click: name => find(name).props.onClick(),
+    writes: () => app.calls.filter(call => call[0] === 'write').map(call => call[3]),
+    close() { stage.unmount(); screen.unmount(); list.unmount(); },
   };
 }
 
-test('only explicit input takes control, tracks ACKs separately, and confirms hand-back when required', async () => {
-  const { stream, render, find, field, click, writes, app, screen, close } = await interactive();
-  const enter = isComposing => find(render(), 'input').props.onKeyDown({
-    key: 'Enter', nativeEvent: { isComposing }, preventDefault() {}, stopPropagation() {},
-  });
-  field.value = '中文';
-  enter(true);
-  find(render(false), '发送').props.onClick();
+test('native screen drains raw VT at snapshot size, tracks hidden output and never starts Bash', async () => {
+  const data = 'x'.repeat(16383) + '🙂' + '中'.repeat(262144) + '\x1b[3';
+  const { app, stream, view, input, sizes, key, host, focus, show, writes, close } =
+    await interactive({ ...snapshot, screen: data });
+  assert.deepEqual(app.calls, [['watch', 'session'], ['retain', 'session', 'one'], ['attach', 'session', 'one']]);
+  assert.deepEqual(sizes, [[80, 24]]);
+  assert.equal(view.ready, true);
+  assert.equal(input.join(''), data);
+  assert.ok(input.every(part => part.length <= 16384));
+  assert.equal(host.agentWidth, 400);
+  view.openKeyboard();
+  assert.deepEqual(focus, [key]);
   assert.deepEqual(writes(), []);
-  assert.equal(find(render(), '交还 Agent'), undefined);
-  enter(false);
-  assert.equal(field.value, '');
-  assert.deepEqual(writes(), [['write', 'session', 'one', { type: 'write', sequence: 1, data: '中文\r', typed: true }]]);
-  await stream.push({ type: 'state', info: { ...agent, control: 'user' }, writable: true });
-  assert.equal(find(render(), '交还 Agent').props.disabled, true);
-  click('Ctrl+C');
+  show(false);
+  assert.equal(host.activeAgentKey, '');
+  view.send('hidden');
+  await stream.push({ type: 'output', sequence: 10, data: '1m密码\x1b[0m' });
+  assert.equal(input.join(''), data + '1m密码\x1b[0m');
+  assert.deepEqual(writes(), []);
+  show(true);
+  assert.equal(host.activeAgentKey, key);
+  assert.equal(host.agentChannels.get(key), view.agent);
+  assert.ok(app.bridge.every(line => /^DSH_TERM:nonce:\{"op":"agent/.test(line) &&
+    !/密码|hidden|screen|"data"/.test(line)));
+  close();
+  assert.equal(host.agentChannels.size, 0);
+  assert.equal(stream.signal.aborted, true);
+});
+
+test('native resize and typing share ordered ACKs, only typing takes control, hand-back needs explicit consent', async () => {
+  const { stream, view, find, click, writes, app, close } = await interactive();
+  view.draw();
+  view.draw();
+  assert.deepEqual(writes(), [{ type: 'resize', cols: 50, rows: 10, sequence: 1 }]);
+  assert.equal(find('交还 Agent'), undefined);
+  view.send('中文');
+  view.send('\x1b[A');
+  view.send('\r');
   assert.equal(writes().length, 1);
+  await stream.push({ type: 'state', info: { ...agent, cols: 50, rows: 10 }, writable: true });
   await stream.push({ type: 'ack', sequence: 1 });
-  await stream.push({ type: 'output', sequence: 10, data: '中文' });
-  app.paint();
-  assert.equal(screen.output.textContent, '$ 中文');
-  field.value = 'y';
-  click('发送');
-  assert.deepEqual(writes()[1][3], { type: 'write', sequence: 2, data: 'y', typed: true });
-  await stream.push({ type: 'ack', sequence: 2 });
+  await stream.push({ type: 'state', info: { ...agent, cols: 50, rows: 10, control: 'user' }, writable: true });
+  assert.equal(find('交还 Agent').props.disabled, true);
+  await click('交还 Agent');
+  assert.equal(app.calls.at(-1)[0], 'write');
+  for (const sequence of [2, 3, 4]) await stream.push({ type: 'ack', sequence });
+  assert.deepEqual(writes().slice(1), ['中文', '\x1b[A', '\r'].map((data, n) =>
+    ({ type: 'write', data, typed: true, sequence: n + 2 })));
   await click('交还 Agent');
   assert.deepEqual(app.calls.at(-1), ['handBack', 'session', 'one', false]);
-  assert.equal(find(render(), 'input').props.disabled, true);
+  await settle();
+  assert.equal(view.agentWritable, false);
+  view.send('locked');
+  assert.equal(writes().length, 4);
   click('取消');
-  assert.equal(find(render(), '确认交还'), undefined);
+  assert.equal(find('确认交还'), undefined);
+  await settle();
+  assert.equal(view.agentWritable, true);
   await click('交还 Agent');
   await click('确认交还');
   assert.deepEqual(app.calls.at(-1), ['handBack', 'session', 'one', true]);
   await stream.push({ type: 'state', info: agent, writable: true });
-  assert.equal(find(render(), '交还 Agent'), undefined);
-  assert.deepEqual(app.bridge, []);
+  assert.equal(find('交还 Agent'), undefined);
   close();
 });
 
-test('input respects byte limits, read-only and exited states, and never replays on reconnect', async () => {
-  const { stream, snapshot, render, find, field, click, writes, app, pane, close } = await interactive();
-  field.value = '中'.repeat(7);
-  click('回车');
+test('limits, origin, visibility, lost control and exited states block writes without interrupting output', async () => {
+  const { stream, view, host, app, find, writes, input, close } = await interactive();
+  view.send('中'.repeat(7));
+  host.webOverlayOpen = true;
+  view.send('overlay');
+  host.webOverlayOpen = false;
+  app.window.__dshNonce = 'wrong';
+  view.send('wrong');
+  app.window.__dshNonce = host.bridgeNonce;
+  host.browserHostForeground = false;
+  view.send('background');
+  host.browserHostForeground = true;
   assert.equal(writes().length, 0);
-  assert.equal(field.value.length, 7);
-  const interrupt = find(render(), 'Ctrl+C').props.onClick;
-  interrupt();
-  assert.deepEqual(writes()[0][3], { type: 'write', sequence: 1, data: '\x03', typed: true });
-  await stream.push({ ...snapshot, writable: false }, 2);
-  interrupt();
+  view.send('\x03');
+  view.send('queued');
+  assert.deepEqual(writes(), [{ type: 'write', data: '\x03', typed: true, sequence: 1 }]);
+  await stream.push({ type: 'ack', sequence: 1, refusal: 'read-only' });
+  assert.equal(view.agentWritable, false);
+  view.send('denied');
+  view.draw();
   assert.equal(writes().length, 1);
-  const next = app.mount(pane(true));
-  const controls = () => next.render(pane(true).props);
-  assert.equal(find(controls(), 'input'), undefined);
   const released = { ...agent, control: 'user', agentReleased: true };
-  await stream.push({ type: 'state', info: released, writable: true }, 2);
-  assert.equal(find(controls(), '交还 Agent'), undefined);
-  find(controls(), 'Tab').props.onClick();
-  assert.deepEqual(writes()[1][3], { type: 'write', sequence: 1, data: '\t', typed: true });
-  await stream.push({ type: 'ack', sequence: 1, refusal: 'read-only' }, 2);
-  assert.equal(find(controls(), 'input'), undefined);
-  await stream.push({ type: 'state', info: { ...agent, state: 'exited' }, writable: false }, 2);
-  assert.equal(controls(), undefined);
-  next.unmount();
+  await stream.push({ type: 'state', info: released, writable: true });
+  assert.equal(find('交还 Agent'), undefined);
+  await stream.push({ type: 'state', info: { ...agent, state: 'exited' }, writable: false });
+  view.send('done');
+  assert.equal(writes().length, 1);
+  assert.equal(input.join(''), '$ ');
   close();
+});
+
+test('new attachment discards stale callbacks, pending keys and old screen, rejects sequence gaps', async () => {
+  const { app, stream, view, host, key, pane, writes, close } = await interactive();
+  view.send('a');
+  view.send('b');
+  await stream.push({ ...snapshot, screen: 'fresh' }, 2);
+  view.send('late');
+  assert.equal(host.agentChannels.has(key), false);
+  assert.equal(app.window.__dshAgentTerminal(key, { type: 'read' }), '');
+  const stage = app.mount(pane());
+  assert.notEqual(host.activeAgentKey, key);
+  const next = host.agentChannels.get(host.activeAgentKey);
+  const data = [];
+  next.start(frame => data.push(frame.data));
+  await settle();
+  assert.deepEqual(data, ['fresh']);
+  next.write('\t');
+  assert.deepEqual(writes().map(cmd => [cmd.sequence, cmd.data]), [[1, 'a'], [1, '\t']]);
+  await stream.push({ type: 'output', data: 'skipped', sequence: 11 }, 2);
+  assert.equal(stream.signal.aborted, true);
+  assert.equal(host.agentChannels.size, 0);
+  stage.unmount();
+  close();
+});
+
+test('resize bursts coalesce and disabling the experimental plugin releases only the attachment', async () => {
+  const { app, view, host, writes, stream, close } = await interactive();
+  view.send('ok');
+  view.draw();
+  view.ctx.width = 2400;
+  view.draw();
+  await stream.push({ type: 'ack', sequence: 1 });
+  assert.deepEqual(writes()[1], { type: 'resize', cols: 240, rows: 10, sequence: 2 });
+  await app.toggle(false);
+  assert.equal(host.agentChannels.size, 0);
+  assert.equal(app.window.__dshAgentTerminal, undefined);
+  view.send('stale');
+  assert.equal(writes().length, 2);
+  assert.deepEqual(app.closed, [['a', 'saved']]);
+  close();
+});
+
+test('channel ignores a late read after closing and reports malformed frames', async () => {
+  let finish;
+  const channel = new AgentTerminal('old', () => new Promise(resolve => { finish = resolve; }));
+  const seen = [];
+  channel.start(frame => seen.push(frame));
+  channel.close();
+  finish(JSON.stringify({ data: 'stale', cols: 80, rows: 24, initializing: false, writable: true, more: false }));
+  await settle();
+  assert.deepEqual(seen, []);
+  const broken = new AgentTerminal('bad', async (_, cmd) => { seen.push(cmd.type); return '{"cols":-1}'; });
+  broken.start(frame => seen.push(frame));
+  await settle();
+  assert.deepEqual(seen, ['read', 'failed']);
 });
 
 test('rawfile includes the terminal controller dependency and the same client', () => {
@@ -352,49 +456,4 @@ test('rawfile includes the terminal controller dependency and the same client', 
   for (const pkg of ['terminal-controller', 'remote-access', 'remotes']) {
     assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-api-' + pkg));
   }
-});
-
-const archive = 'entry/src/main/resources/rawfile/tools/official-engine.tar.gz';
-test('packaged VT parser restores a snapshot and applies split escape sequences in order', {
-  skip: !fs.existsSync(archive) && 'official engine archive not present',
-}, async t => {
-  const { spawnSync } = require('node:child_process');
-  const runtime = fs.readFileSync('entry/src/main/ets/platform/NativeRuntime.ets', 'utf8');
-  const buildChunk = runtime.match(/const parser = fs\.readTextSync\(this\.root \+ '[^']*xterm-headless\.js'\);[\s\S]*?this\.writeTextIfChanged\(dest \+ '\/client\.vt\.js', chunk\);/)[0];
-  const name = require('../plugins/dsh-harmony-terminal/package.json').name;
-  const parser = spawnSync('tar', ['-xOf', archive, './node_modules/@xterm/headless/lib-headless/xterm-headless.js'],
-    { encoding: 'utf8' });
-  if (parser.error?.code === 'ENOENT' || /zstd.*(?:Cannot exec|not found|No such file)/i.test(parser.stderr)) {
-    return t.skip('tar with zstd support required');
-  }
-  assert.equal(parser.status, 0, parser.stderr);
-  let script, vt;
-  vm.runInNewContext(buildChunk, {
-    root: '', dest: '', name, writeTextIfChanged: (_, text) => { script = text; },
-    fs: { readTextSync(path) {
-      assert.equal(path, '/engine/node_modules/@xterm/headless/lib-headless/xterm-headless.js');
-      return parser.stdout;
-    } },
-  });
-  vm.runInNewContext(script, {
-    navigator: { platform: 'HarmonyOS', userAgent: 'ArkWeb' }, performance, setTimeout, clearTimeout,
-    window: { __ModuleLoader__: { load(chunk) {
-      assert.equal(chunk.id, name);
-      assert.equal(chunk.chunk, 'client.vt.js');
-      vt = chunk.factory();
-    } } },
-  });
-  const app = await harness(vt);
-  const list = app.mount(app.tab('a'));
-  await app.streams[0].push([agent]);
-  const screen = app.mount(list.render().at(-1));
-  await settle();
-  const stream = app.streams[1];
-  await stream.push({ type: 'snapshot', info: agent, screen: '历史\r\n10%', sequence: 0 });
-  await stream.push({ type: 'output', data: '\r\x1b[', sequence: 1 });
-  await stream.push({ type: 'output', data: '2K完成', sequence: 2 });
-  app.paint();
-  assert.equal(screen.output.textContent, '历史\n完成');
-  screen.unmount();
-  list.unmount();
 });

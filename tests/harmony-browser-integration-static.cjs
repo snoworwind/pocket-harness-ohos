@@ -235,6 +235,7 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
     showTerminal: false,
     termVisible: false,
     termOwner: '',
+    agentChannels: new Map(), agentKeys: [], activeAgentKey: '',
     termLeft: 0, termTop: 0, termWidth: 0, termHeight: 0, termCwd: '',
     stageWidth: 1000, stageHeight: 800, insetTop: 0, insetBottom: 0,
     browserLeft: 0, browserTop: 0, browserWidth: 0, browserHeight: 0,
@@ -505,6 +506,7 @@ test('onBackPress prioritizes consent cancel, collapses docked browser, and pres
   let consentPending = true;
   Object.assign(host, {
     webReady: true, showBrowser: true, browserStageId: 'bs-1', browserStageGeneration: 1,
+    activeAgentKey: '',
     browserVisible: true, browserFloating: false, webOverlayOpen: false, browserSessionId: 's1',
     stageWidth: 800, stageHeight: 600, insetTop: 0, insetBottom: 0,
     browserLeft: 400, browserTop: 0, browserWidth: 400, browserHeight: 600,
