@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   build:
-    environment: harmony-sdk
+    environment:
+      name: harmony-sdk
+      deployment: false
     runs-on: ${{ vars.HAP_BUILD_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 360
     steps:
