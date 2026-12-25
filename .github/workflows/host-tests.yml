@@ -25,13 +25,25 @@ jobs:
         run: node scripts/test-fetch-polyfill.cjs
       - name: fetch redirect security tests
         run: node tests/fetch-redirect.cjs
+      - name: Check incremental builds and classify all build inputs
+        run: |
+          python3 tests/hap-actions.py
+          PYTHONPATH=scripts/ci python3 -c 'from plan import fingerprints; fingerprints("HEAD")'
 
   native-host:
-    # 原生宿主测试需要 cmake/make/OHOS 工具链；clean runner 缺少时只记录，不阻塞
-    # 其余门禁（在构建机上仍应完整执行）。
+    # Use the same disposable build boundary as the HAP job.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Native IEC host test (best effort)
-        run: bash native/iec/scripts/test_iec_native_host.sh
+        shell: bash
+        run: |
+          git archive HEAD | docker run --rm -i -w /build/ph ubuntu:24.04 bash -ec '
+            tar -xf -
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends build-essential cmake python3 nodejs
+            chown -R ubuntu:ubuntu .
+            runuser -u ubuntu -- bash native/iec/scripts/test_iec_native_host.sh
+          '

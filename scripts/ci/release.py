@@ -10,7 +10,7 @@ import sys
 from zipfile import ZipFile
 
 from hap import NATIVE, SDK, TOOLCHAIN, app, hap_name, read_plan, read_runtime, changes as asset_changes, require, sha, verify
-from plan import plan
+from plan import output_fingerprints, plan
 
 
 def output(*args):
@@ -57,7 +57,7 @@ def fetch_base(base):
     info = {"tag": tag, "versionCode": previous["versionCode"],
             "assets": {n: assets[n]["digest"] for n in names}}
     (base / "plan.json").write_text(json.dumps(selected, indent=2))
-    print("Build plan:", selected)
+    print("Build plan:", {k: v for k, v in selected.items() if k != "inputs"})
     (base / "base.json").write_text(json.dumps(info))
     print(f"Verified base Release {tag}", info["assets"])
     return info
@@ -66,11 +66,14 @@ def fetch_base(base):
 def metadata(hap, native, base, baseline, commit, tag):
     with ZipFile(hap) as z:
         runtime = read_runtime(z)
+    selected = read_plan(base)
+    with ZipFile(native) as z:
+        fingerprints = output_fingerprints(selected["inputs"], z.namelist())
     return {"commit": commit, "tag": tag, "base": baseline, "sdk": SDK,
             "commandLineTools": TOOLCHAIN["tools"], "toolsSha256": TOOLCHAIN["sha256"],
             "version": app()["versionName"], "versionCode": app()["versionCode"],
             "runtime": runtime["version"], "hap": hap.name, "sha256": sha(hap),
-            "nativeSha256": sha(native), "plan": read_plan(base),
+            "nativeSha256": sha(native), "plan": selected, "inputFingerprints": fingerprints,
             "changed": asset_changes(hap, native, base)}
 
 

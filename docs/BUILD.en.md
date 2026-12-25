@@ -68,7 +68,15 @@ The [x86_64 emulator notes](X86_64-BUILD.md) require an existing build tree and 
 
 **Incremental builds.** Both workflows verify the latest stable Release's GitHub digests. The [dependency map](../scripts/ci/plan.py) compares build inputs between that tag and the new commit. UI and plugin changes reuse every binary and runtime archive. An OpenSSH patch builds zlib and OpenSSL as prerequisites and replaces only `libopenssh.so`. Static dependency changes propagate to their consumers. Python includes its standard library. Engine repacks reuse unchanged LibreOffice resources and Node addons. Unchanged ZIP entries keep their compressed data.
 
-New archives or launchers trigger a runtime manifest refresh. Subsequent builds inherit the actual manifest from the published HAP. Both workflows verify runtime hashes and allocated ELF sections. Failed builds, missing outputs and unexpected changes stop publication. Update the map for new tools, build flags or dependencies and run `python3 tests/hap-actions.py` with Python 3.11+. A shared toolchain change can invalidate all affected components.
+New archives or launchers trigger a runtime manifest refresh. Subsequent builds inherit the actual manifest from the published HAP. Both workflows verify runtime hashes and allocated ELF sections. Failed builds, missing outputs and unexpected changes stop publication.
+
+**How CI decides what to rebuild**
+
+The planner computes SHA-256 fingerprints from Git archives of the previous tag and the current commit. Inputs include source paths, file contents, executable bits, build flags, pinned toolchain versions and transitive dependencies. Shared recipe changes conservatively rebuild all components. Relocating the same SDK preserves reuse. The exact pre-CI commit for `v0.2.3.5` uses the verified `be13116` recipe as its initial input baseline. Its binaries still come from the published release.
+
+In `build.json`, `plan.inputs` records component fingerprints. The `inputFingerprints` field covers individual libraries, archives and the manifest. The `changed` field lists actual library and archive differences. Draft creation recomputes and compares these records. Commit version or digest changes for external dependencies so the planner can detect them.
+
+Register new native and runtime inputs, outputs and shared dependencies in [plan.py](../scripts/ci/plan.py). Unmapped build inputs stop the job before the SDK download. Run `python3 tests/hap-actions.py` with Python 3.11+ to check native, runtime and mixed updates, missing outputs and draft validation. Pushes and pull requests also run these checks and classify the current commit's build inputs.
 
 The default runner is `ubuntu-24.04`. For Node, LibreOffice or large shared dependency changes, set the Actions variable `HAP_BUILD_RUNNER` to a larger Linux x86_64 runner label with Docker, Git, Python 3.11+, Node, jq and gh. Prefer ephemeral runners and provision the resources listed in section 1.
 
