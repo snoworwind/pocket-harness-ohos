@@ -139,7 +139,7 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   assert.match(consent, /this\.actions\(this\.token\)[\s\S]*?\.zIndex\(10\)/);
   assert.match(index, /\.zIndex\(8\)/);
   assert.match(index, /\.zIndex\(5\)/);
-  assert.match(index, /enabled: this\.webReady && !this\.webOverlayOpen,/);
+  assert.match(index, /shellHostVisible: this\.webReady && !this\.webOverlayOpen,/);
   assert.match(index, /@State private browserSessionId: string = '';/);
   const terminal = fs.readFileSync('entry/src/main/ets/pages/Terminal.ets', 'utf8');
   assert.match(terminal, /\.focusable\(this\.visible\)/);

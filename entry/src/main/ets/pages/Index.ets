@@ -230,7 +230,7 @@ class ShellStage {
 struct ShellPane {
   @ObjectLink stage: ShellStage;
   @Prop offsetTop: number;
-  @Prop enabled: boolean;
+  @Prop shellHostVisible: boolean;
   runtime?: NativeRuntime;
   onClose: () => void = () => {};
 
@@ -243,7 +243,7 @@ struct ShellPane {
         stageTop: this.stage.top + this.offsetTop,
         stageWidth: this.stage.width,
         stageHeight: this.stage.height,
-        visible: this.enabled && this.stage.visible,
+        visible: this.shellHostVisible && this.stage.visible,
         workspaceCwd: this.stage.cwd,
         onClose: this.onClose
       })
@@ -2130,7 +2130,7 @@ struct Index {
           stage: stage,
           runtime: this.runtime,
           offsetTop: this.insetTop + this.browserStatusBarHeight(),
-          enabled: this.webReady && !this.webOverlayOpen,
+          shellHostVisible: this.webReady && !this.webOverlayOpen,
           onClose: () => this.closeShell(stage.owner)
         })
       }, (stage: ShellStage) => stage.owner)
