@@ -5,18 +5,20 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from zipfile import ZipFile
 
-from hap import (NATIVE, SDK, TOOLCHAIN, app, hap_name, libraries, read_plan, read_runtime,
+from hap import (NATIVE, SDK, TOOLCHAIN, app, copy_member, hap_name, libraries, read_plan, read_runtime,
                  changes as asset_changes, verify_native, require, sha, verify)
 from inventory import exact, office_group
 from plan import output_fingerprints, plan
 
 
 def output(*args):
-    return subprocess.check_output(args, text=True).strip()
+    return subprocess.check_output(args, encoding="utf-8").strip()
 
 
 def api(endpoint, *options):
@@ -206,10 +208,48 @@ def check_available(tag):
     require(tag not in tags, f"Release {tag} already exists")
 
 
-def recheck_draft(run_id, attempt, tag, commit, baseline):
+def build_artifact(run_id, attempt, commit):
+    name = f"hap-{run_id}-{attempt}"
+    result = json.loads(api(f"actions/runs/{run_id}/artifacts?name={name}"))
+    require(result["total_count"] == len(result["artifacts"]) == 1,
+            f"Expected one {name} artifact. Run Build HAP again.")
+    artifact = result["artifacts"][0]
+    source = artifact["workflow_run"]
+    require(artifact["name"] == name and artifact["expired"] is False and
+            type(artifact["id"]) is int and artifact["id"] > 0 and artifact["size_in_bytes"] > 0 and
+            str(source["id"]) == run_id and source["head_sha"] == commit and
+            re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or ""),
+            f"Expired, incomplete or mismatched artifact {name}. Run Build HAP again.")
+    return dict(id=artifact["id"], digest=artifact["digest"], size=artifact["size_in_bytes"])
+
+
+def download_artifact(artifact, out, expected):
+    # Fetch by immutable ID. Verify the complete upload against GitHub before
+    # opening it, then copy precisely the three known files without extractall.
+    repo = os.environ["GITHUB_REPOSITORY"]
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        path = Path(tmp) / "artifact.zip"
+        with path.open("xb") as stream:
+            subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"],
+                           stdout=stream, check=True)
+        check_asset(artifact, path)
+        with ZipFile(path) as archive:
+            exact(set(archive.namelist()), expected, "Build artifact")
+            require(len(archive.infolist()) == len(expected), "Duplicate build artifact entry")
+            for item in archive.infolist():
+                kind = stat.S_IFMT(item.external_attr >> 16)
+                require(kind in (0, stat.S_IFREG) and item.file_size > 0,
+                        f"Expected nonempty regular build artifact: {item.filename}")
+            out.mkdir()
+            for name in expected:
+                copy_member(archive, name, out / name)
+
+
+def recheck_draft(run_id, attempt, tag, commit, baseline, artifact):
     latest = json.loads(api(f"actions/runs/{run_id}"))
     validate_run(latest, os.environ["GITHUB_REPOSITORY"], commit, tag)
     require(latest["run_attempt"] == attempt, "Build was rerun during verification")
+    require(build_artifact(run_id, attempt, commit) == artifact, "Build artifact changed during verification")
     require(api(f"commits/refs/tags/{tag}", "--jq", ".sha") == commit, "Version tag moved during verification")
     require(dict(current_baseline(), versionCode=baseline["versionCode"]) == baseline,
             "Baseline Release or assets changed during verification")
@@ -233,15 +273,13 @@ def draft(work):
     check_tag(tag, app())
     version = app()["versionName"]
     check_available(tag)
+    artifact = build_artifact(run_id, run["run_attempt"], commit)
     base = work / "base"
     baseline = fetch_base(base)
     check_version(app(), baseline)
     out = work / "artifact"
-    subprocess.run(["gh", "run", "download", run_id, "--repo", repo, "--dir", out,
-                    "--name", f"hap-{run_id}-{run['run_attempt']}"], check=True)
     hap, native = out / hap_name(version), out / NATIVE
-    exact({p.name for p in out.iterdir()}, {hap.name, native.name, "build.json"}, "Build artifact")
-    require(all(p.is_file() and not p.is_symlink() for p in out.iterdir()), "Expected regular build artifacts")
+    download_artifact(artifact, out, {hap.name, native.name, "build.json"})
     info = metadata(hap, native, base, baseline, commit, tag, run_id, run["run_attempt"])
     require(json.loads((out / "build.json").read_bytes()) == info,
             "Stale baseline, wrong commit or modified artifact. Run Build HAP again.")
@@ -250,7 +288,7 @@ def draft(work):
         "git", "log", "--no-merges", "--format=- %s", f"{baseline['tag']}..HEAD")
     notes = work / "notes.md"
     notes.write_text(release_notes(hap, native, baseline, changes, info))
-    recheck_draft(run_id, run["run_attempt"], tag, commit, baseline)
+    recheck_draft(run_id, run["run_attempt"], tag, commit, baseline, artifact)
     subprocess.run(["gh", "release", "create", tag, "--draft", "--verify-tag", "--repo", repo, "--target", commit,
                     "--title", f"Pocket Harness {version}", "--notes-file", notes, hap, native], check=True)
     result = json.loads(output("gh", "release", "view", tag, "--repo", repo, "--json",

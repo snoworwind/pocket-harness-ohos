@@ -88,7 +88,7 @@ iec_fetch_verified() {
 
 	mkdir -p "$(dirname "$dest")"
 	iec_log "download $label <- $url"
-	curl -fL --retry 3 --connect-timeout 20 -m 900 -o "$dest.part" "$url" \
+	curl -fL --retry 3 --retry-all-errors --connect-timeout 20 -m 900 -o "$dest.part" "$url" \
 		|| { rm -f "$dest.part"; iec_err "$label 下载失败: $url"; }
 	if [ "$sha" = "UNPINNED" ]; then
 		iec_log "warning: $label 下载完成但未做 SHA-256 校验"

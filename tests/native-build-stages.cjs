@@ -19,6 +19,7 @@ test('native resume invalidates stale products and honors explicit Alpine tests'
   const script = 'scripts/build-all-native-linux.sh';
   const source = fs.readFileSync(join(__dirname, '..', script), 'utf8');
   write(script, source);
+  write('scripts/engine-versions.sh', fs.readFileSync(join(__dirname, '../scripts/engine-versions.sh')));
   write('scripts/native-build-key.py', fs.readFileSync(join(__dirname, '../scripts/native-build-key.py')));
   write('scripts/pack-native.sh', 'exit 99');
   write('scripts/check-linuxuser.sh', 'test -s "$1"');

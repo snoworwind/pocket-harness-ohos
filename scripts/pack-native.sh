@@ -36,6 +36,7 @@ if [[ ${1:-} == --incremental ]]; then  # CI selection
   [[ $LIB_ARCH == arm64-v8a && -f /work/base/base.json ]] || exit 1  # CI selection
 fi  # CI selection
 ENGINE_VERSION="0.3.0-rc.5"
+source "$PROJECT/scripts/engine-versions.sh"
 source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 
 fail() { echo "pack-native: $*" >&2; exit 1; }
@@ -73,8 +74,8 @@ if [ "$LIB_ARCH" = arm64-v8a ]; then
   fi  # CI selection
   if pack_part engine; then  # CI selection
   KIT_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/libreoffice-kit/package.json"
-  if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === "0.2.5" ? 0 : 1)' "$KIT_PACKAGE"; then
-    fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@0.2.5，请更新 official-engine 依赖快照"
+  if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === process.argv[2] ? 0 : 1)' "$KIT_PACKAGE" "$LO_KIT_VER"; then
+    fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@$LO_KIT_VER，请更新 official-engine 依赖快照"
   fi
   fi  # CI selection
 elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
@@ -359,15 +360,9 @@ EOF
 
   # pnpm：DSH 的插件管理器用 `execa("pnpm")` 装/删用户插件，设备上没有它就装不了。
   # 随引擎分发（JS 实现，由 libnode.so 的 iec_pnpm_main 入口启动）。
-  PNPM_TGZ="${PNPM_TGZ:-$NATIVE_ROOT/pnpm-pack/pnpm-10.34.9.tgz}"
+  PNPM_TGZ="${PNPM_TGZ:-$NATIVE_ROOT/pnpm-pack/pnpm-$PNPM_VER.tgz}"
   if [ -f "$PNPM_TGZ" ]; then
-    if [ -n "${PNPM_SHA256:-}" ]; then
-      echo "${PNPM_SHA256}  ${PNPM_TGZ}" | sha256sum -c - || fail "pnpm 归档 SHA-256 校验失败：$PNPM_TGZ"
-    elif [ -f "${PNPM_TGZ}.sha256" ]; then
-      ( cd "$(dirname "$PNPM_TGZ")" && sha256sum -c "$(basename "${PNPM_TGZ}.sha256")" ) || fail "pnpm 归档 SHA-256 校验失败"
-    else
-      fail "缺少 pnpm 完整性校验（请设置 PNPM_SHA256 或提供 ${PNPM_TGZ}.sha256）"
-    fi
+    verify_pnpm "$PNPM_TGZ" || fail "pnpm 归档 SHA-256 校验失败：$PNPM_TGZ"
     rm -rf "$WORK/engine/node_modules/pnpm"
     mkdir -p "$WORK/engine/node_modules/pnpm"
     tar -xzf "$PNPM_TGZ" -C "$WORK/engine/node_modules/pnpm" --strip-components=1

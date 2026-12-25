@@ -106,9 +106,11 @@ done
 mkdir -p "$ADDON_STAGE/node_modules/node-pty/build/Release"
 cp "$BUILD/pty.node" "$ADDON_STAGE/node_modules/node-pty/build/Release/pty.node"
 
+SYSTEM_VERSION=$(node -p 'require(process.argv[1]).version' "$SYSTEM_PKG/package.json")
+[[ $SYSTEM_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9a-zA-Z.+-]+)?$ ]] || { echo 'Invalid system addon version' >&2; exit 1; }
 cat > "$ADDON_STAGE/node_modules/@deepseek-ai/node-addon-system-linux-$ADDON_ARCH/package.json" <<EOF
 {
-  "name": "@deepseek-ai/node-addon-system-linux-$ADDON_ARCH",  "version": "0.1.2",
+  "name": "@deepseek-ai/node-addon-system-linux-$ADDON_ARCH",  "version": "$SYSTEM_VERSION",
   "description": "HarmonyOS arm64 build of the DSH system primitives (flock).",
   "os": ["linux"],
   "cpu": ["$ADDON_ARCH"],

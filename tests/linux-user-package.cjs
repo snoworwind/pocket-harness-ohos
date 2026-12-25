@@ -20,7 +20,7 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
   }
   const identity = 'native/iec/scripts/lib/linuxuser-id.sh';
   for (const file of [identity, 'native/iec/scripts/lib/linuxuser-source.sh',
-    'scripts/ci/native.json', 'scripts/ci/inventory.py',
+    'scripts/ci/native.json', 'scripts/ci/inventory.py', 'scripts/engine-versions.sh',
     'native/iec/scripts/lib/ohos-toolchain.sh', 'native/iec/scripts/optional/linuxuser',
     'native/iec/common', 'native/iec/fs', 'native/iec/exec/shim.c',
     'native/iec/scripts/lib/node-version.sh', 'scripts/check-linuxuser.sh', 'scripts/check-iec-libs.sh']) {
@@ -40,7 +40,8 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
   const engine = fs.readFileSync(pack, 'utf8').match(/^ENGINE_VERSION="([^"]+)"/m)[1];
   const npm = 'native-root/official-engine/node_modules/@deepseek-ai';
   write(npm + '/dsh/package.json', JSON.stringify({ version: engine }));
-  write(npm + '/libreoffice-kit/package.json', '{"version":"0.2.5"}');
+  const kit = require('../scripts/engine-install-lock.json').packages['node_modules/@deepseek-ai/libreoffice-kit'];
+  write(npm + '/libreoffice-kit/package.json', JSON.stringify({ version: kit.version }));
   write('lo/src/core/instdir/program/libsofficeapp.so');
   write('lo/out/libdshoffice.so');
   write('bin/readelf', '#!/bin/sh\nfor file do :; done\ncat "$file"\n');

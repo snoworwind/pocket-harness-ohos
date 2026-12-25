@@ -72,6 +72,8 @@ New archives or launchers trigger a runtime manifest refresh. Subsequent builds 
 
 **How CI decides what to rebuild**
 
+The draft job selects one unexpired artifact for the exact run and attempt. It downloads by GitHub artifact ID and verifies the size and SHA-256 of the complete ZIP before unpacking the three expected files. It checks the ID and digest again before creating the draft.
+
 The planner computes SHA-256 fingerprints from Git archives of the previous tag and the current commit. Inputs include source paths, file contents, executable bits, build flags, pinned toolchain versions and transitive dependencies. Shared recipe changes conservatively rebuild all components. Relocating the same SDK preserves reuse. The exact pre-CI commit for `v0.2.3.5` uses the verified `be13116` recipe as its initial input baseline. Its binaries still come from the published release.
 
 In `build.json`, `plan.inputs` records component fingerprints. The `inputFingerprints` field covers individual libraries, archives and the manifest. The `changed` field lists actual library and archive differences. Draft creation recomputes and compares these records. Commit version or digest changes for external dependencies so the planner can detect them.
@@ -90,6 +92,7 @@ Both jobs compare launchers against source and check command and Node addon expo
 
 **Updating and reusing DSH**
 
+- [engine-versions.sh](../scripts/engine-versions.sh) defines the LibreOffice Kit and pnpm versions and the pnpm digest. Update the installation lock when changing the Kit version. The two Git sources used by native addons have [pinned revisions](SOURCES.md). Use a new `ADDON_SRC` directory if a cached checkout has local edits or points at the wrong revision.
 - Actions runs `npm ci --ignore-scripts` against the [installation lock](../scripts/engine-install-lock.json). This records the original npm packages and their SHA-512 digests. The packaged `package-lock.json` describes dependencies after security patches and cannot serve as the next installation lock.
 - For upgrades, generate a clean installation lock in `official-engine` for the `ENGINE_VERSION` in `scripts/pack-native.sh`. Check the LibreOffice kit, Node and addon versions. Run the full build with `--refresh-ship-list` to derive `scripts/engine-ship-files.txt` from both SDK and Web profiles. Commit both inventories with the version changes. CI regenerates the candidate list and fails on omitted packages or stale entries.
 - New source digests for `node-pty`, `node-addon-require-builtin` or `@deepseek-ai/node-addon-system` trigger addon rebuilds. Review the ARM64 list in `scripts/ci/engine.py` and the extraction paths in `build-parts.sh` when changing addon layout. Reused addons and Office resources must match the baseline file by file.

@@ -39,13 +39,11 @@ OHOS_SDK_SHA256="${OHOS_SDK_SHA256:-b55665d9e625966def3cc47cc9f09ab5e694d01c0fd9
 GO_BOOTSTRAP_VER="${GO_BOOTSTRAP_VER:-1.26.12}"
 GO_BOOTSTRAP_SHA256="${GO_BOOTSTRAP_SHA256:-625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f}"
 
-LO_KIT_VER="${LO_KIT_VER:-0.2.5}"
-PNPM_VER="${PNPM_VER:-10.34.9}"
 # 可选锁定：传入 package-lock.json 路径以使用 npm ci 避免传递依赖漂移；
-# 以及为原生插件上游仓库固定 commit/tag（留空则拉取默认分支 HEAD）
+# 两个原生插件上游源码分别按独立的 Git 提交锁定。
 ENGINE_LOCKFILE="${ENGINE_LOCKFILE:-}"
-REQUIRE_BUILTIN_REF="${REQUIRE_BUILTIN_REF:-}"
-NODE_ADDON_API_REF="${NODE_ADDON_API_REF:-v8.9.2}"
+REQUIRE_BUILTIN_REF="${REQUIRE_BUILTIN_REF:-a58d3599a2e551d7d706d1ff796c9fd4bbaff63c}"
+NODE_ADDON_API_REF="${NODE_ADDON_API_REF:-2faf3294972dfcb3707fd5e28d451485f19e3dad}"
 
 CPU_COUNT="$(nproc 2>/dev/null || echo 4)"
 JOBS="${JOBS:-$(( CPU_COUNT > 8 ? 8 : CPU_COUNT ))}"
@@ -167,6 +165,7 @@ for var in PROJECT NATIVE_ROOT OHOS_SDK LO_WORK ADDON_SRC; do
 done
 [[ -f "$PROJECT/scripts/pack-native.sh" && -d "$PROJECT/native/iec" ]] || die '请通过 --project 指向完整源码仓库'
 cd "$PROJECT"
+source "$PROJECT/scripts/engine-versions.sh"
 
 # 发布资产审计前置检查（对应 scripts/audit-release-assets.mjs 的路径与用户名规则）
 CUR_USER="$(id -un)"
@@ -228,8 +227,15 @@ stage_key() {
   local -a recipe=("$fn")
   # QEMU's Docker build uses its own toolchain environment.
   if [[ "$name" != linuxuser ]]; then recipe+=(export_build_env); fi
+  if [[ "$name" == engine-deps || "$name" == addons ]]; then
+    recipe+=(prepare_addon_sources clone_or_pin_repo)
+    export REQUIRE_BUILTIN_REF NODE_ADDON_API_REF ADDON_SRC
+  fi
+  if [[ "$name" == engine-deps || "$name" == pack ]]; then
+    export PNPM_VER PNPM_SHA256 LO_KIT_VER ENGINE_LOCKFILE
+  fi
   case "$name" in
-    iec-tests|node|addons|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser|sync-libs|pack)
+    iec-tests|engine-deps|node|addons|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser|sync-libs|pack)
       NATIVE_ROOT="$NATIVE_ROOT" OHOS_SDK="$OHOS_SDK" LO_WORK="$LO_WORK" \
         python3 "$PROJECT/scripts/native-build-key.py" "$name" "$(declare -f "${recipe[@]}")"
       ;;
@@ -611,20 +617,18 @@ step_go_ohos() {
 
 clone_or_pin_repo() {
   local url="$1" dest="$2" ref="$3" sentinel="$4"
-  if [[ -f "$dest/$sentinel" ]]; then
-    return 0
+  if [[ ! -e "$dest" ]]; then
+    git init -q "$dest"
+    git -C "$dest" remote add origin "$url"
+    git -C "$dest" fetch --depth 1 origin "$ref"
+    git -C "$dest" checkout -q --detach FETCH_HEAD
   fi
-  [[ ! -e "$dest" ]] || die "已有不完整源码，请检查：$dest"
-  if [[ -n "$ref" ]]; then
-    git clone --depth 1 --branch "$ref" "$url" "$dest" 2>/dev/null || {
-      git init -q "$dest"
-      git -C "$dest" remote add origin "$url"
-      git -C "$dest" fetch --depth 1 origin "$ref"
-      git -C "$dest" checkout -q --detach FETCH_HEAD
-    }
-  else
-    git clone --depth 1 "$url" "$dest"
-  fi
+  [[ -f "$dest/$sentinel" && -e "$dest/.git" ]] || die "插件源码不完整：$dest"
+  local expected head status
+  expected=$(git -C "$dest" rev-parse --verify "$ref^{commit}") || die "缺少插件源码版本 $ref，请使用干净的 ADDON_SRC"
+  head=$(git -C "$dest" rev-parse HEAD) || die "无法读取插件提交：$dest"
+  status=$(git -C "$dest" status --porcelain --untracked-files=all) || die "无法检查插件源码：$dest"
+  [[ "$head" == "$expected" && -z "$status" ]] || die "插件源码与 $ref 不一致，请使用干净的 ADDON_SRC"
 }
 
 engine_version() {
@@ -717,10 +721,16 @@ step_engine_deps() {
     log "打包 pnpm@${PNPM_VER}..."
     ( cd "$pnpm_dir" && npm pack "pnpm@${PNPM_VER}" )
   fi
+  verify_pnpm "$pnpm_tgz" || die "pnpm@$PNPM_VER 与固定摘要不一致"
   ( cd "$pnpm_dir" && sha256sum "pnpm-${PNPM_VER}.tgz" > "pnpm-${PNPM_VER}.tgz.sha256" )
 
   if [[ ${1:-} == runtime ]]; then return; fi  # CI selection
   # 3. Node 原生插件上游源码 (dsh-node-addon-require-builtin + node-addon-api)
+  prepare_addon_sources
+  ok "官方引擎依赖、pnpm 与插件源码已就绪"
+}
+
+prepare_addon_sources() {
   mkdir -p "$ADDON_SRC/napi"
   clone_or_pin_repo \
     "https://github.com/deepseek-ai/dsh-node-addon-require-builtin.git" \
@@ -732,7 +742,6 @@ step_engine_deps() {
     "$ADDON_SRC/napi/node-addon-api" \
     "$NODE_ADDON_API_REF" \
     "napi.h"
-  ok "官方引擎依赖、pnpm 与插件源码已就绪"
 }
 
 step_node() {
@@ -752,6 +761,7 @@ step_node() {
 
 step_addons() {
   export_build_env
+  prepare_addon_sources
   [[ -x "$NATIVE_ROOT/compiler/bin/clang" && -x "$NATIVE_ROOT/compiler/bin/clang++" ]] \
     || die "缺少交叉编译器 wrapper（$NATIVE_ROOT/compiler/bin/clang{,++}），请先执行 node 阶段"
   run_logged build-addons env -u TARGET NATIVE_ROOT="$NATIVE_ROOT" ADDON_SRC="$ADDON_SRC" JOBS="$JOBS" \

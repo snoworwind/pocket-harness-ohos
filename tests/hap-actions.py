@@ -8,13 +8,14 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import hap
@@ -100,6 +101,53 @@ class SdkDownload(unittest.TestCase):
 
 
 class Safeguards(unittest.TestCase):
+    def test_upload_must_be_unique_current_and_bound_to_commit(self):
+        artifact = dict(name="hap-42-2", expired=False, id=21, size_in_bytes=42,
+                        digest="sha256:" + "a" * 64, workflow_run=dict(id=42, head_sha=COMMIT))
+        def lookup(items):
+            with patch("release.api", return_value=json.dumps(dict(total_count=len(items), artifacts=items))) as api:
+                result = release.build_artifact("42", 2, COMMIT)
+                api.assert_called_once_with("actions/runs/42/artifacts?name=hap-42-2")
+                return result
+        self.assertEqual(lookup([artifact]), dict(id=21, size=42, digest=artifact["digest"]))
+        for items in ([], [artifact, artifact], [dict(artifact, expired=True)], [dict(artifact, digest=None)],
+                      [dict(artifact, name="hap-42-1")], [dict(artifact, workflow_run=dict(id=41, head_sha=COMMIT))],
+                      [dict(artifact, workflow_run=dict(id=42, head_sha="b" * 40))]):
+            with self.subTest(items=items), self.assertRaises(SystemExit):
+                lookup(items)
+
+    def test_archive_is_verified_before_unpacking(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        out = root / "out"
+        expected = {"example.hap", hap.NATIVE, "build.json"}
+        def download(argv, stdout, check):
+            self.assertEqual(argv, ["gh", "api", "repos/example/pocket/actions/artifacts/21/zip"])
+            stdout.write(archive.getvalue())
+        self.enterContext(patch.dict(os.environ, GITHUB_REPOSITORY=REPO))
+        self.enterContext(patch("release.subprocess.run", side_effect=download))
+        for bad in ("corrupt", "duplicate", "empty", "symlink", "extra", None):
+            archive = io.BytesIO()
+            with ZipFile(archive, "w") as z:
+                for name in expected:
+                    item = ZipInfo(name)
+                    if bad == "symlink" and name == "build.json":
+                        item.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    z.writestr(item, b"" if bad == "empty" else b"ok")
+                if bad == "duplicate":
+                    with self.assertWarns(UserWarning):
+                        z.writestr("build.json", b"duplicate")
+                if bad == "extra":
+                    z.writestr("../extra", b"extra")
+            digest = hashlib.sha256(archive.getvalue() if bad != "corrupt" else b"other").hexdigest()
+            record = dict(id=21, size=len(archive.getvalue()), digest="sha256:" + digest)
+            if bad:
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    release.download_artifact(record, out, expected)
+                self.assertFalse(out.exists())
+            else:
+                release.download_artifact(record, out, expected)
+                self.assertEqual({p.name for p in out.iterdir()}, expected)
+
     def test_run_must_be_a_successful_same_repo_tag_build(self):
         release.validate_run(RUN, REPO, COMMIT, "v0.2.3.6")
         for key, value in dict(path="other.yml", head_repository={"full_name": "fork/pocket"},
@@ -221,6 +269,46 @@ class Safeguards(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "checksum"):
             release.check_asset(dict(size=path.stat().st_size, digest="sha256:" + "0" * 64), path)
 
+    def test_shim_consumers_track_the_build_recipe(self):
+        scripts = Path("native/iec/scripts/optional")
+        linked = {path.stem.removeprefix("build_") for path in scripts.glob("build_*.sh")
+                  if "build/extra-cmds" in path.read_text()}
+        self.assertEqual(linked, plan.EXTRA_SHIM_USERS)
+        self.assertEqual(plan.affected(["native/iec/scripts/build_extra_commands.sh"]),
+                         linked | {"extra_commands"})
+        self.assertEqual(plan.affected(["native/iec/scripts/optional/cmd_nc.c"]), {"extra_commands"})
+
+    def test_zstd_directly_links_zlib(self):
+        self.assertEqual(plan.expand({"zlib"})["steps"].count("zlib"), 1)
+        self.assertIn("zstd", plan.expand({"zlib"})["components"])
+        self.assertIn("zlib", plan.PREREQS["zstd"])
+        self.assertNotIn("zstd", plan.expand({"xz"})["components"])
+
+    def test_addon_source_checkout_rejects_stale_and_modified_trees(self):
+        source = Path("scripts/build-all-native-linux.sh").read_text()
+        function = source[source.index("clone_or_pin_repo() {"):source.index("engine_version() {")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "upstream"
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            def commit(content):
+                (repo / "source").write_text(content)
+                subprocess.run(["git", "add", "source"], cwd=repo, check=True)
+                subprocess.run(["git", "-c", "user.email=test@example.org", "-c", "user.name=CI",
+                                "commit", "-qm", content], cwd=repo, check=True)
+                return release.output("git", "-C", repo, "rev-parse", "HEAD")
+            def checkout(ref):
+                cmd = 'set -eu\ndie() { exit 2; }\n' + function + '\nclone_or_pin_repo "$1" checkout "$2" source'
+                return subprocess.run(["bash", "-c", cmd, "test", str(repo), ref], cwd=root,
+                                      capture_output=True).returncode
+            first = commit("first")
+            second = commit("second")
+            self.assertEqual(checkout(first), 0)
+            self.assertEqual(checkout(first), 0)
+            self.assertNotEqual(checkout(second), 0)
+            (root / "checkout/source").write_text("modified")
+            self.assertNotEqual(checkout(first), 0)
+
 
 class Incremental(unittest.TestCase):
     native = "native/iec/scripts/optional/cmd_hexdump.c"
@@ -305,6 +393,26 @@ class Incremental(unittest.TestCase):
         self.assertEqual(set(selected["components"]), plan.ALL_BUILDS)
         self.assertNotEqual(self.outputs(selected)["libraries"]["libdshoffice.so"],
                             self.old["libraries"]["libdshoffice.so"])
+
+    def test_only_transport_retry_policy_can_change_without_recompiling(self):
+        path = "native/iec/scripts/lib/common.sh"
+        old = "curl -fL --retry 3 --connect-timeout 20\niec_verify_sha256 old\n"
+        self.commit({path: old})
+        self.git("tag", "before-retry")
+        self.commit({path: old.replace("--retry 3", "--retry 3 --retry-all-errors")})
+        self.assertEqual(plan.plan("before-retry")["steps"], [])
+        self.commit({path: old.replace("old", "new")})
+        self.assertIn("zstd", plan.plan("before-retry")["components"])
+
+    def test_scoped_engine_steps_and_shared_packer(self):
+        pack = "scripts/pack-native.sh"
+        recipe = "if pack_part engine; then  # CI selection\n  old\nfi  # CI selection\ncommon\n"
+        self.commit({pack: recipe})
+        self.git("tag", "old-pack")
+        self.commit({pack: recipe.replace("old", "new")})
+        self.assertEqual(plan.plan("old-pack")["components"], ["engine"])
+        self.commit({pack: recipe.replace("common", "changed")})
+        self.assertEqual(set(plan.plan("old-pack")["components"]), set(plan.RUNTIMES) | {"manifest"})
 
     def test_only_committed_inputs(self):
         Path(self.native).write_text("uncommitted bytes")
@@ -430,6 +538,30 @@ class EngineInventory(unittest.TestCase):
         for name in ("../escape", "package.json", "/absolute"):
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "Invalid DSH member"):
                 self.inspect(extra=[(name, b"x")])
+
+    def test_duplicate_addon_paths_must_hold_identical_ohos_builds(self):
+        for name in engine.ADDONS:
+            if "musl/" in name:
+                original = self.files[name]
+                self.files[name] += b"stale"
+                with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "Inconsistent DSH addon"):
+                    self.inspect()
+                self.files[name] = original
+
+    def test_pnpm_pin_cannot_be_replaced_by_a_local_checksum(self):
+        source = Path(engine.PINS).read_text()
+        pins = engine.tool_versions(source)
+        with self.assertRaisesRegex(SystemExit, "Invalid PNPM_SHA256"):
+            engine.tool_versions(source.replace(pins["PNPM_SHA256"], "missing"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pnpm.tgz"
+            path.write_bytes(b"wrong tarball")
+            Path(str(path) + ".sha256").write_text(hap.sha(path) + "  pnpm.tgz\n")
+            cmd = ["bash", "-c", 'source scripts/engine-versions.sh && verify_pnpm "$1"', "test", path]
+            env = {k: v for k, v in os.environ.items() if k != "PNPM_SHA256"}
+            self.assertNotEqual(subprocess.run(cmd, env=env, capture_output=True).returncode, 0)
+            env["PNPM_SHA256"] = hap.sha(path)
+            subprocess.run(cmd, env=env, check=True, capture_output=True)
 
     def test_missing_entry_and_wrong_or_stale_addons(self):
         name = next(iter(engine.ADDONS))
@@ -712,6 +844,8 @@ class Draft(unittest.TestCase):
         self.enterContext(patch("release.verify"))
         self.enterContext(patch("release.tag_commit", return_value=COMMIT))
         self.latest = self.enterContext(patch("release.current_baseline", return_value={"tag": BASE["tag"]}))
+        self.upload = self.enterContext(patch("release.build_artifact", return_value={"id": 21}))
+        self.download = self.enterContext(patch("release.download_artifact"))
         self.api = self.enterContext(patch("release.api", side_effect=[
             json.dumps(RUN), BASE["tag"], json.dumps(RUN), COMMIT, BASE["tag"]]))
         self.calls = self.enterContext(patch("release.subprocess.run"))
@@ -745,9 +879,10 @@ class Draft(unittest.TestCase):
 
     def test_only_drafts_from_selected_attempt_with_two_verified_assets(self):
         release.draft(self.work)
-        download, create = (call.args[0] for call in self.calls.call_args_list if call.args[0][0] == "gh")
+        create, = (call.args[0] for call in self.calls.call_args_list if call.args[0][0] == "gh")
         self.assertIn("--verify-tag", create)
-        self.assertIn("hap-42-2", download)
+        self.upload.assert_called_with("42", 2, COMMIT)
+        self.download.assert_called_once_with({"id": 21}, self.hap.parent, {self.hap.name, hap.NATIVE, "build.json"})
         self.assertEqual(create[:5], ["gh", "release", "create", "v0.2.3.6", "--draft"])
         self.assertEqual(create[create.index("--target") + 1], COMMIT)
         self.assertEqual(create[-2:], [self.hap, self.zip])
@@ -781,9 +916,9 @@ class Draft(unittest.TestCase):
         self.api.side_effect = [json.dumps(RUN), BASE["tag"], json.dumps(RUN), "b" * 40]
         self.assert_stopped("Version tag moved")
 
-    def test_extra_artifact_files(self):
-        (self.work / "artifact/old.hap").touch()
-        self.assert_stopped("unexpected.*old.hap")
+    def test_artifact_replaced_while_verifying(self):
+        self.upload.side_effect = [{"id": 21}, {"id": 22}]
+        self.assert_stopped("Build artifact changed")
 
     def test_zip_repacked_without_actual_changes(self):
         with ZipFile(self.base / hap.NATIVE) as old, ZipFile(self.zip, "w", compression=ZIP_DEFLATED) as z:

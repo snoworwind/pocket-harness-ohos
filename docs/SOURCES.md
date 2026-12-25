@@ -16,9 +16,9 @@ IEC 脚本共用 `native/iec/scripts/lib/common.sh` 中的校验函数。
 
 一键构建脚本还有三类需要单独核对的来源。
 
-- `REQUIRE_BUILTIN_REF` 默认为空，新建 `dsh-node-addon-require-builtin` 源码树时会浅克隆默认分支。复现时固定目标提交并检查实际 `HEAD`，尤其要检查复用的工作树。
+- `REQUIRE_BUILTIN_REF` 和 `NODE_ADDON_API_REF` 在 [构建脚本](../scripts/build-all-native-linux.sh) 中分别锁定到 [require-builtin 源码提交](https://github.com/deepseek-ai/dsh-node-addon-require-builtin/commit/a58d3599a2e551d7d706d1ff796c9fd4bbaff63c) 和 [node-addon-api v8.9.2](https://github.com/nodejs/node-addon-api/commit/2faf3294972dfcb3707fd5e28d451485f19e3dad)。复用源码目录时也检查提交和工作树。上游原生源码与 npm 加载器独立锁定，当前源码仓库的 JS 入口标称 0.1.9，分发的 JS 加载器为 0.1.10。升级后需在设备核对加载行为。
 - 安装引擎时，构建目录同时存在 `package.json` 和 `package-lock.json` 才用 `npm ci`。缺少锁文件时用 `npm install --save-exact` 固定 DSH 主包版本，间接依赖可能变化。已有引擎目录也可能直接复用。
-- `pnpm@10.34.9` 默认由 `npm pack` 获取，构建脚本为本地归档生成 `.sha256`，只能据此发现生成摘要后的变化。`pack-native.sh` 优先使用外部提供的 `PNPM_SHA256`，需要独立核验时从可信来源预先取得该值。
+- `pnpm@10.34.9` 默认由 `npm pack` 获取，下载后和打包前均核对 [engine-versions.sh](../scripts/engine-versions.sh) 固定的 SHA-256。升级时先用 npm 官方 `dist.integrity` 核对原始 tgz，再同步更新 `PNPM_VER` 和 `PNPM_SHA256`。
 
 ### Python 扩展构建
 
@@ -170,7 +170,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | `libiec_server.so`、`libncploader.so` | `native/iec` 源码（Bettersh/Guncat，随仓库） | hvigor 的 `externalNativeOptions` 用 DevEco NDK 现场编译 | 见 `native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
 | `libc++_shared.so` | DevEco Studio SDK（华为官方） | hvigor 从 SDK 拷贝 | LLVM Apache-2.0-with-LLVM-exception |
 | `libdsh_terminal.so`（侧栏终端） | 本仓库 `native/terminal/terminal_napi.cpp`、`terminal_core.cpp`；静态链接 libghostty-vt 1.1.0（源码包 SHA-256 见上表） | `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Ubuntu 24.04 Docker 容器内用 Zig 0.17.1 编译 `libghostty-vt.a`（`aarch64-linux-musl` / `x86_64-linux-musl`，`ReleaseSmall` + baseline CPU，`-Dvt-features=-all,+render-state,+grid-introspection`），产物不入库；HAR CMake 用 DevEco NDK 编译 `terminal_napi.cpp`、`terminal_core.cpp` 并静态链接该库 | MIT（Ghostty）；随源码/依赖包的第三方代码见 `THIRD_PARTY_NOTICES.md` |
-| `require_builtin.node` | `github.com/deepseek-ai/dsh-node-addon-require-builtin`（DeepSeek 官方，master 分支源码） | `native/toolchain/build-addons.sh`，NAPI_VERSION=9 | MIT |
+| `require_builtin.node` | `github.com/deepseek-ai/dsh-node-addon-require-builtin`（DeepSeek 官方，按 `REQUIRE_BUILTIN_REF` 固定提交） | `native/toolchain/build-addons.sh`，NAPI_VERSION=9 | MIT |
 | `system.node` | `@deepseek-ai/node-addon-system` 包内 `src/flock.c`（DeepSeek 官方） | 同上脚本编译 | BSD-3-Clause |
 | `pty.node` | node-pty 1.2.0-beta.15 源码里的 `src/unix/pty.cc`（微软，MIT） | `native/toolchain/build-addons.sh` 用 OHOS 工具链 + node-addon-api 编译成 NAPI 插件，加载路径为 `node-pty/build/Release/pty.node` | MIT |
 | `harmony_image.node` | 本仓库 `native/image-addon/`（静态链接 zlib 1.4 + libjpeg-turbo 3.2.1 + libpng 1.6.59 + libwebp 1.6.0 + stb） | `native/image-addon/build.sh`（经 `build-addons.sh` 触发），纯 C NAPI_VERSION=9（仅依赖 `libc.so`），由 `attachment-pure-js.epilogue.js` 优先加载 | MIT / IJG / BSD-3-Clause / libpng-2.0 / Zlib |

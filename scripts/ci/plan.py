@@ -30,12 +30,16 @@ RUNTIMES = {"engine": ARCHIVES[:2], "npm": [ARCHIVES[2]], "python": [ARCHIVES[3]
             "vim": [ARCHIVES[4]], "wasm_cc": [ARCHIVES[5]], "bridge": [ARCHIVES[6]]}
 GO = {"gh", "gitlfs", "shfmt", "yq"}
 HAR_TARGETS = {"server", "ncploader", "terminal", "cxx"}
+# These recipes link the shim objects compiled by build_extra_commands.sh.
+# Editing a command's own C file does not change any of those objects.
+EXTRA_SHIM_USERS = {"bc", "bzip2cmd", "curlcmd", "grep", "jq", "less", "opensslcmd",
+                    "rsync", "sqlite3", "tree", "vim", "xz", "zstd"}
 # Changing a dependency invalidates its consumers. Selecting a consumer only
 # compiles the prerequisites it needs in a clean container.
 DEPS = {
     "curl": "zlib openssl gnutls", "git": "curl pcre2", "curlcmd": "curl",
     "openssh": "openssl zlib", "opensslcmd": "openssl", "grep": "pcre2", "rg": "pcre2",
-    "bzip2cmd": "bzip2", "libarchive": "zlib bzip2 xz zstd",
+    "bzip2cmd": "bzip2", "zstd": "zlib", "libarchive": "zlib bzip2 xz zstd",
     "libxml2": "zlib", "libxslt": "libxml2", "pillow_deps": "zlib",
     "python": "libxslt pillow_deps openssl sqlite3 bzip2 xz ncurses",
     "vim": "ncurses", "less": "ncurses",
@@ -101,6 +105,8 @@ def affected(paths, registered=KNOWN):
                     continue
                 require(target in registered, f"Register the outputs of {path} in scripts/ci/native.json")
                 targets.add(target)
+                if target == "extra_commands":
+                    targets.update(EXTRA_SHIM_USERS & registered)
                 if target == "node":
                     targets.add("npm")
             elif name == "lib/node-version.sh":
@@ -228,6 +234,11 @@ def fragments(path, data, registered):
     targets = affected([path], registered)
     if not targets:
         return
+    if path == "native/iec/scripts/lib/common.sh":
+        # A retry after a connection reset fetches the same pinned bytes.
+        # Keep every other part of the download and checksum recipe.
+        data = data.replace(b"curl -fL --retry 3 --retry-all-errors --connect-timeout",
+                            b"curl -fL --retry 3 --connect-timeout")
     if path == "scripts/ci/build-parts.sh":
         # Only the two engine-specific checks are scoped to DSH. All other
         # changes to this shared recipe still invalidate every builder.
@@ -248,15 +259,32 @@ def fragments(path, data, registered):
         return
     # Hash shared flags independently from package-specific version pins.
     text = data.decode()
-    # The full-build sync step is not executed in CI. Its ARM64 output
-    # inventory is covered by the per-component declarations below.
+    # CI has its own stage planner and synchronization logic.
     if path == "scripts/build-all-native-linux.sh":
-        text = re.sub(r"(?ms)^step_sync_libs\(\) \{.*?^\}\n", "", text)
+        text = re.sub(r"(?ms)^(?:stage_key|step_sync_libs)\(\) \{.*?^\}\n", "", text)
+        # The JS tree supplies native addon sources. Hash the whole preparation
+        # and compilation recipe here, including checkout validation.
+        checkout = re.compile(r"(?ms)^(?:clone_or_pin_repo|prepare_addon_sources|step_engine_deps|step_addons)"
+                              r"\(\) \{.*?^\}\n+")
+        if blocks := checkout.findall(text):
+            yield {"addons"}, blocks
+            text = checkout.sub("", text)
+        # Pin descriptions do not change build inputs.
+        text = re.sub(r"(?m)^(?:# [^\n]*\n)+(?=ENGINE_LOCKFILE=)", "", text)
+    if path == "scripts/pack-native.sh":
+        # The packer labels the end of each incremental branch explicitly.
+        # Match the indentation as well, since the Office branch is nested.
+        blocks = re.compile(r"(?ms)^( *)if pack_part engine; then  # CI selection\n.*?^\1fi  # CI selection\n")
+        if recipes := [m[0] for m in blocks.finditer(text)]:
+            yield {"engine"}, recipes
+            text = blocks.sub("", text)
     groups = {}
     for line in text.splitlines(keepends=True):
         key = line.partition("=")[0].strip()
         owners = targets
-        if path.endswith("env.sh.example"):
+        if line.strip() == 'source "$PROJECT/scripts/engine-versions.sh"':
+            owners = {"engine"}
+        elif path.endswith("env.sh.example"):
             dep = re.fullmatch(r"IEC_(ZLIB|GNUTLS|GMP|NETTLE|OPENSSL|LIBARCHIVE|PCRE2|CURL|GIT|TOYBOX)_\w+", key)
             if dep:
                 name = dep[1].lower()
@@ -306,7 +334,12 @@ def fingerprints(ref):
         addon_sources = engine.LEGACY_ADDONS
         if engine.LOCK in tree.getnames():
             version = engine.recipe_version(tree.extractfile("scripts/pack-native.sh").read().decode())
-            addon_sources = digest(engine.validate_lock(json.load(tree.extractfile(engine.LOCK)), version))
+            lock = json.load(tree.extractfile(engine.LOCK))
+            addon_sources = digest(engine.validate_lock(lock, version))
+            if engine.PINS in tree.getnames():
+                pins = engine.tool_versions(tree.extractfile(engine.PINS).read().decode())
+                require(lock["packages"]["node_modules/@deepseek-ai/libreoffice-kit"]["version"] == pins["LO_KIT_VER"],
+                        "LibreOffice kit and DSH installation lock disagree")
         elif engine.SHIP in tree.getnames():
             require(ref == BOOTSTRAP, f"Missing DSH installation lock: {engine.LOCK}")
         inputs["addons"][engine.LOCK] = addon_sources

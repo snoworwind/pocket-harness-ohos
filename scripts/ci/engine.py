@@ -15,6 +15,7 @@ from runtime import FOREIGN_BINARY, check_patches, members, patched_packages, re
 
 LOCK = "scripts/engine-install-lock.json"
 SHIP = "scripts/engine-ship-files.txt"
+PINS = "scripts/engine-versions.sh"
 NATIVE_PACKAGES = ("node-pty", "node-addon-require-builtin", "@deepseek-ai/node-addon-system")
 # Digest of the three verified source packages used by the pre-lock Release.
 LEGACY_ADDONS = "e2431aaa911dd3a68fb664d6fa16aa9e31335a7e8ba748d8a8aaab378e06066f"
@@ -47,6 +48,16 @@ def recipe_version(recipe):
     versions = re.findall(r'^ENGINE_VERSION="([\w.+-]+)"\s*$', recipe, re.M)
     require(len(versions) == 1, "Expected exactly one ENGINE_VERSION in pack-native.sh")
     return versions[0]
+
+
+def tool_versions(content):
+    values = {}
+    for name in ("LO_KIT_VER", "PNPM_VER", "PNPM_SHA256"):
+        matches = re.findall(r'^' + name + r'="\$\{' + name + r':-([^}]+)\}"$', content, re.M)
+        pattern = r"[0-9a-f]{64}" if name == "PNPM_SHA256" else r"[0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?"
+        require(len(matches) == 1 and re.fullmatch(pattern, matches[0]), f"Invalid {name} in {PINS}")
+        values[name] = matches[0]
+    return values
 
 
 def validate_lock(lock, version):
@@ -150,9 +161,10 @@ def check_distribution(files, metadata, version):
     check_patches(PATCH_META, metadata, {n for n, h in files.items() if h != empty})
     require(top["@deepseek-ai/node-addon-system-linux-arm64"]["version"] ==
             top["@deepseek-ai/node-addon-system"]["version"], "DSH system addon version mismatch")
-    pnpm = re.findall(r'^PNPM_VER="\$\{PNPM_VER:-([0-9.]+)\}"$',
-                      Path("scripts/build-all-native-linux.sh").read_text(), re.M)
-    require(pnpm == [top["pnpm"]["version"]], "Bundled pnpm differs from PNPM_VER")
+    versions = tool_versions(Path(PINS).read_text())
+    require(versions["PNPM_VER"] == top["pnpm"]["version"], "Bundled pnpm differs from PNPM_VER")
+    require(versions["LO_KIT_VER"] == top["@deepseek-ai/libreoffice-kit"]["version"],
+            "Bundled LibreOffice kit differs from LO_KIT_VER")
     for name in ("node-preload.mjs", "terminal-host.cjs"):
         require(files["harmony/" + name] == hashlib.sha256((Path("native") / name).read_bytes()).hexdigest(),
                 f"Stale DSH helper: {name}")
@@ -192,6 +204,9 @@ def inspect_tree(archive, version, *, check_addon=None, target=False):
     require(REQUIRED <= files.keys(), f"Missing DSH files: {sorted(REQUIRED - files.keys())}")
     addons = {path for path in files if path.endswith(".node")}
     require(addons == ADDONS, f"Review DSH addon set: {sorted(addons ^ ADDONS)}")
+    for path in addons:
+        if "/musl/" in path or "-musl/" in path:
+            require(files[path] == files[path.replace("musl/", "gnu/")], f"Inconsistent DSH addon copies: {path}")
     require(metadata[DSH_META]["name"] == "@deepseek-ai/dsh" and
             metadata[ROOT_META]["version"] == metadata[DSH_META]["version"] == version,
             f"DSH package version mismatch, expected {version}")

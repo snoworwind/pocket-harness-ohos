@@ -62,6 +62,22 @@ sdk = Path(os.environ["OHOS_SDK"]) / "native"
 add(sdk / "oh-uni-package.json")
 add(sdk / "sdk-pkg.json")
 
+if stage in ("engine-deps", "addons"):
+    for name in ("REQUIRE_BUILTIN_REF", "NODE_ADDON_API_REF"):
+        field((name, os.environ[name]))
+    for folder in ("repo", "napi/node-addon-api"):
+        path = Path(os.environ["ADDON_SRC"]) / folder
+        if (path / ".git").exists():
+            field(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path))
+            field(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=path))
+        else:
+            field("missing " + folder)
+if stage in ("engine-deps", "pack"):
+    for name in ("PNPM_VER", "PNPM_SHA256", "LO_KIT_VER"):
+        field((name, os.environ[name]))
+    add(Path("scripts/engine-versions.sh"))
+    add(root / "pnpm-pack" / ("pnpm-" + os.environ["PNPM_VER"] + ".tgz"))
+
 if stage in ("linuxuser", "sync-libs", "pack"):
     # --from-step can bypass linuxuser. Never skip validation after a patch change.
     field(subprocess.check_output(["bash", "native/iec/scripts/lib/linuxuser-id.sh"]))
@@ -82,10 +98,17 @@ elif stage == "sync-libs":
                  "cli-c-tools", "go-tools", "rust-tools", "linuxuser")
     files(out, "*.so*")
     files(libs, "*.so*")
+elif stage == "engine-deps":
+    if os.getenv("ENGINE_LOCKFILE"):
+        add(Path(os.environ["ENGINE_LOCKFILE"]))
+    files(root / "official-engine", "package*.json node_modules/@deepseek-ai/dsh/package.json "
+                                    "node_modules/@deepseek-ai/libreoffice-kit/package.json")
+    files(Path("scripts"), "pack-native.sh engine-ship-files.txt engine-prune/*")
 elif stage == "pack":
     dependencies("sync-libs", "addons", "libreoffice", "engine-deps")
-    files(Path("scripts"), "pack-native.sh ci/native.json ci/inventory.py check-*.sh runtime-manifest.mjs engine-ship-files.txt "
-                           "audit-release-assets.mjs")
+    files(Path("scripts"), "pack-native.sh ci/native.json ci/inventory.py check-*.sh runtime-manifest.mjs "
+                           "engine-ship-files.txt engine-prune/* engine-patch/* security-deps.* audit-release-assets.mjs")
+    files(Path("native"), "node-preload.mjs terminal-host.cjs")
     files(entry, "*.so*")
     files(libs, "*.so*")
     files(tools, "*.tar*")
@@ -117,8 +140,11 @@ else:
         add(libs / "libnode.so")
     elif stage == "addons":
         dependencies("node")
-        files(Path("."), "native/toolchain/build-addons.sh scripts/pty/*")
-        files(root / "addon-stage", "**/*.node")
+        files(root / "official-engine/node_modules", "node-pty/src/unix/* node-pty/package.json "
+                                                   "@deepseek-ai/node-addon-system/src/* "
+                                                   "@deepseek-ai/node-addon-system/package.json")
+        files(Path("."), "native/toolchain/build-addons.sh native/image-addon/* scripts/pty/*")
+        files(root / "addon-stage", "**/*.node **/package.json")
     elif stage == "shell-and-archive":
         dependencies("core-libs")
         files(Path("native"), "build-bash.sh patches/bash-*")
