@@ -9,7 +9,7 @@
 ## 核心功能
 
 - **官方 Web GUI**：Agent Loop、工具调用、审批、会话与工作区全部走官方引擎，端口跨启动复用并恢复客户端状态。
-- **原生终端**：右侧栏可关闭 PTY 终端，支持作业控制（`Ctrl-Z`/`fg`/`bg`）、libghostty-vt 绘制及工作目录随会话自动跟随。
+- **原生终端**：在右侧栏多次新建「原生终端」即可并行运行多个 Bash。每个标签都有独立的 PTY 和工作目录，使用 libghostty-vt 绘制，支持作业控制（`Ctrl-Z`/`fg`/`bg`）。切换标签或收起侧栏时命令继续运行，点 × 只关闭对应终端。
 - 启用 DSH 实验插件「持久终端」后，在右侧栏新建标签页，选 **Agent 终端**。从顶部列表切换当前会话的终端。和原生终端一样，长按可选取复制，轻触可打开键盘。首次键入或按快捷键时接管，点「交还 Agent」归还控制权。详见[侧栏终端](TERMINAL.md)。
   - 想保留任务时，可收起侧栏或关闭 Agent 终端标签。**禁用插件可能中断任务。** 在[真机测试](VALIDATION.md#agent-terminal-disable-ssh)中，禁用插件后，Agent 控制的终端及其空闲的 SSH 客户端均已退出。
 - **内置工具链**：交叉编译原生命令行工具与 Python 3.12 运行时；ARM64 默认内置 LibreOffice 文档工具（`office` skill），并提供隔离 ArkWeb 的 Agent 浏览器（`dsh-harmony-browser`，`auto` / `danger-full-access` 预设可用）。

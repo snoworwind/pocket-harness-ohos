@@ -155,8 +155,8 @@ export struct TerminalView {
   @Prop stageLeft: number = 0;
   @Prop stageTop: number = 0;
   // 当前会话的工作目录（页面从宿主 API 解析后下发）；空则退回工作区根目录。
-  @Prop @Watch('onWorkspaceCwdChange') workspaceCwd: string = '';
-  private appliedCwd: string = '';
+  workspaceCwd: string = '';
+  inputId: string = '';
   @Prop stageWidth: number = 0;
   @Prop stageHeight: number = 0;
   @Prop @Watch('onVisibilityChange') visible: boolean = true;
@@ -270,14 +270,6 @@ export struct TerminalView {
     // 不清空窗口焦点：此时编辑器或弹窗可能已经接管输入。
   }
 
-  // 页面切换到其它会话时，把 shell 跟到新的工作目录（同一个终端会话不重建）。
-  onWorkspaceCwdChange(): void {
-    const cwd = this.workspaceCwd;
-    if (cwd === '' || cwd === this.appliedCwd || !this.session) { return; }
-    this.appliedCwd = cwd;
-    this.writeCd(cwd);
-  }
-
   // cwd 里的换行/回车/NUL 会把后续内容拼成下一条 shell 命令，直接不发送 cd；
   // 单引号仍按原逻辑转义。exec 的 cwd 不经过 shell 解析，终端仍落在该目录。
   private writeCd(cwd: string): void {
@@ -352,7 +344,6 @@ export struct TerminalView {
       // 终端要落在项目/工作区目录：exec 的 cwd 偶尔会被沙箱改写成根目录，
       // 这里再显式 cd 一次兜底（PWD 也一并设好，避免提示符显示 /）。
       const workspace = this.workspaceCwd !== '' ? this.workspaceCwd : runtime.workspaceDirectory();
-      this.appliedCwd = workspace;
       env['PWD'] = workspace;
       this.session = new TerminalSession(this.root + '/bin/bash', ['-i'], workspace, env,
         (bytes: Uint8Array) => {
@@ -545,7 +536,7 @@ export struct TerminalView {
   private openKeyboard(): void {
     if (this.exited || !this.visible || (this.agent && !this.agentWritable)) return;
     if (!this.inputFocused) {
-      this.getUIContext().getFocusController().requestFocus(this.agent ? this.agent.key : 'term-input');
+      this.getUIContext().getFocusController().requestFocus(this.agent ? this.agent.key : this.inputId);
     } else if (this.keyboardHeight === 0) {
       inputMethod.getController().showTextInput().catch(() => {});
     }
@@ -740,7 +731,7 @@ export struct TerminalView {
         Stack() {
           // 仅用空格作为退格锚点，拦截编辑操作，不保存命令或密码。
           TextInput({ text: ' ' })
-            .id(this.agent ? this.agent.key : 'term-input')
+            .id(this.agent ? this.agent.key : this.inputId)
             .width(1).height(1).opacity(0)
             .hitTestBehavior(HitTestMode.None)
             .focusable(this.visible && !this.exited && (!this.agent || this.agentWritable))

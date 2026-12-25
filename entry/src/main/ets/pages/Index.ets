@@ -208,13 +208,55 @@ interface DownloadJob {
   filled: boolean[];
 }
 
+@Observed
+class ShellStage {
+  owner: string;
+  cwd: string;
+  left: number = 0;
+  top: number = 0;
+  width: number = 0;
+  height: number = 0;
+  visible: boolean = false;
+  started: boolean = false;
+
+  constructor(owner: string, cwd: string) {
+    this.owner = owner;
+    this.cwd = cwd;
+  }
+}
+
+// ForEach 保留同一 owner 的组件，ObjectLink 只更新该标签的布局和可见性。
+@Component
+struct ShellPane {
+  @ObjectLink stage: ShellStage;
+  @Prop offsetTop: number;
+  @Prop enabled: boolean;
+  runtime?: NativeRuntime;
+  onClose: () => void = () => {};
+
+  build() {
+    if (this.stage.started) {
+      TerminalView({
+        runtime: this.runtime,
+        inputId: this.stage.owner,
+        stageLeft: this.stage.left,
+        stageTop: this.stage.top + this.offsetTop,
+        stageWidth: this.stage.width,
+        stageHeight: this.stage.height,
+        visible: this.enabled && this.stage.visible,
+        workspaceCwd: this.stage.cwd,
+        onClose: this.onClose
+      })
+    }
+  }
+}
+
 // 界面就是官方 Web GUI：设备内跑 `dsh --profile web`，Web 组件加载它打印的
 // http://127.0.0.1:<port>。这里只保留启动/等待/失败三种状态，不再自绘会话界面。
 @Entry
 @Component
 struct Index {
   @State private url: string = '';
-  @State private showTerminal: boolean = false;
   // 宿主专有控制对象，不提供给网页或现有桥。
   private browserControl: BrowserControl = new BrowserControl();
   private browserConsent: BrowserConsentControl = new BrowserConsentControl();
@@ -340,18 +382,7 @@ struct Index {
   private browserStageSeq: number = 0;
   @State private stageWidth: number = 0;
   @State private stageHeight: number = 0;
-  // 右侧栏终端 tab 的矩形（页面 CSS 像素 == vp），由页面的桥消息更新。
-  @State private termLeft: number = 0;
-  @State private termTop: number = 0;
-  @State private termWidth: number = 0;
-  @State private termHeight: number = 0;
-  @State private termVisible: boolean = false;
-  // 当前 DSH 会话的工作目录，由页面插件从宿主 API 解析后下发；终端用它作为 cwd。
-  @State private termCwd: string = '';
-  // 当前终端 tab 的 owner。壳层只有一路原生终端（插件注册为 multiple:false），
-  // 这里记录 owner 只是为了忽略旧 tab / 迟到消息，避免它们改掉现有终端的几何
-  // 或把它关掉。
-  private termOwner: string = '';
+  @State private shellStages: ShellStage[] = [];
   private agentChannels: Map<string, AgentTerminal> = new Map<string, AgentTerminal>();
   @State private agentKeys: string[] = [];
   @State private activeAgentKey: string = '';
@@ -771,7 +802,7 @@ struct Index {
       // 按浮层优先级逐层关闭：菜单 → 对话框（设置）→ 右侧栏/终端 → 左侧抽屉。
       if (this.webMenu) { this.closeMenu(); return true; }
       if (this.webDialog) { this.pressEscape(); return true; }
-      if (this.termVisible || this.activeAgentKey !== '' || this.webRight) { this.collapseRightSidebar(); return true; }
+      if (this.shellStages.some((stage: ShellStage) => stage.visible) || this.activeAgentKey !== '' || this.webRight) { this.collapseRightSidebar(); return true; }
       if (this.webNav) { this.clickSidebarToggle(); return true; }
     }
     try {
@@ -1141,9 +1172,45 @@ struct Index {
   // 页面 → 壳层：DSH 客户端插件把终端 tab 的 open/bounds/visible/close 以
   // `console.log('DSH_TERM:<nonce>:' + json)` 发过来，没有 JS 代理也能用。
   //
-  // 本地 Bash 为单实例，按 owner 隔离。Agent 终端按 attach 的 stageId 独立管理。
-  private termOwnerMatches(owner: string): boolean {
-    return owner === '' || this.termOwner === '' || owner === this.termOwner;
+  private onShellStage(op: string, owner: string, message: Record<string, Object>): void {
+    if (!/^shell-[0-9]{1,16}$/.test(owner)) return;
+    const stage = this.shellStages.find((item: ShellStage) => item.owner === owner);
+    if (op === 'open') {
+      if (!stage) {
+        const cwd = typeof message['cwd'] === 'string' ? message['cwd'] as string : '';
+        this.shellStages = this.shellStages.concat([new ShellStage(owner, cwd)]);
+      }
+      return;
+    }
+    if (!stage) return;
+    if (op === 'close') {
+      this.shellStages = this.shellStages.filter((item: ShellStage) => item.owner !== owner);
+    } else if (op === 'visible') {
+      stage.visible = stage.started && message['visible'] === true;
+    } else if (op === 'bounds') {
+      const left = this.parseFiniteCoord(message['left'], -100000, 100000);
+      const top = this.parseFiniteCoord(message['top'], -100000, 100000);
+      const width = this.parseFiniteCoord(message['width'], 0, 100000);
+      const height = this.parseFiniteCoord(message['height'], 0, 100000);
+      if (left === null || top === null || width === null || height === null) return;
+      stage.visible = message['visible'] === true && width > 1 && height > 1;
+      if (!stage.visible) return;
+      stage.left = left;
+      stage.top = top;
+      stage.width = width;
+      stage.height = height;
+      stage.started = true;
+    } else if (op === 'focus' && stage.visible && this.webReady && !this.webOverlayOpen) {
+      try { this.getUIContext().getFocusController().requestFocus(owner); } catch (error) { /* 未挂载 */ }
+    }
+  }
+
+  private closeShell(owner: string): void {
+    // Bash 退出后的原生关闭按钮也走 DSH 的标签关闭回调。
+    const script = 'location.origin===' + JSON.stringify(this.localOrigin()) +
+      ' && window.__dshNonce===' + JSON.stringify(this.bridgeNonce) +
+      ' && window.__dshCloseShell && window.__dshCloseShell(' + JSON.stringify(owner) + ')';
+    this.controller.runJavaScript(script).catch(() => {});
   }
 
   // 把页面上报矩形裁到当前容器，屏幕旋转或键盘改变大小后也重新裁剪。
@@ -1258,7 +1325,7 @@ struct Index {
     this.browserFloating = false;
     this.browserLaunchId = '';
     this.browserLaunchSession = '';
-    this.termVisible = false;
+    this.shellStages = [];
     this.webMenu = false;
     this.webDialog = false;
     this.webNav = false;
@@ -1415,18 +1482,8 @@ struct Index {
         this.browserVisible = nextVisible;
         if (!nextVisible || message['unmounted'] === true) { this.browserFloating = false; }
         if (message['unmounted'] === true) { this.browserStageId = ''; }
-      } else if (op === 'open') {
-        if (!this.termOwnerMatches(owner)) { return; }
-        if (owner !== '') { this.termOwner = owner; }
-        this.showTerminal = true;
-        this.termVisible = false;
-        const cwd = message['cwd'] as string;
-        if (typeof cwd === 'string' && cwd !== '') { this.termCwd = cwd; }
-      } else if (op === 'cwd') {
-        // 页面从宿主 API 拿到当前会话的工作目录后补发过来，终端跟随它。
-        // cwd 是会话级状态，不属于某个 tab，所以不按 owner 过滤。
-        const cwd = message['cwd'] as string;
-        if (typeof cwd === 'string' && cwd !== '') { this.termCwd = cwd; }
+      } else if (op === 'open' || op === 'bounds' || op === 'visible' || op === 'focus' || op === 'close') {
+        this.onShellStage(op, owner, message);
       } else if (op === 'ui') {
         // 页面在浮层变化时立即推送（比轮询快），返回手势用这份状态。
         this.webNav = message['nav'] === true;
@@ -1434,37 +1491,9 @@ struct Index {
         this.webMenu = message['menu'] === true;
         this.webRight = message['right'] === true;
         this.webOverlayOpen = this.webMenu || this.webDialog || this.webNav;
-      } else if (op === 'bounds') {
-        if (!this.termOwnerMatches(owner)) { return; }
-        const left = this.parseFiniteCoord(message['left'], -100000, 100000);
-        const top = this.parseFiniteCoord(message['top'], -100000, 100000);
-        const width = this.parseFiniteCoord(message['width'], 0, 100000);
-        const height = this.parseFiniteCoord(message['height'], 0, 100000);
-        if (left === null || top === null || width === null || height === null) { return; }
-        if (owner !== '' && this.termOwner === '') { this.termOwner = owner; }
-        this.termLeft = left;
-        this.termTop = top;
-        this.termWidth = Math.max(1, width);
-        this.termHeight = Math.max(1, height);
-        this.termVisible = message['visible'] === true && this.termWidth > 1 && this.termHeight > 1;
-        this.showTerminal = true;
-      } else if (op === 'visible') {
-        if (!this.termOwnerMatches(owner)) { return; }
-        this.termVisible = message['visible'] === true;
-      } else if (op === 'focus') {
-        if (!this.termOwnerMatches(owner) || !this.webReady || !this.termVisible || this.webOverlayOpen) { return; }
-        // 页面要求聚焦终端输入框时再弹键盘：终端 tab 打开本身不抢焦点，
-        // 否则横屏下键盘一上来就把仅剩的几行终端压没了。
-        try { this.getUIContext().getFocusController().requestFocus('term-input'); } catch (error) { /* 未挂载 */ }
       } else if (op === 'openExternal') {
         const url = message['url'] as string;
         if (typeof url === 'string') { this.openExternal(url); }
-      } else if (op === 'close') {
-        // 只关掉匹配的 owner：多个标签时代（旧版插件）关一个不能把共用终端关掉。
-        if (!this.termOwnerMatches(owner)) { return; }
-        this.showTerminal = false;
-        this.termVisible = false;
-        this.termOwner = '';
       }
     } catch (error) { /* 不是桥消息，忽略 */ }
     this.browserControl.setVisible(this.browserAvailable());
@@ -2096,20 +2125,15 @@ struct Index {
       }
       BrowserConsentView({ control: this.browserConsent })
       // 右侧栏 tab 的终端画面：只铺在页面报上来的矩形上，侧栏和 dock 仍是页面的。
-      if (this.showTerminal && this.termWidth > 0 && this.termHeight > 0) {
-        TerminalView({
+      ForEach(this.shellStages, (stage: ShellStage) => {
+        ShellPane({
+          stage: stage,
           runtime: this.runtime,
-          stageLeft: this.termLeft,
-          // 页面坐标的原点在 Web 内容区；沉浸式时 Web 被顶部避让区下推了
-          // insetTop，终端浮层要跟着加同样的偏移。
-          stageTop: this.termTop + this.insetTop + this.browserStatusBarHeight(),
-          stageWidth: this.termWidth,
-          stageHeight: this.termHeight,
-          visible: this.webReady && this.termVisible && !this.webOverlayOpen,
-          workspaceCwd: this.termCwd,
-          onClose: () => { this.showTerminal = false; this.termVisible = false; this.termOwner = ''; }
+          offsetTop: this.insetTop + this.browserStatusBarHeight(),
+          enabled: this.webReady && !this.webOverlayOpen,
+          onClose: () => this.closeShell(stage.owner)
         })
-      }
+      }, (stage: ShellStage) => stage.owner)
       // 每个 attach 独占屏幕和输入焦点。切换标签只隐藏，重连则从新快照创建屏幕。
       ForEach(this.agentKeys, (key: string) => {
         TerminalView({

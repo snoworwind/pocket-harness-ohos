@@ -139,7 +139,7 @@ test('the browser Web keeps its full-open size across sidebar visibility and tra
   assert.match(consent, /this\.actions\(this\.token\)[\s\S]*?\.zIndex\(10\)/);
   assert.match(index, /\.zIndex\(8\)/);
   assert.match(index, /\.zIndex\(5\)/);
-  assert.match(index, /visible: this\.webReady && this\.termVisible && !this\.webOverlayOpen,/);
+  assert.match(index, /enabled: this\.webReady && !this\.webOverlayOpen,/);
   assert.match(index, /@State private browserSessionId: string = '';/);
   const terminal = fs.readFileSync('entry/src/main/ets/pages/Terminal.ets', 'utf8');
   assert.match(terminal, /\.focusable\(this\.visible\)/);
@@ -207,7 +207,8 @@ test('background browser status bar reserves layout, and only its Stop button cl
   assert.match(index, /private browserStatusBarHeight\(\): number \{[\s\S]*?browserStatusBarVisible\(\) \? 36 : 0/);
   assert.match(index, /if \(this\.browserStatusBarVisible\(\)\) \{[\s\S]*?Text\('Agent 浏览器后台运行中'\)[\s\S]*?Button\('查看'\)[\s\S]*?this\.showBrowserTab\(\);[\s\S]*?Button\('停止'\)[\s\S]*?this\.closeBrowser\(\);/);
   assert.match(index, /\.padding\(\{ top: this\.insetTop \+ this\.browserStatusBarHeight\(\), bottom: this\.insetBottom \}\)/);
-  assert.match(index, /stageTop: this\.termTop \+ this\.insetTop \+ this\.browserStatusBarHeight\(\),/);
+  assert.match(index, /offsetTop: this\.insetTop \+ this\.browserStatusBarHeight\(\),/);
+  assert.match(index, /stageTop: this\.stage\.top \+ this\.offsetTop,/);
   assert.match(index, /onClose: \(\) => \{ this\.closeBrowserTab\(\); \}/);
   const closeTab = index.match(/private closeBrowserTab\(\): void \{[\s\S]*?\n  \}/)[0];
   assert.match(closeTab, /__dshCloseAgentBrowserTabs/);
@@ -219,11 +220,12 @@ test('background browser status bar reserves layout, and only its Stop button cl
 
 test('Index.ets bridge enforces stage generation ordering, multi-component coexistence, overlay hiding, and background relay survival', () => {
   const ts = require('typescript');
-  const start = index.indexOf('  private termOwnerMatches(');
+  const start = index.indexOf('  private onShellStage(');
   const end = index.indexOf('  private applyBars(');
   assert.ok(start > 0 && end > start);
+  const shell = index.slice(index.indexOf('class ShellStage'), index.indexOf('@Component', index.indexOf('class ShellStage')));
   const methods = index.slice(start, end);
-  const js = ts.transpileModule(`class Host {${methods}}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const js = ts.transpileModule(`${shell} class Host {${methods}}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const host = require('node:vm').runInNewContext(js + '\nnew Host()');
   let stopCount = 0;
   let resetCount = 0;
@@ -232,11 +234,8 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
     bridgeNonce: 'n1',
     webReady: true,
     showBrowser: true,
-    showTerminal: false,
-    termVisible: false,
-    termOwner: '',
+    shellStages: [],
     agentChannels: new Map(), agentKeys: [], activeAgentKey: '',
-    termLeft: 0, termTop: 0, termWidth: 0, termHeight: 0, termCwd: '',
     stageWidth: 1000, stageHeight: 800, insetTop: 0, insetBottom: 0,
     browserLeft: 0, browserTop: 0, browserWidth: 0, browserHeight: 0,
     measuredWindowWidth: 0, measuredWindowHeight: 0,
@@ -261,26 +260,42 @@ test('Index.ets bridge enforces stage generation ordering, multi-component coexi
   assert.equal(host.browserStatusBarVisible(), false, 'unused pre-mounted browser stays invisible');
 
   // 2. Terminal mounts & operates while Browser stays in background -> relay untouched.
-  send({ op: 'open', owner: 'harmony-native-terminal' });
-  send({ op: 'bounds', owner: 'harmony-native-terminal', left: 500, top: 40, width: 500, height: 760, visible: true });
-  assert.equal(host.termVisible, true);
+  send({ op: 'open', owner: 'shell-1' });
+  send({ op: 'bounds', owner: 'shell-1', left: 500, top: 40, width: 500, height: 760, visible: true });
+  assert.equal(host.shellStages.some(stage => stage.visible), true);
   assert.equal(host.browserActuallyVisible(), false);
   assert.equal(host.browserAvailable(), true);
   assert.equal(host.browserStatusBarVisible(), false, 'terminal-only use does not show an unused browser bar');
   assert.equal(stopCount, 0);
 
+  const first = host.shellStages[0];
+  send({ op: 'open', owner: 'shell-2', cwd: '/other' });
+  send({ op: 'visible', owner: 'shell-1', visible: false });
+  send({ op: 'bounds', owner: 'shell-2', left: 40, top: 20, width: 320, height: 240, visible: true });
+  assert.equal(first.started, true);
+  assert.equal(first.visible, false);
+  assert.equal(first.width, 500);
+  assert.equal(host.shellStages[1].cwd, '/other');
+  assert.equal(host.shellStages[1].visible, true);
+  send({ op: 'bounds', owner: 'shell-1', left: 500, top: 40, width: 500, height: 760, visible: true });
+  send({ op: 'close', owner: 'shell-2' });
+  send({ op: 'bounds', owner: 'shell-2', left: 0, top: 0, width: 320, height: 240, visible: true });
+  assert.equal(host.shellStages.length, 1);
+  assert.equal(host.shellStages[0], first);
+  assert.equal(first.visible, true);
+
   // 3. Browser stage A mounts in split pane alongside Terminal -> BOTH coexist without mutual exclusion!
   send({ op: 'browserOpen', stageId: 'bs-1', generation: 1, seq: 1 });
   send({ op: 'browserBounds', stageId: 'bs-1', generation: 1, seq: 2, left: 200, top: 40, width: 300, height: 760, visible: true, sessionId: 'sess-1' });
-  assert.equal(host.termVisible, true);
+  assert.equal(host.shellStages.some(stage => stage.visible), true);
   assert.equal(host.browserActuallyVisible(), true);
   assert.equal(host.browserStageLeft(), 200);
   assert.equal(host.browserInUse, true);
   assert.equal(host.browserStatusBarVisible(), false);
 
   // 4. Closing Terminal tab does NOT affect Browser or its Agent relay.
-  send({ op: 'close', owner: 'harmony-native-terminal' });
-  assert.equal(host.termVisible, false);
+  send({ op: 'close', owner: 'shell-1' });
+  assert.equal(host.shellStages.some(stage => stage.visible), false);
   assert.equal(host.browserActuallyVisible(), true);
   assert.equal(stopCount, 0);
   assert.equal(resetCount, 0);
@@ -513,7 +528,7 @@ test('onBackPress prioritizes consent cancel, collapses docked browser, and pres
     backFallbackTimer: -1,
     url: 'http://127.0.0.1:8080/',
     uiAliveAt: 10000,
-    webMenu: false, webDialog: false, webNav: false, webRight: false,
+    webMenu: false, webDialog: false, webNav: false, webRight: false, shellStages: [],
     controller: { getUrl: () => 'http://127.0.0.1:8080/', accessBackward: () => false },
     isLocalUrl: () => true,
     browserConsent: { isPending: () => consentPending, cancel() { consentCancelled++; consentPending = false; } },

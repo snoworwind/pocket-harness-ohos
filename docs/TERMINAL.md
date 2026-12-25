@@ -29,7 +29,7 @@
 - `plugins/dsh-harmony-terminal/`
   - 注册 `terminal-harmony` 类型的右侧栏 tab（`keepMounted: true`，收起侧栏时保留视图与会话）；
   - 渲染一块透明 stage，把 `getBoundingClientRect()` 上报给壳层（`bounds` 消息）；
-  - 本地 Bash 使用 `open` / `focus` / `close` 消息和当前会话的 `cwd`，点 × 时停止会话；
+  - 每个本地 Bash 标签按会话 ID 和标签 ID 分配独立的 `owner`，首次可见时创建对应的原生视图、PTY 和屏幕。切换、收起和重新停靠保留运行状态，点 × 只停止该标签的 Bash。重新加载整个 Web 页面会释放本地终端；
   - 实验插件开启时注册 `harmony-agent-terminal`，按连接标识上报位置、可见性、数据可读和关闭通知。控制台消息不含按键或终端输出。
 - `entry/src/main/ets/platform/AgentTerminal.ts`
   - 从本地主页面分批读取原始 VT 数据，将用户输入和尺寸变化送回对应连接。关闭视图后丢弃迟到的回调。
@@ -79,7 +79,7 @@ test -x "${OHOS_SDK:-/build/ohos/sdk}/native/llvm/bin/clang++" &&
 
 - **bash 启动即 139**：`libbash.so` 的入口是 `main(argc, argv, envp)` 三参形状，而 `runtime-manifest.json` 里 bash/sh 没有声明 `arity`，启动器只传两个参数，`envp` 拿到寄存器垃圾值。给 bash/sh 补 `"arity": 3` 后修复。
 - **命令库与执行核不匹配**：命令库内嵌的 tty/exec/fs shim 必须与 `libiec_server.so` 同源重建；终端 139 的另一半原因就是 arm64 命令库早于 PTY 相关提交，已按当前 `native/iec` 重编。
-- **终端工作目录**：终端默认进入当前 DSH 会话的 `cwd`（而不是固定的 `files/home`），切换会话时同一 shell 内 `cd` 过去，不重建会话。
+- **终端工作目录**：新终端从所属 DSH 会话的 `cwd` 启动。查询失败或超过 2 秒时回退到工作区根目录。切换会话或标签时保留各自的工作目录。
 - **键盘**：Web 页面不处理软键盘，终端视图在 `keyboardHeightChange` 时把输入区抬到 IME 上方，横屏时压缩终端高度。
 - **关闭语义**：收起侧栏只是隐藏视图，会话继续跑。原生终端的 × 会发 `close` 并释放 PTY，Agent 终端的 × 只释放订阅。
 - **libghostty-vt 迁移**：libvterm 已无上游维护，Neovim 已将其替换为 libghostty-vt；本工程保留原 16 字节 cell 协议与 NAPI 接口，将状态机整体换成 libghostty-vt，获得原生回滚 reflow，并为后续补齐鼠标/剪贴板/彩色下划线留出空间。

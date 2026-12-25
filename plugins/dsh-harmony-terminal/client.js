@@ -22,8 +22,10 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'terminal-harmony';
     const AGENT_TAB = 'harmony-agent-terminal';
     const TERMINAL_BUNDLE = '@deepseek-ai/dsh-experimental-terminal-bundle';
-    // 本地 Bash 始终共用一个 PTY，使用固定 owner。Agent 终端按 attach 分配独立的 stageId。
-    const OWNER = TAB_ID;
+    // DSH 的标签 ID 属于会话。重新停靠沿用原 owner，关闭后再打开分配新 owner。
+    const shells = new Map();
+    let shellSequence = 0;
+    const shellKey = (sessionId, tabId) => JSON.stringify([sessionId, tabId]);
 
     function send(op, payload) {
       try {
@@ -262,19 +264,8 @@ window.__ModuleLoader__.load({
         || '';
     }
 
-    // 首次挂载和会话轮询共享查询状态。切换会话后丢弃迟到的响应。
-    let lastSessionId = '';
-    let cwdRequest = 0;
-    let cwdPending = false;
-    async function syncSessionCwd(id) {
-      if (cwdPending && id === lastSessionId) return;
-      lastSessionId = id;
-      cwdPending = true;
-      const request = ++cwdRequest;
+    async function initialDirectory(id) {
       const items = await fetchSessionItems();
-      if (request !== cwdRequest) return;
-      cwdPending = false;
-      if (id !== activeSessionId()) { lastSessionId = ''; return; }
       if (items.length === 0) return;
       const match = id === '' ? null : items.find(function (item) { return item.sessionId === id; });
       const hasSessionIds = items.some(function (item) { return item && typeof item.sessionId === 'string' && item.sessionId !== ''; });
@@ -283,24 +274,24 @@ window.__ModuleLoader__.load({
         : (match || items.reduce(function (a, b) {
           return Number(b.updatedAt || 0) > Number(a.updatedAt || 0) ? b : a;
         }));
-      const cwd = cwdOf(target);
-      if (cwd) send('cwd', { owner: OWNER, cwd: cwd });
+      return cwdOf(target);
     }
 
-    /** 会话/工作区切换时把终端的 cwd 跟过去。 */
-    function watchActiveSession() {
-      if (window.__dshActiveSessionWatch) return function () {};
-      window.__dshActiveSessionWatch = true;
-      const timer = window.setInterval(function () {
-        const id = activeSessionId();
-        if (id === lastSessionId) return;
-        if (id === '') { lastSessionId = ''; cwdPending = false; ++cwdRequest; return; }
-        syncSessionCwd(id);
-      }, 1200);
-      return function () {
-        window.clearInterval(timer);
-        window.__dshActiveSessionWatch = false;
-      };
+    function ensureShell(sessionId, tabId) {
+      const key = shellKey(sessionId, tabId);
+      if (shells.has(key)) return shells.get(key);
+      const shell = { owner: 'shell-' + (++shellSequence), sessionId, tabId, ready: false, report: null };
+      shells.set(key, shell);
+      // 只在创建时解析 cwd，超时回退工作区，避免向运行中的程序补写 cd。
+      function start(cwd) {
+        if (shells.get(key) !== shell || shell.ready) return;
+        shell.ready = true;
+        send('open', { owner: shell.owner, cwd: typeof cwd === 'string' ? cwd : '' });
+        if (shell.report) shell.report();
+      }
+      const timer = setTimeout(() => start(''), 2000);
+      initialDirectory(sessionId).then(start, () => start('')).finally(() => clearTimeout(timer));
+      return shell;
     }
 
     /** tab 的内容区：一块透明的 stage，矩形变化就回报给壳层。 */
@@ -308,8 +299,8 @@ window.__ModuleLoader__.load({
       const agent = props && props.agent;
       const info = agent ? { tab: { visible: props.visible } } :
         props && typeof props.useTabInfo === 'function' ? props.useTabInfo() : null;
-      const ownerRef = React.useRef(OWNER);
-      ownerRef.current = OWNER;
+      const tabId = info && info.tab ? info.tab.id : undefined;
+      const sessionId = props && props.sessionId;
       const tabInfoRef = React.useRef(info);
       tabInfoRef.current = info;
       const reportRef = React.useRef(null);
@@ -317,13 +308,14 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         const element = stage.current;
-        if (element === null) return undefined;
+        if (element === null || (!agent && (!sessionId || !tabId))) return undefined;
+        const shell = agent ? null : ensureShell(sessionId, tabId);
         let active = true;
         let last = '';
         let focusedOnce = false;
 
         const report = function () {
-          if (!active) return;
+          if (!active || (shell && (!shell.ready || shell.report !== report))) return;
           const tabInfo = tabInfoRef.current;
           // 收起侧栏或切到其它 tab 时，keepMounted 的终端 body 仍挂载；只发 visible:false
           // 隐藏壳层视图，不发 0x0 矩形避免压扁 Canvas 或提前拉起隐藏 PTY。
@@ -332,7 +324,7 @@ window.__ModuleLoader__.load({
             if (signature === last) return;
             last = signature;
             if (agent) agent.place(false);
-            else send('visible', { owner: ownerRef.current, visible: false });
+            else send('visible', { owner: shell.owner, visible: false });
             return;
           }
           const rect = element.getBoundingClientRect();
@@ -344,7 +336,7 @@ window.__ModuleLoader__.load({
           last = signature;
           if (agent) { agent.place(visible, rect); return; }
           send('bounds', {
-            owner: ownerRef.current,
+            owner: shell.owner,
             left: rect.left,
             top: rect.top,
             width: rect.width,
@@ -353,7 +345,7 @@ window.__ModuleLoader__.load({
           });
           if (visible && !focusedOnce) {
             focusedOnce = true;
-            send('focus', { owner: ownerRef.current });
+            send('focus', { owner: shell.owner });
           }
         };
         reportRef.current = report;
@@ -366,9 +358,8 @@ window.__ModuleLoader__.load({
           window.visualViewport.addEventListener('scroll', report);
         }
         // 先 open 再报矩形：壳层拿到矩形才把视图铺开，open 只负责建会话。
-        if (!agent) send('open', { owner: ownerRef.current, cols: 80, rows: 24 });
+        if (shell) shell.report = report;
         report();
-        if (!agent) syncSessionCwd(activeSessionId());
         const timer = window.setInterval(function () {
           if (document.hidden) return;
           report();
@@ -392,15 +383,17 @@ window.__ModuleLoader__.load({
           // 跨面板重挂（停靠↔浮动）会触发 React unmount；只隐藏视图，不误杀 PTY，
           // 停止会话统一走 registerCloseHandler(TAB_KIND)。
           if (agent) agent.place(false);
-          else send('visible', { owner: ownerRef.current, visible: false });
+          else if (shell.report === report) {
+            shell.report = null;
+            if (shell.ready) send('visible', { owner: shell.owner, visible: false });
+          }
         };
-      }, [agent]);
+      }, [agent, sessionId, tabId]);
 
       const tabVisible = info && info.tab ? info.tab.visible : undefined;
       const sidebarExpanded = info && info.sidebar ? info.sidebar.expanded : undefined;
       const isFloating = info && info.panel ? info.panel.isFloating : undefined;
       const panelId = info && info.panel ? info.panel.id : undefined;
-      const tabId = info && info.tab ? info.tab.id : undefined;
       React.useEffect(function () {
         if (typeof reportRef.current === 'function') reportRef.current();
       }, [tabVisible, sidebarExpanded, isFloating, panelId, tabId]);
@@ -1031,11 +1024,19 @@ window.__ModuleLoader__.load({
         };
         ctx.effect(function () {
           window.__dshHarmonyTerminalApply = true;
+          const closeShell = window.__dshCloseShell = owner => {
+            for (const shell of shells.values()) {
+              if (shell.owner === owner) return ctx.sidebarRight.closeIn(shell.sessionId, shell.tabId);
+            }
+          };
           window.__dshOpenAgentBrowser = openAgentBrowser;
           window.__dshShowAgentBrowser = showAgentBrowser;
           window.__dshCloseAgentBrowserTabs = closeAgentBrowserTabs;
           window.__dshCollapseRightSidebar = collapseRightSidebar;
           return function () {
+            if (window.__dshCloseShell === closeShell) delete window.__dshCloseShell;
+            for (const shell of shells.values()) send('close', { owner: shell.owner });
+            shells.clear();
             if (window.__dshOpenAgentBrowser === openAgentBrowser) delete window.__dshOpenAgentBrowser;
             if (window.__dshShowAgentBrowser === showAgentBrowser) delete window.__dshShowAgentBrowser;
             if (window.__dshCloseAgentBrowserTabs === closeAgentBrowserTabs) delete window.__dshCloseAgentBrowserTabs;
@@ -1050,10 +1051,7 @@ window.__ModuleLoader__.load({
             id: TAB_ID,
             kind: TAB_KIND,
             priority: 'extension',
-            // 壳层只有一路原生终端：multiple:false 让内核只保留一个 tab，
-            // 点「原生终端」只会聚焦已有 tab，不会出现多个标签共用一个画面、
-            // 关掉其中一个把另一个也弄没的情况。
-            multiple: false,
+            multiple: true,
             // 收起侧栏时保留 tab 的 body：会话要继续跑，只有 × 才停止。
             keepMounted: true,
             title: function () { return '终端'; },
@@ -1069,8 +1067,13 @@ window.__ModuleLoader__.load({
 
         // × 关闭 tab：告诉壳层停止会话（这是唯一的停止入口）。
         ctx.effect(function () {
-          return ctx.sidebarRight.registerCloseHandler(TAB_KIND, function () {
-            send('close', { owner: OWNER });
+          return ctx.sidebarRight.registerCloseHandler(TAB_KIND, function (sessionId, tab) {
+            const key = shellKey(sessionId, tab.id);
+            const shell = shells.get(key);
+            if (!shell) return;
+            shells.delete(key);
+            shell.report = null;
+            send('close', { owner: shell.owner });
           });
         }, 'harmony-terminal.close');
 
@@ -1079,6 +1082,7 @@ window.__ModuleLoader__.load({
             return ctx.slots.register({
               name: 'sidebar.right.pane.tab',
               key: TAB_ID,
+              inject: sessionId => ({ sessionId }),
             }, Stage);
           });
         }, 'harmony-terminal.body');
@@ -1113,7 +1117,6 @@ window.__ModuleLoader__.load({
         }, 'harmony-terminal.about');
 
         window.__dshHarmonyTerminalReady = true;
-        ctx.effect(function () { return watchActiveSession(); }, 'harmony-terminal.cwd');
         } catch (error) {
           window.__dshHarmonyTerminalError = String(error && error.stack || error);
           throw error;

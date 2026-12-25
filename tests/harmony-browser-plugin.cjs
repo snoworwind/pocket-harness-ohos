@@ -11,6 +11,7 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
   const messages = [];
   const registrations = [];
   const bodies = {};
+  const injections = {};
   const closers = {};
   const timers = new Map();
   const documentListeners = new Map();
@@ -186,7 +187,10 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
         },
         slots: {
           inject(name, fn) { fn(); },
-          register(options, component) { bodies[options.key] = component; },
+          register(options, component) {
+            bodies[options.key] = component;
+            injections[options.key] = options.inject;
+          },
         },
       });
     },
@@ -195,7 +199,7 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
   vm.runInNewContext(source, {
     window,
     document,
-    fetch,
+    fetch, setTimeout, clearTimeout,
     getComputedStyle,
     console: { log: text => messages.push(text) },
   });
@@ -252,7 +256,9 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
         currentElement = el;
         resetHooks(states);
         const props = instance.tabInfo !== undefined ? { useTabInfo: () => instance.tabInfo } : {};
-        bodies['harmony-native-terminal'](props);
+        if (!props.useTabInfo) props.useTabInfo = () => ({ tab: { id: 'term-1', visible: true } });
+        const injected = injections['harmony-native-terminal'](rectOrOpts.sessionId || 'session-a');
+        bodies['harmony-native-terminal']({ ...props, ...injected });
         const pending = currentEffects.slice();
         for (const item of pending) {
           if (typeof states[item.idx].cleanup === 'function') states[item.idx].cleanup();
@@ -333,8 +339,7 @@ test('agent launch validates session without opening, switching, or deferring an
   app.setSidebarOpen(true);
   for (let i = 0; i < 10; i++) app.tickAllTimers();
   assert.equal(app.openedTabs(), 0);
-  // Only the 1200ms session cwd watcher timer should exist before any stage mounts.
-  assert.deepEqual([...app.timers.values()].map(t => t.ms), [1200]);
+  assert.equal(app.timers.size, 0);
 });
 
 test('BrowserStage reports monotonic stageId/generation/seq and unmount hides without closing the browser', () => {
@@ -492,28 +497,60 @@ test('stale BrowserStage cleanup and late callbacks do not clobber a newly mount
   stageB.unmount();
 });
 
-test('terminal mount fetches cwd once and ignores stale session responses', async () => {
+test('native shells keep separate owners across tabs, remounts and out-of-order cwd results', async () => {
   const requests = [];
   const app = createHarness({
     fetch: () => new Promise(resolve => {
       requests.push(items => resolve({ json: async () => ({ result: { value: { items } } }) }));
     }),
   });
-  app.mountTerminalStage();
-  app.tickAllTimers(1200);
-  assert.equal(requests.length, 1);
-  assert.deepEqual(app.decoded().slice(-3).map(m => m.op), ['open', 'bounds', 'focus']);
-  app.document.sessionId = 'session-b';
-  app.tickAllTimers(1200);
-  assert.equal(requests.length, 2);
-  requests[1]([{ sessionId: 'session-b', cwd: '/new' }]);
+  assert.equal(app.registrations.find(r => r.kind === 'terminal-harmony').multiple, true);
+  const mount = (id, sessionId = 'session-a') => app.mountTerminalStage({
+    sessionId, tabInfo: { tab: { id, visible: true } },
+  });
+  const a = mount('one');
+  mount('two');
+  mount('one', 'session-b');
+  app.closers['terminal-harmony']('session-a', { id: 'two' });
+  requests[2]([{ sessionId: 'session-b', cwd: '/b' }]);
+  requests[1]([{ sessionId: 'session-a', cwd: '/closed' }]);
   await new Promise(resolve => setImmediate(resolve));
-  requests[0]([{ sessionId: 'session-a', cwd: '/old' }]);
+  requests[0]([{ sessionId: 'session-a', cwd: '/a' }]);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(app.decoded().filter(m => m.op === 'cwd').map(m => m.cwd), ['/new']);
+  assert.deepEqual(app.decoded().filter(m => m.op === 'open'), [
+    { op: 'open', owner: 'shell-3', cwd: '/b' },
+    { op: 'open', owner: 'shell-1', cwd: '/a' },
+  ]);
+  a.unmount();
+  mount('one');
+  assert.equal(requests.length, 3);
+  assert.equal(app.decoded().filter(m => m.op === 'open').length, 2);
+  app.window.__dshCloseShell('shell-1');
+  assert.deepEqual(app.closedTabs, ['one']);
+  app.closers['terminal-harmony']('session-a', { id: 'one' });
+  assert.deepEqual(app.decoded().at(-1), { op: 'close', owner: 'shell-1' });
 });
 
-test('terminal uses an in-flight session query and preserves newest-session fallback', async () => {
+test('closing one live shell leaves its sibling mounted and reopening allocates a new owner', async () => {
+  const app = createHarness();
+  const tab = (id, visible) => ({ tab: { id, visible } });
+  const a = app.mountTerminalStage({ tabInfo: tab('a', true) });
+  const b = app.mountTerminalStage({ tabInfo: tab('b', true) });
+  await new Promise(resolve => setImmediate(resolve));
+  a.render(tab('a', false));
+  app.closers['terminal-harmony']('session-a', { id: 'a' });
+  a.unmount();
+  b.render(tab('b', false));
+  b.render(tab('b', true));
+  assert.equal(app.decoded().filter(m => m.op === 'bounds').at(-1).owner, 'shell-2');
+  assert.deepEqual(app.decoded().filter(m => m.op === 'close').map(m => m.owner), ['shell-1']);
+  app.mountTerminalStage({ tabInfo: tab('a', true) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(app.decoded().filter(m => m.op === 'open').map(m => m.owner),
+    ['shell-1', 'shell-2', 'shell-3']);
+});
+
+test('terminal queries once and preserves newest-session fallback', async () => {
   let count = 0;
   const app = createHarness({
     fetch: async () => {
@@ -522,14 +559,13 @@ test('terminal uses an in-flight session query and preserves newest-session fall
       return { json: async () => ({ result: { value: { items } } }) };
     },
   });
-  app.tickAllTimers(1200);
   app.mountTerminalStage();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(count, 1);
-  assert.deepEqual(app.decoded().filter(m => m.op === 'cwd').map(m => m.cwd), ['/newer']);
+  assert.deepEqual(app.decoded().filter(m => m.op === 'open').map(m => m.cwd), ['/newer']);
 });
 
-test('sidebar transitions drive per-frame bounds updates for browser and terminal overlays', () => {
+test('sidebar transitions drive per-frame bounds updates for browser and terminal overlays', async () => {
   const app = createHarness();
   const stage = app.mountBrowserStage();
   const ancestor = { contains: node => node === stage.element };
@@ -547,6 +583,7 @@ test('sidebar transitions drive per-frame bounds updates for browser and termina
 
   const termApp = createHarness();
   const term = termApp.mountTerminalStage();
+  await new Promise(resolve => setImmediate(resolve));
   termApp.messages.length = 0;
   term.rect.left = 55;
   term.rect.right = 355;
@@ -700,12 +737,13 @@ test('BrowserStage skips forced layout when hidden and ignores normal typing / e
   assert.equal(app.documentListenerCount(), 0);
 });
 
-test('Terminal Stage respects DSH useTabInfo visibility without 0x0 bounds, premature focus, or unmount PTY kill', () => {
+test('Terminal Stage respects DSH useTabInfo visibility without 0x0 bounds, premature focus, or unmount PTY kill', async () => {
   const app = createHarness();
   // Mounting hidden does NOT send 0x0 bounds or steal focus.
   const term = app.mountTerminalStage({
     tabInfo: { sidebar: { expanded: false, fullscreen: false }, panel: { id: 'p1', isFloating: false }, tab: { id: 'term-1', visible: false } },
   });
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(app.decoded().map(m => m.op), ['open', 'visible']);
   assert.equal(app.decoded().at(-1).visible, false);
 
@@ -732,7 +770,7 @@ test('Terminal Stage respects DSH useTabInfo visibility without 0x0 bounds, prem
     tab: { id: 'term-1', visible: false },
   });
   assert.equal(app.decoded().filter(m => m.op === 'bounds').length, boundsBefore);
-  assert.deepEqual(app.decoded().at(-1), { op: 'visible', owner: 'harmony-native-terminal', visible: false });
+  assert.deepEqual(app.decoded().at(-1), { op: 'visible', owner: 'shell-1', visible: false });
   assert.equal(app.decoded().filter(m => m.op === 'close').length, 0);
 
   // Unmount (e.g. dock <-> float remount) hides view without sending close (only registerCloseHandler closes PTY).
@@ -741,6 +779,6 @@ test('Terminal Stage respects DSH useTabInfo visibility without 0x0 bounds, prem
   assert.equal(app.documentListenerCount(), 0);
 
   // Explicit close handler sends close.
-  app.closers['terminal-harmony']();
-  assert.deepEqual(app.decoded().at(-1), { op: 'close', owner: 'harmony-native-terminal' });
+  app.closers['terminal-harmony']('session-a', { id: 'term-1' });
+  assert.deepEqual(app.decoded().at(-1), { op: 'close', owner: 'shell-1' });
 });
