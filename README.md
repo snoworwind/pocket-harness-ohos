@@ -13,7 +13,7 @@
 - **[内置 QEMU 兼容层，按需运行 Linux 软件](docs/USAGE.md#linux-user)**　ARM64 版还能运行同架构的 Linux 命令行工具，无需为鸿蒙重新编译。动态链接程序需另备匹配的 musl 或 glibc 运行库。
 - **开箱即用的工具链**　应用还自带 Bash、Git LFS、[OpenSSH](docs/USAGE.md#openssh)、jq、gh、LibreOffice 等工具，可直接在设备上处理代码、文件和文档。
 - **[在设备上开发 Wasm](docs/USAGE.md#wasm)**（ARM64）：把 C/C++ 或 WAT 编译成 Wasm，在终端检查、优化和运行模块，也可从 Python 或 Node.js 调用导出函数。
-- **原生终端体验**：右侧栏可同时打开多个由 libghostty-vt 绘制的独立 Bash 终端。每个标签从当前工作区启动，支持 `Ctrl-Z` / `fg` / `bg` 作业控制。
+- **原生终端**：每个聊天会话都有自己的侧栏终端标签，可同时打开多个独立的 Bash。新终端从当前工作区启动，由 libghostty-vt 绘制，支持 `Ctrl-Z` / `fg` / `bg` 作业控制。
 - **Agent 可处理文档与网页**：通过 LibreOffice 工具转换、重算和渲染文档；隔离的 ArkWeb 浏览器支持表单、键盘、滚动、截图、上传下载、iframe 和 Shadow DOM 等操作。XLSX、PPTX 转换成功时图表仍可能空白，请[目视检查输出](docs/USAGE.md#office-charts)。
 - **为鸿蒙操作习惯适配**：处理返回手势、输入法、系统栏、选区引用和原生图片，让官方界面在手机上更自然。
 - **后台也能继续工作**：Agent 浏览器独立于侧栏在后台运行，顶部状态条可随时查看或停止；可选后台保活让长任务不必一直停留在前台。
