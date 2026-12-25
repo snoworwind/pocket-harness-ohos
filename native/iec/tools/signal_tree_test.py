@@ -224,7 +224,7 @@ while time.monotonic() < end:
                 time.sleep(.15)
             os.kill(pid, signal.SIGKILL)
         status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-        assert status == (-signal.SIGKILL if mode in ("kill", "ignore") else -signal.SIGTERM)
+        assert status == (-signal.SIGKILL if mode in ("kill", "ignore") else -signal.SIGTERM), (mode, status)
 
         wait_for(lambda: worker_exited(worker))
         print("cancel", mode, "OK", flush=True)
@@ -261,7 +261,11 @@ if mode in ("session", "orphan"):
     child = os.fork()
     if child:
         os.waitpid(child, 0)
-        sys.exit()
+        # The server signals the detached child and its parent separately.
+        # A quick reap must not turn the parent into a normal exit before TERM.
+        time.sleep(2)
+        Path("late").touch()
+        sys.exit(1)
     os.setsid()
 if mode in ("ignore", "orphan", "nested"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)

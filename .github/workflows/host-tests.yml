@@ -40,12 +40,15 @@ jobs:
       - name: Native IEC host test
         shell: bash
         run: |
-          git archive HEAD | docker run --rm --init -i -w /build/ph ubuntu:24.04 bash -ec '
+          git archive HEAD | docker run --rm --init -i --ulimit nofile=65536:65536 -w /build/ph ubuntu:24.04 bash -ec '
             tar -xf -
             uname -sr
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends build-essential cmake python3 nodejs
-            chown -R ubuntu:ubuntu .
-            runuser -u ubuntu -- bash native/iec/scripts/test_iec_native_host.sh </dev/null
+            # Keep the test UID and its kernel resource accounting separate from the runner.
+            useradd --create-home --uid 24024 iectest
+            chown -R iectest:iectest .
+            exec setpriv --reuid=iectest --regid=iectest --init-groups --reset-env \
+              bash native/iec/scripts/test_iec_native_host.sh </dev/null
           '
