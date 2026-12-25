@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    environment: harmony-sdk
     runs-on: ${{ vars.HAP_BUILD_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 360
     steps:
@@ -23,6 +24,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/release.py fetch
+      - name: Download private SDK and verify Huawei signature
+        env:
+          GH_TOKEN: ${{ secrets.HARMONY_SDK_TOKEN }}
+        run: python3 scripts/ci/download_sdk.py
       - name: Rebuild affected components and assemble Debug HAP in Docker
         run: bash scripts/ci/runner.sh
       - name: Verify SDK, Debug, runtime and all ARM64 libraries

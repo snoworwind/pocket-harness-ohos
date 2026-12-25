@@ -71,7 +71,11 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 默认使用 `ubuntu-24.04`。Node、LibreOffice 或大量依赖一起改变时，标准 runner 可能没有足够的磁盘、内存或时间。可在仓库 Actions 变量 `HAP_BUILD_RUNNER` 指定配置了 Docker、Git、Python 3.11+、Node、jq 和 gh 的更大 Linux x86_64 runner 标签。按第 1 节预留资源，建议使用一次性环境。
 
-[构建脚本](../scripts/ci/build-hap.sh) 使用 [Command Line Tools 6.1.1.280 的第三方镜像](https://github.com/ErBWs/ohos-sdk/releases/tag/6.1.1.280)，固定两个分片的 SHA-256，解压后检查 HarmonyOS SDK `6.1.1.125 Release`。摘要来自镜像，未独立验证华为签名。HAP 保持最低 API 18、目标 API 24、`app.debug=true`。容器仅挂载源码副本和只读发布资产，构建凭据留在容器外。
+**SDK 来源与校验**
+
+[下载脚本](../scripts/ci/download_sdk.py) 从私有仓库的指定 Release 读取华为官方 Linux x64 Command Line Tools `26.0.1.450`。[工具链配置](../scripts/ci/sdk.json) 固定分片清单、原始 ZIP 和验签公钥的 SHA-256 以及[华为签名指纹](https://support.huaweicloud.com/intl/en-us/instg-cent-arm-atlas300app3000/atlasdca_03_0010.html)。Runner 逐片校验并合并，用 `gpgv` 验证原始 `.asc`。Docker 只读挂载验证后的 ZIP，解压前再次核对摘要。构建使用 JDK 21 和 HarmonyOS SDK `26.0.1.130 Release`（API 26），HAP 保持最低 API 18、目标 API 24、`app.debug=true`。
+
+在 GitHub 的 `harmony-sdk` 环境中设置 `HARMONY_SDK_TOKEN`，使用仅对私有 SDK 仓库有 Contents 只读权限的细粒度令牌。环境限定 `main` 分支和 `v*.*.*.*` 标签。只有下载步骤读取令牌，容器和草稿发布流程均无需此凭据。Fork 需要自行准备有权使用的私有仓库、更新配置并设置令牌。切换托管位置且原包相同时复用原生资产，后续改变工具链 ZIP 摘要会触发重建。
 
 ### 本地构建与签名
 

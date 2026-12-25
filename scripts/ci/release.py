@@ -9,7 +9,7 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-from hap import NATIVE, SDK, app, hap_name, read_plan, read_runtime, changes as asset_changes, require, sha, verify
+from hap import NATIVE, SDK, TOOLCHAIN, app, hap_name, read_plan, read_runtime, changes as asset_changes, require, sha, verify
 from plan import plan
 
 
@@ -67,6 +67,7 @@ def metadata(hap, native, base, baseline, commit, tag):
     with ZipFile(hap) as z:
         runtime = read_runtime(z)
     return {"commit": commit, "tag": tag, "base": baseline, "sdk": SDK,
+            "commandLineTools": TOOLCHAIN["tools"], "toolsSha256": TOOLCHAIN["sha256"],
             "version": app()["versionName"], "versionCode": app()["versionCode"],
             "runtime": runtime["version"], "hap": hap.name, "sha256": sha(hap),
             "nativeSha256": sha(native), "plan": read_plan(base),

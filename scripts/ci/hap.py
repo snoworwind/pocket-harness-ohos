@@ -21,7 +21,8 @@ RAW = "resources/rawfile/tools/"
 RUNTIME = Path("entry/src/main") / RAW
 ARCHIVES = ("official-engine.tar.gz", "official-engine.sha256", "npm.tar.gz",
             "python-stdlib.tar", "vim-runtime.tar.gz", "wasm-cc.tar.zst", "wasm-bridge.tar.zst")
-SDK = "6.1.1.125"
+TOOLCHAIN = json.loads(Path(__file__).with_name("sdk.json").read_bytes())
+SDK = TOOLCHAIN["sdk"]
 
 
 def require(condition, message):

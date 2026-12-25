@@ -1,0 +1,11 @@
+{
+  "repository": "snoworwind/harmonyos-sdk",
+  "tools": "26.0.1.450",
+  "sdk": "26.0.1.130",
+  "api": "26",
+  "sha256": "a884ba67162d1678a352fbe4eddb233042953429b5bd93802232e0feeb2022c3",
+  "parts": 22,
+  "partsSha256": "0cf054568766e6568ccd8ca854c45e0f8c39eb61cf217ff2f13e87a941dd88a6",
+  "keySha256": "8ff6841901f5041655754ed05eb9e991e20540de401a871a6372f41fc8b6c045",
+  "fingerprint": "B1000AC38C41525A19BDC08799AD81DF27A74824"
+}

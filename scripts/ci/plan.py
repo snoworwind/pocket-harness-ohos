@@ -1,9 +1,10 @@
 """Plan ARM64 builds from the last published tag, including static link inputs."""
 
+import json
 import re
 import subprocess
 
-from hap import ARCHIVES, HAR, RUNTIME, require
+from hap import ARCHIVES, HAR, RUNTIME, TOOLCHAIN, require
 
 # Only final outputs are installed. A helper may also build its CLI while
 # preparing a static dependency, but that must not replace the previous CLI.
@@ -171,9 +172,15 @@ def plan(tag):
     targets = set()
     first_selection = not git("ls-tree", ref, "--", "scripts/ci/plan.py")
     source_manifest = str(RUNTIME / "runtime-manifest.json") in changes
+    # The first CI release inherits the published native binaries. Later SDK
+    # upgrades invalidate them, while moving identical bytes between hosts does not.
+    lock = "scripts/ci/sdk.json"
+    if lock in changes and not first_selection:
+        if (not git("ls-tree", ref, "--", lock)
+                or json.loads(git("show", f"{ref}:{lock}"))["sha256"] != TOOLCHAIN["sha256"]):
+            targets.update(PACKAGES - {"manifest"})
     for path in ("scripts/build-all-native-linux.sh", "scripts/pack-native.sh",
-                 "native/iec/scripts/optional/build_python.sh", "native/iec/scripts/env.sh.example",
-                 "scripts/ci/build-hap.sh"):
+                 "native/iec/scripts/optional/build_python.sh", "native/iec/scripts/env.sh.example"):
         if path not in changes:
             continue
         changes.remove(path)
@@ -184,12 +191,7 @@ def plan(tag):
                  and not (first_selection and s.startswith("+") and s.endswith("# CI selection"))]
         if not lines:
             continue
-        if path.endswith("build-hap.sh"):
-            # The first CI release introduced this script without changing
-            # the baseline native SDK. Only compare two existing recipes.
-            if git("ls-tree", ref, "--", path) and any(re.search(r"ohos-sdk|[0-9a-f]{64}", s) for s in lines):
-                targets.update(PACKAGES - {"manifest"})
-        elif path.endswith("pack-native.sh"):
+        if path.endswith("pack-native.sh"):
             if all(s.startswith("ENGINE_VERSION=") for s in lines):
                 targets.add("engine")
             elif all("|lib" in s or s.startswith(("COMMANDS=", "ARM64_COMMANDS=")) for s in lines):

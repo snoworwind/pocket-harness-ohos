@@ -1,5 +1,6 @@
 """Offline regression tests for the two GitHub Actions workflows (Python 3.11+)."""
 
+import hashlib
 import io
 import json
 import os
@@ -13,6 +14,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import hap
+import download_sdk
 import release
 import plan
 
@@ -22,6 +24,68 @@ RUN = dict(path=".github/workflows/build-hap.yml", event="push", head_repository
            head_branch="v0.2.3.6", head_sha=COMMIT, status="completed", conclusion="success", run_attempt=2)
 BASE = dict(tag="v0.2.3.5", versionCode=30)
 APP = dict(versionName="0.2.3.6", versionCode=31, bundleName="example.app")
+
+
+class SdkDownload(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, RUNNER_TEMP=str(self.root), GH_TOKEN="test"))
+        name = f"commandline-tools-linux-x64-{hap.TOOLCHAIN['tools']}.zip"
+        self.part = name + ".part000"
+        self.assets = {self.part: b"one", name + ".part001": b"two",
+                       "huawei-software-signing.gpg": b"key", name + ".asc": b"signature"}
+        def digest(data):
+            return hashlib.sha256(data).hexdigest()
+        manifest = "".join(f"{digest(v)}  {k}\n" for k, v in self.assets.items() if ".part" in k).encode()
+        self.assets["PARTS.sha256"] = manifest
+        self.enterContext(patch.dict(hap.TOOLCHAIN, parts=2, partsSha256=digest(manifest),
+                                     sha256=digest(b"onetwo"), keySha256=digest(b"key")))
+        def fetch(argv, **kwargs):
+            self.assertEqual(argv[argv.index("--repo") + 1], hap.TOOLCHAIN["repository"])
+            argv[argv.index("--output") + 1].write_bytes(self.assets[argv[argv.index("--pattern") + 1]])
+        self.fetch = self.enterContext(patch("download_sdk.subprocess.run", side_effect=fetch))
+        self.gpg = self.enterContext(patch("download_sdk.subprocess.check_output",
+                                    return_value=f"[GNUPG:] VALIDSIG {hap.TOOLCHAIN['fingerprint']} date"))
+        self.dest = self.root / "sdk-download" / "cli.zip"
+
+    def test_only_verified_archive_enters_mount(self):
+        with patch("sys.stdout", new_callable=io.StringIO):
+            download_sdk.main()
+        self.assertEqual(self.dest.read_bytes(), b"onetwo")
+        self.assertEqual(list(self.dest.parent.iterdir()), [self.dest])
+        self.assertEqual(self.gpg.call_args.args[0][0], "gpgv")
+        self.assertNotIn("GH_TOKEN", self.gpg.call_args.kwargs["env"])
+
+    def test_missing_credential(self):
+        os.environ["GH_TOKEN"] = ""
+        with self.assertRaisesRegex(SystemExit, "HARMONY_SDK_TOKEN"):
+            download_sdk.main()
+        self.fetch.assert_not_called()
+
+    def test_corrupt_part(self):
+        self.assets[self.part] = b"corrupted"
+        with self.assertRaisesRegex(SystemExit, "checksum"):
+            download_sdk.main()
+        self.gpg.assert_not_called()
+        self.assertFalse(self.dest.exists())
+
+    def test_wrong_zip_hash(self):
+        hap.TOOLCHAIN["sha256"] = "0" * 64
+        with self.assertRaisesRegex(SystemExit, "ZIP checksum"):
+            download_sdk.main()
+        self.assertFalse(self.dest.exists())
+
+    def test_unexpected_signer(self):
+        self.gpg.return_value = "[GNUPG:] VALIDSIG unknown date"
+        with self.assertRaisesRegex(SystemExit, "signing key"):
+            download_sdk.main()
+        self.assertFalse(self.dest.exists())
+
+    def test_bad_signature(self):
+        self.gpg.side_effect = subprocess.CalledProcessError(1, "gpgv")
+        with self.assertRaises(subprocess.CalledProcessError):
+            download_sdk.main()
+        self.assertFalse(self.dest.exists())
 
 
 class Safeguards(unittest.TestCase):
@@ -68,6 +132,18 @@ class Safeguards(unittest.TestCase):
                     self.assertEqual(release.build_tag(), "v0.2.3.6")
                 self.assertEqual(plan.plan("v0.2.3.5")["components"], ["engine"])
                 self.assertEqual(plan.plan("v0.2.3.6")["components"], [])
+                lock = Path("scripts/ci/sdk.json")
+                lock.parent.mkdir()
+                (lock.parent / "plan.py").touch()
+                lock.write_text(json.dumps(dict(hap.TOOLCHAIN, repository="example/previous")))
+                git("add", ".")
+                git("commit", "-qm", "initial SDK pin")
+                git("tag", "v0.2.3.7")
+                lock.write_text(json.dumps(hap.TOOLCHAIN))
+                git("commit", "-qam", "relocate identical SDK")
+                self.assertEqual(plan.plan("v0.2.3.7")["components"], [])
+                with patch.dict(hap.TOOLCHAIN, sha256="0" * 64):
+                    self.assertIn("openssh", plan.plan("v0.2.3.7")["components"])
             finally:
                 os.chdir(before)
 

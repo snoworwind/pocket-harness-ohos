@@ -72,7 +72,11 @@ New archives or launchers trigger a runtime manifest refresh. Subsequent builds 
 
 The default runner is `ubuntu-24.04`. For Node, LibreOffice or large shared dependency changes, set the Actions variable `HAP_BUILD_RUNNER` to a larger Linux x86_64 runner label with Docker, Git, Python 3.11+, Node, jq and gh. Prefer ephemeral runners and provision the resources listed in section 1.
 
-The [build script](../scripts/ci/build-hap.sh) pins both part hashes from a [third-party mirror of Command Line Tools 6.1.1.280](https://github.com/ErBWs/ohos-sdk/releases/tag/6.1.1.280). The mirror hashes have no independent Huawei signature verification. The workflow checks HarmonyOS SDK `6.1.1.125 Release`, minimum API 18, target API 24 and `app.debug=true`. Only the source copy and read-only assets are mounted in Docker. GitHub credentials stay outside.
+**SDK source and verification**
+
+The [downloader](../scripts/ci/download_sdk.py) retrieves Huawei's official Linux x64 Command Line Tools `26.0.1.450` from a private GitHub release. The [toolchain configuration](../scripts/ci/sdk.json) pins SHA-256 digests for the part list, original ZIP and public key, along with [Huawei's signing fingerprint](https://support.huaweicloud.com/intl/en-us/instg-cent-arm-atlas300app3000/atlasdca_03_0010.html). The runner checks each part, joins the ZIP and verifies the detached `.asc` with `gpgv`. Docker mounts the verified ZIP read-only and checks its digest again before extraction. The build uses JDK 21 and HarmonyOS SDK `26.0.1.130 Release` (API 26). The HAP retains minimum API 18, target API 24 and `app.debug=true`.
+
+Set `HARMONY_SDK_TOKEN` in the `harmony-sdk` GitHub environment. Use a fine-grained token with read-only Contents access to the private SDK repository alone. Restrict the environment to the `main` branch and `v*.*.*.*` tags. Only the download step receives the token. Docker and the draft workflow require no SDK credentials. Forks must configure their own authorized private source and token. Relocating identical bytes preserves native asset reuse. Changing the pinned ZIP digest in subsequent releases triggers a rebuild.
 
 ### Local builds and signing
 
