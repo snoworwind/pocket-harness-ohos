@@ -13,6 +13,7 @@ import struct
 import sys
 from zipfile import ZipFile
 
+import engine
 from inventory import (HAR_LIBS, LIB_NAME, check_removals, exact, office_from_build,
                        office_group, require, write_office_group)
 
@@ -78,6 +79,8 @@ def stage(base):
             copy_member(z, RAW + name, RUNTIME / name)
     require(sha(RUNTIME / ARCHIVES[0]) == (RUNTIME / "official-engine.sha256").read_text().split()[0],
             "Engine checksum mismatch")
+    if "engine" in read_plan(base)["components"]:
+        engine.inspect_archive(RUNTIME / ARCHIVES[0], previous["engineVersion"])
     # A previous CI build can have a generated manifest newer than the tagged
     # checkout. Carry it forward until a source change requests regeneration.
     if not read_plan(base).get("source_manifest"):
@@ -225,6 +228,7 @@ def verify(hap, base, native_path):
         require(modules and all(m["apiVersion"]["releaseType"] == "Release" for m in modules),
                 "Non-Release SDK in pack.info")
         runtime = read_runtime(z)
+        plan = read_plan(base)
         # Recompute the manifest from the exact bytes in the artifact, also
         # during drafting when the SDK and the original Docker tree are gone.
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,8 +240,16 @@ def verify(hap, base, native_path):
             script.parent.mkdir()
             shutil.copyfile(Path(__file__).resolve().parents[1] / "runtime-manifest.mjs", script)
             subprocess.run(["node", script, "check"], check=True, env={"PATH": os.environ["PATH"]})
+            version = engine.recipe_version(Path("scripts/pack-native.sh").read_text())
+            require(runtime["engineVersion"] == version, "DSH launcher and recipe versions disagree")
+            current = engine.inspect_archive(tools / ARCHIVES[0], version)
+            if "engine" in plan["components"]:
+                with ZipFile(next(base.glob("*.hap"))) as previous:
+                    old_path = Path(tmp) / "previous.tar.zst"
+                    copy_member(previous, RAW + ARCHIVES[0], old_path)
+                    old = engine.inspect_archive(old_path, read_runtime(previous)["engineVersion"])
+                engine.check_reuse(old, current, plan["components"])
         names = libraries(native, runtime)
-        plan = read_plan(base)
         office_group(native, plan["target"])
         with ZipFile(base / NATIVE) as old:
             check_removals(old, native, runtime, z, [RAW + n for n in ("official-engine.tar.gz", "wasm-bridge.tar.zst")])

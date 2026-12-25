@@ -40,6 +40,7 @@ if [[ -n $steps ]]; then
   if any gh gitlfs shfmt yq; then step_go_ohos; fi
   if any rg bat; then step_rust_toolchain; fi
   if has engine; then
+    python3 scripts/ci/engine.py prepare "$NATIVE_ROOT/official-engine" "$(engine_version)" "$LO_KIT_VER"
     if has addons; then
       step_engine_deps
     else
@@ -49,6 +50,7 @@ if [[ -n $steps ]]; then
         './node_modules/*.node' './node_modules/@pocket-harness/harmony-image' \
         './node_modules/@deepseek-ai/node-addon-system-linux-arm64/package.json'
     fi
+    python3 scripts/ci/engine.py check "$NATIVE_ROOT/official-engine"
   fi
   if has node; then
     step_node

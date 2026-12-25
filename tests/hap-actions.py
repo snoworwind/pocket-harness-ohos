@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,8 +20,10 @@ import download_sdk
 import release
 import plan
 import inventory
+import engine
 
 CATALOG = {k: sorted(names) for k, names in plan.LIBS.items()}
+ENGINE_LOCK = (Path(__file__).resolve().parents[1] / engine.LOCK).read_text()
 OFFICE = {"libdshoffice.so", "libsofficeapp.so", "libpdfiumlo.so"}
 
 REPO = "example/pocket"
@@ -314,6 +317,22 @@ class Incremental(unittest.TestCase):
         self.assertEqual(selected["steps"], ["demo"])
         self.assertEqual(selected["delta"]["added"], ["libdemo.so"])
 
+    def test_engine_lock_changes_propagate_only_to_consumers(self):
+        data = json.loads(ENGINE_LOCK)
+        packages = data["packages"]
+        version = packages["node_modules/@deepseek-ai/dsh"]["version"]
+        self.commit({engine.LOCK: ENGINE_LOCK, "scripts/pack-native.sh": f'ENGINE_VERSION="{version}"\n'})
+        self.git("tag", "locked")
+        packages["node_modules/node-pty"]["integrity"] = "sha512-" + "A" * 86 + "=="
+        self.commit({engine.LOCK: json.dumps(data)})
+        self.assertEqual(plan.plan("locked")["components"], ["addons", "engine"])
+        self.git("tag", "new-addons")
+        self.commit({engine.SHIP: "new-package/index.js\n"})
+        self.assertEqual(plan.plan("new-addons")["components"], ["engine"])
+        self.commit({"scripts/pack-native.sh": 'ENGINE_VERSION="unmatched"\n'})
+        with self.assertRaisesRegex(SystemExit, "installation lock|Update scripts/engine-install-lock"):
+            plan.plan("locked")
+
     def test_deleted_command_uses_its_own_baseline_catalog(self):
         old = dict(CATALOG, retired=["libretired.so"])
         recipe = "native/iec/scripts/optional/build_retired.sh"
@@ -357,6 +376,68 @@ class Incremental(unittest.TestCase):
         self.commit({self.native: "new C", "native/iec/new/feature.c": "new file"})
         with self.assertRaisesRegex(SystemExit, "native/iec/new/feature.c"):
             plan.plan(BASE["tag"])
+
+
+class EngineInventory(unittest.TestCase):
+    def setUp(self):
+        self.files = dict.fromkeys(engine.REQUIRED, b"content")
+        self.files[engine.ROOT_META] = b'{"version":"1"}'
+        self.files[engine.DSH_META] = b'{"name":"@deepseek-ai/dsh","version":"1"}'
+        self.files.update(dict.fromkeys(engine.ADDONS, b"\x7fELF\x02\x01" + b"\0" * 10 + b"\x03\0\xb7\0"))
+
+    def inspect(self, version="1", extra=()):
+        sums = "".join(hashlib.sha256(data).hexdigest() + "  ./" + name + "\n"
+                       for name, data in self.files.items()).encode()
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w") as tar:
+            for name, data in [("ENGINE-MANIFEST.sha256", sums), *self.files.items(), *extra]:
+                item = tarfile.TarInfo("./" + name)
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+        stream.seek(0)
+        with tarfile.open(fileobj=stream, mode="r|") as tar:
+            return engine.inspect_tree(tar, version)
+
+    def test_inner_manifest_and_package_versions(self):
+        self.inspect()
+        with self.assertRaisesRegex(SystemExit, "version mismatch"):
+            self.inspect("2")
+        with self.assertRaisesRegex(SystemExit, "inventory mismatch"):
+            self.inspect(extra=[("extra.js", b"x")])
+        for name in ("../escape", "package.json", "/absolute"):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "Invalid DSH member"):
+                self.inspect(extra=[(name, b"x")])
+
+    def test_missing_entry_and_wrong_or_stale_addons(self):
+        name = next(iter(engine.ADDONS))
+        good = self.files[name]
+        self.files[name] = b"not an ARM64 module"
+        with self.assertRaisesRegex(SystemExit, "ARM64"):
+            self.inspect()
+        del self.files[name]
+        with self.assertRaisesRegex(SystemExit, "addon set"):
+            self.inspect()
+        self.files[name] = self.files["stale.node"] = good
+        with self.assertRaisesRegex(SystemExit, "addon set"):
+            self.inspect()
+        del self.files["stale.node"], self.files["node_modules/@deepseek-ai/dsh/lib/bin.js"]
+        with self.assertRaisesRegex(SystemExit, "Missing DSH files"):
+            self.inspect()
+
+    def test_reuse_is_checked_separately_for_each_group(self):
+        before = self.inspect()
+        for name, group in (("libreoffice/program/sofficerc", "office"), (next(iter(engine.ADDONS)), "addons")):
+            after = {**before, name: "different"}
+            with self.assertRaisesRegex(SystemExit, "Unplanned DSH"):
+                engine.check_reuse(before, after, ["engine"])
+            engine.check_reuse(before, after, ["engine", group])
+
+    def test_install_lock_source_and_integrity(self):
+        data = json.loads(ENGINE_LOCK)
+        package = data["packages"]["node_modules/@deepseek-ai/dsh"]
+        for key in ("integrity", "resolved"):
+            with patch.dict(package, {key: "invalid"}), self.assertRaisesRegex(SystemExit, "SHA-512"):
+                engine.validate_lock(data, package["version"])
 
 
 class NativeInventory(unittest.TestCase):

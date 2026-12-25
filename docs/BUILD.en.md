@@ -84,6 +84,13 @@ In `build.json`, `plan.inputs` records component fingerprints. The `inputFingerp
 
 LibreOffice builds derive their library set from the installation directory. When the set differs from the initial release, the ZIP comment stores the inventory and the archive stays flat. Legacy archives without a comment must match the verified initial digest of Office filenames.
 
+**Updating and reusing DSH**
+
+- Actions runs `npm ci --ignore-scripts` against the [installation lock](../scripts/engine-install-lock.json). This records the original npm packages and their SHA-512 digests. The packaged `package-lock.json` describes dependencies after security patches and cannot serve as the next installation lock.
+- For upgrades, generate a clean installation lock in `official-engine` for the `ENGINE_VERSION` in `scripts/pack-native.sh`. Check the LibreOffice kit, Node and addon versions. Run the full build with `--refresh-ship-list` to derive `scripts/engine-ship-files.txt` from both SDK and Web profiles. Commit both inventories with the version changes. CI regenerates the candidate list and fails on omitted packages or stale entries.
+- New source digests for `node-pty`, `node-addon-require-builtin` or `@deepseek-ai/node-addon-system` trigger addon rebuilds. Review the ARM64 list in `scripts/ci/engine.py` and the extraction paths in `build-parts.sh` when changing addon layout. Reused addons and Office resources must match the baseline file by file.
+- Both the build and draft workflows check the DSH version, entry points, ARM64 addons and `ENGINE-MANIFEST.sha256` inside the HAP. Incremental repacks also check the old archive before reuse, rejecting unsafe paths, duplicates and missing or corrupt members.
+
 Unmapped build inputs stop the job before the SDK download. Run `python3 tests/hap-actions.py` with Python 3.11+, Git and Info-ZIP to check incremental plans, actual ZIP updates, missing outputs and draft validation. Pushes and pull requests also run these checks and classify the current commit's build inputs.
 
 The default runner is `ubuntu-24.04`. For Node, LibreOffice or large shared dependency changes, set the Actions variable `HAP_BUILD_RUNNER` to a larger Linux x86_64 runner label with Docker, Git, Python 3.11+, Node, jq and gh. Prefer ephemeral runners and provision the resources listed in section 1.

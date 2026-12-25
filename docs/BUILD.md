@@ -83,6 +83,13 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 LibreOffice 库随安装目录动态收集，重建后若库名集合与初始版本不同，清单保存在 ZIP 注释中，扁平目录结构不变。无注释的旧包须匹配已核验的初始库名摘要。
 
+**DSH 引擎升级和复用**
+
+- Actions 按 [安装锁](../scripts/engine-install-lock.json) 运行 `npm ci --ignore-scripts`。这个文件记录打包前的官方 npm 依赖和 SHA-512。成品引擎中的 `package-lock.json` 记录应用安全补丁后的依赖，不能用作下一版的安装锁。
+- 升级时按 `scripts/pack-native.sh` 的 `ENGINE_VERSION` 在干净的 `official-engine` 目录生成安装锁，核对 `@deepseek-ai/libreoffice-kit`、Node 和原生插件版本。更新安装锁后，使用全量构建的 `--refresh-ship-list` 从 SDK、Web 两套配置生成并检查 `scripts/engine-ship-files.txt`。提交两份清单及相关版本修改。CI 会另行生成候选清单并逐行比较，整包漏选或旧条目残留都会中止构建。
+- `node-pty`、`node-addon-require-builtin` 或 `@deepseek-ai/node-addon-system` 的源码包摘要变化会触发原生插件重建。改变插件布局时同步审查 `scripts/ci/engine.py` 的 ARM64 插件列表和 `build-parts.sh` 的提取规则。未计划重建的插件与 Office 资源必须逐文件匹配基线。
+- 打包和草稿复核都检查成品引擎里的版本、关键入口、ARM64 插件和 `ENGINE-MANIFEST.sha256`。增量重打前也会先检查旧引擎，拒绝不安全路径、重复文件和缺失或损坏的条目。
+
 未登记的构建输入会在下载 SDK 前报错。运行 `python3 tests/hap-actions.py`（Python 3.11+、Git、Info-ZIP）检查增量计划、实际 ZIP 增删、缺失输出和草稿校验。普通推送和 PR 也会运行这些测试并检查当前提交的输入归属。
 
 默认使用 `ubuntu-24.04`。Node、LibreOffice 或大量依赖一起改变时，标准 runner 可能没有足够的磁盘、内存或时间。可在仓库 Actions 变量 `HAP_BUILD_RUNNER` 指定配置了 Docker、Git、Python 3.11+、Node、jq 和 gh 的更大 Linux x86_64 runner 标签。按第 1 节预留资源，建议使用一次性环境。

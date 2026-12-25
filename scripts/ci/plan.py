@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 
 from hap import ARCHIVES, HAR, RUNTIME, require
+import engine
 from inventory import CATALOG, catalog, classify
 
 # Only final outputs are installed. A helper may also build its CLI while
@@ -161,7 +162,7 @@ def affected(paths, registered=KNOWN):
             targets.add(path.split("/")[1].replace("-", "_"))
         elif path.startswith(("native/build-bash", "native/patches/bash")):
             targets.add("bash")
-        elif path.startswith(("native/node-preload", "native/terminal-host", "scripts/engine-")):
+        elif path == "scripts/ci/engine.py" or path.startswith(("native/node-preload", "native/terminal-host", "scripts/engine-")):
             targets.add("engine")
         elif path.startswith("scripts/rg/"):
             targets.add("rg")
@@ -226,6 +227,13 @@ def fragments(path, data, registered):
     targets = affected([path], registered)
     if not targets:
         return
+    if path == "scripts/ci/build-parts.sh":
+        # Only the two engine-specific checks are scoped to DSH. All other
+        # changes to this shared recipe still invalidate every builder.
+        checks = re.compile(rb"^    python3 scripts/ci/engine\.py (?:check|prepare) [^\n]*\n", re.M)
+        if lines := checks.findall(data):
+            yield {"engine"}, hashlib.sha256(b"".join(lines)).hexdigest()
+            data = checks.sub(b"", data)
     if path == "native/iec/scripts/optional/build_python.sh":
         # The ncurses-only phase is shared by Python, Vim and less.
         text = data.decode()
@@ -294,6 +302,13 @@ def fingerprints(ref):
         groups = group_outputs(owners)
         registered = KNOWN | groups.keys()
         inputs = {k: {} for k in registered}
+        addon_sources = engine.LEGACY_ADDONS
+        if engine.LOCK in tree.getnames():
+            version = engine.recipe_version(tree.extractfile("scripts/pack-native.sh").read().decode())
+            addon_sources = digest(engine.validate_lock(json.load(tree.extractfile(engine.LOCK)), version))
+        elif engine.SHIP in tree.getnames():
+            require(ref == BOOTSTRAP, f"Missing DSH installation lock: {engine.LOCK}")
+        inputs["addons"][engine.LOCK] = addon_sources
         commands = {}
         for member in tree:
             path = member.name
