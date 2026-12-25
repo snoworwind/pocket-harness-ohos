@@ -59,6 +59,17 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 ## 2. 构建、签名与安装 HAP
 
+### GitHub Actions
+
+1. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) 在推送到 `main` 时运行，也可手动触发。每次在全新的 Ubuntu Docker 容器中从提交源码构建 **未签名 ARM64 Debug HAP**。在运行摘要中复制 `run_id`，在 Artifacts 下载 HAP 和 `build.json`。产物保留 7 天。构建只读仓库，无需配置签名或个人令牌。
+2. 要准备新版本，先在源码里提升 `versionName`、`versionCode` 并更新版本表。等该提交的构建成功后，手动运行 [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml)，选择 `main` 并填写上一步的 `run_id`。可选的 `changes` 用于填写 Markdown 更新说明，留空则使用上一公开版之后的提交标题。工作流只接受当前 `main` 提交的成功构建，拒绝已有标签、草稿或公开版。它复核 HAP 和原生库，创建带两个附件及 SHA-256 的草稿。审核说明后再到 Releases 手动公开。
+
+两步都从最新公开正式版获取 HAP 和原生 ZIP 并核对 GitHub 提供的摘要。只复用六份运行时归档、引擎校验文件和 ARM64 库。源码中的插件、运行时清单与界面随本次提交。打包后逐项比对归档和 ELF 加载内容。原生源码、相关构建脚本或清单变化时，请先按第 1 节重新准备完整发布资产。若基线更新或产物过期，重新运行 Build HAP。
+
+[构建脚本](../scripts/ci/build-hap.sh) 使用 [Command Line Tools 6.1.1.280 的第三方镜像](https://github.com/ErBWs/ohos-sdk/releases/tag/6.1.1.280)，固定两个分片的 SHA-256，解压后检查 HarmonyOS SDK `6.1.1.125 Release`。摘要来自镜像，未独立验证华为签名。HAP 保持最低 API 18、目标 API 24、`app.debug=true`。容器仅挂载源码副本和只读发布资产，构建凭据留在容器外。
+
+### 本地构建与签名
+
 **已有发行版**：跳过编译。用 DevEco Studio 的签名工具为未签名 HAP 签名，使用包名 `com.snoworwind.phoh` 对应的调试证书及包含目标设备 UDID 的调试 Profile。连接设备后运行 `hdc install -r "entry-default-signed.hap"`，将文件名替换为已签名 HAP 的实际路径。
 
 **终端准备**　新检出不含 `native/terminal/libghostty-vt/prebuilt/`。可从匹配的构建同步整个目录，包括头文件和静态库。仅在产物缺失、不可用，或终端原生源码、依赖版本、编译参数变化时重建。确认 WSL 内可访问 Docker，Linux 版 OHOS SDK 下的 `$OHOS_SDK/native/llvm/bin/clang++` 可执行。SDK 默认路径为 `/build/ohos/sdk`。在 WSL 的仓库根目录运行以下脚本，由全新 Docker 容器完成编译和自测。
@@ -75,7 +86,7 @@ node scripts/build.mjs --clean            # 原生库或归档有改动时使用
 node scripts/build.mjs --release --clean  # 对外分发
 ```
 
-构建模式、是否签名和签名 Profile 相互独立。`--clean` 只清理构建产物，`--strict-runtime-manifest` 只严格校验清单。使用 `--release` 或 `--build-mode release` 显式选择发布模式，同时要求清单匹配并执行资产审计。对外分发 `entry/build/default/outputs/default/entry-default-unsigned.hap` 前，核对包内 `module.json` 的版本及 `app.debug` 为 `false`。
+构建模式、是否签名和签名 Profile 相互独立。`--clean` 只清理构建产物，`--strict-runtime-manifest` 只严格校验清单。使用 `--release` 或 `--build-mode release` 显式选择发布模式，同时要求清单匹配并执行资产审计。本地选择该模式时，核对 `entry/build/default/outputs/default/entry-default-unsigned.hap` 内 `module.json` 的版本及 `app.debug=false`。
 
 - `build-profile.json5` 已由 `.gitignore` 忽略，首次构建由 `build-profile.example.json5` 生成；需在本地配置调试签名（含设备 UDID）。
 - **release 签名的 HAP 无法通过 `hdc install` 安装**（会报 `9568322`）；GitHub Release 提供未签名 arm64 HAP，需自行用调试证书签名安装。

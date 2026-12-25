@@ -60,6 +60,17 @@ The [x86_64 emulator notes](X86_64-BUILD.md) require an existing build tree and 
 
 ## 2. Build, sign and install the HAP
 
+### GitHub Actions
+
+1. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) runs on pushes to `main` or by manual dispatch. It builds an **unsigned ARM64 Debug HAP** from a clean source archive in a fresh Ubuntu Docker container with read-only repository access. Copy the `run_id` from the run summary. The HAP and `build.json` stay in Artifacts for seven days. No signing credentials or personal token are needed.
+2. For a new version, increase both `versionName` and `versionCode` and update the version tables before building. Manually run [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml) on `main` with the successful build's `run_id`. Optional Markdown in `changes` replaces the default list of commit subjects since the last published release. Only a successful build of the current `main` commit is eligible. Existing tags, drafts and releases are rejected. The workflow verifies the HAP and native ZIP, attaches both files to a draft and records their SHA-256 digests. Review and publish manually on the Releases page.
+
+Both workflows verify GitHub digests for the latest stable Release. The build reuses its six runtime archives, engine checksum and ARM64 libraries. Plugins, UI and the manifest come from the current commit. The checks compare all archives and allocated ELF sections after packaging. Changes to native sources, related build scripts or the manifest require a full asset rebuild as described in section 1. Rerun Build HAP if the baseline changes or the artifact expires.
+
+The [build script](../scripts/ci/build-hap.sh) pins both part hashes from a [third-party mirror of Command Line Tools 6.1.1.280](https://github.com/ErBWs/ohos-sdk/releases/tag/6.1.1.280). The mirror hashes have no independent Huawei signature verification. The workflow checks HarmonyOS SDK `6.1.1.125 Release`, minimum API 18, target API 24 and `app.debug=true`. Only the source copy and read-only assets are mounted in Docker. GitHub credentials stay outside.
+
+### Local builds and signing
+
 **Already downloaded a release?** Skip compilation. Use the DevEco Studio signing tools to sign the unsigned HAP with a debug certificate for `com.snoworwind.phoh` and a debug profile that includes your device UDID. Connect the device and run `hdc install -r "entry-default-signed.hap"` with the actual path to the signed HAP.
 
 **Terminal prerequisites.** A fresh checkout lacks `native/terminal/libghostty-vt/prebuilt/`. Reuse the complete directory from a matching build, including headers and static libraries. Rebuild only if the files are missing or unusable, or the native terminal sources, dependency versions or build flags changed. In WSL, check that Docker is accessible and the Linux OHOS SDK provides an executable `$OHOS_SDK/native/llvm/bin/clang++`. The default SDK path is `/build/ohos/sdk`. From the repository root in WSL, run the following script to build and test in a fresh Docker container.
@@ -76,7 +87,7 @@ node scripts/build.mjs --clean            # after changing native libraries or a
 node scripts/build.mjs --release --clean  # distribution build
 ```
 
-Build mode, signing status and signing profile are separate. `--clean` clears build outputs. `--strict-runtime-manifest` checks the manifest without selecting release mode. `--release` (or `--build-mode release`) selects release mode, requires a matching manifest and runs the asset audit. Before distributing `entry/build/default/outputs/default/entry-default-unsigned.hap`, check its version and verify `app.debug` is `false` in the embedded `module.json`.
+Build mode, signing status and signing profile are separate. `--clean` clears build outputs. `--strict-runtime-manifest` checks the manifest without selecting release mode. `--release` (or `--build-mode release`) selects release mode, requires a matching manifest and runs the asset audit. For that local mode, check the version and verify `app.debug=false` in the `module.json` inside `entry/build/default/outputs/default/entry-default-unsigned.hap`.
 
 - `build-profile.json5` is gitignored and generated from `build-profile.example.json5` on first build; configure local debug signing (including device UDID).
 - **Release-signed HAPs cannot be installed with `hdc install`** (`9568322`); GitHub Releases ship an unsigned ARM64 HAP for self-signing with a debug certificate.

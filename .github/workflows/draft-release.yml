@@ -1,0 +1,38 @@
+name: Draft Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Build HAP run ID for the current main commit
+        required: true
+        type: string
+      changes:
+        description: Optional Markdown changes (defaults to commit subjects since the last Release)
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: draft-release
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify an existing build and create a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_CHANGES: ${{ inputs.changes }}
+        run: python3 scripts/ci/release.py draft

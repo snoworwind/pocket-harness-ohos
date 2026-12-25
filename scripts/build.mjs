@@ -2,7 +2,7 @@
 // 跨平台构建入口（Windows / macOS / Linux 通用），替代原来的 build.ps1。
 //
 //   node scripts/build.mjs [--deveco-home <path>] [--clean] [--force-ohpm]
-//                          [--strict-runtime-manifest] [--release] [--audit-release-assets]
+//                          [--strict-runtime-manifest] [--release] [--audit-release-assets] [--prebuilt-har]
 //
 // 每次构建前都会按实际随包的运行时归档重算 runtime-manifest.version（哈希只在
 // 构建时临时算，不落盘）；--strict-runtime-manifest（或
@@ -62,7 +62,7 @@ function devecoCandidates() {
 function findDeveco() {
   const explicit = option('deveco-home') ?? process.env.DEVECO_HOME;
   if (explicit) {
-    if (!existsSync(join(explicit, 'tools', 'hvigor', 'bin', 'hvigorw.js'))) {
+    if (!['tools', ''].some(dir => existsSync(join(explicit, dir, 'hvigor', 'bin', 'hvigorw.js')))) {
       fail(`DEVECO_HOME 下找不到 hvigor：${explicit}`);
     }
     return explicit;
@@ -75,14 +75,15 @@ function findDeveco() {
 }
 
 const deveco = findDeveco();
-const hvigor = join(deveco, 'tools', 'hvigor', 'bin', 'hvigorw.js');
+const tools = existsSync(join(deveco, 'tools', 'hvigor', 'bin', 'hvigorw.js')) ? join(deveco, 'tools') : deveco;
+const hvigor = join(tools, 'hvigor', 'bin', 'hvigorw.js');
 const bundledNode = isWindows
   ? join(deveco, 'tools', 'node', 'node.exe')
-  : join(deveco, 'tools', 'node', 'bin', 'node');
+  : join(deveco, tools === deveco ? 'tool' : 'tools', 'node', 'bin', 'node');
 const nodeBin = existsSync(bundledNode) ? bundledNode : process.execPath;
 const sdk = join(deveco, 'sdk');
 const jbr = join(deveco, 'jbr');
-const ohpm = join(deveco, 'tools', 'ohpm', 'bin', isWindows ? 'ohpm.bat' : 'ohpm');
+const ohpm = join(tools, 'ohpm', 'bin', isWindows ? 'ohpm.bat' : 'ohpm');
 
 const env = {
   ...process.env,
@@ -134,16 +135,23 @@ run(
 
 // ── 构建 ──────────────────────────────────────────────────────────────────
 const terminalArchive = join(root, 'native', 'terminal', 'libghostty-vt', 'prebuilt', 'lib', 'arm64-v8a', 'libghostty-vt.a');
-if (!existsSync(terminalArchive)) {
+const har = join(root, 'native', 'iec', 'platform', 'ohos', 'har');
+const harProfile = readFileSync(join(har, 'build-profile.json5'), 'utf8');
+if (flag('prebuilt-har')) {
+  if (/externalNativeOptions/.test(harProfile)) fail('预编译 HAR 模式不能启用原生编译');
+  for (const name of ['libc++_shared.so', 'libdsh_terminal.so', 'libiec_server.so', 'libncploader.so']) {
+    const file = statSync(join(har, 'libs', 'arm64-v8a', name), { throwIfNoEntry: false });
+    if (!file?.isFile() || !file.size) fail(`缺少预编译 HAR 库 ${name}`);
+  }
+} else if (!existsSync(terminalArchive)) {
   fail('缺少终端内核 libghostty-vt 静态库：先在 WSL 运行 `wsl -u root bash scripts/build-terminal-libghostty-vt-docker.sh`（在全新 Docker 容器内编译，产物不入库）');
 }
-const harProfile = readFileSync(join(root, 'native', 'iec', 'platform', 'ohos', 'har', 'build-profile.json5'), 'utf8');
 const abiFilters = harProfile.match(/\babiFilters["']?\s*:\s*\[([^\]]*)\]/)?.[1];
 // Prebuilt HAR builds may omit externalNativeOptions entirely.
 if (abiFilters ? /["']arm64-v8a["']/.test(abiFilters) : existsSync(join(root, 'entry', 'libs', 'arm64-v8a'))) {
   const manifest = JSON.parse(readFileSync(join(root, 'entry', 'src', 'main', 'resources', 'rawfile', 'tools', 'runtime-manifest.json'), 'utf8'));
   const entryLibs = join(root, 'entry', 'libs', 'arm64-v8a');
-  const harLibs = join(root, 'native', 'iec', 'platform', 'ohos', 'har', 'libs', 'arm64-v8a');
+  const harLibs = join(har, 'libs', 'arm64-v8a');
   const ssh = statSync(join(entryLibs, 'libopenssh.so'), { throwIfNoEntry: false });
   if (!ssh?.isFile() || !ssh.size || !manifest.commands?.some(command =>
       command.name === 'ssh' && command.library === 'libopenssh.so' && command.entry === 'iec_ssh_main')) {
@@ -172,6 +180,7 @@ if (flag('clean')) {
 }
 const hapOptions = [];
 if (releaseBuild) hapOptions.push('-p', 'buildMode=release');
+else if (buildMode === 'debug') hapOptions.push('-p', 'buildMode=debug');
 if (flag('ohos-asan')) hapOptions.push('-p', 'ohos-debug-asan=true');
 run(
   nodeBin,
