@@ -33,7 +33,10 @@ test('native resume invalidates stale products and honors explicit Alpine tests'
   ].join('\n'));
   const state = 'root/.build-all-state/';
   const libs = 'root/iec/platform/ohos/har/libs/arm64-v8a/';
-  for (const name of source.match(/local expected_libs=\(([^)]+)\)/)[1].trim().split(/\s+/)) write(libs + name);
+  for (const file of ['scripts/ci/native.json', 'scripts/ci/inventory.py'])
+    write(file, fs.readFileSync(join(__dirname, '..', file)));
+  const outputs = JSON.parse(fs.readFileSync(join(dir, 'scripts/ci/native.json'), 'utf8'));
+  for (const name of Object.values(outputs).flat()) write(libs + name);
   for (const path of [state, 'root/logs/build-all', 'sdk', 'lo', 'addon'])
     fs.mkdirSync(join(dir, path), { recursive: true });
   function run(env = {}, step = 'linuxuser', status = 0) {

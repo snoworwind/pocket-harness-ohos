@@ -77,14 +77,14 @@ if stage == "linuxuser":
         field("source")
     add(libs / "libqemu-aarch64.so")
 elif stage == "sync-libs":
-    files(Path("scripts"), "check-linuxuser.sh check-iec-libs.sh")
+    files(Path("scripts"), "check-linuxuser.sh check-iec-libs.sh ci/native.json ci/inventory.py")
     dependencies("node", "core-libs", "shell-and-archive", "python-and-editors",
                  "cli-c-tools", "go-tools", "rust-tools", "linuxuser")
     files(out, "*.so*")
     files(libs, "*.so*")
 elif stage == "pack":
     dependencies("sync-libs", "addons", "libreoffice", "engine-deps")
-    files(Path("scripts"), "pack-native.sh check-*.sh runtime-manifest.mjs engine-ship-files.txt "
+    files(Path("scripts"), "pack-native.sh ci/native.json ci/inventory.py check-*.sh runtime-manifest.mjs engine-ship-files.txt "
                            "audit-release-assets.mjs")
     files(entry, "*.so*")
     files(libs, "*.so*")

@@ -893,16 +893,9 @@ step_sync_libs() {
   fi
 
   # 核对 pack-native.sh 要求的全部 arm64-v8a 原生库
-  local expected_libs=(
-    libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so
-    libnode.so libpython.so librg.so libarchive.so.13
-    libgit.so libgit-remote-http.so libgitlfscmd.so
-    libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so
-    libopenssh.so liblesscmd.so libvimcmd.so libghcmd.so
-    libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so
-    libxzcmd.so libzstdcmd.so
-    libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so
-  )
+  local outputs expected_libs
+  outputs=$(python3 "$PROJECT/scripts/ci/inventory.py") || die "无法读取 ARM64 原生库清单"
+  read -r -a expected_libs <<< "$outputs"
   local missing=()
   for lib in "${expected_libs[@]}"; do
     [[ -f "$dest_libs/$lib" ]] || missing+=("$lib")

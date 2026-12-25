@@ -164,7 +164,7 @@ linux|libqemu-aarch64.so|iec_linux_main'
 LIBS='libbash.so libtoybox.so libbsdtar.so libbsdcpio.so libbsdunzip.so libzipcmd.so libnode.so libpython.so librg.so libarchive.so.13 libgit.so libgit-remote-http.so libgitlfscmd.so libcurlcmd.so libjqcmd.so libbccmd.so libnc.so libhexdump.so libdiff.so libopenssh.so liblesscmd.so libvimcmd.so libghcmd.so libopensslcmd.so libtreecmd.so libsqlite3cmd.so librsynccmd.so libxzcmd.so libzstdcmd.so'
 if [ "$LIB_ARCH" = arm64-v8a ]; then
   COMMANDS="$COMMANDS"$'\n'"$ARM64_COMMANDS"
-  LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so"
+  LIBS=$(python3 "$PROJECT/scripts/ci/inventory.py") || fail "无法读取 ARM64 原生库清单"
 fi
 
 if pack_part engine; then  # CI selection

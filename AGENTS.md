@@ -173,7 +173,7 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 
 1. `AppScope/app.json5`：`versionName` 与 `versionCode` 同时加一。
 2. `README.md` / `README.en.md` 的版本表。
-3. 提交并合入 main，推送与版本号一致的四段 v 标签，触发[两步 Actions 流程](docs/BUILD.md#github-actions)的 Build HAP。它对比上一公开版，在隔离 Docker 中重建受影响组件，校验正式版 SDK 和 `app.debug=true`。新增工具、编译输入或静态依赖时维护 `scripts/ci/plan.py`，运行 `python3 tests/hap-actions.py`（Python 3.11+）。
+3. 提交并合入 main，推送与版本号一致的四段 v 标签，触发[两步 Actions 流程](docs/BUILD.md#github-actions)的 Build HAP。它对比上一公开版，在隔离 Docker 中重建受影响组件，校验正式版 SDK 和 `app.debug=true`。增删或重命名 ARM64 固定库时同步更新 `scripts/ci/native.json`、构建脚本及对应启动器。编译输入或静态依赖在 `scripts/ci/plan.py` 中登记。运行 `python3 tests/hap-actions.py`（Python 3.11+、Git、Info-ZIP）。
 4. Draft Release 在 main 手动运行，填写成功的标签构建 ID。main 预览不能用于发布。若明确需要关闭调试，本地运行 `node scripts/build.mjs --release --clean`，核对 HAP 内 `module.json` 的版本号和 `app.debug=false`。
 
 ### 发布资产（GitHub Release）

@@ -1,29 +1,30 @@
 """Plan ARM64 builds from the last published tag, including static link inputs."""
 
+import ast
 import hashlib
 import io
 import json
+from pathlib import Path
 import re
 import subprocess
 import tarfile
 
 from hap import ARCHIVES, HAR, RUNTIME, require
+from inventory import CATALOG, catalog, classify
 
 # Only final outputs are installed. A helper may also build its CLI while
 # preparing a static dependency, but that must not replace the previous CLI.
-OUTPUTS = {
-    "bash": "bash", "toybox": "toybox", "libarchive": "bsdtar bsdcpio bsdunzip zipcmd",
-    "node": "node", "python": "python", "rg": "rg", "git": "git git-remote-http",
-    "gitlfs": "gitlfscmd", "curlcmd": "curlcmd", "jq": "jqcmd", "bc": "bccmd",
-    "extra_commands": "nc hexdump diff", "openssh": "openssh", "less": "lesscmd",
-    "vim": "vimcmd", "gh": "ghcmd", "opensslcmd": "opensslcmd", "tree": "treecmd",
-    "sqlite3": "sqlite3cmd", "rsync": "rsynccmd", "xz": "xzcmd", "zstd": "zstdcmd",
-    "bzip2cmd": "bzip2cmd", "shfmt": "shfmtcmd", "yq": "yqcmd", "bat": "batcmd",
-    "grep": "grepcmd", "wasm": "wasmcmd", "wasm_tools": "wasmtools", "linuxuser": "qemu-aarch64",
-    "server": "iec_server", "ncploader": "ncploader", "terminal": "dsh_terminal", "cxx": "c++_shared",
-}
-LIBS = {k: {"lib" + n + ".so" for n in v.split()} for k, v in OUTPUTS.items()}
-LIBS["libarchive"].add("libarchive.so.13")
+OWNERS = catalog(Path(__file__).with_name("native.json").read_bytes())
+
+
+def group_outputs(owners):
+    groups = {}
+    for name, owner in owners.items():
+        groups.setdefault(owner, set()).add(name)
+    return groups
+
+
+LIBS = group_outputs(OWNERS)
 RUNTIMES = {"engine": ARCHIVES[:2], "npm": [ARCHIVES[2]], "python": [ARCHIVES[3]],
             "vim": [ARCHIVES[4]], "wasm_cc": [ARCHIVES[5]], "bridge": [ARCHIVES[6]]}
 GO = {"gh", "gitlfs", "shfmt", "yq"}
@@ -58,7 +59,7 @@ SHARED = {"scripts/ci/runner.sh", "scripts/ci/build-hap.sh", "scripts/ci/build-p
 # These files run checks, manage the build, or target other platforms. Keep this
 # list explicit so a new helper under scripts/ cannot silently inherit old output.
 NON_INPUTS = {
-    "scripts/ci/plan.py", "scripts/ci/release.py", "scripts/ci/hap.py", "scripts/ci/download_sdk.py",
+    CATALOG, "scripts/ci/inventory.py", "scripts/ci/plan.py", "scripts/ci/release.py", "scripts/ci/hap.py", "scripts/ci/download_sdk.py",
     "scripts/build.mjs", "scripts/build-x86-runtime.sh", "scripts/native-build-key.py",
     "scripts/final-evidence.sh", "scripts/list-settings-plugins.sh", "scripts/verify-device.ps1",
     "scripts/install-device-hooks.mjs", "scripts/install-hooks.mjs", "scripts/scan-sbom.sh",
@@ -71,7 +72,7 @@ NCP_SHARED = {"native/iec/exec/exec_ncp_protocol.h", "native/iec/exec/exec_sigsy
 ALL_BUILDS = PACKAGES - {"manifest"}
 
 
-def affected(paths):
+def affected(paths, registered=KNOWN):
     targets = set()
     for path in paths:
         if (path in NON_INPUTS or path.startswith(SHELL_PLUGINS)
@@ -96,7 +97,7 @@ def affected(paths):
                 target = tool[1]
                 if target in {"fakesh", "mksh", "helloworld", "client", "mbedtls", "qemu"}:
                     continue
-                require(target in KNOWN, f"Register the outputs of {path} in scripts/ci/plan.py")
+                require(target in registered, f"Register the outputs of {path} in scripts/ci/native.json")
                 targets.add(target)
                 if target == "node":
                     targets.add("npm")
@@ -116,7 +117,7 @@ def affected(paths):
                 continue
             else:
                 tool = name.split("/")[0].removesuffix("-ohos").removesuffix("_entry.c")
-                require(tool in KNOWN, f"Unmapped build input: {path}")
+                require(tool in registered, f"Unmapped build input: {path}")
                 targets.add(tool)
         elif path.startswith(("native/terminal/", "scripts/build-terminal-")):
             targets.add("terminal")
@@ -180,14 +181,15 @@ def affected(paths):
     return targets
 
 
-def expand(targets):
+def expand(targets, libs=None):
+    libs = LIBS if libs is None else libs
     dirty = set(targets)
     for _ in range(len(DEPS)):
         more = {name for name, deps in PREREQS.items() if dirty.intersection(deps)}
         if more <= dirty:
             break
         dirty.update(more)
-    components = dirty & PACKAGES
+    components = dirty & ((PACKAGES - LIBS.keys()) | libs.keys() | RUNTIMES.keys())
     build = []
     def visit(name):
         for dep in PREREQS.get(name, ()):
@@ -198,7 +200,7 @@ def expand(targets):
     for name in sorted(components):
         visit(name)
     return {"components": sorted(components), "steps": build,
-            "libraries": sorted(n for k in components for n in LIBS.get(k, ())),
+            "libraries": sorted(n for k in components for n in libs.get(k, ())),
             "archives": sorted(n for k in components for n in RUNTIMES.get(k, ()))}
 
 
@@ -213,7 +215,7 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def fragments(path, data):
+def fragments(path, data, registered):
     """Split only well-defined fields of shared recipes. Keep all remaining bytes."""
     if path == SDK_LOCK:
         lock = json.loads(data)
@@ -221,7 +223,7 @@ def fragments(path, data):
         # The same signed ZIP can be hosted elsewhere or split into new parts.
         yield ALL_BUILDS, {k: lock[k] for k in ("tools", "sdk", "api", "sha256")}
         return
-    targets = affected([path])
+    targets = affected([path], registered)
     if not targets:
         return
     if path == "native/iec/scripts/optional/build_python.sh":
@@ -236,8 +238,13 @@ def fragments(path, data):
         yield targets, hashlib.sha256(data).hexdigest()
         return
     # Hash shared flags independently from package-specific version pins.
+    text = data.decode()
+    # The full-build sync step is not executed in CI. Its ARM64 output
+    # inventory is covered by the per-component declarations below.
+    if path == "scripts/build-all-native-linux.sh":
+        text = re.sub(r"(?ms)^step_sync_libs\(\) \{.*?^\}\n", "", text)
     groups = {}
-    for line in data.decode().splitlines(keepends=True):
+    for line in text.splitlines(keepends=True):
         key = line.partition("=")[0].strip()
         owners = targets
         if path.endswith("env.sh.example"):
@@ -246,6 +253,9 @@ def fragments(path, data):
                 name = dep[1].lower()
                 owners = {"gnutls" if name in ("gmp", "nettle") else name}
         elif path.endswith("pack-native.sh"):
+            if key == "LIBS":
+                # ARM64 now uses native.json, including for full builds.
+                continue
             if key == "ENGINE_VERSION":
                 owners = {"engine"}
             elif key in ("COMMANDS", "ARM64_COMMANDS") or re.match(r"^[\w.-]+\|lib[\w.+-]+\|", line):
@@ -261,12 +271,30 @@ def fragments(path, data):
         yield owners, hashlib.sha256("".join(lines).encode()).hexdigest()
 
 
+def read_catalog(tree, ref):
+    if CATALOG in tree.getnames():
+        return catalog(tree.extractfile(CATALOG).read())
+    # Only the verified migration snapshot used the old inline OUTPUTS map.
+    # Parse the literal as data without importing or running historical code.
+    require(ref == BOOTSTRAP, f"Missing native catalog {CATALOG} at {ref}")
+    parsed = ast.parse(tree.extractfile("scripts/ci/plan.py").read())
+    outputs = next(ast.literal_eval(n.value) for n in parsed.body if isinstance(n, ast.Assign)
+                   and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "OUTPUTS")
+    groups = {k: ["lib" + n + ".so" for n in v.split()] for k, v in outputs.items()}
+    groups["libarchive"].append("libarchive.so.13")
+    return catalog(json.dumps(groups))
+
+
 def fingerprints(ref):
     """Hash the exact Git archive used by the runner, independent of the worktree."""
-    inputs = {k: {} for k in KNOWN}
     archive = subprocess.check_output(["git", "archive", "--format=tar", ref])
     source_manifest = None
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tree:
+        owners = read_catalog(tree, ref)
+        groups = group_outputs(owners)
+        registered = KNOWN | groups.keys()
+        inputs = {k: {} for k in registered}
+        commands = {}
         for member in tree:
             path = member.name
             if member.isdir() or not (path.startswith(BUILD_PATHS) or path in SHARED):
@@ -274,13 +302,13 @@ def fingerprints(ref):
             require(member.isfile(), f"Unsupported build input: {path}")
             data = tree.extractfile(member).read()
             if path == MANIFEST:
-                commands = {c["library"] for c in json.loads(data)["commands"]}
-                unknown = commands - set().union(*LIBS.values()) - {"libdshoffice.so"}
-                require(not unknown, f"Register command libraries in scripts/ci/plan.py: {sorted(unknown)}")
+                commands = {c["name"]: c["library"] for c in json.loads(data)["commands"]}
+                unknown = set(commands.values()) - owners.keys() - {"libdshoffice.so"}
+                require(not unknown, f"Register command libraries in scripts/ci/native.json: {sorted(unknown)}")
                 source_manifest = hashlib.sha256(data).hexdigest()
-            for owners, value in fragments(path, data):
-                for owner in owners:
-                    require(owner in KNOWN, f"Unknown component {owner} for {path}")
+            for names, value in fragments(path, data, registered):
+                for owner in names:
+                    require(owner in registered, f"Unknown component {owner} for {path}")
                     # A file can supply both shared flags and a private version pin.
                     inputs[owner].setdefault(path, []).append((member.mode & 0o111, value))
     results = {}
@@ -288,17 +316,16 @@ def fingerprints(ref):
     def visit(name):
         if name not in results:
             deps = {dep: visit(dep) for dep in PREREQS.get(name, ())}
-            results[name] = digest([name, inputs[name], deps])
+            results[name] = digest([name, sorted(groups.get(name, ())), inputs[name], deps])
         return results[name]
 
-    for name in sorted(KNOWN):
+    for name in sorted(registered):
         visit(name)
-    return results, source_manifest
+    return results, source_manifest, owners, commands
 
 
-def output_fingerprints(keys, names):
+def output_fingerprints(keys, names, owners=OWNERS):
     """Record one input digest per shipped file, including dynamically staged Office libraries."""
-    owners = {lib: k for k, libs in LIBS.items() for lib in libs}
     archives = {n: digest([n, keys[k]]) for k, files in RUNTIMES.items() for n in files}
     return {"libraries": {n: digest([n, keys[owners.get(n, "office")]]) for n in sorted(names)},
             "archives": archives, "manifest": digest([keys["manifest"], archives])}
@@ -309,10 +336,14 @@ def plan(tag):
     commit = subprocess.check_output(["git", "rev-parse", "--verify", ref + "^{commit}"], text=True).strip()
     subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
     baseline = BOOTSTRAP if commit == PRE_CI else commit
-    before, previous_manifest = fingerprints(baseline)
-    after, current_manifest = fingerprints("HEAD")
-    changed = {k for k in KNOWN if before[k] != after[k]}
-    result = expand(changed)
+    before, previous_manifest, previous, old_commands = fingerprints(baseline)
+    after, current_manifest, current, commands = fingerprints("HEAD")
+    changed = {k for k, key in after.items() if before.get(k) != key}
+    result = expand(changed, group_outputs(current))
     result["source_manifest"] = previous_manifest != current_manifest
     result["inputs"] = after
+    result["previous"] = previous
+    result["target"] = current
+    result["delta"] = classify(previous, current, set(result["libraries"]), old_commands, commands)
+    require(set(result["delta"]["added"]) <= set(result["libraries"]), "Unplanned new native output")
     return result

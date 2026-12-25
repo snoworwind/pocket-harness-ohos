@@ -9,7 +9,8 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-from hap import NATIVE, SDK, TOOLCHAIN, app, hap_name, read_plan, read_runtime, changes as asset_changes, require, sha, verify
+from hap import ABI, NATIVE, SDK, TOOLCHAIN, app, hap_name, libraries, read_plan, read_runtime, changes as asset_changes, require, sha, verify
+from inventory import exact, office_group
 from plan import output_fingerprints, plan
 
 
@@ -50,14 +51,19 @@ def fetch_base(base):
                     "--pattern", names[0], "--pattern", names[1], "--dir", base], check=True)
     for name in names:
         check_asset(assets[name], base / name)
-    with ZipFile(base / names[0]) as z:
+    with ZipFile(base / names[0]) as z, ZipFile(base / NATIVE) as native:
+        fixed = selected["previous"]
+        old_names = libraries(native, read_runtime(z))
+        office_group(native, fixed)
+        exact({n for n in z.namelist() if n.startswith("libs/")}, {f"libs/{ABI}/{n}" for n in old_names},
+              "Baseline HAP inventory")
         previous = json.loads(z.read("module.json"))["app"]
         require(previous["versionName"] == tag[1:] and previous["bundleName"] == app()["bundleName"],
                 "Baseline HAP does not match Release or bundleName")
     info = {"tag": tag, "versionCode": previous["versionCode"],
             "assets": {n: assets[n]["digest"] for n in names}}
     (base / "plan.json").write_text(json.dumps(selected, indent=2))
-    print("Build plan:", {k: v for k, v in selected.items() if k != "inputs"})
+    print("Build plan:", {k: v for k, v in selected.items() if k not in ("inputs", "previous", "target")})
     (base / "base.json").write_text(json.dumps(info))
     print(f"Verified base Release {tag}", info["assets"])
     return info
@@ -68,7 +74,7 @@ def metadata(hap, native, base, baseline, commit, tag):
         runtime = read_runtime(z)
     selected = read_plan(base)
     with ZipFile(native) as z:
-        fingerprints = output_fingerprints(selected["inputs"], z.namelist())
+        fingerprints = output_fingerprints(selected["inputs"], z.namelist(), selected["target"])
     return {"commit": commit, "tag": tag, "base": baseline, "sdk": SDK,
             "commandLineTools": TOOLCHAIN["tools"], "toolsSha256": TOOLCHAIN["sha256"],
             "version": app()["versionName"], "versionCode": app()["versionCode"],
@@ -103,10 +109,15 @@ def collect(work):
     info = metadata(dest, native, base, json.loads((base / "base.json").read_bytes()),
                     output("git", "rev-parse", "HEAD"), build_tag())
     (out / "build.json").write_text(json.dumps(info, indent=2) + "\n")
+    delta = info["changed"]["delta"]
+    renames = [f"{src} → {dest}" for src, dest in delta["renamed"].items()]
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         summary.write(f"**{dest.name}** · SDK {SDK} Release · Debug · 未签名\n\n"
                       f"基线 {info['base']['tag']} · 重建组件 {', '.join(info['plan']['components']) or '无'}\n\n"
                       f"变化的库 {len(info['changed']['libraries'])} 个 · 变化的归档 {', '.join(info['changed']['archives']) or '无'}\n\n"
+                      f"新增 {', '.join(delta['added']) or '无'} · 移除 {', '.join(delta['removed']) or '无'} · "
+                      f"替换 {len(delta['modified'])} 个 · 未变 {len(delta['unchanged'])} 个\n\n"
+                      f"其中重命名 {', '.join(renames) or '无'}\n\n"
                       f"HAP SHA-256 `{info['sha256']}`\n\n原生 ZIP SHA-256 `{info['nativeSha256']}`\n\n")
         if info["tag"]:
             summary.write(f"创建 {info['tag']} 草稿时填写构建 run_id `{os.environ['GITHUB_RUN_ID']}`。\n")
@@ -135,7 +146,9 @@ def release_notes(hap, native, baseline, changes, info):
     archives = info["changed"]["archives"]
     libraries = info["changed"]["libraries"]
     runtime_note = ("更新 " + "、".join(archives)) if archives else f"复用 {baseline['tag']} 的运行时归档"
-    zip_note = (f"相对 {baseline['tag']} 有 {len(libraries)} 个库变化" if libraries else
+    delta = info["changed"]["delta"]
+    zip_note = (f"相对 {baseline['tag']} 新增 {len(delta['added'])} 个、移除 {len(delta['removed'])} 个、"
+                f"更新 {len(delta['modified'])} 个" if libraries else
                 f"与 {baseline['tag']} 的 ZIP 完全一致")
     version = config["versionName"]
     with ZipFile(native) as z:

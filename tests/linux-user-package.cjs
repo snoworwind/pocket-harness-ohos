@@ -20,6 +20,7 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
   }
   const identity = 'native/iec/scripts/lib/linuxuser-id.sh';
   for (const file of [identity, 'native/iec/scripts/lib/linuxuser-source.sh',
+    'scripts/ci/native.json', 'scripts/ci/inventory.py',
     'native/iec/scripts/lib/ohos-toolchain.sh', 'native/iec/scripts/optional/linuxuser',
     'native/iec/common', 'native/iec/fs', 'native/iec/exec/shim.c',
     'native/iec/scripts/lib/node-version.sh', 'scripts/check-linuxuser.sh', 'scripts/check-iec-libs.sh']) {

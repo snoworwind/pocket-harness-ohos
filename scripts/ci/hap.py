@@ -13,9 +13,11 @@ import struct
 import sys
 from zipfile import ZipFile
 
+from inventory import (HAR_LIBS, LIB_NAME, check_removals, exact, office_from_build,
+                       office_group, require, write_office_group)
+
 NATIVE = "pocket-harness-native-arm64-v8a.zip"
 HAR = Path("native/iec/platform/ohos/har")
-HAR_LIBS = {"libc++_shared.so", "libdsh_terminal.so", "libiec_server.so", "libncploader.so"}
 ABI = "arm64-v8a"
 RAW = "resources/rawfile/tools/"
 RUNTIME = Path("entry/src/main") / RAW
@@ -23,11 +25,6 @@ ARCHIVES = ("official-engine.tar.gz", "official-engine.sha256", "npm.tar.gz",
             "python-stdlib.tar", "vim-runtime.tar.gz", "wasm-cc.tar.zst", "wasm-bridge.tar.zst")
 TOOLCHAIN = json.loads(Path(__file__).with_name("sdk.json").read_bytes())
 SDK = TOOLCHAIN["sdk"]
-
-
-def require(condition, message):
-    if not condition:
-        raise SystemExit(message)
 
 
 def sha(path):
@@ -53,7 +50,7 @@ def libraries(z, runtime=None):
     names = set()
     for info in z.infolist():
         name = info.filename
-        require(re.fullmatch(r"lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*", name)
+        require(LIB_NAME.fullmatch(name)
                 and name not in names and not stat.S_ISLNK(info.external_attr >> 16)
                 and info.file_size > 64, f"Invalid native asset entry: {name}")
         names.add(name)
@@ -101,14 +98,23 @@ def merge(base, root):
         shutil.move(harvested, root / "built")
     direct = root / "iec/platform/ohos/har/libs" / ABI
     direct.mkdir(parents=True, exist_ok=True)
+    generated_names = {p.name for folder in (root / "built", direct) for p in folder.glob("*.so*")}
+    unknown = generated_names - plan["target"].keys()
+    require(not unknown, f"Unregistered native build outputs: {sorted(unknown)}")
     for name in rebuilt:
         generated = root / "built" / name
         if generated.is_file():
             shutil.copyfile(generated, direct / name)
         require((direct / name).is_file(), f"Missing rebuilt {name}")
     with ZipFile(base / NATIVE) as z, ZipFile(next(base.glob("*.hap"))) as old:
-        names = libraries(z, read_runtime(old))
-        for name in names | rebuilt:
+        libraries(z, read_runtime(old))
+        office = office_group(z, plan["previous"])
+        names = set(plan["target"])
+        require(not names & office, "Fixed output collides with an Office library")
+        if "office" not in plan["components"]:
+            names.update(office)
+        require(rebuilt <= names and names - rebuilt <= set(z.namelist()), "Missing planned native build")
+        for name in sorted(names):
             target = (HAR if name in HAR_LIBS else Path("entry")) / "libs" / ABI / name
             target.parent.mkdir(parents=True, exist_ok=True)
             if name in rebuilt:
@@ -151,7 +157,14 @@ def build_zip(dest, base):
     paths = [p for folder in (HAR, Path("entry")) for p in (folder / "libs" / ABI).glob("*.so*")]
     files = {p.name: p for p in paths}
     require(len(files) == len(paths), "Duplicate staged library")
+    plan = read_plan(base)
+    fixed = set(plan["target"])
     with ZipFile(dest) as z:
+        office = office_group(z, plan["previous"])
+        if "office" in plan["components"]:
+            office = office_from_build()
+        require(not (fixed | plan["previous"].keys()) & office, "Duplicate LibreOffice output")
+        exact(files.keys(), fixed | office, "Staged libraries")
         old = set(z.namelist())
         replace = {n for n in old & files.keys() if z.read(n) != files[n].read_bytes()}
     remove = (old - files.keys()) | replace
@@ -160,30 +173,42 @@ def build_zip(dest, base):
         subprocess.run(["zip", "-qd", dest, *sorted(remove)], check=True)
     if add:
         subprocess.run(["zip", "-qj", dest, *[files[n] for n in sorted(add)]], check=True)
+    if "office" in plan["components"]:
+        with ZipFile(dest, "a") as z:
+            write_office_group(z, office)
     with ZipFile(dest) as z:
+        exact(office_group(z, fixed), office, "LibreOffice ZIP group")
         require(libraries(z) == files.keys(), "Native ZIP file list mismatch")
         for name, path in files.items():
             require(z.read(name) == path.read_bytes(), f"ZIP differs from {name}")
 
 
 def changes(hap, native, base):
-    from plan import LIBS
     plan = read_plan(base)
     with ZipFile(base / NATIVE) as old, ZipFile(native) as new:
-        names = set(old.namelist()) | set(new.namelist())
-        changed = {n for n in names if n not in old.NameToInfo or n not in new.NameToInfo
-                   or old.read(n) != new.read(n)}
-    allowed = set(plan["libraries"])
-    if "office" in plan["components"]:
-        allowed |= names - set().union(*LIBS.values())
-    require(changed <= allowed, f"Unplanned library changes: {changed - allowed}")
+        previous = office_group(old, plan["previous"])
+        current = office_group(new, plan["target"])
+        require(not (previous & plan["target"].keys() or current & plan["previous"].keys()),
+                "Fixed and LibreOffice outputs overlap across versions")
+        if "office" not in plan["components"]:
+            exact(current, previous, "Unplanned LibreOffice changes")
+        before, after = set(old.namelist()), set(new.namelist())
+        modified = {n for n in before & after if old.read(n) != new.read(n)}
+        allowed = set(plan["libraries"])
+        if "office" in plan["components"]:
+            allowed.update(current)
+        require(modified <= allowed, f"Unplanned library changes: {modified - allowed}")
+        changed = (before ^ after) | modified
+        delta = {"added": sorted(after - before), "removed": sorted(before - after),
+                 "modified": sorted(modified), "unchanged": sorted(after - changed),
+                 "renamed": plan["delta"]["renamed"]}
     with ZipFile(next(base.glob("*.hap"))) as old, ZipFile(hap) as new:
         runtime = read_runtime(new)
         archives = [n for n in ARCHIVES if old.read(RAW + n) != new.read(RAW + n)]
         require(set(archives) <= set(plan["archives"]), f"Unplanned runtime changes: {archives}")
         if not plan["archives"] and "manifest" not in plan["components"]:
             require(runtime == read_runtime(old), "Unplanned runtime manifest change")
-    return {"libraries": sorted(changed), "archives": archives}
+    return {"libraries": sorted(changed), "archives": archives, "delta": delta}
 
 
 def verify(hap, base, native_path):
@@ -212,6 +237,10 @@ def verify(hap, base, native_path):
             shutil.copyfile(Path(__file__).resolve().parents[1] / "runtime-manifest.mjs", script)
             subprocess.run(["node", script, "check"], check=True, env={"PATH": os.environ["PATH"]})
         names = libraries(native, runtime)
+        plan = read_plan(base)
+        office_group(native, plan["target"])
+        with ZipFile(base / NATIVE) as old:
+            check_removals(old, native, runtime, z, [RAW + n for n in ("official-engine.tar.gz", "wasm-bridge.tar.zst")])
         prefix = f"libs/{ABI}/"
         require({p for p in z.namelist() if p.startswith("libs/")} == {prefix + n for n in names},
                 "Packaged library names differ from the Release ZIP")

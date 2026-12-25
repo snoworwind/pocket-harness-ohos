@@ -76,7 +76,15 @@ The planner computes SHA-256 fingerprints from Git archives of the previous tag 
 
 In `build.json`, `plan.inputs` records component fingerprints. The `inputFingerprints` field covers individual libraries, archives and the manifest. The `changed` field lists actual library and archive differences. Draft creation recomputes and compares these records. Commit version or digest changes for external dependencies so the planner can detect them.
 
-Register new native and runtime inputs, outputs and shared dependencies in [plan.py](../scripts/ci/plan.py). Unmapped build inputs stop the job before the SDK download. Run `python3 tests/hap-actions.py` with Python 3.11+ to check native, runtime and mixed updates, missing outputs and draft validation. Pushes and pull requests also run these checks and classify the current commit's build inputs.
+**Adding, removing or renaming ARM64 libraries**
+
+1. Update the component's output filenames in [native.json](../scripts/ci/native.json) and its build script together. New components default to `native/iec/scripts/optional/build_<component>.sh`. Register custom steps in `scripts/ci/build-parts.sh` and new input paths or shared dependencies in [plan.py](../scripts/ci/plan.py). Delete obsolete recipes when retiring a standalone component.
+2. For command libraries, update launchers in both `scripts/pack-native.sh` and the runtime manifest. Leave manifest versioning to the packer. Launcher and ELF `DT_NEEDED` checks block delivery if a command, library or native Node addon still depends on a removed library. Review dynamically constructed `dlopen` paths separately.
+3. In `build.json`, compare `plan.delta` (fixed outputs and planned rebuilds) with `changed.delta` (actual ZIP differences by filename and content). A rename removes the old file and builds the new one. The `renamed` field also reports pairs inferred from a matching command or a one-for-one change within a component. Build and draft checks require identical library names in the HAP and ZIP.
+
+LibreOffice builds derive their library set from the installation directory. When the set differs from the initial release, the ZIP comment stores the inventory and the archive stays flat. Legacy archives without a comment must match the verified initial digest of Office filenames.
+
+Unmapped build inputs stop the job before the SDK download. Run `python3 tests/hap-actions.py` with Python 3.11+, Git and Info-ZIP to check incremental plans, actual ZIP updates, missing outputs and draft validation. Pushes and pull requests also run these checks and classify the current commit's build inputs.
 
 The default runner is `ubuntu-24.04`. For Node, LibreOffice or large shared dependency changes, set the Actions variable `HAP_BUILD_RUNNER` to a larger Linux x86_64 runner label with Docker, Git, Python 3.11+, Node, jq and gh. Prefer ephemeral runners and provision the resources listed in section 1.
 

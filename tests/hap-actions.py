@@ -18,6 +18,10 @@ import hap
 import download_sdk
 import release
 import plan
+import inventory
+
+CATALOG = {k: sorted(names) for k, names in plan.LIBS.items()}
+OFFICE = {"libdshoffice.so", "libsofficeapp.so", "libpdfiumlo.so"}
 
 REPO = "example/pocket"
 COMMIT = "a" * 40
@@ -120,6 +124,8 @@ class Safeguards(unittest.TestCase):
                                     *args], check=True, stdout=subprocess.DEVNULL)
                 git("init", "-q")
                 Path("scripts").mkdir()
+                Path("scripts/ci").mkdir()
+                Path(plan.CATALOG).write_text(json.dumps(CATALOG))
                 recipe = Path("scripts/pack-native.sh")
                 recipe.write_text('ENGINE_VERSION="1.0"\n')
                 git("add", ".")
@@ -134,7 +140,6 @@ class Safeguards(unittest.TestCase):
                 self.assertEqual(plan.plan("v0.2.3.5")["components"], ["engine"])
                 self.assertEqual(plan.plan("v0.2.3.6")["components"], [])
                 lock = Path("scripts/ci/sdk.json")
-                lock.parent.mkdir()
                 (lock.parent / "plan.py").touch()
                 lock.write_text(json.dumps(dict(hap.TOOLCHAIN, repository="example/previous")))
                 git("add", ".")
@@ -218,11 +223,11 @@ class Incremental(unittest.TestCase):
     def setUp(self):
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
         self.git("init", "-q")
-        self.commit({self.native: "old C", self.runtime: "old JS", self.openssl: "CFLAGS=-O2",
+        self.commit({plan.CATALOG: json.dumps(CATALOG), self.native: "old C", self.runtime: "old JS", self.openssl: "CFLAGS=-O2",
                      self.env: "IEC_OPENSSL_VER=1\nIEC_ZLIB_VER=1\n", self.flags: "CFLAGS=-Os",
                      "scripts/ci/sdk.json": json.dumps(hap.TOOLCHAIN)})
         self.git("tag", BASE["tag"])
-        self.names = set().union(*plan.LIBS.values()) | {"libdshoffice.so", "libsofficeapp.so"}
+        self.names = set(plan.OWNERS) | OFFICE
         self.old = self.outputs(plan.plan(BASE["tag"]))
 
     def outputs(self, selected):
@@ -292,7 +297,7 @@ class Incremental(unittest.TestCase):
             self.assertEqual(set(plan.plan(BASE["tag"])["components"]), plan.ALL_BUILDS)
 
     def test_unknown_launcher_library_aborts(self):
-        self.commit({plan.MANIFEST: json.dumps({"commands": [{"library": "libunknown.so"}]})})
+        self.commit({plan.MANIFEST: json.dumps({"commands": [{"name": "unknown", "library": "libunknown.so"}]})})
         with self.assertRaisesRegex(SystemExit, "libunknown.so"):
             plan.plan(BASE["tag"])
 
@@ -301,6 +306,47 @@ class Incremental(unittest.TestCase):
                     "native/iec/exec/exec_ncp_protocol.h": "payload"},
                    ["node", "npm", "server", "ncploader"],
                    ["libnode.so", "libiec_server.so", "libncploader.so"], ["npm.tar.gz"])
+
+    def test_catalog_addition_forces_a_build_without_other_source_changes(self):
+        self.commit({plan.CATALOG: json.dumps(dict(CATALOG, demo=["libdemo.so"]))})
+        selected = plan.plan(BASE["tag"])
+        self.assertEqual(selected["libraries"], ["libdemo.so"])
+        self.assertEqual(selected["steps"], ["demo"])
+        self.assertEqual(selected["delta"]["added"], ["libdemo.so"])
+
+    def test_deleted_command_uses_its_own_baseline_catalog(self):
+        old = dict(CATALOG, retired=["libretired.so"])
+        recipe = "native/iec/scripts/optional/build_retired.sh"
+        self.commit({plan.CATALOG: json.dumps(old), recipe: "old",
+                     plan.MANIFEST: json.dumps({"commands": [{"name": "retired", "library": "libretired.so"}]})})
+        self.git("tag", "old")
+        self.commit({plan.CATALOG: json.dumps(CATALOG), recipe: None,
+                     plan.MANIFEST: json.dumps({"commands": []})})
+        selected = plan.plan("old")
+        self.assertEqual(selected["delta"]["removed"], ["libretired.so"])
+        self.assertEqual(selected["steps"], ["manifest"])
+        self.assertNotIn("libretired.so", selected["target"])
+
+    def test_catalog_rename_rebuilds_the_new_file(self):
+        self.commit({plan.CATALOG: json.dumps(dict(CATALOG, demo=["libdemo.so"]))})
+        self.git("tag", "old")
+        self.commit({plan.CATALOG: json.dumps(dict(CATALOG, demo=["libdemo-v2.so"]))})
+        selected = plan.plan("old")
+        self.assertEqual(selected["delta"]["renamed"], {"libdemo.so": "libdemo-v2.so"})
+        self.assertEqual(selected["libraries"], ["libdemo-v2.so"])
+        self.assertNotIn("libdemo.so", selected["target"])
+
+    def test_command_merge_is_not_a_one_to_one_rename(self):
+        changes = inventory.classify({"liba.so": "a", "libb.so": "b"}, {"libboth.so": "a"},
+                                     {"libboth.so"}, {"a": "liba.so", "b": "libb.so"},
+                                     {"a": "libboth.so", "b": "libboth.so"})
+        self.assertEqual(changes["renamed"], {})
+        self.assertEqual(changes["removed"], ["liba.so", "libb.so"])
+
+    def test_duplicate_or_unsafe_library_names(self):
+        for name in ("../libunsafe.so", "libnode.so", "file.a", "libx*.so"):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                inventory.catalog(json.dumps(dict(CATALOG, demo=[name])))
 
     def test_unknown_files_abort_even_with_known_changes(self):
         for path in ("native/iec/new/feature.c", "native/iec/tools/unknown.py",
@@ -311,6 +357,98 @@ class Incremental(unittest.TestCase):
         self.commit({self.native: "new C", "native/iec/new/feature.c": "new file"})
         with self.assertRaisesRegex(SystemExit, "native/iec/new/feature.c"):
             plan.plan(BASE["tag"])
+
+
+class NativeInventory(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+        self.base = Path("base")
+        self.base.mkdir()
+        self.old = {"libold.so": "demo", "libgone.so": "obsolete", "libkeep.so": "keep"}
+        self.current = {"libnew.so": "demo", "libadded.so": "extra", "libkeep.so": "keep"}
+        for name in hap.HAR_LIBS | {"libarchive.so.13"}:
+            self.old[name] = self.current[name] = "fixed"
+        rebuilt = {"libnew.so", "libadded.so"}
+        self.selected = dict(previous=self.old, target=self.current, libraries=sorted(rebuilt),
+                             components=["demo", "extra", "manifest"], archives=[],
+                             delta=inventory.classify(self.old, self.current, rebuilt))
+        (self.base / "plan.json").write_text(json.dumps(self.selected))
+        (hap.HAR / "libs" / hap.ABI).mkdir(parents=True)
+        (hap.HAR / "build-profile.json5").write_text('{"buildOption":{"externalNativeOptions":{}}}')
+        hap.RUNTIME.mkdir(parents=True)
+        with ZipFile(self.base / hap.NATIVE, "w") as z:
+            for n in self.old.keys() | OFFICE:
+                z.writestr(n, b"previous" * 16)
+            inventory.write_office_group(z, OFFICE)
+        for name in rebuilt:
+            (hap.HAR / "libs" / hap.ABI / name).write_bytes(b"new" * 32)
+        for path, lib in ((self.base / "old.hap", "libold.so"), (Path("new.hap"), "libnew.so")):
+            runtime = json.dumps({"commands": [{"name": "cmd", "library": lib}], "version": "test"})
+            with ZipFile(path, "w") as z:
+                z.writestr(hap.RAW + "runtime-manifest.json", runtime)
+                for name in hap.ARCHIVES:
+                    z.writestr(hap.RAW + name, name)
+        Path(plan.MANIFEST).write_text(runtime)
+        Path("root").mkdir()
+        hap.merge(self.base, Path("root"))
+        self.dest = Path(hap.NATIVE).resolve()
+
+    def test_real_zip_mixed_changes(self):
+        hap.build_zip(self.dest, self.base)
+        with ZipFile(self.dest) as z:
+            self.assertEqual(set(z.namelist()), self.current.keys() | OFFICE)
+            self.assertEqual(z.read("libkeep.so"), b"previous" * 16)
+            self.assertEqual(z.read("libnew.so"), b"new" * 32)
+        delta = hap.changes(Path("new.hap"), self.dest, self.base)["delta"]
+        self.assertEqual(delta["added"], ["libadded.so", "libnew.so"])
+        self.assertEqual(delta["removed"], ["libgone.so", "libold.so"])
+        self.assertEqual(delta["renamed"], {"libold.so": "libnew.so"})
+        self.assertEqual(delta["modified"], [])
+
+    def test_stale_file_in_staging_is_rejected(self):
+        (Path("entry/libs") / hap.ABI / "libgone.so").write_bytes(b"residue" * 16)
+        with self.assertRaisesRegex(SystemExit, "unexpected.*libgone.so"):
+            hap.build_zip(self.dest, self.base)
+
+    def test_unregistered_compiler_output_is_rejected(self):
+        (hap.HAR / "libs" / hap.ABI / "libsurprise.so").write_bytes(b"unexpected" * 16)
+        Path("another-root").mkdir()
+        with self.assertRaisesRegex(SystemExit, "Unregistered.*libsurprise.so"):
+            hap.merge(self.base, Path("another-root"))
+
+    def test_office_inventory_from_installation_survives_repack(self):
+        program = Path("instdir/program")
+        program.mkdir(parents=True)
+        for name in (OFFICE - {"libdshoffice.so"}) | {"liboffice-extra.so.2"}:
+            (program / name).write_bytes(b"office" * 20)
+        (Path("entry/libs") / hap.ABI / "liboffice-extra.so.2").write_bytes(b"office" * 20)
+        self.selected["components"].append("office")
+        (self.base / "plan.json").write_text(json.dumps(self.selected))
+        with patch.dict(os.environ, OFFICE_NATIVE_INSDIR="instdir"):
+            hap.build_zip(self.dest, self.base)
+        with ZipFile(self.dest) as z:
+            self.assertEqual(inventory.office_group(z, self.current), OFFICE | {"liboffice-extra.so.2"})
+        self.assertIn("liboffice-extra.so.2", hap.changes(Path("new.hap"), self.dest, self.base)["delta"]["added"])
+
+    def test_office_changes_only_allowed_on_office_build(self):
+        hap.build_zip(self.dest, self.base)
+        with ZipFile(self.dest, "a") as z:
+            z.writestr("liboffice-extra.so", b"office" * 20)
+            inventory.write_office_group(z, OFFICE | {"liboffice-extra.so"})
+        with self.assertRaisesRegex(SystemExit, "Unplanned LibreOffice"):
+            hap.changes(Path("new.hap"), self.dest, self.base)
+        self.selected["components"].append("office")
+        (self.base / "plan.json").write_text(json.dumps(self.selected))
+        self.assertIn("liboffice-extra.so", hap.changes(Path("new.hap"), self.dest, self.base)["delta"]["added"])
+
+    def test_missing_provider_and_stale_launcher(self):
+        hap.build_zip(self.dest, self.base)
+        with ZipFile(self.base / hap.NATIVE) as old, ZipFile(self.dest) as new:
+            with self.assertRaisesRegex(SystemExit, "Launcher cmd"):
+                inventory.check_removals(old, new, {"commands": [{"name": "cmd", "library": "libgone.so"}]}, None, [])
+            with patch("inventory.dynamic_tags", return_value={"SONAME": set(), "NEEDED": {"libgone.so"}}):
+                with self.assertRaisesRegex(SystemExit, "still needs removed"):
+                    inventory.check_removals(old, new, {"commands": []}, None, [])
 
 
 class Draft(unittest.TestCase):
@@ -337,11 +475,16 @@ class Draft(unittest.TestCase):
         self.zip = out / hap.NATIVE
         with ZipFile(self.zip, "w") as z:
             z.writestr("libexample.so", "fixture")
+            for name in OFFICE:
+                z.writestr(name, "fixture")
+            inventory.write_office_group(z, OFFICE)
         self.base = self.work / "base"
         self.base.mkdir()
         for path in (self.hap, self.zip):
             (self.base / path.name).write_bytes(path.read_bytes())
-        selected = dict(plan.expand(set()), inputs={k: plan.digest(k) for k in plan.KNOWN})
+        owners = {"libexample.so": "tree"}
+        selected = dict(plan.expand(set()), inputs={k: plan.digest(k) for k in plan.KNOWN},
+                        previous=owners, target=owners, delta=inventory.classify(owners, owners, set()))
         (self.base / "plan.json").write_text(json.dumps(selected))
         self.record = release.metadata(self.hap, self.zip, self.base, BASE, COMMIT, RUN["head_branch"])
         (out / "build.json").write_text(json.dumps(self.record))
@@ -378,6 +521,9 @@ class Draft(unittest.TestCase):
     def test_unplanned_library_changes_are_rejected(self):
         with ZipFile(self.zip, "w") as z:
             z.writestr("libexample.so", "different")
+            for name in OFFICE:
+                z.writestr(name, "fixture")
+            inventory.write_office_group(z, OFFICE)
         with self.assertRaisesRegex(SystemExit, "Unplanned library"):
             release.draft(self.work)
 

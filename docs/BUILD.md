@@ -75,7 +75,15 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 `build.json` 的 `plan.inputs` 记录组件指纹，`inputFingerprints` 逐项记录库、归档和清单的输入指纹，`changed` 列出与上版实际不同的库和归档。创建草稿时会重算并比对。指纹只覆盖仓库中声明的输入，更新外部依赖时需要提交新的版本或摘要。
 
-新增工具、原生构建脚本、运行时输入或共享依赖时，同步维护 [plan.py](../scripts/ci/plan.py) 的输入归属、输出和依赖映射。未登记的构建输入会在下载 SDK 前报错。运行 `python3 tests/hap-actions.py`（Python 3.11+）检查单独或同时更新原生库与运行时、缺失输出和草稿校验。普通推送和 PR 也会运行这些测试并检查当前提交的输入归属。
+**新增、删除或重命名 ARM64 库**
+
+1. 在 [native.json](../scripts/ci/native.json) 中按构建组件维护输出文件名，配套修改实际构建脚本。新增组件默认调用 `native/iec/scripts/optional/build_<组件>.sh`。特殊步骤在 `scripts/ci/build-parts.sh` 注册，新增输入路径和共享依赖在 [plan.py](../scripts/ci/plan.py) 注册。移除独立组件时一并清理废弃的构建脚本。
+2. 涉及命令时，同步修改 `scripts/pack-native.sh` 和运行时清单的启动器。不要手改清单版本。删除或改名后，保留的命令、库和 Node 原生插件仍引用旧库时，启动器检查或 ELF 的 `DT_NEEDED` 检查会阻止交付。应用内自行拼接的 `dlopen` 路径仍需人工核对。
+3. 查看 `build.json` 的 `plan.delta`（两版固定库清单和计划重建项）和 `changed.delta`（最终 ZIP 逐文件比对）。改名按删除旧文件和构建新文件处理。能由同名命令或同一组件的一对一变化推断的改名，会另外列在 `renamed` 中。构建和草稿校验均要求 HAP 与 ZIP 库名集合一致。
+
+LibreOffice 库随安装目录动态收集，重建后若库名集合与初始版本不同，清单保存在 ZIP 注释中，扁平目录结构不变。无注释的旧包须匹配已核验的初始库名摘要。
+
+未登记的构建输入会在下载 SDK 前报错。运行 `python3 tests/hap-actions.py`（Python 3.11+、Git、Info-ZIP）检查增量计划、实际 ZIP 增删、缺失输出和草稿校验。普通推送和 PR 也会运行这些测试并检查当前提交的输入归属。
 
 默认使用 `ubuntu-24.04`。Node、LibreOffice 或大量依赖一起改变时，标准 runner 可能没有足够的磁盘、内存或时间。可在仓库 Actions 变量 `HAP_BUILD_RUNNER` 指定配置了 Docker、Git、Python 3.11+、Node、jq 和 gh 的更大 Linux x86_64 runner 标签。按第 1 节预留资源，建议使用一次性环境。
 
