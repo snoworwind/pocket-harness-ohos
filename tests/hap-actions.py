@@ -414,6 +414,24 @@ class Incremental(unittest.TestCase):
         self.commit({pack: recipe.replace("common", "changed")})
         self.assertEqual(set(plan.plan("old-pack")["components"]), set(plan.RUNTIMES) | {"manifest"})
 
+    def test_only_harmony_sdk_deployment_tracking_is_ignored(self):
+        path = ".github/workflows/build-hap.yml"
+        original = "jobs:\n  build:\n    environment: harmony-sdk\n    runs-on: linux\n    steps:\n      - run: build\n"
+        expanded = original.replace("environment: harmony-sdk", "environment:\n      name: harmony-sdk")
+        disabled = expanded.replace("    runs-on:", "      deployment: false\n    runs-on:")
+        self.commit({path: original})
+        self.git("tag", "workflow-base")
+        for workflow in (expanded, disabled, disabled.replace("false", "true")):
+            self.commit({path: workflow})
+            self.assertEqual(plan.plan("workflow-base")["components"], [])
+        for workflow in (disabled.replace("harmony-sdk", "another-sdk"),
+                         disabled.replace("deployment: false", "deployment: dynamic"),
+                         disabled.replace("deployment: false", "deployment: false\n      url: example"),
+                         disabled.replace("linux", "other-runner"),
+                         disabled.replace("run: build", "run: other-build")):
+            self.commit({path: workflow})
+            self.assertEqual(set(plan.plan("workflow-base")["components"]), plan.ALL_BUILDS)
+
     def test_only_committed_inputs(self):
         Path(self.native).write_text("uncommitted bytes")
         self.check({"entry/src/main/ets/pages/Index.ets": "new UI",

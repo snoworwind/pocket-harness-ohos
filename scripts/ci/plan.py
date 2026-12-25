@@ -234,6 +234,13 @@ def fragments(path, data, registered):
     targets = affected([path], registered)
     if not targets:
         return
+    if path == ".github/workflows/build-hap.yml":
+        # Only deployment bookkeeping differs from the original environment shorthand.
+        # Keep every other job, environment field and build instruction byte-sensitive.
+        data = re.sub(
+            rb"(?m)^jobs:\n  build:\n    environment:\n      name: harmony-sdk\n"
+            rb"(?:      deployment: (?:true|false)\n)?(?=    runs-on: )",
+            b"jobs:\n  build:\n    environment: harmony-sdk\n", data, count=1)
     if path == "native/iec/scripts/lib/common.sh":
         # A retry after a connection reset fetches the same pinned bytes.
         # Keep every other part of the download and checksum recipe.
