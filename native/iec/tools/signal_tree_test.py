@@ -27,6 +27,8 @@ def launch(script, tty):
         os.environ["PS1"] = "prompt-$?% "
         args = ["-i"] if script is None else ["-c", script]
         os.execv("/bin/bash", ["bash", "--norc", *args])
+    if fd is not None:
+        os.set_inheritable(fd, False)
     return pid, fd
 
 
@@ -65,13 +67,35 @@ def interrupt(script, expected):
     assert status in expected
 
 
+def wait_for_sleep(fd, duration):
+    # Different durations distinguish these workers from other concurrent tests.
+    # An early shell prompt (e.g. exec failed with 126) must never count as Ctrl-C.
+    expected = b"/bin/sleep\0" + duration.encode() + b"\0"
+    output = bytearray()
+
+    def running():
+        if select.select([fd], [], [], 0)[0]:
+            output.extend(os.read(fd, 4096))
+            assert b"prompt-" not in output, bytes(output)
+        for args in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                if args.read_bytes() == expected and args.with_name("cwd").readlink() == Path.cwd():
+                    return True
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+        return False
+
+    wait_for(running, 1.5)
+    return bytes(output)
+
+
 def interactive():
     peer, peer_fd = launch("echo READY; read answer; test \"$answer\" = ok", True)
     read_until(peer_fd, b"READY")
-    Path("script").write_text("/bin/sleep 2 && echo bad > late\n")
+    Path("script").write_text("/bin/sleep 2.02 && echo bad > late\n")
     Path("Makefile").write_text(
-        "two:\n\t/bin/sleep 2\n\techo bad > late\n"
-        "one:\n\t/bin/sleep 2 && echo bad > late\n")
+        "two:\n\t/bin/sleep 2.04\n\techo bad > late\n"
+        "one:\n\t/bin/sleep 2.05 && echo bad > late\n")
     pid, fd = launch(None, True)
     read_until(fd, b"prompt-0% ")
     os.write(fd, b"read line\n")
@@ -97,22 +121,32 @@ def interactive():
     os.write(fd, b"\x03")
     read_until(fd, b"prompt-130% ")
     print("PTY stop, bg, fg, interrupt OK", flush=True)
-    for command in ("/bin/sleep 2", "/bin/bash script", "/bin/sleep 2 | /bin/cat",
-                    "make two", "make one"):
+    for command, duration in (("/bin/sleep 2.01", "2.01"), ("/bin/bash script", "2.02"),
+                              ("/bin/sleep 2.03 | /bin/cat", "2.03"),
+                              ("make two", "2.04"), ("make one", "2.05")):
         os.write(fd, (command + "\n").encode())
-        time.sleep(.25)
+        output = wait_for_sleep(fd, duration)
         os.write(fd, b"\x03")
-        result = read_until(fd, b"% ")
+        result = output + read_until(fd, b"% ")
         print(command, result, flush=True)
-        assert b"prompt-" in result and b"prompt-0% " not in result
+        assert b"prompt-130% " in result, result
         os.write(fd, b"true\n")
         read_until(fd, b"prompt-0% ")
     os.write(fd, b"exit\n")
-    assert os.waitpid(pid, 0)[1] == 0
+    status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    assert status == 0, f"interactive shell exited with {status}"
     os.close(fd)
     os.write(peer_fd, b"ok\n")
     assert os.waitpid(peer, 0)[1] == 0
     os.close(peer_fd)
+
+
+def worker_exited(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        # A worker may disappear either before open() or during the procfs read.
+        return True
 
 
 def forced_cancel():
@@ -172,11 +206,7 @@ while time.monotonic() < end:
         assert Path("ready").exists(), "timeout before the compiler started"
         os.unlink("ready")
         compiler = int(Path("worker").read_text())
-        stat = Path(f"/proc/{compiler}/stat")
-        try:
-            assert stat.read_text().split(") ")[1][0] == "Z", "compiler still running"
-        except FileNotFoundError:
-            pass
+        assert worker_exited(compiler), "compiler still running"
         print("cancel subprocess timeout OK", flush=True)
     else:
         raise AssertionError("expected build timeout")
@@ -196,12 +226,7 @@ while time.monotonic() < end:
         status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
         assert status == (-signal.SIGKILL if mode in ("kill", "ignore") else -signal.SIGTERM)
 
-        def exited():
-            try:
-                return Path(f"/proc/{worker}/stat").read_text().split(") ")[1][0] == "Z"
-            except FileNotFoundError:
-                return True
-        wait_for(exited)
+        wait_for(lambda: worker_exited(worker))
         print("cancel", mode, "OK", flush=True)
 
 

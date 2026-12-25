@@ -11,10 +11,10 @@ jobs:
   node:
     runs-on: ubuntu-latest
     steps:
-      # 来源：https://api.github.com/repos/actions/checkout/git/ref/tags/v4
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # 来源：https://api.github.com/repos/actions/setup-node/git/ref/tags/v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      # 来源：https://api.github.com/repos/actions/checkout/git/ref/tags/v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      # 来源：https://api.github.com/repos/actions/setup-node/git/ref/tags/v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26
       - name: Install test dependency (TypeScript)
@@ -33,17 +33,17 @@ jobs:
   native-host:
     # Use the same disposable build boundary as the HAP job.
     runs-on: ubuntu-latest
-    continue-on-error: true
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Native IEC host test (best effort)
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Native IEC host test
         shell: bash
         run: |
-          git archive HEAD | docker run --rm -i -w /build/ph ubuntu:24.04 bash -ec '
+          git archive HEAD | docker run --rm --init -i -w /build/ph ubuntu:24.04 bash -ec '
             tar -xf -
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends build-essential cmake python3 nodejs
             chown -R ubuntu:ubuntu .
-            runuser -u ubuntu -- bash native/iec/scripts/test_iec_native_host.sh
+            runuser -u ubuntu -- bash native/iec/scripts/test_iec_native_host.sh </dev/null
           '
