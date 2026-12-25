@@ -28,6 +28,13 @@ WORK="$NATIVE_ROOT/pack"
 PARTIAL=0
 [ "${1:-}" = "--partial" ] && PARTIAL=1
 
+# Only the isolated CI staging tree may reuse an already verified set of assets.  # CI selection
+pack_part() { [[ ${1:?} && ( $selection == all || " $selection " == *" $1 "* ) ]]; }  # CI selection
+selection=all  # CI selection
+if [[ ${1:-} == --incremental ]]; then  # CI selection
+  selection=${2:?missing component list}  # CI selection
+  [[ $LIB_ARCH == arm64-v8a && -f /work/base/base.json ]] || exit 1  # CI selection
+fi  # CI selection
 ENGINE_VERSION="0.3.0-rc.5"
 source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 
@@ -59,13 +66,17 @@ if [ "$LIB_ARCH" = arm64-v8a ]; then
   fi
   OFFICE_NATIVE_INSDIR="${OFFICE_NATIVE_INSDIR:-$LO_WORK/src/core/instdir}"
   OFFICE_NATIVE_WORKER="${OFFICE_NATIVE_WORKER:-$LO_WORK/out/libdshoffice.so}"
+  if pack_part office; then  # CI selection
   if [ ! -f "$OFFICE_NATIVE_INSDIR/program/libsofficeapp.so" ] || [ ! -f "$OFFICE_NATIVE_WORKER" ]; then
     fail "ARM64 安装包需要 LibreOffice；先运行 native/libreoffice/build.sh，或设置 OFFICE_NATIVE_INSDIR 和 OFFICE_NATIVE_WORKER 指向已构建产物"
   fi
+  fi  # CI selection
+  if pack_part engine; then  # CI selection
   KIT_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/libreoffice-kit/package.json"
   if [ ! -f "$KIT_PACKAGE" ] || ! node -e 'process.exit(require(process.argv[1]).version === "0.2.5" ? 0 : 1)' "$KIT_PACKAGE"; then
     fail "ARM64 引擎依赖需要 @deepseek-ai/libreoffice-kit@0.2.5，请更新 official-engine 依赖快照"
   fi
+  fi  # CI selection
 elif [ -n "${OFFICE_NATIVE_INSDIR:-}${OFFICE_NATIVE_WORKER:-}" ]; then
   fail "鸿蒙 LibreOffice 目前需要 arm64-v8a"
 fi
@@ -156,12 +167,14 @@ if [ "$LIB_ARCH" = arm64-v8a ]; then
   LIBS="$LIBS libbzip2cmd.so libshfmtcmd.so libyqcmd.so libbatcmd.so libgrepcmd.so libwasmcmd.so libwasmtools.so libqemu-aarch64.so"
 fi
 
+if pack_part engine; then  # CI selection
 ENGINE_PACKAGE="$NATIVE_ROOT/official-engine/node_modules/@deepseek-ai/dsh/package.json"
 FOUND_ENGINE_VERSION=$(node -p 'require(process.argv[1]).version' "$ENGINE_PACKAGE") \
   || fail "无法读取官方引擎版本：$ENGINE_PACKAGE"
 [ "$FOUND_ENGINE_VERSION" = "$ENGINE_VERSION" ] \
   || fail "引擎版本不匹配：需要 $ENGINE_VERSION，实际为 $FOUND_ENGINE_VERSION"
 
+fi  # CI selection
 if [ -f "$LIB_SRC/libnode.so" ]; then
   if ! grep -a -F -q "node.js/v$NODE_VERSION" "$LIB_SRC/libnode.so"; then
     FOUND_NODE_STR="$(grep -a -o -E 'node\.js/v[0-9]+\.[0-9]+\.[0-9]+' "$LIB_SRC/libnode.so" | head -n 1 || true)"
@@ -173,6 +186,7 @@ mkdir -p "$PROJECT/entry/libs/$LIB_ARCH" \
          "$PROJECT/entry/src/main/resources/rawfile/tools"
 # 全量打包时先清理上次残留的 .so（含 LibreOffice 核心库），避免重复运行
 # pack-native.sh 时被 stage-libreoffice-ohos.py 报“与已有 HAP 库冲突”。
+if pack_part office; then  # CI selection
 if [ "$PARTIAL" -eq 0 ]; then
   rm -f "$PROJECT/entry/libs/$LIB_ARCH/"*.so "$PROJECT/entry/libs/$LIB_ARCH/"*.so.*
 else
@@ -183,6 +197,7 @@ else
   fi
 fi
 
+fi  # CI selection
 missing=()
 for lib in $LIBS; do
   if [ ! -f "$LIB_SRC/$lib" ]; then
@@ -204,7 +219,9 @@ SHIP_LIST="${ENGINE_SHIP_LIST:-$PROJECT/scripts/engine-ship-files.txt}"
 
 # 与下方写清单时的命令判据保持一致。--partial 可复用 entry/libs 里已有的库，
 # 但只要清单包含 wasm，就必须同时提供两个本次构建的归档，不复用旧 rawfile。
+if pack_part wasm_cc || pack_part bridge; then  # CI selection
 if [ "$LIB_ARCH" = arm64-v8a ] && [ -f "$PROJECT/entry/libs/$LIB_ARCH/libwasmcmd.so" ]; then
+  if pack_part wasm_cc; then  # CI selection
   WASM_CC_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/wasm-cc.tar.zst"
   [ -s "$WASM_CC_SRC" ] || fail "缺少 $WASM_CC_SRC（先运行 native/iec/scripts/optional/build_wasm_cc.sh）"
   if [ "${#READELF[@]}" -gt 0 ]; then
@@ -212,18 +229,25 @@ if [ "$LIB_ARCH" = arm64-v8a ] && [ -f "$PROJECT/entry/libs/$LIB_ARCH/libwasmcmd
       grep -E 'GLOBAL +DEFAULT +[0-9]+ +iec_wasm_python_v1$' >/dev/null || fail "libwasmcmd.so 缺少 Python 桥，请重新运行 build_wasm.sh"
   fi
   zstd -qt < "$WASM_CC_SRC" || fail "wasm-cc.tar.zst zstd 校验失败"
+  fi  # CI selection
+  if pack_part bridge; then  # CI selection
   PROJECT="$PROJECT" bash "$PROJECT/scripts/pack-wasm-bridge.sh" "$TOOLS/wasm-bridge.tar.zst" || fail "Wasm 桥打包失败"
   # 工具链已由 package.py 规范化元数据，按原字节复制，不二次转码。
+  fi  # CI selection
+  if pack_part wasm_cc; then  # CI selection
   cp -f "$WASM_CC_SRC" "$TOOLS/wasm-cc.tar.zst"
   note "wasm-cc.tar.zst $(file_size "$WASM_CC_SRC") 字节"
+  fi  # CI selection
 else
   # 不让同一检出中上次 ARM64 的 .node 和编译器被 hvigor 带进 x86_64 包。
   rm -f -- "$TOOLS/wasm-bridge.tar.zst" "$TOOLS/wasm-cc.tar.zst"
 fi
 
+fi  # CI selection
 # 引擎：精简后的 sdk 闭包 + harmony 宿主脚本。
 ENGINE_TAR="$PROJECT/entry/src/main/resources/rawfile/tools/official-engine.tar.gz"
 ENGINE_SUMS="$PROJECT/entry/src/main/resources/rawfile/tools/official-engine.sha256"
+if pack_part engine; then  # CI selection
 [ -f "$SHIP_LIST" ] \
   || fail "缺少引擎文件清单 $SHIP_LIST（不能跳过 official-engine.tar.gz）"
 if [ -f "$SHIP_LIST" ]; then
@@ -249,9 +273,13 @@ if [ -f "$SHIP_LIST" ]; then
     if [ -d "$OFFICE_NATIVE_FONTS" ]; then
       STAGE_FONT_ARGS=(--fonts-dir "$OFFICE_NATIVE_FONTS")
     fi
+    if pack_part office; then  # CI selection
     python3 "$PROJECT/scripts/stage-libreoffice-ohos.py" "$OFFICE_NATIVE_INSDIR" \
       "$OFFICE_NATIVE_WORKER" "$WORK/engine/libreoffice" "$PROJECT/entry/libs/$LIB_ARCH" \
       "${STAGE_FONT_ARGS[@]}"
+    else  # CI selection
+      tar -C "$WORK/engine" -xf "$ENGINE_TAR" ./libreoffice  # CI selection
+    fi  # CI selection
     COMMANDS="$COMMANDS"$'\n''dsh-office-worker|libdshoffice.so|iec_libreoffice_main'
   fi
   cp "$PROJECT/native/terminal-host.cjs" "$WORK/engine/harmony/terminal-host.cjs"
@@ -381,6 +409,9 @@ EOF
   note "official-engine.sha256 已写入并自校验通过"
 fi
 
+else  # CI selection
+  COMMANDS="$COMMANDS"$'\n''dsh-office-worker|libdshoffice.so|iec_libreoffice_main'  # CI selection
+fi  # CI selection
 if [ "${#missing[@]}" -gt 0 ]; then
   note "缺库：${missing[*]}"
 fi
@@ -412,6 +443,7 @@ repack_zstd() {
 
 # CPython 标准库（含 pip/setuptools/wheel）与 Vim 运行时由各自构建脚本产出。
 PYTHON_STDLIB_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/python-stdlib.tar"
+if pack_part python; then  # CI selection
 if [ -f "$PYTHON_STDLIB_SRC" ]; then
   repack_zstd "$PYTHON_STDLIB_SRC" \
     "$PROJECT/entry/src/main/resources/rawfile/tools/python-stdlib.tar" \
@@ -526,6 +558,8 @@ PY
 else
   fail "缺少 $PYTHON_STDLIB_SRC（先运行 native/iec/scripts/optional/build_python.sh）"
 fi
+fi  # CI selection
+if pack_part vim; then  # CI selection
 VIM_RUNTIME_SRC="$PROJECT/native/iec/platform/ohos/har/src/main/resources/rawfile/tools/vim-runtime.tar.gz"
 if [ -f "$VIM_RUNTIME_SRC" ]; then
   repack_zstd "$VIM_RUNTIME_SRC" \
@@ -535,15 +569,18 @@ else
   fail "缺少 $VIM_RUNTIME_SRC（先运行 native/iec/scripts/optional/build_vim.sh）"
 fi
 
+fi  # CI selection
 # npm 用我们自己编的 Node 源码里的 deps/npm 打包，而不是上游仓库里的旧副本。
 # npm.tar.gz 已改为构建产物（不再跟踪）：缺少本次构建产物时直接失败，绝不回退到
 # 仓库里的旧归档；--partial 只影响原生库缺失，不改变这条规则。
 REBUILT_NPM="$NATIVE_ROOT/iec/platform/ohos/har/src/main/resources/rawfile/tools/npm.tar.gz"
 PROJECT_NPM="$PROJECT/entry/src/main/resources/rawfile/tools/npm.tar.gz"
+if pack_part npm; then  # CI selection
 [ -f "$REBUILT_NPM" ] \
   || fail "缺少本次 Node 构建产出的 npm.tar.gz：$REBUILT_NPM（先跑 scripts/optional/build_node.sh；不要复用旧副本）"
 bash "$PROJECT/scripts/stage-npm.sh" "$REBUILT_NPM" "$NATIVE_ROOT/security-deps" "$WORK/npm-stage.tar"
 repack_zstd "$WORK/npm-stage.tar" "$PROJECT_NPM" "npm.tar.gz"
+fi  # CI selection
 
 # 运行时清单。version 不在这里手算：交给 scripts/runtime-manifest.mjs 按
 # 运行时归档（含 ARM64 的 Wasm 归档）的字节 + commands 列表计算，并把

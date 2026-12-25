@@ -61,10 +61,15 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 ### GitHub Actions
 
-1. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) 在推送到 `main` 时运行，也可手动触发。每次在全新的 Ubuntu Docker 容器中从提交源码构建 **未签名 ARM64 Debug HAP**。在运行摘要中复制 `run_id`，在 Artifacts 下载 HAP 和 `build.json`。产物保留 7 天。构建只读仓库，无需配置签名或个人令牌。
-2. 要准备新版本，先在源码里提升 `versionName`、`versionCode` 并更新版本表。等该提交的构建成功后，手动运行 [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml)，选择 `main` 并填写上一步的 `run_id`。可选的 `changes` 用于填写 Markdown 更新说明，留空则使用上一公开版之后的提交标题。工作流只接受当前 `main` 提交的成功构建，拒绝已有标签、草稿或公开版。它复核 HAP 和原生库，创建带两个附件及 SHA-256 的草稿。审核说明后再到 Releases 手动公开。
+1. 在 `AppScope/app.json5` 同时提升 `versionName`、`versionCode`，更新版本表并将版本提交合入 `main`。为该提交推送 `v<versionName>` 标签，例如 `v0.2.3.6`。标签必须与源码的四段版本完全一致，两个版本字段都要高于上一公开正式版。校验失败会停止构建，CI 不回写版本。
+2. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) 在推送版本标签时启动。普通 `main` 推送只运行常规检查。也可以在 Actions 上手动构建标签，或在 `main` 做无发布权限的预览。摘要列出重建组件、实际变化的库和运行时归档。Artifacts 保留 7 天，包含 **未签名 ARM64 Debug HAP**、对应原生 ZIP 和 `build.json`。
+3. 在 `main` 手动运行 [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml)，填入标签构建的 `run_id`。`changes` 可填 Markdown，留空使用上一公开版后的提交标题。发布步骤验证标签仍指向原提交、提交属于 `main` 历史、基线未变化、两个附件及其摘要匹配。已有草稿或公开版时停止。手动审核并公开草稿。
 
-两步都从最新公开正式版获取 HAP 和原生 ZIP 并核对 GitHub 提供的摘要。只复用六份运行时归档、引擎校验文件和 ARM64 库。源码中的插件、运行时清单与界面随本次提交。打包后逐项比对归档和 ELF 加载内容。原生源码、相关构建脚本或清单变化时，请先按第 1 节重新准备完整发布资产。若基线更新或产物过期，重新运行 Build HAP。
+**增量构建**　从最新公开正式版下载 HAP 和原生 ZIP，核对 GitHub 摘要，并对比该标签与新提交的构建输入。[组件与依赖映射](../scripts/ci/plan.py)决定哪些库、归档和静态依赖在新 Docker 中构建。只改 UI、ArkTS 或壳层插件时，全部复用。只改 OpenSSH 时，准备 zlib、OpenSSL 并替换 `libopenssh.so`。改变公共依赖会重建使用它的组件。修改 Python 会一起更新标准库。引擎可单独重新打包，未变化的 LibreOffice 资源和 Node 插件从旧引擎提取。
+
+未变化的 ZIP 条目保留压缩数据。归档或启动器变化时由打包脚本自动重算运行时版本，下一次构建从上版 HAP 继承实际清单。两步都会验证打包后的归档、运行时版本和 ELF 加载内容。计划外的变化、缺失的输出或编译失败会阻止发布。新增工具、静态依赖或编译参数时同步维护映射，并运行 `python3 tests/hap-actions.py`（Python 3.11+）。修改共享工具链可能需要重建所有受影响组件。
+
+默认使用 `ubuntu-24.04`。Node、LibreOffice 或大量依赖一起改变时，标准 runner 可能没有足够的磁盘、内存或时间。可在仓库 Actions 变量 `HAP_BUILD_RUNNER` 指定配置了 Docker、Git、Python 3.11+、Node、jq 和 gh 的更大 Linux x86_64 runner 标签。按第 1 节预留资源，建议使用一次性环境。
 
 [构建脚本](../scripts/ci/build-hap.sh) 使用 [Command Line Tools 6.1.1.280 的第三方镜像](https://github.com/ErBWs/ohos-sdk/releases/tag/6.1.1.280)，固定两个分片的 SHA-256，解压后检查 HarmonyOS SDK `6.1.1.125 Release`。摘要来自镜像，未独立验证华为签名。HAP 保持最低 API 18、目标 API 24、`app.debug=true`。容器仅挂载源码副本和只读发布资产，构建凭据留在容器外。
 

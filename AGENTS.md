@@ -173,8 +173,8 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 
 1. `AppScope/app.json5`：`versionName` 与 `versionCode` 同时加一。
 2. `README.md` / `README.en.md` 的版本表。
-3. 提交并推送（tag 指向含版本号的提交）。复用最新正式版资产时，按[两步 Actions 流程](docs/BUILD.md#github-actions)执行。Build HAP 校验正式版 SDK 和 `app.debug=true`，Draft Release 用当前 main 的成功构建 ID 手动创建草稿。用 `python3 tests/hap-actions.py`（Python 3.11+）验证发布检查逻辑。
-4. 原生库、运行时或相关构建输入变化时先重建资产。若明确需要关闭调试，本地运行 `node scripts/build.mjs --release --clean`，核对 HAP 内 `module.json` 的版本号和 `app.debug=false`。
+3. 提交并合入 main，推送与版本号一致的四段 v 标签，触发[两步 Actions 流程](docs/BUILD.md#github-actions)的 Build HAP。它对比上一公开版，在隔离 Docker 中重建受影响组件，校验正式版 SDK 和 `app.debug=true`。新增工具、编译输入或静态依赖时维护 `scripts/ci/plan.py`，运行 `python3 tests/hap-actions.py`（Python 3.11+）。
+4. Draft Release 在 main 手动运行，填写成功的标签构建 ID。main 预览不能用于发布。若明确需要关闭调试，本地运行 `node scripts/build.mjs --release --clean`，核对 HAP 内 `module.json` 的版本号和 `app.debug=false`。
 
 ### 发布资产（GitHub Release）
 

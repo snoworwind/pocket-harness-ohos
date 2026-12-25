@@ -719,6 +719,7 @@ step_engine_deps() {
   fi
   ( cd "$pnpm_dir" && sha256sum "pnpm-${PNPM_VER}.tgz" > "pnpm-${PNPM_VER}.tgz.sha256" )
 
+  if [[ ${1:-} == runtime ]]; then return; fi  # CI selection
   # 3. Node 原生插件上游源码 (dsh-node-addon-require-builtin + node-addon-api)
   mkdir -p "$ADDON_SRC/napi"
   clone_or_pin_repo \
@@ -847,6 +848,7 @@ step_rust_tools() {
     PCRE2=1 \
     PCRE2_PREFIX="$PROJECT/native/iec/build/sysroot/usr" \
     bash "$PROJECT/scripts/rg/build-ripgrep.sh" || die "build-ripgrep 失败"
+  if [[ ${1:-} == rg ]]; then return; fi  # CI selection
   run_logged build-bat env NATIVE_ROOT="$NATIVE_ROOT" \
     bash "$PROJECT/native/iec/scripts/optional/build_bat.sh" || die "build_bat 失败"
 }
@@ -970,6 +972,7 @@ step_pack() {
 # ==============================================================================
 # 主流程
 # ==============================================================================
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi  # CI selection
 log "Pocket Harness 全量原生库一键构建启动"
 echo "  仓库目录:    $PROJECT"
 echo "  构建根目录:  $NATIVE_ROOT"

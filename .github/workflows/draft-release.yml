@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful Build HAP run ID for the current main commit
+        description: Successful Build HAP run ID for a version tag on main
         required: true
         type: string
       changes:

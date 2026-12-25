@@ -167,6 +167,7 @@ fi
 [ -n "$HOST_PY" ] || iec_err "host python$PY_SERIES is required by --with-build-python"
 iec_log "host python = $HOST_PY ($("$HOST_PY" -V 2>&1))"
 
+if [[ ${1:-} != --ncurses-only ]]; then  # CI selection
 # ── 1. static dependencies ────────────────────────────────────────────────
 [ -f "$IEC_DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
 # _bz2 and the static extension build both need libbz2.a + bzlib.h in the
@@ -232,6 +233,7 @@ fi
 [ -f "$FFI_LIB_DIR/libffi.a" ] && [ -f "$FFI_INC_DIR/ffi.h" ] \
 	|| iec_err "libffi is incomplete: $FFI_LIB_DIR/libffi.a / $FFI_INC_DIR/ffi.h"
 
+fi  # CI selection
 [ -f "$NC_SRC/configure" ] || iec_err "ncurses source not found: $NC_SRC"
 
 # ── 2. ncurses and readline (static) ──────────────────────────────────────
@@ -265,6 +267,7 @@ if [ ! -f "$PY_DEPS/lib/libncursesw.a" ]; then
 	done
 fi
 [ -f "$PY_DEPS/lib/libncursesw.a" ] || iec_err "missing $PY_DEPS/lib/libncursesw.a"
+if [[ ${1:-} == --ncurses-only ]]; then exit 0; fi  # CI selection
 
 if [ ! -f "$PY_DEPS/lib/libreadline.a" ]; then
 	iec_log "build readline $RL_VER -> $PY_DEPS"

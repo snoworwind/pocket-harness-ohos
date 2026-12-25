@@ -9,7 +9,8 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-from hap import NATIVE, SDK, app, hap_name, manifest, require, sha, verify
+from hap import NATIVE, SDK, app, hap_name, read_plan, read_runtime, changes as asset_changes, require, sha, verify
+from plan import plan
 
 
 def output(*args):
@@ -21,15 +22,13 @@ def api(endpoint, *options):
     return output("gh", "api", f"repos/{repo}/{endpoint}", *options)
 
 
-def check_source(tag):
-    subprocess.run(["git", "merge-base", "--is-ancestor", f"refs/tags/{tag}", "HEAD"], check=True)
-    files = output("git", "diff", "--no-renames", "--name-only", f"refs/tags/{tag}", "HEAD",
-                   "--", "native/", "scripts/")
-    for name in files.splitlines():
-        if not name.endswith(".md") and re.match(
-                r"native/|scripts/(?:build-.*\.sh|configure-|engine-|native-build-key|normalize-tar|"
-                r"pack-|patch-|prepare-|pty/|rebuild-|relink-|rg/|security-deps|stage-|strip-)", name):
-            raise SystemExit(f"Native or runtime input changed since {tag}: {name}. Rebuild assets first.")
+def check_tag(tag, config):
+    expected = "v" + config["versionName"]
+    require(tag == expected, f"Tag {tag} does not match AppScope/app.json5 ({expected}). Update versionName and versionCode first.")
+
+
+def tag_commit(tag):
+    return output("git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
 
 
 def check_asset(asset, path):
@@ -42,7 +41,7 @@ def fetch_base(base):
     tag = release["tag_name"]
     require(not release["draft"] and not release["prerelease"] and re.fullmatch(r"v\d+\.\d+\.\d+\.\d+", tag),
             "Expected a published stable Pocket Harness release")
-    check_source(tag)
+    selected = plan(tag)
     names = [hap_name(tag[1:]), NATIVE]
     assets = {a["name"]: a for a in release["assets"]}
     require(all(n in assets and assets[n].get("digest") for n in names), "Missing Release asset or SHA-256")
@@ -57,15 +56,31 @@ def fetch_base(base):
                 "Baseline HAP does not match Release or bundleName")
     info = {"tag": tag, "versionCode": previous["versionCode"],
             "assets": {n: assets[n]["digest"] for n in names}}
+    (base / "plan.json").write_text(json.dumps(selected, indent=2))
+    print("Build plan:", selected)
     (base / "base.json").write_text(json.dumps(info))
     print(f"Verified base Release {tag}", info["assets"])
     return info
 
 
-def metadata(hap, baseline):
-    return {"commit": os.environ["GITHUB_SHA"], "base": baseline, "sdk": SDK,
+def metadata(hap, native, base, baseline, commit, tag):
+    with ZipFile(hap) as z:
+        runtime = read_runtime(z)
+    return {"commit": commit, "tag": tag, "base": baseline, "sdk": SDK,
             "version": app()["versionName"], "versionCode": app()["versionCode"],
-            "runtime": manifest()["version"], "hap": hap.name, "sha256": sha(hap)}
+            "runtime": runtime["version"], "hap": hap.name, "sha256": sha(hap),
+            "nativeSha256": sha(native), "plan": read_plan(base),
+            "changed": asset_changes(hap, native, base)}
+
+
+def build_tag():
+    if os.environ["GITHUB_REF"] == "refs/heads/main" and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        return None  # Preview only, never accepted for a release.
+    require(os.environ["GITHUB_REF"].startswith("refs/tags/"), "Select a version tag or preview main")
+    tag = os.environ["GITHUB_REF_NAME"]
+    check_tag(tag, app())
+    require(tag_commit(tag) == output("git", "rev-parse", "HEAD"), "Tag moved during checkout")
+    return tag
 
 
 def collect(work):
@@ -76,20 +91,30 @@ def collect(work):
     dest = out / hap_name(app()["versionName"])
     require(source.is_file() and not source.is_symlink(), "Missing unsigned HAP")
     shutil.copyfile(source, dest)
-    verify(dest, base)
-    info = metadata(dest, json.loads((base / "base.json").read_bytes()))
+    native = out / NATIVE
+    built = work / "src" / NATIVE
+    require(built.is_file() and not built.is_symlink(), "Missing native asset")
+    shutil.copyfile(built, native)
+    verify(dest, base, native)
+    info = metadata(dest, native, base, json.loads((base / "base.json").read_bytes()),
+                    output("git", "rev-parse", "HEAD"), build_tag())
     (out / "build.json").write_text(json.dumps(info, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         summary.write(f"**{dest.name}** · SDK {SDK} Release · Debug · 未签名\n\n"
-                      f"运行时和原生库来自 {info['base']['tag']}。SHA-256 `{info['sha256']}`\n\n"
-                      f"创建草稿时填写构建 run_id `{os.environ['GITHUB_RUN_ID']}`。\n")
+                      f"基线 {info['base']['tag']} · 重建组件 {', '.join(info['plan']['components']) or '无'}\n\n"
+                      f"变化的库 {len(info['changed']['libraries'])} 个 · 变化的归档 {', '.join(info['changed']['archives']) or '无'}\n\n"
+                      f"HAP SHA-256 `{info['sha256']}`\n\n原生 ZIP SHA-256 `{info['nativeSha256']}`\n\n")
+        if info["tag"]:
+            summary.write(f"创建 {info['tag']} 草稿时填写构建 run_id `{os.environ['GITHUB_RUN_ID']}`。\n")
+        else:
+            summary.write("main 预览构建不能用于创建草稿。\n")
 
 
-def validate_run(run, repo, commit):
+def validate_run(run, repo, commit, tag):
     require(run["path"] == ".github/workflows/build-hap.yml" and run["event"] in ("push", "workflow_dispatch")
-            and run["head_repository"]["full_name"] == repo and run["head_branch"] == "main"
+            and run["head_repository"]["full_name"] == repo and run["head_branch"] == tag
             and run["head_sha"] == commit and run["status"] == "completed" and run["conclusion"] == "success",
-            "Choose a successful Build HAP run for the current main commit")
+            "Choose a successful Build HAP run for the matching version tag")
 
 
 def check_version(config, baseline):
@@ -99,8 +124,15 @@ def check_version(config, baseline):
             "Increase both versionName and versionCode before creating a draft")
 
 
-def release_notes(hap, native, baseline, changes):
-    config, runtime = app(), manifest()
+def release_notes(hap, native, baseline, changes, info):
+    config = app()
+    with ZipFile(hap) as z:
+        runtime = read_runtime(z)
+    archives = info["changed"]["archives"]
+    libraries = info["changed"]["libraries"]
+    runtime_note = ("更新 " + "、".join(archives)) if archives else f"复用 {baseline['tag']} 的运行时归档"
+    zip_note = (f"相对 {baseline['tag']} 有 {len(libraries)} 个库变化" if libraries else
+                f"与 {baseline['tag']} 的 ZIP 完全一致")
     version = config["versionName"]
     with ZipFile(native) as z:
         count = len(z.namelist())
@@ -115,8 +147,8 @@ def release_notes(hap, native, baseline, changes):
 
 ### 资源说明
 
-- **{hap.name}**（{size(hap)}）内置 {len(runtime['commands'])} 个命令，复用 {baseline['tag']} 的运行时归档。
-- **{native.name}**（{size(native)}）包含 {count} 个原生库，与 {baseline['tag']} 的 ZIP 完全一致。
+- **{hap.name}**（{size(hap)}）内置 {len(runtime['commands'])} 个命令，{runtime_note}。
+- **{native.name}**（{size(native)}）包含 {count} 个原生库，{zip_note}。
 
 ### 本版更新内容（相对上一公开版 {baseline['tag']}）
 
@@ -134,34 +166,42 @@ def release_notes(hap, native, baseline, changes):
 
 
 def draft(work):
-    repo, commit = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+    repo = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["BUILD_RUN_ID"]
     require(os.environ["GITHUB_REF"] == "refs/heads/main" and re.fullmatch("[1-9][0-9]*", run_id),
             "Select main and supply a numeric build run ID")
     run = json.loads(api(f"actions/runs/{run_id}"))
-    validate_run(run, repo, commit)
+    tag = run["head_branch"]
+    require(tag and re.fullmatch(r"v\d+\.\d+\.\d+\.\d+", tag), "A successful version-tag build is required")
+    commit = tag_commit(tag)
+    validate_run(run, repo, commit, tag)
+    subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
+    # Read the version from the tagged checkout even if main has advanced.
+    # The publishing code remains the trusted copy from main.
+    subprocess.run(["git", "checkout", "--detach", commit], check=True)
+    check_tag(tag, app())
     version = app()["versionName"]
-    tag = "v" + version
     tags = api("releases", "--paginate", "--jq", ".[].tag_name").splitlines()
-    require(tag not in tags and not output("git", "tag", "--list", tag), f"Release or tag {tag} already exists")
+    require(tag not in tags, f"Release {tag} already exists")
     base = work / "base"
     baseline = fetch_base(base)
     check_version(app(), baseline)
     out = work / "artifact"
     subprocess.run(["gh", "run", "download", run_id, "--repo", repo, "--dir", out,
                     "--name", f"hap-{run_id}-{run['run_attempt']}"], check=True)
-    hap, native = out / hap_name(version), base / NATIVE
-    require(json.loads((out / "build.json").read_bytes()) == metadata(hap, baseline),
+    hap, native = out / hap_name(version), out / NATIVE
+    info = metadata(hap, native, base, baseline, commit, tag)
+    require(json.loads((out / "build.json").read_bytes()) == info,
             "Stale baseline, wrong commit or modified artifact. Run Build HAP again.")
-    verify(hap, base)
+    verify(hap, base, native)
     changes = os.environ.get("RELEASE_CHANGES", "").strip() or output(
         "git", "log", "--no-merges", "--format=- %s", f"{baseline['tag']}..HEAD")
     notes = work / "notes.md"
-    notes.write_text(release_notes(hap, native, baseline, changes))
-    require(api("commits/main", "--jq", ".sha") == commit
+    notes.write_text(release_notes(hap, native, baseline, changes, info))
+    require(api(f"commits/refs/tags/{tag}", "--jq", ".sha") == commit
             and api("releases/latest", "--jq", ".tag_name") == baseline["tag"],
-            "Main or latest Release changed during verification")
-    subprocess.run(["gh", "release", "create", tag, "--draft", "--repo", repo, "--target", commit,
+            "Tag or latest Release changed during verification")
+    subprocess.run(["gh", "release", "create", tag, "--draft", "--verify-tag", "--repo", repo, "--target", commit,
                     "--title", f"Pocket Harness {version}", "--notes-file", notes, hap, native], check=True)
     result = json.loads(output("gh", "release", "view", tag, "--repo", repo, "--json",
                                "isDraft,targetCommitish,assets,url"))
@@ -177,7 +217,12 @@ def draft(work):
 if __name__ == "__main__":
     root = Path(os.environ["RUNNER_TEMP"])
     if sys.argv[1] == "fetch":
-        fetch_base(root / "base")
+        candidate = build_tag()
+        baseline = fetch_base(root / "base")
+        if candidate:
+            check_version(app(), baseline)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            summary.write("计划重建 " + (", ".join(read_plan(root / "base")["components"]) or "无，全量复用上版资产") + "\n\n")
     elif sys.argv[1] == "collect":
         collect(root)
     elif sys.argv[1] == "draft":
