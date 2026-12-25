@@ -31,21 +31,22 @@ jobs:
           PYTHONPATH=scripts/ci python3 -c 'from plan import fingerprints; fingerprints("HEAD")'
 
   native-host:
-    # The container shares its kernel with the runner. Pin both for the
-    # AF_UNIX/SCM_RIGHTS and PTY integration tests.
-    runs-on: ubuntu-24.04
+    # Record the shared host kernel and pin the userland running the PTY tests.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Native IEC host test
         shell: bash
         run: |
-          git archive HEAD | docker run --rm --init -i --ulimit nofile=65536:65536 -w /build/ph ubuntu:24.04 bash -ec '
+          git archive HEAD | docker run --rm --init -i --ulimit nofile=65536:65536 -w /build/ph ubuntu:26.04 bash -ec '
             tar -xf -
             uname -sr
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends build-essential cmake python3 nodejs
+            make --version
+            node --version
             # Keep the test UID and its kernel resource accounting separate from the runner.
             useradd --create-home --uid 24024 iectest
             chown -R iectest:iectest .

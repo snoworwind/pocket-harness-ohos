@@ -89,6 +89,31 @@ def wait_for_sleep(fd, duration):
     return bytes(output)
 
 
+def close_shell(pid, fd):
+    os.write(fd, b"exit\n")
+    status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    assert status == 0, f"interactive shell exited with {status}"
+    os.close(fd)
+
+
+def interrupt_commands(cases):
+    pid, fd = launch(None, True)
+    read_until(fd, b"prompt-0% ")
+    for command, duration in cases:
+        os.write(fd, (command + "\n").encode())
+        output = wait_for_sleep(fd, duration)
+        os.write(fd, b"\x03")
+        result = output + read_until(fd, b"% ")
+        print(command, result, flush=True)
+        assert b"prompt-130% " in result, result
+        # Unlike the shell builtin, this exercises a new exec RPC with the
+        # same terminal descriptors after the interrupted job has gone.
+        os.write(fd, b"/bin/true\n")
+        resumed = read_until(fd, b"% ")
+        assert b"prompt-0% " in resumed, (command, resumed)
+    close_shell(pid, fd)
+
+
 def interactive():
     peer, peer_fd = launch("echo READY; read answer; test \"$answer\" = ok", True)
     read_until(peer_fd, b"READY")
@@ -121,21 +146,12 @@ def interactive():
     os.write(fd, b"\x03")
     read_until(fd, b"prompt-130% ")
     print("PTY stop, bg, fg, interrupt OK", flush=True)
-    for command, duration in (("/bin/sleep 2.01", "2.01"), ("/bin/bash script", "2.02"),
-                              ("/bin/sleep 2.03 | /bin/cat", "2.03"),
-                              ("make two", "2.04"), ("make one", "2.05")):
-        os.write(fd, (command + "\n").encode())
-        output = wait_for_sleep(fd, duration)
-        os.write(fd, b"\x03")
-        result = output + read_until(fd, b"% ")
-        print(command, result, flush=True)
-        assert b"prompt-130% " in result, result
-        os.write(fd, b"true\n")
-        read_until(fd, b"prompt-0% ")
-    os.write(fd, b"exit\n")
-    status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-    assert status == 0, f"interactive shell exited with {status}"
-    os.close(fd)
+    os.write(fd, b"/bin/true\n")
+    read_until(fd, b"prompt-0% ")
+    close_shell(pid, fd)
+    interrupt_commands([("/bin/sleep 2.01", "2.01"), ("/bin/bash script", "2.02")])
+    interrupt_commands([("/bin/sleep 2.03 | /bin/cat", "2.03")])
+    interrupt_commands([("make two", "2.04"), ("make one", "2.05")])
     os.write(peer_fd, b"ok\n")
     assert os.waitpid(peer, 0)[1] == 0
     os.close(peer_fd)

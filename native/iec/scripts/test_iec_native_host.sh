@@ -82,8 +82,15 @@ cc -std=gnu11 -O2 -I. -Icommon -D_GNU_SOURCE -DINT_WARP -DIEC_TTY_READ \
         python3 tools/signal_tree_test.py || { tail -40 "$FS_ROOT/server.log"; exit 1; }
     "$BUILD/test/tty_read_test"
     if command -v node >/dev/null; then
+        # The preload shim's static TLS exceeds the small stack of Node's
+        # optional SIGUSR1 inspector thread on glibc. This test needs only
+        # child_process and the TERM/KILL handlers.
+        node_flags=()
+        if node --disable-sigusr1 --version >/dev/null 2>&1; then
+            node_flags+=(--disable-sigusr1)
+        fi
         timeout 15 env LD_PRELOAD="$PWD/$BUILD/dist/libiec_preload.so" \
-            node tools/signal_timeout_test.cjs || { tail -40 "$FS_ROOT/server.log"; exit 1; }
+            node "${node_flags[@]}" tools/signal_timeout_test.cjs || { tail -40 "$FS_ROOT/server.log"; exit 1; }
     else
         echo "SKIP Node execFile timeout test (node unavailable)"
     fi
