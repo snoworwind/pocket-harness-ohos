@@ -393,7 +393,7 @@ EOF
     || fail "生成 ENGINE-MANIFEST.sha256 失败"
   note "引擎完整性清单：$(wc -l < "$WORK/engine/ENGINE-MANIFEST.sha256") 个文件"
   command -v zstd >/dev/null 2>&1 || fail "缺少 zstd（运行时归档使用 zstd 压缩以加速设备解包）"
-  tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
+  tar --sort=name --mtime='2026-01-01 00:00:00 UTC' --owner=0 --group=0 --numeric-owner \
       -C "$WORK/engine" -cf - . | zstd -15 -T0 -q -f -o "$ENGINE_TAR"
   zstd -t -q "$ENGINE_TAR" || fail "official-engine.tar.gz zstd 自校验失败"
   note "official-engine.tar.gz (zstd) $(file_size "$ENGINE_TAR") 字节"
