@@ -5,10 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-import tarfile
-import tempfile
 
 CATALOG = "scripts/ci/native.json"
 LIB_NAME = re.compile(r"lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*")
@@ -108,41 +105,50 @@ def write_office_group(z, names):
     z.comment = comment
 
 
-def dynamic_tags(data, path):
+# System providers used by the published OHOS ARM64 runtime. A new external
+# provider must be checked against the minimum supported SDK before adding it.
+SYSTEM_LIBS = {"libace_napi.z.so", "libc.so", "libhilog_ndk.z.so", "librawfile.z.so", "libz.so"}
+
+
+def launchers(commands):
+    entries = {}
+    for cmd in commands:
+        name = cmd["name"]
+        require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", name)
+                and name not in entries, f"Invalid or duplicate launcher: {name}")
+        require(isinstance(cmd["library"], str) and LIB_NAME.fullmatch(cmd["library"])
+                and isinstance(cmd.get("entry"), str) and re.fullmatch(r"[A-Za-z_]\w*", cmd["entry"], re.ASCII)
+                and type(cmd.get("arity", 2)) is int and cmd.get("arity", 2) in (2, 3)
+                and cmd.get("elfStub", False) is False, f"Invalid launcher fields: {name}")
+        if cmd["entry"] == "iec_bash_main":
+            require(cmd.get("arity") == 3, f"Missing envp argument for {name}")
+        entries[name] = (cmd["library"], cmd["entry"], cmd.get("arity", 2))
+    return entries
+
+
+def check_dynamic(name, output, shipped, required):
+    needed = set(re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", output))
+    missing = needed - shipped - SYSTEM_LIBS
+    require(not missing, f"{name} needs missing or unapproved libraries: {sorted(missing)}")
+    if required:
+        # Ignore undefined imports, hidden/local functions, data symbols and
+        # non-default symbol versions. dlsym uses the default export.
+        exports = set(re.findall(
+            r"^\s*\d+:\s+\S+\s+\d+\s+(?:FUNC|IFUNC)\s+(?:GLOBAL|WEAK)\s+"
+            r"(?:DEFAULT|PROTECTED)\s+(?:\d+|ABS)\s+(\w+)(?:@@\S+)?[ \t]*$", output, re.M))
+        require(required <= exports, f"{name} missing exported functions: {sorted(required - exports)}")
+
+
+def check_elf(name, data, path, shipped, required):
+    # Inspect packaged ELF metadata only. Never run a packaged binary or ldd.
+    require(len(data) >= 64 and data[:6] == b"\x7fELF\x02\x01" and data[16:20] == b"\x03\x00\xb7\x00",
+            f"Invalid AArch64 shared object: {name}")
     path.write_bytes(data)
-    output = subprocess.check_output(["readelf", "-Wd", path], text=True, env={**os.environ, "LC_ALL": "C"})
-    return {tag: set(re.findall(r"\(" + tag + r"\).*?\[([^\]]+)\]", output)) for tag in ("SONAME", "NEEDED")}
-
-
-def check_removals(old, new, runtime, hap, archives):
-    removed = set(old.namelist()) - set(new.namelist())
-    if not removed:
-        return
-    for cmd in runtime["commands"]:
-        require(cmd["library"] not in removed, f"Launcher {cmd['name']} still needs {cmd['library']}")
-    # Inspect target ELF metadata only. Never execute a packaged binary or use ldd.
-    with tempfile.TemporaryDirectory() as work:
-        path = Path(work) / "library.so"
-        retired = set(removed)
-        for name in removed:
-            retired.update(dynamic_tags(old.read(name), path)["SONAME"])
-        retired.difference_update(new.namelist())
-        for name in new.namelist():
-            needed = dynamic_tags(new.read(name), path)["NEEDED"]
-            require(not needed & retired, f"{name} still needs removed libraries: {sorted(needed & retired)}")
-        for name in archives:
-            packed = Path(work) / "runtime.tar.zst"
-            with hap.open(name) as src, packed.open("wb") as out:
-                shutil.copyfileobj(src, out)
-            with subprocess.Popen(["zstd", "-dc", packed], stdout=subprocess.PIPE) as decoder:
-                with tarfile.open(fileobj=decoder.stdout, mode="r|") as tree:
-                    for item in tree:
-                        if item.isfile() and item.name.endswith(".node"):
-                            needed = dynamic_tags(tree.extractfile(item).read(), path)["NEEDED"]
-                            require(not needed & retired, f"{item.name} still needs {sorted(needed & retired)}")
-                # Drain any trailing tar padding before waiting for zstd.
-                decoder.stdout.read()
-                require(decoder.wait() == 0, f"Cannot inspect {name}")
+    flags = ["--dyn-syms"] if required else []
+    output = subprocess.check_output(["readelf", "-Wd", *flags, path], text=True,
+                                     errors="replace", env={**os.environ, "LC_ALL": "C"})
+    require("(NULL)" in output, f"Missing ELF dynamic section: {name}")
+    check_dynamic(name, output, shipped, required)
 
 
 if __name__ == "__main__":

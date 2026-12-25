@@ -11,7 +11,7 @@ import tarfile
 
 from hap import ARCHIVES, HAR, RUNTIME, require
 import engine
-from inventory import CATALOG, catalog, classify
+from inventory import CATALOG, catalog, classify, launchers
 
 # Only final outputs are installed. A helper may also build its CLI while
 # preparing a static dependency, but that must not replace the previous CLI.
@@ -60,7 +60,8 @@ SHARED = {"scripts/ci/runner.sh", "scripts/ci/build-hap.sh", "scripts/ci/build-p
 # These files run checks, manage the build, or target other platforms. Keep this
 # list explicit so a new helper under scripts/ cannot silently inherit old output.
 NON_INPUTS = {
-    CATALOG, "scripts/ci/inventory.py", "scripts/ci/plan.py", "scripts/ci/release.py", "scripts/ci/hap.py", "scripts/ci/download_sdk.py",
+    CATALOG, "scripts/ci/inventory.py", "scripts/ci/runtime.py", "scripts/ci/plan.py",
+    "scripts/ci/release.py", "scripts/ci/hap.py", "scripts/ci/download_sdk.py",
     "scripts/build.mjs", "scripts/build-x86-runtime.sh", "scripts/native-build-key.py",
     "scripts/final-evidence.sh", "scripts/list-settings-plugins.sh", "scripts/verify-device.ps1",
     "scripts/install-device-hooks.mjs", "scripts/install-hooks.mjs", "scripts/scan-sbom.sh",
@@ -317,7 +318,8 @@ def fingerprints(ref):
             require(member.isfile(), f"Unsupported build input: {path}")
             data = tree.extractfile(member).read()
             if path == MANIFEST:
-                commands = {c["name"]: c["library"] for c in json.loads(data)["commands"]}
+                entries = launchers(json.loads(data)["commands"])
+                commands = {name: values[0] for name, values in entries.items()}
                 unknown = set(commands.values()) - owners.keys() - {"libdshoffice.so"}
                 require(not unknown, f"Register command libraries in scripts/ci/native.json: {sorted(unknown)}")
                 source_manifest = hashlib.sha256(data).hexdigest()

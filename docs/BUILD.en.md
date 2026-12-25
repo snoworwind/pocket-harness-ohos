@@ -76,6 +76,8 @@ The planner computes SHA-256 fingerprints from Git archives of the previous tag 
 
 In `build.json`, `plan.inputs` records component fingerprints. The `inputFingerprints` field covers individual libraries, archives and the manifest. The `changed` field lists actual library and archive differences. Draft creation recomputes and compares these records. Commit version or digest changes for external dependencies so the planner can detect them.
 
+`build.json` also records the run ID, attempt, baseline release ID, tag commit, and each asset's ID, size and SHA-256. The draft job rechecks GitHub immediately before creation. It stops on reruns, moved tags, replaced assets or competing drafts. Older build records require a new build from a version commit containing the updated workflow.
+
 **Adding, removing or renaming ARM64 libraries**
 
 1. Update the component's output filenames in [native.json](../scripts/ci/native.json) and its build script together. New components default to `native/iec/scripts/optional/build_<component>.sh`. Register custom steps in `scripts/ci/build-parts.sh` and new input paths or shared dependencies in [plan.py](../scripts/ci/plan.py). Delete obsolete recipes when retiring a standalone component.
@@ -84,12 +86,16 @@ In `build.json`, `plan.inputs` records component fingerprints. The `inputFingerp
 
 LibreOffice builds derive their library set from the installation directory. When the set differs from the initial release, the ZIP comment stores the inventory and the archive stays flat. Legacy archives without a comment must match the verified initial digest of Office filenames.
 
+Both jobs compare launchers against source and check command and Node addon exports along with every library's direct ELF dependencies. Before adding a system provider to `SYSTEM_LIBS` in [inventory.py](../scripts/ci/inventory.py), confirm availability at the minimum supported API level. Reuse the original ZIP whenever all library bytes are identical.
+
 **Updating and reusing DSH**
 
 - Actions runs `npm ci --ignore-scripts` against the [installation lock](../scripts/engine-install-lock.json). This records the original npm packages and their SHA-512 digests. The packaged `package-lock.json` describes dependencies after security patches and cannot serve as the next installation lock.
 - For upgrades, generate a clean installation lock in `official-engine` for the `ENGINE_VERSION` in `scripts/pack-native.sh`. Check the LibreOffice kit, Node and addon versions. Run the full build with `--refresh-ship-list` to derive `scripts/engine-ship-files.txt` from both SDK and Web profiles. Commit both inventories with the version changes. CI regenerates the candidate list and fails on omitted packages or stale entries.
 - New source digests for `node-pty`, `node-addon-require-builtin` or `@deepseek-ai/node-addon-system` trigger addon rebuilds. Review the ARM64 list in `scripts/ci/engine.py` and the extraction paths in `build-parts.sh` when changing addon layout. Reused addons and Office resources must match the baseline file by file.
 - Both the build and draft workflows check the DSH version, entry points, ARM64 addons and `ENGINE-MANIFEST.sha256` inside the HAP. Incremental repacks also check the old archive before reuse, rejecting unsafe paths, duplicates and missing or corrupt members.
+- The final archive is checked against the installation lock and shipping list. Whole-package replacements, including nested npm and pnpm patches, are checked against [pinned versions](../scripts/security-deps.json) and their declared JS entry points. Update [engine.py](../scripts/ci/engine.py) and [runtime.py](../scripts/ci/runtime.py) when changing patch layouts.
+- The device unpacks multiple archives concurrently. When changing layouts, check the destination directories, required startup files and Python compatibility link in `NativeRuntime.ets` and `runtime.py`. Bundled scripts cannot overwrite command launchers.
 
 Unmapped build inputs stop the job before the SDK download. Run `python3 tests/hap-actions.py` with Python 3.11+, Git and Info-ZIP to check incremental plans, actual ZIP updates, missing outputs and draft validation. Pushes and pull requests also run these checks and classify the current commit's build inputs.
 

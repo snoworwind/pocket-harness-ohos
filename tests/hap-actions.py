@@ -1,6 +1,8 @@
 """Offline regression tests for the two GitHub Actions workflows (Python 3.11+)."""
 
 from contextlib import chdir
+import base64
+import gzip
 import hashlib
 import io
 import json
@@ -12,7 +14,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import hap
@@ -21,6 +23,7 @@ import release
 import plan
 import inventory
 import engine
+import runtime
 
 CATALOG = {k: sorted(names) for k, names in plan.LIBS.items()}
 ENGINE_LOCK = (Path(__file__).resolve().parents[1] / engine.LOCK).read_text()
@@ -101,7 +104,7 @@ class Safeguards(unittest.TestCase):
         release.validate_run(RUN, REPO, COMMIT, "v0.2.3.6")
         for key, value in dict(path="other.yml", head_repository={"full_name": "fork/pocket"},
                                head_sha="b" * 40, status="queued", conclusion="failure",
-                               head_branch="main", event="pull_request").items():
+                               head_branch="main", event="pull_request", run_attempt=0).items():
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 release.validate_run(dict(RUN, **{key: value}), REPO, COMMIT, "v0.2.3.6")
 
@@ -111,6 +114,24 @@ class Safeguards(unittest.TestCase):
         for config in (dict(APP, versionName="0.2.3.5"), dict(APP, versionCode=30)):
             with self.assertRaises(SystemExit):
                 release.check_version(config, BASE)
+
+    def test_baseline_assets_must_be_complete_unique_and_immutable(self):
+        items = [dict(name=n, id=i, state="uploaded", size=45, digest="sha256:" + "a" * 64)
+                 for i, n in enumerate([hap.hap_name("0.2.3.5"), hap.NATIVE], start=1)]
+        record = dict(tag_name=BASE["tag"], id=8, assets=items, draft=False, prerelease=False)
+        original = release.baseline_identity(record)
+        for invalid in (items[:1], items + items, [items[0], dict(items[1], state="new")],
+                        [items[0], dict(items[1], size=0)], [items[0], dict(items[1], digest=None)]):
+            with self.subTest(assets=invalid), self.assertRaisesRegex(SystemExit, "complete Release asset"):
+                release.baseline_identity(dict(record, assets=invalid))
+        items[0]["id"] += 10
+        self.assertNotEqual(original, release.baseline_identity(record))
+
+    def test_baseline_tag_must_still_point_at_checkout(self):
+        with patch("release.baseline_identity", return_value={"tag": BASE["tag"]}), \
+                patch("release.tag_commit", return_value=COMMIT), patch("release.api", side_effect=["{}", "b"*40]):
+            with self.assertRaisesRegex(SystemExit, "Baseline tag moved"):
+                release.current_baseline()
 
     def test_version_tag_must_equal_source(self):
         release.check_tag("v0.2.3.6", APP)
@@ -300,7 +321,8 @@ class Incremental(unittest.TestCase):
             self.assertEqual(set(plan.plan(BASE["tag"])["components"]), plan.ALL_BUILDS)
 
     def test_unknown_launcher_library_aborts(self):
-        self.commit({plan.MANIFEST: json.dumps({"commands": [{"name": "unknown", "library": "libunknown.so"}]})})
+        self.commit({plan.MANIFEST: json.dumps({"commands": [
+            {"name": "unknown", "library": "libunknown.so", "entry": "main"}]})})
         with self.assertRaisesRegex(SystemExit, "libunknown.so"):
             plan.plan(BASE["tag"])
 
@@ -337,7 +359,8 @@ class Incremental(unittest.TestCase):
         old = dict(CATALOG, retired=["libretired.so"])
         recipe = "native/iec/scripts/optional/build_retired.sh"
         self.commit({plan.CATALOG: json.dumps(old), recipe: "old",
-                     plan.MANIFEST: json.dumps({"commands": [{"name": "retired", "library": "libretired.so"}]})})
+                     plan.MANIFEST: json.dumps({"commands": [
+                         {"name": "retired", "library": "libretired.so", "entry": "main"}]})})
         self.git("tag", "old")
         self.commit({plan.CATALOG: json.dumps(CATALOG), recipe: None,
                      plan.MANIFEST: json.dumps({"commands": []})})
@@ -439,6 +462,127 @@ class EngineInventory(unittest.TestCase):
             with patch.dict(package, {key: "invalid"}), self.assertRaisesRegex(SystemExit, "SHA-512"):
                 engine.validate_lock(data, package["version"])
 
+    def test_published_lock_and_ship_list_are_independent_of_internal_checksums(self):
+        published = json.loads(ENGINE_LOCK)
+        pins = json.loads(Path("scripts/security-deps.json").read_bytes())
+        for name in engine.PATCHED:
+            value = published["packages"]["node_modules/" + name]
+            value["version"] = pins[name]["version"]
+            value["integrity"] = "sha512-" + base64.b64encode(bytes.fromhex(pins[name]["sha512"])).decode()
+        version = published["packages"][""]["dependencies"]["@deepseek-ai/dsh"]
+        with self.assertRaisesRegex(SystemExit, "Files missing"):
+            engine.check_distribution({}, {"package-lock.json": published}, version)
+        for name in ("tar", "node-pty", "@modelcontextprotocol/client"):
+            with self.subTest(name=name), patch.dict(published["packages"]["node_modules/" + name],
+                                                    integrity="wrong"), self.assertRaisesRegex(SystemExit, name):
+                engine.check_distribution({}, {"package-lock.json": published}, version)
+
+    def test_stale_file_in_a_valid_package_is_rejected(self):
+        files = dict.fromkeys(("node_modules/" + n for n in Path(engine.SHIP).read_text().splitlines() if n), "ok")
+        engine.check_files(files)
+        files["node_modules/@deepseek-ai/dsh/lib/old-bundle.js"] = "unexpected"
+        with self.assertRaisesRegex(SystemExit, "Unexpected files.*old-bundle"):
+            engine.check_files(files)
+
+    def test_empty_required_file_fails_even_with_recomputed_checksums(self):
+        self.files["harmony/node-preload.mjs"] = b""
+        with self.assertRaisesRegex(SystemExit, "Empty DSH entry"):
+            self.inspect()
+
+    def test_hidden_shared_object_fails_even_when_in_inventory(self):
+        self.files["node_modules/custom/libold.so.2"] = b"ELF"
+        with self.assertRaisesRegex(SystemExit, "Unexpected binary"):
+            self.inspect()
+
+    def test_nested_security_patches_need_the_correct_version_and_both_entry_points(self):
+        pins = json.loads(Path("scripts/security-deps.json").read_bytes())
+        for root in ("npm", "node_modules/pnpm/dist"):
+            packages = runtime.patched_packages(root)
+            metadata = {path: dict(name=name, version=pins[name]["version"], main="index.js",
+                                   exports={".": {"import": "./index.mjs", "require": "./index.js"}})
+                        for path, name in packages.items()}
+            files = {path.removesuffix("package.json") + entry
+                     for path in packages for entry in ("index.js", "index.mjs")}
+            runtime.check_patches(packages, metadata, files)
+            nested = next(path for path in packages if "balanced-match" in path)
+            with patch.dict(metadata[nested], version="old"), self.assertRaisesRegex(SystemExit, "stale patched"):
+                runtime.check_patches(packages, metadata, files)
+            files.remove(nested.removesuffix("package.json") + "index.mjs")
+            with self.assertRaisesRegex(SystemExit, "index.mjs"):
+                runtime.check_patches(packages, metadata, files)
+
+
+class RuntimeArchives(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    @staticmethod
+    def archive(entries):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            for path, value in entries:
+                item = tarfile.TarInfo(path)
+                if isinstance(value, str):
+                    item.type, item.linkname = tarfile.SYMTYPE, value
+                    tar.addfile(item)
+                else:
+                    item.size = len(value)
+                    tar.addfile(item, io.BytesIO(value))
+        return buf.getvalue()
+
+    def test_only_the_expected_python_link_is_accepted(self):
+        path = self.root / "python-stdlib.tar"
+        data = [(n, b"test") for n in runtime.ENTRIES[path.name]]
+        data.append(("python/lib/python3.12/site-packages/pip/_vendor/distlib/t64-arm.exe", b"template"))
+        link = (runtime.PYTHON_LINK, "../python/lib/python3.12")
+        with patch("runtime.ENTRIES", {path.name: runtime.ENTRIES[path.name]}):
+            path.write_bytes(self.archive([*data, link]))
+            runtime.inspect_runtime(self.root, None)
+            with self.assertRaisesRegex(SystemExit, "pocket_wasm"):
+                runtime.inspect_runtime(self.root, None, {"wasm"})
+            for entries in (data, [*data, (link[0], "../wrong")], [*data, link, ("other", "/tmp")],
+                            [*data, link, ("python/stale.so.3", b"elf")], [*data, link, ("python/stale.node", b"elf")],
+                            [*data, link, ("python/other/t64-arm.exe", b"unexpected")],
+                            [*data, link, (link[0] + "/child", b"x")]):
+                with self.subTest(entries=entries), self.assertRaises(SystemExit):
+                    path.write_bytes(self.archive(entries))
+                    runtime.inspect_runtime(self.root, None)
+
+    def test_runtime_scripts_and_concurrent_archives_cannot_overwrite_each_other(self):
+        name = "wasm-bridge.tar.zst"
+        path = self.root / name
+        entries = [(n, b"x") for n in runtime.ENTRIES[name]]
+        with patch("runtime.ENTRIES", {name: runtime.ENTRIES[name]}):
+            path.write_bytes(gzip.compress(self.archive(entries)))
+            with self.assertRaisesRegex(SystemExit, "overwrite launcher"):
+                runtime.inspect_runtime(self.root, lambda *_: None, {"wasm-component"})
+            for extra in ("bin/wasm-cc", "npm/package.json", "python/extra", "engine/package.json",
+                          "harmony/node-preload.mjs"):
+                path.write_bytes(gzip.compress(self.archive([*entries, (extra, b"x")])))
+                with self.subTest(extra=extra), self.assertRaisesRegex(SystemExit, "Unexpected path"):
+                    runtime.inspect_runtime(self.root, lambda *_: None)
+
+    def test_trailing_archive_and_short_tar_are_not_hidden_by_readahead(self):
+        path = self.root / "npm.tar.gz"
+        first = self.archive([("npm/package.json", b"{}")])
+        for malformed in (first[:1536], first + self.archive([("extra", b"trailing")])):
+            path.write_bytes(gzip.compress(malformed))
+            with self.assertRaisesRegex(SystemExit, "tar end"), runtime.read_tree(path) as tree:
+                list(tree)
+
+    def test_entry_points_cannot_be_empty_or_masquerade_as_wasm(self):
+        for name, required in runtime.ENTRIES.items():
+            path = self.root / name
+            if name == "python-stdlib.tar":
+                continue
+            entries = [(n, b"x") for n in sorted(required)]
+            if name != "wasm-cc.tar.zst":
+                entries[0] = (entries[0][0], b"")
+            path.write_bytes(gzip.compress(self.archive(entries)))
+            with self.subTest(name=name), patch("runtime.ENTRIES", {name: required}), \
+                    self.assertRaisesRegex(SystemExit, "Missing or empty|Invalid LLVM"):
+                runtime.inspect_runtime(self.root, lambda *_: None)
+
 
 class NativeInventory(unittest.TestCase):
     def setUp(self):
@@ -464,7 +608,7 @@ class NativeInventory(unittest.TestCase):
         for name in rebuilt:
             (hap.HAR / "libs" / hap.ABI / name).write_bytes(b"new" * 32)
         for path, lib in ((self.base / "old.hap", "libold.so"), (Path("new.hap"), "libnew.so")):
-            runtime = json.dumps({"commands": [{"name": "cmd", "library": lib}], "version": "test"})
+            runtime = json.dumps({"commands": [{"name": "cmd", "library": lib, "entry": "main"}], "version": "test"})
             with ZipFile(path, "w") as z:
                 z.writestr(hap.RAW + "runtime-manifest.json", runtime)
                 for name in hap.ARCHIVES:
@@ -485,6 +629,13 @@ class NativeInventory(unittest.TestCase):
         self.assertEqual(delta["removed"], ["libgone.so", "libold.so"])
         self.assertEqual(delta["renamed"], {"libold.so": "libnew.so"})
         self.assertEqual(delta["modified"], [])
+
+    def test_archive_rebuild_cannot_silently_change_launchers(self):
+        self.selected.update(components=["engine"], archives=["official-engine.tar.gz"])
+        (self.base / "plan.json").write_text(json.dumps(self.selected))
+        hap.build_zip(self.dest, self.base)
+        with self.assertRaisesRegex(SystemExit, "Unplanned launcher"):
+            hap.changes(Path("new.hap"), self.dest, self.base)
 
     def test_stale_file_in_staging_is_rejected(self):
         (Path("entry/libs") / hap.ABI / "libgone.so").write_bytes(b"residue" * 16)
@@ -522,14 +673,30 @@ class NativeInventory(unittest.TestCase):
         (self.base / "plan.json").write_text(json.dumps(self.selected))
         self.assertIn("liboffice-extra.so", hap.changes(Path("new.hap"), self.dest, self.base)["delta"]["added"])
 
-    def test_missing_provider_and_stale_launcher(self):
-        hap.build_zip(self.dest, self.base)
-        with ZipFile(self.base / hap.NATIVE) as old, ZipFile(self.dest) as new:
-            with self.assertRaisesRegex(SystemExit, "Launcher cmd"):
-                inventory.check_removals(old, new, {"commands": [{"name": "cmd", "library": "libgone.so"}]}, None, [])
-            with patch("inventory.dynamic_tags", return_value={"SONAME": set(), "NEEDED": {"libgone.so"}}):
-                with self.assertRaisesRegex(SystemExit, "still needs removed"):
-                    inventory.check_removals(old, new, {"commands": []}, None, [])
+    def test_missing_provider_is_caught_even_without_any_removal(self):
+        info = "(NEEDED) Shared library: [libc.so]\n(NEEDED) Shared library: [libextra.so]"
+        inventory.check_dynamic("new.so", info, {"libextra.so"}, set())
+        with self.assertRaisesRegex(SystemExit, "libextra.so"):
+            inventory.check_dynamic("new.so", info, set(), set())
+
+    def test_export_must_be_a_defined_callable_symbol(self):
+        valid = "   7: 0000030 23 FUNC GLOBAL DEFAULT 13 command_main"
+        for suffix in ("", "@@OHOS_1"):
+            inventory.check_dynamic("new.so", valid + suffix, set(), {"command_main"})
+        for wrong in ("FUNC GLOBAL DEFAULT UND", "OBJECT GLOBAL DEFAULT 13",
+                      "FUNC LOCAL DEFAULT 13", "FUNC GLOBAL HIDDEN 13"):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(SystemExit, "command_main"):
+                inventory.check_dynamic("new.so", valid.replace("FUNC GLOBAL DEFAULT 13", wrong), set(),
+                                        {"command_main"})
+
+    def test_duplicate_stale_or_invalid_launchers(self):
+        command = dict(name="demo", library="libnew.so", entry="demo_main")
+        for rows in ([command, command], [dict(command, name="../demo")], [dict(command, entry="")],
+                     [dict(command, arity="3")], [dict(command, elfStub=True)], [dict(command, entry="iec_bash_main")]):
+            with self.subTest(rows=rows), self.assertRaises(SystemExit):
+                inventory.launchers(rows)
+        with ZipFile(self.base / hap.NATIVE) as z, self.assertRaisesRegex(SystemExit, "libnew.so"):
+            hap.libraries(z, {"commands": [command]})
 
 
 class Draft(unittest.TestCase):
@@ -544,7 +711,9 @@ class Draft(unittest.TestCase):
         self.enterContext(patch("release.fetch_base", return_value=BASE))
         self.enterContext(patch("release.verify"))
         self.enterContext(patch("release.tag_commit", return_value=COMMIT))
-        self.api = self.enterContext(patch("release.api", side_effect=[json.dumps(RUN), BASE["tag"], COMMIT, BASE["tag"]]))
+        self.latest = self.enterContext(patch("release.current_baseline", return_value={"tag": BASE["tag"]}))
+        self.api = self.enterContext(patch("release.api", side_effect=[
+            json.dumps(RUN), BASE["tag"], json.dumps(RUN), COMMIT, BASE["tag"]]))
         self.calls = self.enterContext(patch("release.subprocess.run"))
         out = self.work / "artifact"
         out.mkdir()
@@ -567,7 +736,7 @@ class Draft(unittest.TestCase):
         selected = dict(plan.expand(set()), inputs={k: plan.digest(k) for k in plan.KNOWN},
                         previous=owners, target=owners, delta=inventory.classify(owners, owners, set()))
         (self.base / "plan.json").write_text(json.dumps(selected))
-        self.record = release.metadata(self.hap, self.zip, self.base, BASE, COMMIT, RUN["head_branch"])
+        self.record = release.metadata(self.hap, self.zip, self.base, BASE, COMMIT, RUN["head_branch"], "42", 2)
         (out / "build.json").write_text(json.dumps(self.record))
         assets = [dict(name=p.name, size=p.stat().st_size, digest="sha256:" + hap.sha(p))
                   for p in (self.hap, self.zip)]
@@ -585,6 +754,43 @@ class Draft(unittest.TestCase):
         notes = (self.work / "notes.md").read_text()
         for path in (self.hap, self.zip):
             self.assertIn(hap.sha(path), notes)
+
+    def assert_stopped(self, message):
+        with self.assertRaisesRegex(SystemExit, message):
+            release.draft(self.work)
+        self.assertFalse(any(c.args[0][:3] == ["gh", "release", "create"] for c in self.calls.call_args_list))
+
+    def test_record_from_another_attempt(self):
+        self.record["runAttempt"] = 1
+        (self.work / "artifact/build.json").write_text(json.dumps(self.record))
+        self.assert_stopped("modified artifact")
+
+    def test_rerun_while_verifying(self):
+        self.api.side_effect = [json.dumps(RUN), BASE["tag"], json.dumps(dict(RUN, run_attempt=3))]
+        self.assert_stopped("rerun")
+
+    def test_baseline_replaced_while_verifying(self):
+        self.latest.return_value = {"tag": BASE["tag"], "releaseId": 99}
+        self.assert_stopped("Baseline Release or assets changed")
+
+    def test_competing_draft(self):
+        self.api.side_effect = [json.dumps(RUN), BASE["tag"], json.dumps(RUN), COMMIT, RUN["head_branch"]]
+        self.assert_stopped("already exists")
+
+    def test_moved_candidate_tag(self):
+        self.api.side_effect = [json.dumps(RUN), BASE["tag"], json.dumps(RUN), "b" * 40]
+        self.assert_stopped("Version tag moved")
+
+    def test_extra_artifact_files(self):
+        (self.work / "artifact/old.hap").touch()
+        self.assert_stopped("unexpected.*old.hap")
+
+    def test_zip_repacked_without_actual_changes(self):
+        with ZipFile(self.base / hap.NATIVE) as old, ZipFile(self.zip, "w", compression=ZIP_DEFLATED) as z:
+            for name in old.namelist():
+                z.writestr(name, old.read(name))
+            z.comment = old.comment
+        self.assert_stopped("repacked")
 
     def test_changed_input_fingerprint_stops_draft(self):
         self.record["inputFingerprints"]["archives"]["npm.tar.gz"] = "0" * 64

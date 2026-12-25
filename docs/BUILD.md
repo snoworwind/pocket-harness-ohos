@@ -75,6 +75,8 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 `build.json` 的 `plan.inputs` 记录组件指纹，`inputFingerprints` 逐项记录库、归档和清单的输入指纹，`changed` 列出与上版实际不同的库和归档。创建草稿时会重算并比对。指纹只覆盖仓库中声明的输入，更新外部依赖时需要提交新的版本或摘要。
 
+`build.json` 还记录构建 ID、重跑次数、基线 Release ID、标签提交及两个附件的 ID、大小和 SHA-256。创建草稿前再次查询远端，出现重跑、标签移动、基线附件被替换或已有同名草稿时停止。旧格式的记录无法交接，需要使用包含新流程的版本提交重新构建。
+
 **新增、删除或重命名 ARM64 库**
 
 1. 在 [native.json](../scripts/ci/native.json) 中按构建组件维护输出文件名，配套修改实际构建脚本。新增组件默认调用 `native/iec/scripts/optional/build_<组件>.sh`。特殊步骤在 `scripts/ci/build-parts.sh` 注册，新增输入路径和共享依赖在 [plan.py](../scripts/ci/plan.py) 注册。移除独立组件时一并清理废弃的构建脚本。
@@ -83,12 +85,16 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 LibreOffice 库随安装目录动态收集，重建后若库名集合与初始版本不同，清单保存在 ZIP 注释中，扁平目录结构不变。无注释的旧包须匹配已核验的初始库名摘要。
 
+构建和草稿流程都核对启动器与源码、命令和 Node 插件的 ELF 导出函数，以及每个库的直接依赖。新增系统依赖时，先确认最低支持的 API 提供该库，再更新 [inventory.py](../scripts/ci/inventory.py) 的 `SYSTEM_LIBS`。库内容完全相同的版本必须复用原 ZIP。
+
 **DSH 引擎升级和复用**
 
 - Actions 按 [安装锁](../scripts/engine-install-lock.json) 运行 `npm ci --ignore-scripts`。这个文件记录打包前的官方 npm 依赖和 SHA-512。成品引擎中的 `package-lock.json` 记录应用安全补丁后的依赖，不能用作下一版的安装锁。
 - 升级时按 `scripts/pack-native.sh` 的 `ENGINE_VERSION` 在干净的 `official-engine` 目录生成安装锁，核对 `@deepseek-ai/libreoffice-kit`、Node 和原生插件版本。更新安装锁后，使用全量构建的 `--refresh-ship-list` 从 SDK、Web 两套配置生成并检查 `scripts/engine-ship-files.txt`。提交两份清单及相关版本修改。CI 会另行生成候选清单并逐行比较，整包漏选或旧条目残留都会中止构建。
 - `node-pty`、`node-addon-require-builtin` 或 `@deepseek-ai/node-addon-system` 的源码包摘要变化会触发原生插件重建。改变插件布局时同步审查 `scripts/ci/engine.py` 的 ARM64 插件列表和 `build-parts.sh` 的提取规则。未计划重建的插件与 Office 资源必须逐文件匹配基线。
 - 打包和草稿复核都检查成品引擎里的版本、关键入口、ARM64 插件和 `ENGINE-MANIFEST.sha256`。增量重打前也会先检查旧引擎，拒绝不安全路径、重复文件和缺失或损坏的条目。
+- 对照安装锁和分发清单检查成品。整包替换的补丁依赖按 [版本锁](../scripts/security-deps.json) 和实际 JS 入口检查，包括 npm 和 pnpm 的嵌套补丁。修改补丁结构时同步更新 [engine.py](../scripts/ci/engine.py) 和 [runtime.py](../scripts/ci/runtime.py)。
+- 设备上多个归档并行解包。改变目录布局时，同步核对 `NativeRuntime.ets` 和 `runtime.py` 的目录范围、启动必需文件和 Python 兼容链接。归档脚本不能覆盖同名命令启动器。
 
 未登记的构建输入会在下载 SDK 前报错。运行 `python3 tests/hap-actions.py`（Python 3.11+、Git、Info-ZIP）检查增量计划、实际 ZIP 增删、缺失输出和草稿校验。普通推送和 PR 也会运行这些测试并检查当前提交的输入归属。
 

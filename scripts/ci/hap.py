@@ -14,8 +14,9 @@ import sys
 from zipfile import ZipFile
 
 import engine
-from inventory import (HAR_LIBS, LIB_NAME, check_removals, exact, office_from_build,
+from inventory import (HAR_LIBS, LIB_NAME, check_elf, exact, launchers, office_from_build,
                        office_group, require, write_office_group)
+from runtime import inspect_runtime
 
 NATIVE = "pocket-harness-native-arm64-v8a.zip"
 HAR = Path("native/iec/platform/ohos/har")
@@ -35,7 +36,8 @@ def sha(path):
 
 def app():
     config = json.loads(Path("AppScope/app.json5").read_bytes())["app"]
-    require(re.fullmatch(r"\d+\.\d+\.\d+\.\d+", config["versionName"]), "Invalid versionName")
+    require(re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", config["versionName"]), "Invalid versionName")
+    require(type(config["versionCode"]) is int and config["versionCode"] > 0, "Invalid versionCode")
     return config
 
 
@@ -136,7 +138,7 @@ def merge(base, root):
 def loadable_sections(data):
     # Hvigor strips debug information. Compare addresses, flags and contents of
     # every allocated ELF64 section, including the size of zero-filled BSS.
-    require(data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", data, 16) == (3, 183),
+    require(len(data) >= 64 and data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", data, 16) == (3, 183),
             "Expected AArch64 shared library")
     table, = struct.unpack_from("<Q", data, 40)
     stride, count = struct.unpack_from("<HH", data, 58)
@@ -151,6 +153,18 @@ def loadable_sections(data):
             sections.append((kind, flags, addr, size, digest))
     require(sections, "Missing ELF loadable sections")
     return sections
+
+
+def verify_native(z, native, names, inspect=None):
+    prefix = f"libs/{ABI}/"
+    exact({p for p in z.namelist() if p.startswith("libs/")}, {prefix + n for n in names},
+          "Packaged libraries vs Release ZIP")
+    for name in sorted(names):
+        packaged = z.read(prefix + name)
+        require(loadable_sections(native.read(name)) == loadable_sections(packaged),
+                f"Packaged library changed: {name}")
+        if inspect:
+            inspect(name, packaged)
 
 
 def build_zip(dest, base):
@@ -176,7 +190,7 @@ def build_zip(dest, base):
         subprocess.run(["zip", "-qd", dest, *sorted(remove)], check=True)
     if add:
         subprocess.run(["zip", "-qj", dest, *[files[n] for n in sorted(add)]], check=True)
-    if "office" in plan["components"]:
+    if "office" in plan["components"] and (remove or add):
         with ZipFile(dest, "a") as z:
             write_office_group(z, office)
     with ZipFile(dest) as z:
@@ -202,6 +216,8 @@ def changes(hap, native, base):
             allowed.update(current)
         require(modified <= allowed, f"Unplanned library changes: {modified - allowed}")
         changed = (before ^ after) | modified
+        require(changed or sha(native) == sha(base / NATIVE),
+                "Native ZIP was repacked without a library change")
         delta = {"added": sorted(after - before), "removed": sorted(before - after),
                  "modified": sorted(modified), "unchanged": sorted(after - changed),
                  "renamed": plan["delta"]["renamed"]}
@@ -209,8 +225,11 @@ def changes(hap, native, base):
         runtime = read_runtime(new)
         archives = [n for n in ARCHIVES if old.read(RAW + n) != new.read(RAW + n)]
         require(set(archives) <= set(plan["archives"]), f"Unplanned runtime changes: {archives}")
+        previous_runtime = read_runtime(old)
+        if "manifest" not in plan["components"]:
+            require(runtime["commands"] == previous_runtime["commands"], "Unplanned launcher change")
         if not plan["archives"] and "manifest" not in plan["components"]:
-            require(runtime == read_runtime(old), "Unplanned runtime manifest change")
+            require(runtime == previous_runtime, "Unplanned runtime manifest change")
     return {"libraries": sorted(changed), "archives": archives, "delta": delta}
 
 
@@ -229,6 +248,14 @@ def verify(hap, base, native_path):
                 "Non-Release SDK in pack.info")
         runtime = read_runtime(z)
         plan = read_plan(base)
+        entries = launchers(runtime["commands"])
+        require({"node", "bash"} <= entries.keys(), "Missing launchers required by NativeRuntime")
+        require(entries == launchers(manifest()["commands"]), "Packaged launchers differ from source")
+        pins = re.findall(r"^NODE_VERSION=([0-9.]+)$",
+                          Path("native/iec/scripts/lib/node-version.sh").read_text(), re.M)
+        require(pins == [runtime["nodeVersion"]], "Packaged Node version differs from node-version.sh")
+        names = libraries(native, runtime)
+        office_group(native, plan["target"])
         # Recompute the manifest from the exact bytes in the artifact, also
         # during drafting when the SDK and the original Docker tree are gone.
         with tempfile.TemporaryDirectory() as tmp:
@@ -242,23 +269,22 @@ def verify(hap, base, native_path):
             subprocess.run(["node", script, "check"], check=True, env={"PATH": os.environ["PATH"]})
             version = engine.recipe_version(Path("scripts/pack-native.sh").read_text())
             require(runtime["engineVersion"] == version, "DSH launcher and recipe versions disagree")
-            current = engine.inspect_archive(tools / ARCHIVES[0], version)
+            def check_addon(name, data):
+                check_elf(name, data, Path(tmp) / "addon.node", names, {"napi_register_module_v1"})
+
+            inspect_runtime(tools, check_addon, entries)
+            current = engine.inspect_archive(tools / ARCHIVES[0], version, check_addon=check_addon, target=True)
             if "engine" in plan["components"]:
                 with ZipFile(next(base.glob("*.hap"))) as previous:
                     old_path = Path(tmp) / "previous.tar.zst"
                     copy_member(previous, RAW + ARCHIVES[0], old_path)
                     old = engine.inspect_archive(old_path, read_runtime(previous)["engineVersion"])
                 engine.check_reuse(old, current, plan["components"])
-        names = libraries(native, runtime)
-        office_group(native, plan["target"])
-        with ZipFile(base / NATIVE) as old:
-            check_removals(old, native, runtime, z, [RAW + n for n in ("official-engine.tar.gz", "wasm-bridge.tar.zst")])
-        prefix = f"libs/{ABI}/"
-        require({p for p in z.namelist() if p.startswith("libs/")} == {prefix + n for n in names},
-                "Packaged library names differ from the Release ZIP")
-        for name in sorted(names):
-            require(loadable_sections(native.read(name)) == loadable_sections(z.read(prefix + name)),
-                    f"Packaged library changed: {name}")
+            def check_library(name, packaged):
+                required = {symbol for lib, symbol, _ in entries.values() if lib == name}
+                check_elf(name, packaged, Path(tmp) / "library.so", names, required)
+
+            verify_native(z, native, names, check_library)
     print(f"Verified {hap.name}, SDK {SDK} Release, debug=true, {len(names)} libraries, "
           f"runtime {runtime['version']}, SHA-256 {sha(hap)}")
 

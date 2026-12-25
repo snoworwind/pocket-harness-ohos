@@ -9,7 +9,8 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-from hap import ABI, NATIVE, SDK, TOOLCHAIN, app, hap_name, libraries, read_plan, read_runtime, changes as asset_changes, require, sha, verify
+from hap import (NATIVE, SDK, TOOLCHAIN, app, hap_name, libraries, read_plan, read_runtime,
+                 changes as asset_changes, verify_native, require, sha, verify)
 from inventory import exact, office_group
 from plan import output_fingerprints, plan
 
@@ -37,31 +38,47 @@ def check_asset(asset, path):
             f"Release checksum or size mismatch: {path.name}")
 
 
-def fetch_base(base):
-    release = json.loads(api("releases/latest"))
+def baseline_identity(release):
     tag = release["tag_name"]
-    require(not release["draft"] and not release["prerelease"] and re.fullmatch(r"v\d+\.\d+\.\d+\.\d+", tag),
+    require(not release["draft"] and not release["prerelease"] and re.fullmatch(r"v[0-9]+(?:\.[0-9]+){3}", tag),
             "Expected a published stable Pocket Harness release")
+    assets = {}
+    for name in (hap_name(tag[1:]), NATIVE):
+        found = [a for a in release["assets"] if a["name"] == name]
+        require(len(found) == 1 and found[0]["state"] == "uploaded" and found[0]["size"] > 0
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", found[0].get("digest") or ""),
+                f"Expected one complete Release asset with SHA-256: {name}")
+        assets[name] = {k: found[0][k] for k in ("id", "digest", "size")}
+    return {"releaseId": release["id"], "tag": tag, "assets": assets}
+
+
+def current_baseline():
+    identity = baseline_identity(json.loads(api("releases/latest")))
+    tag = identity["tag"]
+    commit = tag_commit(tag)
+    require(api(f"commits/refs/tags/{tag}", "--jq", ".sha") == commit, "Baseline tag moved during checkout")
+    return dict(identity, commit=commit)
+
+
+def fetch_base(base):
+    identity = current_baseline()
+    tag = identity["tag"]
     selected = plan(tag)
     names = [hap_name(tag[1:]), NATIVE]
-    assets = {a["name"]: a for a in release["assets"]}
-    require(all(n in assets and assets[n].get("digest") for n in names), "Missing Release asset or SHA-256")
     base.mkdir()
     subprocess.run(["gh", "release", "download", tag, "--repo", os.environ["GITHUB_REPOSITORY"],
                     "--pattern", names[0], "--pattern", names[1], "--dir", base], check=True)
     for name in names:
-        check_asset(assets[name], base / name)
+        check_asset(identity["assets"][name], base / name)
     with ZipFile(base / names[0]) as z, ZipFile(base / NATIVE) as native:
         fixed = selected["previous"]
         old_names = libraries(native, read_runtime(z))
         office_group(native, fixed)
-        exact({n for n in z.namelist() if n.startswith("libs/")}, {f"libs/{ABI}/{n}" for n in old_names},
-              "Baseline HAP inventory")
+        verify_native(z, native, old_names)
         previous = json.loads(z.read("module.json"))["app"]
         require(previous["versionName"] == tag[1:] and previous["bundleName"] == app()["bundleName"],
                 "Baseline HAP does not match Release or bundleName")
-    info = {"tag": tag, "versionCode": previous["versionCode"],
-            "assets": {n: assets[n]["digest"] for n in names}}
+    info = dict(identity, versionCode=previous["versionCode"])
     (base / "plan.json").write_text(json.dumps(selected, indent=2))
     print("Build plan:", {k: v for k, v in selected.items() if k not in ("inputs", "previous", "target")})
     (base / "base.json").write_text(json.dumps(info))
@@ -69,13 +86,13 @@ def fetch_base(base):
     return info
 
 
-def metadata(hap, native, base, baseline, commit, tag):
+def metadata(hap, native, base, baseline, commit, tag, run_id, attempt):
     with ZipFile(hap) as z:
         runtime = read_runtime(z)
     selected = read_plan(base)
     with ZipFile(native) as z:
         fingerprints = output_fingerprints(selected["inputs"], z.namelist(), selected["target"])
-    return {"commit": commit, "tag": tag, "base": baseline, "sdk": SDK,
+    return {"runId": run_id, "runAttempt": attempt, "commit": commit, "tag": tag, "base": baseline, "sdk": SDK,
             "commandLineTools": TOOLCHAIN["tools"], "toolsSha256": TOOLCHAIN["sha256"],
             "version": app()["versionName"], "versionCode": app()["versionCode"],
             "runtime": runtime["version"], "hap": hap.name, "sha256": sha(hap),
@@ -107,7 +124,8 @@ def collect(work):
     shutil.copyfile(built, native)
     verify(dest, base, native)
     info = metadata(dest, native, base, json.loads((base / "base.json").read_bytes()),
-                    output("git", "rev-parse", "HEAD"), build_tag())
+                    output("git", "rev-parse", "HEAD"), build_tag(),
+                    os.environ["GITHUB_RUN_ID"], int(os.environ["GITHUB_RUN_ATTEMPT"]))
     (out / "build.json").write_text(json.dumps(info, indent=2) + "\n")
     delta = info["changed"]["delta"]
     renames = [f"{src} → {dest}" for src, dest in delta["renamed"].items()]
@@ -128,7 +146,8 @@ def collect(work):
 def validate_run(run, repo, commit, tag):
     require(run["path"] == ".github/workflows/build-hap.yml" and run["event"] in ("push", "workflow_dispatch")
             and run["head_repository"]["full_name"] == repo and run["head_branch"] == tag
-            and run["head_sha"] == commit and run["status"] == "completed" and run["conclusion"] == "success",
+            and run["head_sha"] == commit and run["status"] == "completed" and run["conclusion"] == "success"
+            and type(run.get("run_attempt")) is int and run["run_attempt"] > 0,
             "Choose a successful Build HAP run for the matching version tag")
 
 
@@ -182,6 +201,21 @@ def release_notes(hap, native, baseline, changes, info):
 """
 
 
+def check_available(tag):
+    tags = api("releases", "--paginate", "--jq", ".[].tag_name").splitlines()
+    require(tag not in tags, f"Release {tag} already exists")
+
+
+def recheck_draft(run_id, attempt, tag, commit, baseline):
+    latest = json.loads(api(f"actions/runs/{run_id}"))
+    validate_run(latest, os.environ["GITHUB_REPOSITORY"], commit, tag)
+    require(latest["run_attempt"] == attempt, "Build was rerun during verification")
+    require(api(f"commits/refs/tags/{tag}", "--jq", ".sha") == commit, "Version tag moved during verification")
+    require(dict(current_baseline(), versionCode=baseline["versionCode"]) == baseline,
+            "Baseline Release or assets changed during verification")
+    check_available(tag)
+
+
 def draft(work):
     repo = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["BUILD_RUN_ID"]
@@ -198,8 +232,7 @@ def draft(work):
     subprocess.run(["git", "checkout", "--detach", commit], check=True)
     check_tag(tag, app())
     version = app()["versionName"]
-    tags = api("releases", "--paginate", "--jq", ".[].tag_name").splitlines()
-    require(tag not in tags, f"Release {tag} already exists")
+    check_available(tag)
     base = work / "base"
     baseline = fetch_base(base)
     check_version(app(), baseline)
@@ -207,7 +240,9 @@ def draft(work):
     subprocess.run(["gh", "run", "download", run_id, "--repo", repo, "--dir", out,
                     "--name", f"hap-{run_id}-{run['run_attempt']}"], check=True)
     hap, native = out / hap_name(version), out / NATIVE
-    info = metadata(hap, native, base, baseline, commit, tag)
+    exact({p.name for p in out.iterdir()}, {hap.name, native.name, "build.json"}, "Build artifact")
+    require(all(p.is_file() and not p.is_symlink() for p in out.iterdir()), "Expected regular build artifacts")
+    info = metadata(hap, native, base, baseline, commit, tag, run_id, run["run_attempt"])
     require(json.loads((out / "build.json").read_bytes()) == info,
             "Stale baseline, wrong commit or modified artifact. Run Build HAP again.")
     verify(hap, base, native)
@@ -215,15 +250,14 @@ def draft(work):
         "git", "log", "--no-merges", "--format=- %s", f"{baseline['tag']}..HEAD")
     notes = work / "notes.md"
     notes.write_text(release_notes(hap, native, baseline, changes, info))
-    require(api(f"commits/refs/tags/{tag}", "--jq", ".sha") == commit
-            and api("releases/latest", "--jq", ".tag_name") == baseline["tag"],
-            "Tag or latest Release changed during verification")
+    recheck_draft(run_id, run["run_attempt"], tag, commit, baseline)
     subprocess.run(["gh", "release", "create", tag, "--draft", "--verify-tag", "--repo", repo, "--target", commit,
                     "--title", f"Pocket Harness {version}", "--notes-file", notes, hap, native], check=True)
     result = json.loads(output("gh", "release", "view", tag, "--repo", repo, "--json",
                                "isDraft,targetCommitish,assets,url"))
     assets = {asset["name"]: asset for asset in result["assets"]}
-    require(result["isDraft"] and result["targetCommitish"] == commit and set(assets) == {hap.name, NATIVE},
+    require(result["isDraft"] and result["targetCommitish"] == commit
+            and len(result["assets"]) == 2 and set(assets) == {hap.name, NATIVE},
             "Unexpected draft release state")
     for path in (hap, native):
         check_asset(assets[path.name], path)
