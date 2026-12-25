@@ -30,7 +30,17 @@
 
 ## 2. 环境与构建
 
-### Windows（应用与 HAP）
+### 默认使用 GitHub Actions
+
+**本项目默认通过 GitHub Actions 的 [Build HAP](.github/workflows/build-hap.yml) 工作流构建。** CI 使用正式版 SDK，在全新隔离 Docker 容器中按需重建原生库、运行时和 DSH 引擎，复用最新公开正式版中未变化的组件。每次都重新构建 HAP，保持 `app.debug=true`。
+
+- **日常构建**　普通推送到 `main` 只触发常规检查。确认目标改动已在远程 `main` 上，再运行 `gh workflow run build-hap.yml --ref main`。预览无需升版或打标签，不能用于发布。
+- **发版构建**　按第 5 节推送版本标签，构建成功后再单独运行 [Draft Release](.github/workflows/draft-release.yml)。详见[两步 Actions 流程](docs/BUILD.md#github-actions)。
+- **验收与安装**　核对本次运行的提交 SHA、构建结果和重建清单。产物包含未签名 ARM64 Debug HAP、配套原生 ZIP 和 `build.json`。真机安装前在本地为该 HAP 做调试签名，无需重新构建。
+
+仅在用户明确要求本地构建或需要本地复现构建问题时使用下方本地构建步骤。CI 失败时先检查运行日志，避免自动重建本地 Docker 环境。第 4 节的本地测试和审计照常执行。
+
+### Windows 本地构建（备选，应用与 HAP）
 
 需要 DevEco Studio（用 `--deveco-home` 或 `DEVECO_HOME` 指向本机安装目录）与 Node 18+。
 
@@ -45,7 +55,7 @@ node scripts/build.mjs --release --clean          # 发布模式，严格检查�
 - 产物：`entry/build/default/outputs/default/entry-default-signed.hap` 与 `entry-default-unsigned.hap`。
 - `build-profile.json5` 首次构建由 `build-profile.example.json5` 生成；不要提交它或任何签名材料。
 
-### WSL / Linux（原生库）
+### WSL / Linux 本地构建（备选，原生库）
 
 全量 ARM64 构建优先使用 `bash scripts/build-all-native-linux.sh -j 4`（独立 Ubuntu 24.04 x86_64，安装系统依赖和第三方软件源，详见 [README](README.md#构建与签名)）。使用当前检出，不自动切分支；首次生成 `native/iec/scripts/env.sh`，已有手写配置需先备份移走。不要与单库构建并发写同一棵树。
 
@@ -117,8 +127,8 @@ hdc shell hilog -x | Select-String -Pattern "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 ### 3.5 其它不可回退点
 
 - `node-pty` 的 `pty.node` 必须链接 tty+exec shim 并用 `--wrap` 接管 `forkpty/openpty/posix_openpt/execvp`，不能用 libc 直连。
-- HAP 构建默认复用 `native/terminal/libghostty-vt/prebuilt/` 下目标 ABI 的静态库和头文件。仅当预编译产物缺失或不可用、终端原生源码、依赖版本或编译参数发生变化时，才运行 `scripts/build-terminal-libghostty-vt-docker.sh` 重建。单纯升版、修改非终端功能或执行 `--clean` 不触发重建。
-  - 重建与自测必须在 WSL 全新隔离 Docker 容器内进行（Zig 0.17.1），不得在 Windows 或 WSL 宿主上直接编译终端依赖。预编译产物不入库。
+- GitHub Actions 按构建计划复用或重建 `libdsh_terminal.so`。本地 HAP 构建默认复用 `native/terminal/libghostty-vt/prebuilt/` 下目标 ABI 的静态库和头文件。仅当预编译产物缺失或不可用、终端原生源码、依赖版本或编译参数发生变化时，才运行 `scripts/build-terminal-libghostty-vt-docker.sh` 重建。单纯升版、修改非终端功能或执行 `--clean` 不触发重建。
+  - 重建与自测必须在 GitHub Actions 的 Linux 运行器或本地 WSL 上的全新隔离 Docker 容器内进行（Zig 0.17.1），不得在 Windows 或 WSL 宿主上直接编译终端依赖。预编译产物不入库。
 - 所有 C++ 产物（`libnode.so`、`pty.node`、`require_builtin.node`）必须用 libc++ 22 头文件 + `_LIBCPP_ABI_NAMESPACE __n1` 编译（SDK 的 `libc++_shared.so` 只导出 `__n1`）。
 - C++ 服务端逻辑保持“纯函数可测”：路由/解析的判据放 `exec_route.cpp`、`path_resolver.cpp`，宿主测试在 `native/iec/tools/*selftest*`。
 - ArkTS 中加新环境变量时放在 `NativeRuntime.buildEnv()`；设备端不存在的绝对路径不要写进二进制。
@@ -173,8 +183,11 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 
 1. `AppScope/app.json5`：`versionName` 与 `versionCode` 同时加一。
 2. `README.md` / `README.en.md` 的版本表。
-3. 提交并合入 main，推送与版本号一致的四段 v 标签，触发[两步 Actions 流程](docs/BUILD.md#github-actions)的 Build HAP。它对比上一公开版，在隔离 Docker 中重建受影响组件，校验正式版 SDK 和 `app.debug=true`。增删或重命名 ARM64 固定库时同步更新 `scripts/ci/native.json`、构建脚本及对应启动器。编译输入或静态依赖在 `scripts/ci/plan.py` 中登记。运行 `python3 tests/hap-actions.py`（Python 3.11+、Git、Info-ZIP）。
-4. Draft Release 在 main 手动运行，填写成功的标签构建 ID。main 预览不能用于发布。若明确需要关闭调试，本地运行 `node scripts/build.mjs --release --clean`，核对 HAP 内 `module.json` 的版本号和 `app.debug=false`。
+3. 增删或重命名 ARM64 固定库时同步更新 `scripts/ci/native.json`、构建脚本及对应启动器。编译输入或静态依赖在 `scripts/ci/plan.py` 中登记。运行 `python3 tests/hap-actions.py`（Python 3.11+、Git、Info-ZIP）。
+4. 将版本提交合入 `main`，为该提交推送与 `versionName` 完全一致的四段 `v<versionName>` 标签，自动触发 Build HAP。版本不匹配时停止构建。
+5. 在 `main` 手动运行 Draft Release，填写标签构建成功后得到的 `run_id`。核对草稿后再公开发布。
+
+若明确需要关闭调试，本地运行 `node scripts/build.mjs --release --clean`，核对 HAP 内 `module.json` 的版本号和 `app.debug=false`。
 
 ### 发布资产（GitHub Release）
 
@@ -185,13 +198,6 @@ hdc shell hilog -x | grep -E "IEC_LOGGER|THREAD_BLOCK|APP_FREEZE"
 - 默认只发布 **arm64** 预编译包。x86_64 模拟器的前置产物和未完成步骤见 `docs/X86_64-BUILD.md`。
 - HAP 每版重建。按本次实际库名与逐文件 SHA-256 决定是否复用原生 ZIP。纯 ArkTS、JS 或插件改动且库未变时，沿用上版 ZIP 和摘要并在发布说明注明。即使 `native/` 没有改动，也要考虑 `scripts/` 下的交叉编译脚本、构建参数、SDK 和工具链。库有变化时按上文更新对应条目。
 - Release 说明里附两个资产的 SHA-256，并注明“未签名、需自行签名安装”。
-
-```bash
-gh release create vX.Y.Z.Z --title "Pocket Harness X.Y.Z.Z" \
-  --notes-file notes.md \
-  PocketHarness-X.Y.Z.Z-arm64-unsigned.hap \
-  pocket-harness-native-arm64-v8a.zip
-```
 
 发布前确认：`git status` 干净、tag 指向版本提交、资产摘要与说明一致。
 
