@@ -55,11 +55,12 @@ class TerminalSession {
   ended: boolean = false;
 
   constructor(command: string, args: string[], cwd: string, env: Record<string, string>,
+    cols: number, rows: number,
     onOutput: (bytes: Uint8Array) => void, onExit: (code: number) => void) {
     this.onOutput = onOutput;
     this.onExit = onExit;
     const handle = execStart({ cmd: command, args: args, cwd: cwd, env: env, envReplace: true,
-      keepStdinOpen: true, pty: true, cols: 80, rows: 24, timeoutMs: 0, maxOutputBytes: 67108864 });
+      keepStdinOpen: true, pty: true, cols: cols, rows: rows, timeoutMs: 0, maxOutputBytes: 67108864 });
     this.id = handle.id;
     this.timer = setInterval(() => this.poll(), this.pollIntervalMs);
   }
@@ -335,17 +336,12 @@ export struct TerminalView {
       this.createScreen();
       hilog.info(0, 'DSH_TERM', 'screen created: %{public}s', this.handle.toString());
       hilog.info(0, 'DSH_TERM', 'start bash');
-      const env: Record<string, string> = {};
-      const baseEnv = runtime.environment;
-      for (const key of Object.keys(baseEnv)) { env[key] = baseEnv[key]; }
-      env['TERM'] = 'xterm-256color';
-      env['COLORTERM'] = 'truecolor';
-      env['SHELL'] = this.root + '/bin/bash';
+      const env = runtime.terminalEnvironment;
       // 终端要落在项目/工作区目录：exec 的 cwd 偶尔会被沙箱改写成根目录，
       // 这里再显式 cd 一次兜底（PWD 也一并设好，避免提示符显示 /）。
       const workspace = this.workspaceCwd !== '' ? this.workspaceCwd : runtime.workspaceDirectory();
       env['PWD'] = workspace;
-      this.session = new TerminalSession(this.root + '/bin/bash', ['-i'], workspace, env,
+      this.session = new TerminalSession(this.root + '/bin/bash', ['-i'], workspace, env, this.cols, this.rows,
         (bytes: Uint8Array) => {
           term.input(this.handle, bytes);
           const reply = term.readOutput(this.handle);

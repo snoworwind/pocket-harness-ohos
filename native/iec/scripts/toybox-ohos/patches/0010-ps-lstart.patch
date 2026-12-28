@@ -1,0 +1,16 @@
+--- a/toys/posix/ps.c
++++ b/toys/posix/ps.c
+@@ -391,2 +391,3 @@
+   // Misc (special cases)
++  {"LSTART", "Long start time (weekday month day hh:mm:ss year)", 24, SLOT_starttime},
+   {"STIME", "Start time (ISO 8601)", 5, SLOT_starttime},
+@@ -625,3 +626,8 @@
+     *s = 0;
+-  } else if (which==PS_STIME) {
++  } else if (which==PS_STIME || which==PS_LSTART) {
+     time_t t = time(0)-slot[SLOT_uptime]+slot[SLOT_starttime]/TT.ticks;
++
++    if (which==PS_LSTART) {
++      strftime(out, 260, "%a %b %e %T %Y", localtime(&t));
++      return out;
++    }

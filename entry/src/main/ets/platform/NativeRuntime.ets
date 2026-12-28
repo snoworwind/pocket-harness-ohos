@@ -191,10 +191,8 @@ export class NativeRuntime {
   // 终端页复用同一个运行时实例：ensure() 已经做过 probeCaps/startIecServer，
   // 再 new 一个实例会在 UI 线程重复探测，造成输入阻塞。
   get rootDir(): string { return this.root; }
-  get environment(): Record<string, string> {
-    const copy: Record<string, string> = {};
-    for (const key of Object.keys(this.env)) { copy[key] = this.env[key]; }
-    return copy;
+  get terminalEnvironment(): Record<string, string> {
+    return this.buildEnv(true);
   }
   // 当前是否在整棵解包/重装运行时：启动页据此决定要不要提示「首次启动」。
   get isInstalling(): boolean { return this.installing; }
@@ -564,7 +562,7 @@ export class NativeRuntime {
     fs.rmdirSync(path);
   }
   // ArkTS 只允许对象字面量对应已声明的接口或类，因此环境变量在这里整体构造。
-  private buildEnv(): Record<string, string> {
+  private buildEnv(terminal: boolean = false): Record<string, string> {
     // HOME/TMPDIR 放在运行时目录外面：运行时目录换摘要后会整棵删除，
     // 而引擎（尤其是侧栏终端）会把工作目录持久化到会话里，一旦指向被删的
     // runtime-*/home，下次就报 "working-directory: directory does not exist"。
@@ -616,6 +614,14 @@ export class NativeRuntime {
         (this.hasWasm ? ' --require ' + this.root + '/harmony/wasm-node.cjs' : '')
     };
 
+    if (terminal) {
+      // 沙箱没有 /etc/termcap。Readline 缺少 up 时强制横向重绘，彩色提示符会留下旧字符。
+      // co/li 仅作兜底，真实行列数由 PTY 的 TIOCGWINSZ 和后续 resize 提供。
+      env['TERM'] = 'xterm-256color';
+      env['COLORTERM'] = 'truecolor';
+      env['TERMCAP'] = 'xterm-256color|xterm:am:bs:km:mi:co#80:li#24:cr=^M:do=^J:' +
+        'nd=\\E[C:le=^H:up=\\E[A:ce=\\E[K:cl=\\E[H\\E[2J:cm=\\E[%i%d;%dH:';
+    }
     return env;
   }
   // 鸿蒙适配插件的开关镜像文件（Host 插件写，应用读）。缺省视为关闭：
