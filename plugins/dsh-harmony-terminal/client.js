@@ -1087,7 +1087,7 @@ window.__ModuleLoader__.load({
           });
         }, 'harmony-terminal.body');
 
-        ctx.inject(['remote', 'remoteAccess', 'remote.pluginManager', 'remote.terminal'], watchTerminalBundle);
+        ctx.inject(['remote', 'remoteAccess', 'remote:pluginManager', 'remote:terminal'], watchTerminalBundle);
 
         ctx.effect(function () {
           return ctx.sidebarRightTabs.register({

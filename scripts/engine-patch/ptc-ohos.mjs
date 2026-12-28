@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 为 @deepseek-ai/dsh-ptc-runtime-node 保留鸿蒙 IEC 运行时环境变量，
-// 避免 PTC / workflow 子 Node 进程因缺少 IEC_* 套接字或 IEC_NODE_JITLESS 而启动失败。
+// 避免 PTC 子 Node 进程因缺少 IEC_* 套接字或 IEC_NODE_JITLESS 而启动失败。
 //
 //   node scripts/engine-patch/ptc-ohos.mjs <dsh-ptc-runtime-node/lib/index.js>
 import { readFileSync, writeFileSync } from 'node:fs';

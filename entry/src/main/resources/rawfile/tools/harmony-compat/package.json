@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-harmony-compat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "HarmonyOS adaptation settings for DeepSeek Harness: General-settings switches for background keep-alive and system bars, mirrored to $DSH_HOME/harmony-native.json",
   "type": "module",
   "main": "lib/index.js",
@@ -30,7 +30,7 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0"
+    "@deepseek-ai/cordis": "~4.3.0"
   },
   "files": [
     "lib/index.js",

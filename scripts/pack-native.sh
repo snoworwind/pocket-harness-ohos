@@ -35,7 +35,7 @@ if [[ ${1:-} == --incremental ]]; then  # CI selection
   selection=${2:?missing component list}  # CI selection
   [[ $LIB_ARCH == arm64-v8a && -f /work/base/base.json ]] || exit 1  # CI selection
 fi  # CI selection
-ENGINE_VERSION="0.3.0-rc.5"
+ENGINE_VERSION="0.4.0-rc.1"
 source "$PROJECT/scripts/engine-versions.sh"
 source "$PROJECT/native/iec/scripts/lib/node-version.sh"
 

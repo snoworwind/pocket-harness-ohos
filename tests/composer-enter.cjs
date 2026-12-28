@@ -141,10 +141,23 @@ test('shipped composer delegates Enter to Lexical until the General switch is en
   assert.equal(onEnter(event) || insert(event), true);
   assert.equal(breaks, 1);
   const onPrimary = section('const onPrimary=()=>{if(primaryStops)', ';const claimActive=');
-  vm.runInNewContext(onPrimary + ';onPrimary()', {
-    primaryStops: false, primaryRetries: false, empty: false, disabled: false,
+  const click = overrides => vm.runInNewContext(onPrimary + ';onPrimary()', {
+    primaryStops: false, primaryResumesQueue: false, primaryRetries: false, empty: false, disabled: false,
     machineBusy: false, uploadsPending: false, primarySubmitMode: 'queue',
-    keyboard: { submit: (mode, origin) => submitted.push([mode, origin]) }
+    keyboard: { submit: (mode, origin) => submitted.push([mode, origin]) },
+    ...overrides
   });
+  click();
   assert.deepEqual(submitted[2], ['queue', 'click']);
+
+  // A stopped queue changes the same button to Resume, even with an empty draft.
+  const transitions = [];
+  click({
+    primaryResumesQueue: true, resumingQueue: false, empty: true,
+    setResumingQueue: value => transitions.push(value),
+    resumeQueue: async () => { transitions.push('resume'); }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(transitions, [true, 'resume', false]);
+  assert.equal(submitted.length, 3);
 });

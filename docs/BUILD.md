@@ -6,7 +6,7 @@
 
 **从源码一键构建 ARM64**：在独立的 Ubuntu 24.04 x86_64 容器或虚拟机中，进入本仓库的 Linux 工作副本（建议 `/build/pocket-harness-ohos`，使用 LF、路径不含空格）。[构建脚本](../scripts/build-all-native-linux.sh) 会使用 root 或 sudo 安装系统依赖、添加 LLVM 和 NodeSource 等软件源、下载 SDK 和工具链，并写入本地 IEC 配置。建议预留 150 GiB 磁盘、16 GiB 内存和额外交换空间。不要直接在存放签名材料的工作副本中运行。
 
-**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.0。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.3.0-rc.5 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
+**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.0。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.4.0-rc.1 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
 
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
@@ -61,7 +61,7 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 ### GitHub Actions
 
-1. 在 `AppScope/app.json5` 同时提升 `versionName`、`versionCode`，更新版本表并将版本提交合入 `main`。为该提交推送 `v<versionName>` 标签，例如 `v0.2.3.6`。标签必须与源码的四段版本完全一致，两个版本字段都要高于上一公开正式版。校验失败会停止构建，CI 不回写版本。
+1. 在 `AppScope/app.json5` 同时提升 `versionName`、`versionCode`，更新版本表并将版本提交合入 `main`。为该提交推送 `v<versionName>` 标签，例如 `v0.3.0.0`。标签必须与源码的四段版本完全一致，两个版本字段都要高于上一公开正式版。校验失败会停止构建，CI 不回写版本。
 2. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) 在推送版本标签时启动。普通 `main` 推送只运行常规检查。也可以在 Actions 上手动构建标签，或在 `main` 做无发布权限的预览。摘要列出重建组件、实际变化的库和运行时归档。Artifacts 保留 7 天，包含 **未签名 ARM64 Debug HAP**、对应原生 ZIP 和 `build.json`。
 3. 在 `main` 手动运行 [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml)，填入标签构建的 `run_id`。`changes` 可填 Markdown，留空使用上一公开版后的提交标题。发布步骤验证标签仍指向原提交、提交属于 `main` 历史、基线未变化、两个附件及其摘要匹配。已有草稿或公开版时停止。手动审核并公开草稿。
 

@@ -60,7 +60,21 @@ test('可擦除 TypeScript 语法被等长替换为空格并可被 JS 引擎直�
   assert.equal(value, 44);
 });
 
-test('兼容 dsh-ptc-runtime-node 的 STRIP_PREFIX + program + STRIP_SUFFIX 切片协议', { skip: SKIP_REASON }, () => {
+test('PTC scoped-repl 直接擦除包含顶层 await 的程序并保留 inspect 输出', { skip: SKIP_REASON }, async () => {
+  const program = [
+    'const result: number = await Promise.resolve(42);',
+    'inspect({ total: result as number });',
+  ].join('\n');
+  const stripped = runStrip(program, ['--jitless']);
+  assert.deepEqual(stripped.split('\n').map(line => line.length), program.split('\n').map(line => line.length));
+  const output = [];
+  await vm.runInNewContext(`(async () => {\n${stripped}\n})()`, {
+    inspect: value => output.push({ ...value })
+  });
+  assert.deepEqual(output, [{ total: 42 }]);
+});
+
+test('兼容旧版 PTC 的 STRIP_PREFIX + program + STRIP_SUFFIX 切片协议', { skip: SKIP_REASON }, () => {
   const STRIP_PREFIX = 'async function __dsh_program__() {\n';
   const STRIP_SUFFIX = '\n}';
   const program = 'const total: number = 10 + 20;\nreturn { total: total as number };';

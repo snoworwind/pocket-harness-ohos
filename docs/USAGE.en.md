@@ -6,6 +6,8 @@ This project packages the **official DeepSeek Harness** as a HarmonyOS app. The 
 
 Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.1, CPython 3.12.16, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](SOURCES.md))
 
+**Upgrading from an earlier version?** Check the auxiliary models for titles, timeline reports and translation. Automatic selection in DSH 0.4.0-rc.1 may change which provider receives content and how much requests cost. See the [migration notes in Chinese](DSH-0.4.0-rc.1-UPGRADE.md) for custom plugins and presets.
+
 ## Features
 
 - **Official Web GUI**: agent loop, tool calls, approvals, sessions and workspaces run on the upstream engine, with port reuse and client state restoration across launches.

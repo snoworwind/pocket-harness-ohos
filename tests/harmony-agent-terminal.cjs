@@ -119,7 +119,7 @@ async function harness(enabled = true) {
     setInterval() {}, clearInterval() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
     __ModuleLoader__: { load(module) {
       module.factory(req).apply({
-        remote, effect: fn => fn(), inject(deps, fn) { assert.ok(deps.includes('remote.terminal')); fn(this); },
+        remote, effect: fn => fn(), inject(deps, fn) { assert.ok(deps.includes('remote:pluginManager') && deps.includes('remote:terminal')); fn(this); },
         remoteAccess: { whenAccess(action, fn) {
           assert.equal(action, 'pluginManager/listBundles');
           revoke = fn();

@@ -6,7 +6,7 @@
 
 Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../scripts/build-all-native-linux.sh) from a Linux checkout with LF line endings and no spaces in the path, such as `/build/pocket-harness-ohos`. It uses root or sudo to install packages, add LLVM and NodeSource repositories, download the SDK and toolchains, and configure IEC. Budget 150 GiB of disk, 16 GiB of memory and additional swap. Keep signing materials out of this checkout.
 
-**Host Node for the engine.** Preinstall Node 26.15.0 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.3.0-rc.5 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
+**Host Node for the engine.** Preinstall Node 26.15.0 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.4.0-rc.1 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
 
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
@@ -62,7 +62,7 @@ The [x86_64 emulator notes](X86_64-BUILD.md) require an existing build tree and 
 
 ### GitHub Actions
 
-1. Increase both `versionName` and `versionCode` in `AppScope/app.json5`, update the version tables and merge the release commit into `main`. Push a tag such as `v0.2.3.6` pointing at that commit. The four-part version must match the tag exactly and both version fields must exceed the last stable release. CI never edits the version.
+1. Increase both `versionName` and `versionCode` in `AppScope/app.json5`, update the version tables and merge the release commit into `main`. Push a tag such as `v0.3.0.0` pointing at that commit. The four-part version must match the tag exactly and both version fields must exceed the last stable release. CI never edits the version.
 2. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) runs on version tag pushes. Ordinary pushes to `main` run the regular checks. Manual runs support tags and a preview on `main` that cannot be released. The summary lists selected components and actual changes. Artifacts contain the **unsigned ARM64 Debug HAP**, matching native ZIP and `build.json` for seven days.
 3. Manually run [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml) on `main` with the successful tag build's `run_id`. Optional Markdown in `changes` replaces the default list of commit subjects since the last published release. The tag must still point at the same commit in the history of `main`. An existing draft or release, a changed baseline or mismatched digests stop the workflow. Review and publish manually.
 

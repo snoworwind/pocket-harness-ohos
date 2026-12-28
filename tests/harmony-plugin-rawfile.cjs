@@ -43,6 +43,13 @@ test('rawfile harmony-compat matches the plugin sources byte for byte', () => {
   }
 });
 
+test('harmony-compat targets the Cordis minor series locked for DSH', () => {
+  const { packages } = require('../scripts/engine-install-lock.json');
+  const { peerDependencies } = require('../entry/src/main/resources/rawfile/tools/harmony-compat/package.json');
+  const [major, minor] = packages['node_modules/@deepseek-ai/cordis'].version.split('.');
+  assert.equal(peerDependencies['@deepseek-ai/cordis'], `~${major}.${minor}.0`);
+});
+
 test('shipped plugin still exposes the system bars switch', () => {
   const host = readFileSync(join(shipped, 'lib/index.js'), 'utf8');
   const client = readFileSync(join(shipped, 'lib/client.js'), 'utf8');

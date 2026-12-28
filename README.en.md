@@ -20,7 +20,7 @@ Run the official DeepSeek Harness web interface on HarmonyOS. The app includes a
 
 | Version | Minimum / target API | Engine |
 | --- | --- | --- |
-| `0.2.3.6` (versionCode 31) | HarmonyOS 5.1.0 (API 18) / API 24 | `@deepseek-ai/dsh` 0.3.0-rc.5 |
+| `0.3.0.0` (versionCode 32) | HarmonyOS 5.1.0 (API 18) / API 24 | `@deepseek-ai/dsh` 0.4.0-rc.1 |
 
 ## Building & Signing
 

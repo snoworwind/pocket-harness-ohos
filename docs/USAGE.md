@@ -6,6 +6,8 @@
 
 主要运行时: Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.1、CPython 3.12.16、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](SOURCES.md)）
 
+**从旧版本升级**时，请检查标题、时间线和翻译使用的辅助模型。DSH 0.4.0-rc.1 的自动选择可能改变接收内容的提供方和费用。使用自定义插件或预设时，另见[升级说明](DSH-0.4.0-rc.1-UPGRADE.md)。
+
 ## 核心功能
 
 - **官方 Web GUI**：Agent Loop、工具调用、审批、会话与工作区全部走官方引擎，端口跨启动复用并恢复客户端状态。

@@ -47,10 +47,9 @@
  *
  * Node 26 implements `stripTypeScriptTypes` via WASM (amaro), which throws
  * `ERR_WEBASSEMBLY_NOT_SUPPORTED` when WebAssembly is unavailable. DSH's
- * `workflow` / PTC runtime (`dsh-ptc-runtime-node`) calls `stripTypeScriptTypes`
- * on every program body and slices the result by character offset, so this
- * fallback preserves exact string length and newlines by replacing erased
- * TypeScript syntax with spaces.
+ * scoped-repl PTC runtime (`dsh-ptc-runtime-node`) calls `stripTypeScriptTypes`
+ * directly on REPL statements, including top-level await. Replace erased
+ * syntax with spaces to keep source offsets and line numbers stable.
  */
 (function installStripTypeScriptPolyfill() {
   const force = process.env.DSH_FORCE_STRIP_TS_POLYFILL === '1';
