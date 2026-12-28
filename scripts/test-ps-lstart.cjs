@@ -16,6 +16,7 @@ const stamp = ps('lstart=');
 assert.match(stamp, /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/);
 // Kernel uptime and the start tick count are independently rounded to seconds.
 assert.ok(Math.abs(Date.parse(stamp) - started) < 3000, stamp);
+assert.match(ps('etime='), /^00:0\d$/);
 assert.match(ps('LSTART'), /^LSTART\s*\n/);
 assert.match(ps('stime='), /^\d\d:\d\d(?::\d\d)?$/);
 assert.equal(ps('pid='), String(process.pid));

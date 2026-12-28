@@ -27,10 +27,13 @@
 
 在独立 PTY 中观察到 Bash Readline 即使设置了 `horizontal-scroll-mode off` 仍返回横向滚动、回车和退格重绘序列。应用设置了 `TERM=xterm-256color`，设备缺少 `/etc/termcap`。仅在测试子进程启动前提供包含光标上移、清行等能力的 `TERMCAP`，同一彩色提示符下恢复正常折行，移除后再次复现。五种提示符各对照两次，十组 Shell 历史均保留完整测试文本。临时配置未写入用户启动文件或 HAP。
 
-### 同版本修复回归（宿主已验证，新 HAP 待验收）
+### 同版本修复回归（`5128dfc` 真机复测）
 
 - 只给原生交互终端设置内联 termcap。启动时将当前屏幕行列传给 PTY，后续继续使用 resize。宿主测试覆盖光标上移、清行、自动折行以及非交互环境隔离。
 - 真机上的 WorkBuddy 插件使用 `ps -o lstart= -p PID` 识别进程，防止 PID 复用。Toybox 补丁沿用 STIME 的进程启动时刻，增加 24 字符长日期和无标题输出。WSL 用固定提交与全套项目补丁编译宿主 Toybox，运行 `node scripts/test-ps-lstart.cjs /path/to/toybox` 验证时间偏差、日期解析、列标题和原有 STIME、PID 字段。设备可直接运行该脚本，无需传入路径。
+
+- [Build HAP 52255958946](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52255958946) 在 CI 重编 Toybox。本地调试签名后同版本覆盖安装，原始彩色提示符下 46 列长行正常折行，未再出现尾部残影。Web 在 9,105 ms 就绪，IEC 调用了 ps，新增日志没有字段告警。
+- **启动时间数值未通过**。手机上新进程的 LSTART 在未来，ETIME 为负。实测 `/proc/self/stat` 第 22 字段除以每秒 tick 数后与 CLOCK_BOOTTIME 相符，和 CLOCK_MONOTONIC 相差约 504,256 秒。后续补丁优先用包含休眠时间的 CLOCK_BOOTTIME，宿主 LSTART 与 ETIME 回归通过，待下一次 CI 构建后真机复验。
 
 ## 2026-12-25 · 0.2.3.6 侧栏原生终端多标签与会话隔离
 

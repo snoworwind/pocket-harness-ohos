@@ -14,3 +14,16 @@
 +      strftime(out, 260, "%a %b %e %T %Y", localtime(&t));
 +      return out;
 +    }
+@@ -829,3 +835,12 @@
+   sysinfo(&si);
+   slot[SLOT_uptime] = si.uptime;
++#ifdef CLOCK_BOOTTIME
++  // OHOS sysinfo uptime omits suspend, but /proc/PID/stat field 22 includes
++  // it. Use the same clock and round up like Linux sysinfo for fresh PIDs.
++  {
++    struct timespec boot;
++    if (!clock_gettime(CLOCK_BOOTTIME, &boot))
++      slot[SLOT_uptime] = boot.tv_sec + !!boot.tv_nsec;
++  }
++#endif
+   slot[SLOT_totalram] = si.totalram;
