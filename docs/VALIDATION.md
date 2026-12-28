@@ -6,7 +6,7 @@
 
 ## 2026-12-28 · 0.3.0.0（32）升级至 DSH 0.4.0-rc.1
 
-**引擎与宿主回归、HAP 构建、真机覆盖安装和两次启动已通过。** 真机发现长行回显异常和一条进程查询告警，详见下方记录。组件版本和用户配置迁移见[升级方案](DSH-0.4.0-rc.1-UPGRADE.md)。
+**引擎与宿主回归、HAP 构建、真机覆盖安装和两次启动已通过。** 真机发现的长行残影和进程时间查询问题已在 `b6c29b3` 修复并复验。组件版本和用户配置迁移见[升级方案](DSH-0.4.0-rc.1-UPGRADE.md)。
 
 - WSL 使用 Node 26.15.0，重新安装并离线复现 npm 安装锁。SDK / Web 配置分别为 132 / 347 项。生成的裁剪清单包含 643 个顶层包、14,582 个文件。CI 清单检查通过，完整和裁剪引擎在 `--jitless` 下的两份配置分别一致。
 - 在临时副本单独运行引擎打包阶段。归档逐文件校验通过，Office 和原生插件复用检查覆盖 2,827 个条目。70 个命令保持不变。本地六份归档同步得到 `0.4.0-rc.1-a8999668363d`。资产审计检查 268 项，未发现问题。源码与 Git 历史敏感信息扫描通过。
@@ -33,7 +33,13 @@
 - 真机上的 WorkBuddy 插件使用 `ps -o lstart= -p PID` 识别进程，防止 PID 复用。Toybox 补丁沿用 STIME 的进程启动时刻，增加 24 字符长日期和无标题输出。WSL 用固定提交与全套项目补丁编译宿主 Toybox，运行 `node scripts/test-ps-lstart.cjs /path/to/toybox` 验证时间偏差、日期解析、列标题和原有 STIME、PID 字段。设备可直接运行该脚本，无需传入路径。
 
 - [Build HAP 52255958946](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52255958946) 在 CI 重编 Toybox。本地调试签名后同版本覆盖安装，原始彩色提示符下 46 列长行正常折行，未再出现尾部残影。Web 在 9,105 ms 就绪，IEC 调用了 ps，新增日志没有字段告警。
-- **启动时间数值未通过**。手机上新进程的 LSTART 在未来，ETIME 为负。实测 `/proc/self/stat` 第 22 字段除以每秒 tick 数后与 CLOCK_BOOTTIME 相符，和 CLOCK_MONOTONIC 相差约 504,256 秒。后续补丁优先用包含休眠时间的 CLOCK_BOOTTIME，宿主 LSTART 与 ETIME 回归通过，待下一次 CI 构建后真机复验。
+- **首次修复的启动时间数值未通过**。手机上新进程的 LSTART 在未来，ETIME 为负。实测 `/proc/self/stat` 第 22 字段除以每秒 tick 数后与 CLOCK_BOOTTIME 相符，和 CLOCK_MONOTONIC 相差约 504,256 秒。
+
+### 同版本最终回归（`b6c29b3` 真机通过）
+
+- 改用包含休眠时间的 CLOCK_BOOTTIME，读取失败时回退到 sysinfo。WSL 在隔离副本模拟上述时钟差，旧逻辑复现未来日期和负时长，修复后与系统 ps 输出一致。490 项宿主测试、78 项 Actions 回归、IEC、fetch 与重定向测试全部通过。
+- [Build HAP 52258057788](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52258057788) 在 CI 应用 `0010-ps-lstart.patch` 并重新链接 Toybox。核对构建记录和产物摘要，HAP 与配套原生 ZIP 的 Toybox 共 22 个分配内存的 ELF 节逐项一致。SDK 本地调试签名与验签通过，404 个原始文件内容不变。
+- 同版本覆盖安装后 Web 在 8,569 ms 就绪，IEC 启动期间调用了 ps，新增日志无字段告警。真机两次执行 `scripts/test-ps-lstart.cjs` 均通过。组合查询中，新进程的 LSTART 与当前时间相差 2 秒，ETIME 为 `00:01`。多次用原有彩色提示符输入长行均正常折行，未再出现尾部重复。
 
 ## 2026-12-25 · 0.2.3.6 侧栏原生终端多标签与会话隔离
 
