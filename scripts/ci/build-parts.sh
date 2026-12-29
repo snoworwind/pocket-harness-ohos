@@ -11,7 +11,7 @@ has() { [[ " $steps " == *" $1 "* ]]; }
 any() { for name in "$@"; do if has "$name"; then return 0; fi; done; return 1; }
 
 python3 scripts/ci/hap.py stage
-mkdir -p "$NATIVE_ROOT" "$har/libs/arm64-v8a"
+mkdir -p "$NATIVE_ROOT" "$NATIVE_ROOT/downloads" "$har/libs/arm64-v8a"
 if [[ -n $steps ]]; then
   # Reuse the tested provisioning and component functions of the full build.
   source scripts/build-all-native-linux.sh

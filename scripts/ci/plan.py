@@ -247,6 +247,10 @@ def fragments(path, data, registered):
         data = data.replace(b"curl -fL --retry 3 --retry-all-errors --connect-timeout",
                             b"curl -fL --retry 3 --connect-timeout")
     if path == "scripts/ci/build-parts.sh":
+        # Creating the empty downloads staging dir fixes incremental Go bootstrap
+        # without changing any compiled output.
+        data = data.replace(b'mkdir -p "$NATIVE_ROOT" "$NATIVE_ROOT/downloads" "$har/libs/arm64-v8a"',
+                            b'mkdir -p "$NATIVE_ROOT" "$har/libs/arm64-v8a"')
         # Only the two engine-specific checks are scoped to DSH. All other
         # changes to this shared recipe still invalidate every builder.
         checks = re.compile(rb"^    python3 scripts/ci/engine\.py (?:check|prepare) [^\n]*\n", re.M)
