@@ -1,0 +1,46 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -51,2 +51,3 @@
+ [dependencies]
++pcre2-sys = { version = "0.2.9", optional = true }
+ anyhow = "1.0.75"
+@@ -70,3 +71,3 @@
+ [features]
+-pcre2 = ["grep/pcre2"]
++pcre2 = ["grep/pcre2", "dep:pcre2-sys"]
+
+--- a/crates/core/flags/doc/version.rs
++++ b/crates/core/flags/doc/version.rs
+@@ -59,4 +59,4 @@
+
+-        let (major, minor) = pcre2::version();
+-        write!(out, "PCRE2 {}.{} is available", major, minor).unwrap();
++        let version = linked_pcre2_version().unwrap_or_else(|| "unknown".into());
++        write!(out, "PCRE2 {version} is available").unwrap();
+         if cfg!(target_pointer_width = "64") && pcre2::is_jit_available() {
+@@ -77,2 +77,25 @@
+
++// The generated Rust constants describe the bundled headers. OHOS links
++// its own PCRE2, so ask the same library that compiles -P patterns.
++#[cfg(feature = "pcre2")]
++fn linked_pcre2_version() -> Option<String> {
++    use pcre2_sys::{pcre2_config_8, PCRE2_CONFIG_VERSION};
++
++    // SAFETY: a null destination requests the size in bytes including NUL.
++    let size = unsafe { pcre2_config_8(PCRE2_CONFIG_VERSION, std::ptr::null_mut()) };
++    if size <= 0 {
++        return None;
++    }
++    let mut buf = vec![0u8; size as usize];
++    // SAFETY: the linked library's version is immutable and buf has the
++    // exact size returned by the preceding query.
++    let written = unsafe { pcre2_config_8(PCRE2_CONFIG_VERSION, buf.as_mut_ptr().cast()) };
++    if written != size {
++        return None;
++    }
++    // Drop the release date, preserving ripgrep's version output format.
++    let text = std::ffi::CStr::from_bytes_with_nul(&buf).ok()?.to_str().ok()?;
++    text.split_ascii_whitespace().next().map(str::to_owned)
++}
++
+ /// Returns the relevant SIMD features supported by the CPU at runtime.

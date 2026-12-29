@@ -13,8 +13,8 @@ OHOS_TARGET="${OHOS_TARGET:-aarch64-linux-ohos}"
 LIB_ARCH="${LIB_ARCH:-arm64-v8a}"
 RUST_HOME_ROOT="${RUST_HOME_ROOT:-$NATIVE_ROOT}"
 # -P/--pcre2 is a build feature: without it `rg -P` answers "PCRE2 is not
-# available in this build". The pcre2 crate builds its C library from the
-# vendored source, so the cross compiler has to be named for the Rust target.
+# available in this build". Both version flags must query the linked library.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PCRE2="${PCRE2:-0}"
 SRC="${SRC:-/var/tmp/ripgrep-build/src}"
 BUILD="${BUILD:-/var/tmp/ripgrep-build/build}"
@@ -134,6 +134,7 @@ export RUSTFLAGS="-C link-arg=--target=$OHOS_TARGET -C link-arg=--sysroot=$NATIV
 
 CARGO_FEATURES=()
 if [ "$PCRE2" = 1 ]; then
+	sed 's/\r$//' "$SCRIPT_DIR/pcre2-version.patch" | patch --batch --fuzz=0 -p1
 	# Use the static PCRE2 the tree already builds for git (scripts/optional/
 	# build_pcre2.sh, JIT off). The bundled copy pcre2-sys would compile enables
 	# sljit JIT for this target and then fails to link on musl (`__clear_cache`);
