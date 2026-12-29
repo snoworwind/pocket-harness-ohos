@@ -111,7 +111,11 @@ LibreOffice 库随安装目录动态收集，重建后若库名集合与初始�
 
 ### 本地构建与签名
 
-**已有发行版**：跳过编译。用 DevEco Studio 的签名工具为未签名 HAP 签名，使用包名 `com.snoworwind.phoh` 对应的调试证书及包含目标设备 UDID 的调试 Profile。连接设备后运行 `hdc install -r "entry-default-signed.hap"`，将文件名替换为已签名 HAP 的实际路径。
+**安装已有发行版**
+
+1. 对照发布说明核对未签名 HAP 的 SHA-256。直接用 DevEco Studio 签名工具处理该文件，无需重新编译。
+2. 签名前确认调试 Profile 的包名是 `com.snoworwind.phoh`，包含目标设备 UDID，且与所选调试证书匹配。覆盖安装还要核对上一版的签名身份。误选 `dev.snoworwind.phoh` 的 Profile 时，本地验签可能通过，手机安装仍会报 `9568329`。
+3. 用实际签名包路径运行 `hdc install -r "entry-default-signed.hap"`。安装后用 `hdc shell bm dump -n com.snoworwind.phoh` 核对 `versionName` 和 `versionCode`。若安装验签失败，先检查 Profile 和证书再重试，卸载应用可能丢失数据。
 
 **终端准备**　新检出不含 `native/terminal/libghostty-vt/prebuilt/`。可从匹配的构建同步整个目录，包括头文件和静态库。仅在产物缺失、不可用，或终端原生源码、依赖版本、编译参数变化时重建。确认 WSL 内可访问 Docker，Linux 版 OHOS SDK 下的 `$OHOS_SDK/native/llvm/bin/clang++` 可执行。SDK 默认路径为 `/build/ohos/sdk`。在 WSL 的仓库根目录运行以下脚本，由全新 Docker 容器完成编译和自测。
 

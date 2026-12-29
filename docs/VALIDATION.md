@@ -2,15 +2,50 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+<a id="v0301"></a>
+
 ## 2026-12-29 · 0.3.0.1（33）运行时依赖升级
 
-**宿主已验证，鸿蒙真机未验收。** DSH 保持 0.4.0-rc.1。随包运行时版本以 Build HAP 根据实际归档生成的 `build.json` 为准。
+**宿主回归和 ARM64 真机冒烟测试通过。** [v0.3.0.1](https://github.com/snoworwind/pocket-harness-ohos/releases/tag/v0.3.0.1) 对应提交 `77addf47`。[Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52450651093) 的 `build.json` 记录运行时为 `0.4.0-rc.1-2ffda61bf13e`。发布后的[二进制审计](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52497718473)和 [SBOM 与漏洞扫描](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52497718554)工作流均执行成功。
+
+### 真机验证范围
+
+发布页未签名 HAP 与本地签名输入的 SHA-256 一致。调试签名后逐项比对，404 个原始文件内容一致，仅新增 `.pages.info`。从 0.3.0.0 覆盖安装后，系统报告 0.3.0.1（33）。设备权限限制了对已安装 HAP 的直接哈希校验。
+
+| 项目 | 真机结果 |
+| --- | --- |
+| 启动与终端 | Web 首页载入，原生终端能执行命令。检查期间应用日志中未见 `THREAD_BLOCK` 或 `APP_FREEZE`。 |
+| 命令版本 | Node.js 26.15.1、Git 2.98.0、OpenSSH 10.7p2、Python 3.12.16。 |
+| Python 扩展 | 成功导入 regex 2026.12.31、pypdf 7.4.2、Pillow 13.0.0 和 bz2。Pillow 成功创建 RGB 图像。 |
+| LibreOffice Kit 0.3.0 | 通过随包 CLI 将无图表 DOCX、XLSX、PPTX 分别转为单页 PDF。用 pypdf 提取文字，核对了 DOCX 的中英文和数字、表格与幻灯片的文字和数字。 |
+| 渲染 | DOCX 及其导出的 PDF 均渲染出 816 × 1056 PNG，像素检查确认两张图片都有非白色内容。 |
+
+**本轮真机未验收** 在线聊天、SSH 远程连接、Git 网络操作及复杂图表。[原生图表限制](#office-charts)仍适用。
+
+<a id="pcre2-version"></a>
+
+### 复核 PCRE2 运行版本
+
+`rg --pcre2-version` 显示 10.43。ripgrep 14.1.1 通过 [pcre2 0.2.9](https://docs.rs/crate/pcre2/0.2.9/source/src/ffi.rs) 读取 [pcre2-sys 预生成绑定](https://docs.rs/crate/pcre2-sys/0.2.9/source/src/bindings.rs)中的版本常量。可用 PCRE2 自身的条件表达式检查执行匹配的引擎，详见 [Issue #78](https://github.com/snoworwind/pocket-harness-ohos/issues/78)。
+
+```sh
+for tool in rg grep; do
+  for v in =10.43 =10.50 ">=10.50" ">=10.51"; do
+    printf "%s %s " "$tool" "$v"
+    printf "YES\nNO\n" | "$tool" -P "(?(VERSION${v})YES|NO)"
+  done
+done
+```
+
+真机上 `rg -P` 和 `grep -P` 均依次输出 `NO`、`YES`、`YES`、`NO`，确认两者实际使用 **PCRE2 10.50**。
+
+### 宿主与交叉编译验证
 
 - OpenSSH Portable 10.7p1 已核对源码摘要和签名，鸿蒙补丁以 `--fuzz=0` 应用成功。按[上游说明](https://www.openssh.org/txt/release-10.7)，客户端自报 10.7p2。Ubuntu 隔离容器通过密钥代理、权限、复用套接字和后台进程回归，新增命令行通配符、多跳跳板机、`%C` / `%j` 及 `KnownHostsCommand` 失败测试。
 - Git 2.98.0 与 PCRE2 10.50 在 Linux 验证了静态 PCRE2、禁用 Rust、Git 和 HTTP 助手重链接、入口重命名、`git grep -P` 和远程助手能力查询。libarchive 3.8.12 通过 gzip、bzip2、xz、zstd 归档往返及 zip、cpio 测试。
 - Node 26.15.1 源码上的五个启用补丁均以 `--fuzz=0` 应用成功。WSL 的 `--jitless` SDK / Web 配置为 132 / 347 项。用安装锁还原后仅保留一份 LibreOffice Kit 0.3.0，裁剪清单与仓库一致。npm 11.21.3、pnpm 10.34.9 的 tar、glob、minimatch 补丁通过加载测试，npm 本地打包和离线安装成功。
-- Linux x64 使用官方 Office worker 完成 ODT 转单页 PDF，ODT 和 PDF 均渲染出 1224 × 1584 PNG。在测试副本中模拟 IEC 目录，确认 Office 文件路径和 PDF 标准输入模式均可用。仍需用鸿蒙随包 worker 复测，[原生图表限制](#office-charts)仍保留。
-- Python 3.14 宿主通过 regex 2026.12.31 内建模块导入与中文匹配、pypdf 7.4.2 中文元数据读写、Pillow JPEG 编解码，libjpeg-turbo 3.2.2 的 212 项上游测试通过。设备端 Python 3.12 待复测。
+- Linux x64 使用官方 Office worker 完成 ODT 转单页 PDF，ODT 和 PDF 均渲染出 1224 × 1584 PNG。在测试副本中模拟 IEC 目录，确认 Office 文件路径和 PDF 标准输入模式均可用。
+- Python 3.14 宿主通过 regex 2026.12.31 内建模块导入与中文匹配、pypdf 7.4.2 中文元数据读写、Pillow JPEG 编解码，libjpeg-turbo 3.2.2 的 212 项上游测试通过。
 - QEMU 的静态依赖 GLib 2.90.3、PCRE2 10.50、libffi 3.4.6 与 proxy-libintl 0.5 在 Ubuntu 24.04 隔离容器中使用 Clang 18、OHOS sysroot 和运行库编译，包含 GLib、GModule 头文件的正则示例通过 ARM64 试链接。
 - WSL 通过 IEC 宿主回归、80 项 Actions 回归、fetch 补丁与重定向测试（含 HTTPS 降级端到端用例）。核心测试 476 项通过、14 项跳过。Windows 缺少符号链接权限的浏览器上传用例已在 WSL 通过。含 zstd 的本地资产审计在 WSL 执行，未发现问题。
 

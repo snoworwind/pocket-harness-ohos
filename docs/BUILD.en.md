@@ -112,7 +112,11 @@ Set `HARMONY_SDK_TOKEN` in the `harmony-sdk` GitHub environment. Use a fine-grai
 
 ### Local builds and signing
 
-**Already downloaded a release?** Skip compilation. Use the DevEco Studio signing tools to sign the unsigned HAP with a debug certificate for `com.snoworwind.phoh` and a debug profile that includes your device UDID. Connect the device and run `hdc install -r "entry-default-signed.hap"` with the actual path to the signed HAP.
+**Installing a release on a device**
+
+1. Compare the unsigned HAP’s SHA-256 with the release notes. Sign that file directly in DevEco Studio.
+2. Check that the debug profile names `com.snoworwind.phoh`, includes the device UDID and matches the signing certificate. For an upgrade, compare the signing identity with the previous installation. A profile for `dev.snoworwind.phoh` can pass local signature verification and still fail installation with `9568329`.
+3. Run `hdc install -r "entry-default-signed.hap"` with the actual signed file path. Check `versionName` and `versionCode` in `hdc shell bm dump -n com.snoworwind.phoh`. If signature verification fails, check the profile and certificate before retrying. Uninstalling can erase app data.
 
 **Terminal prerequisites.** A fresh checkout lacks `native/terminal/libghostty-vt/prebuilt/`. Reuse the complete directory from a matching build, including headers and static libraries. Rebuild only if the files are missing or unusable, or the native terminal sources, dependency versions or build flags changed. In WSL, check that Docker is accessible and the Linux OHOS SDK provides an executable `$OHOS_SDK/native/llvm/bin/clang++`. The default SDK path is `/build/ohos/sdk`. From the repository root in WSL, run the following script to build and test in a fresh Docker container.
 
