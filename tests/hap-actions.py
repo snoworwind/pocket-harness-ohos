@@ -416,6 +416,17 @@ class Incremental(unittest.TestCase):
         self.commit({path: old.replace("old", "new")})
         self.assertIn("zstd", plan.plan("before-retry")["components"])
 
+    def test_only_downloads_staging_dir_creation_is_ignored(self):
+        path = "scripts/ci/build-parts.sh"
+        old = 'mkdir -p "$NATIVE_ROOT" "$har/libs/arm64-v8a"\nrun_build old\n'
+        self.commit({path: old})
+        self.git("tag", "before-downloads-dir")
+        self.commit({path: old.replace('"$NATIVE_ROOT" "$har/libs/arm64-v8a"',
+                                       '"$NATIVE_ROOT" "$NATIVE_ROOT/downloads" "$har/libs/arm64-v8a"')})
+        self.assertEqual(plan.plan("before-downloads-dir")["steps"], [])
+        self.commit({path: old.replace("old", "new")})
+        self.assertEqual(set(plan.plan("before-downloads-dir")["components"]), plan.ALL_BUILDS)
+
     def test_scoped_engine_steps_and_shared_packer(self):
         pack = "scripts/pack-native.sh"
         recipe = "if pack_part engine; then  # CI selection\n  old\nfi  # CI selection\ncommon\n"
