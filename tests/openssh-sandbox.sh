@@ -164,6 +164,16 @@ fi
 
 # Keep the client in the foreground process group when stdin is a PTY.
 ssh_test() { timeout --foreground -k 2 6 env LD_PRELOAD="$work/ohos.so" "$bin/ssh" "${opts[@]}" "$@"; }
+# Even a matching key on disk must not hide a failed KnownHostsCommand.
+ssh_test -oKnownHostsCommand=/bin/true "$host" true
+for command in /bin/false "$work/nonexistent"; do
+    rc=0
+    ssh_test -oKnownHostsCommand="$command" "$host" true 2>"$work/known.log" || rc=$?
+    [[ $rc == 255 ]]
+    grep -q 'KnownHostsCommand failed' "$work/known.log"
+done
+echo "KnownHostsCommand success and fatal failures passed"
+
 # A pre-existing regular file must survive auto-mode's stale-socket check.
 printf keep > "$sock"
 ssh_test -oControlMaster=auto "$host" true 2>"$work/collision.log"

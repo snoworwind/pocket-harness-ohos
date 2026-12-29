@@ -4,7 +4,7 @@
 
 把**官方 DeepSeek Harness** 搬进鸿蒙应用：界面直接使用官方 Web GUI（`dsh --profile web`），Agent Loop、工具调用、审批、会话与工作区由 `@deepseek-ai/dsh` 提供；Node、Bash、Git、Python、ripgrep、LibreOffice 等交叉编译为 `aarch64-linux-ohos` 原生库随 HAP 安装，无需 adb、Termux 或远程服务器。右侧栏内置基于 libghostty-vt 原生绘制的 PTY 终端。
 
-主要运行时: Node 26.15.0（`--jitless`）、Bash 5.3、Git 2.56.1、CPython 3.12.16、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](SOURCES.md)）
+主要运行时: Node 26.15.1（`--jitless`）、Bash 5.3、Git 2.98.0、CPython 3.12.16、ripgrep 14.1.1、LibreOffice（ARM64）、toybox、libarchive、curl、jq、gh、Git LFS、Vim 等（完整清单见 [docs/SOURCES.md](SOURCES.md)）
 
 **从旧版本升级**时，请检查标题、时间线和翻译使用的辅助模型。DSH 0.4.0-rc.1 的自动选择可能改变接收内容的提供方和费用。使用自定义插件或预设时，另见[升级说明](DSH-0.4.0-rc.1-UPGRADE.md)。
 
@@ -25,6 +25,8 @@
 会话输入框默认按回车换行，点击发送按钮发送。可在「设置 → 通用设置 → 交互与快捷键」开启「回车发送」，开启后用 Shift+Enter 换行。
 
 ## OpenSSH
+
+**升级到 10.7**　随包使用 10.7p1，`ssh -V` 显示 10.7p2。[上游说明](https://www.openssh.org/txt/release-10.7)确认两份归档相同。使用 `ControlPath` 的 `%C` 或 `%j` 时，请重新建立复用连接。若配置了 `KnownHostsCommand`，请确保它能成功运行，命令失败会终止连接。
 
 应用终端提供 `ssh`、`scp`、`sftp`、`ssh-keygen`、`ssh-keyscan`、`ssh-agent` 和 `ssh-add`。Git 的 SSH 远端使用同一个客户端。配置、已信任主机和密钥保存在持久化的 `~/.ssh/` 中，更新运行时不会删除该目录。首次连接时请通过可信渠道核对服务器主机密钥指纹。
 

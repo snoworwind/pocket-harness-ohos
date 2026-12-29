@@ -16,7 +16,7 @@
 
 ## 为什么混用两套编译器
 
-当前目标 Node 26.15.0 的 V8 依赖 `std::ranges::lower_bound`、`std::views::iota` 等 C++20 接口。Node 和原生插件使用 LLVM 22 驱动、内建头和调整过命名空间的 libc++ 22 头文件，链接 OHOS sysroot 与 SDK 的 `libc++_shared.so`。SDK 自带的旧 `libcxx-ohos` 头文件仅用于下文的 ABI 对照。
+当前目标 Node 26.15.1 的 V8 依赖 `std::ranges::lower_bound`、`std::views::iota` 等 C++20 接口。Node 和原生插件使用 LLVM 22 驱动、内建头和调整过命名空间的 libc++ 22 头文件，链接 OHOS sysroot 与 SDK 的 `libc++_shared.so`。SDK 自带的旧 `libcxx-ohos` 头文件仅用于下文的 ABI 对照。
 
 ### 关键：ABI 命名空间必须对齐
 

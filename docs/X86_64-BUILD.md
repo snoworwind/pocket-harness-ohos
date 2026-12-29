@@ -6,7 +6,7 @@
 
 `scripts/build-x86-runtime.sh` 使用两个目录：
 
-- `NATIVE_BASE`（默认 `/var/tmp/deepseek-harmony-native`）需已有 IEC 源码、Node 源码树和下载包、OHOS Linux SDK、LLVM 22、libc++ 22 的 `__n1` 头文件、Rust 工具链和 `official-engine` 依赖树。当前目标为 Node 26.15.0、DSH 0.4.0-rc.1。
+- `NATIVE_BASE`（默认 `/var/tmp/deepseek-harmony-native`）需已有 IEC 源码、Node 源码树和下载包、OHOS Linux SDK、LLVM 22、libc++ 22 的 `__n1` 头文件、Rust 工具链和 `official-engine` 依赖树。当前目标为 Node 26.15.1、DSH 0.4.0-rc.1。
 - `X86_ROOT`（默认 `/var/tmp/deepseek-harmony-x86`）存放 x86_64 构建结果。`setup` 会链接到基础树的 SDK 和引擎目录，并在基础树内补建 CRT 和 LLVM 链接。两棵树需要匹配且可写。
 - 两个根目录可分别设置，但 `setup` 另从脚本中写死的 Windows DevEco Studio 挂载路径复制 x86_64 C++ 库。先核对 `scripts/build-x86-runtime.sh` 的 `cp -a` 源目录和 SDK 中的 Clang 15.0.4 路径，单改根目录不能替换这些依赖。
 
@@ -66,4 +66,4 @@ Web UI 停在「Failed to load plugins」。
 **用变量参与**的浮点取模（纯字面量会被 V8 解析期折叠，消耗不掉这次冷启动），再让引擎
 加载。该分支仅在 `process.arch === "x64"` 时执行，ARM64 不执行。
 
-当时在 HarmonyOS 6.1.1（API 24）x86_64 模拟器上确认引擎正常启动、设置页出现两个鸿蒙适配开关、终端可打开并执行命令。当前目标 Node 26.15.0 尚需独立复测冷启动和完整命令链，再评估是否保留这项兼容处理。
+当时在 HarmonyOS 6.1.1（API 24）x86_64 模拟器上确认引擎正常启动、设置页出现两个鸿蒙适配开关、终端可打开并执行命令。当前目标 Node 26.15.1 尚需独立复测冷启动和完整命令链，再评估是否保留这项兼容处理。

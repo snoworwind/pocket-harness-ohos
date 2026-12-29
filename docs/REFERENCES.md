@@ -10,14 +10,14 @@
 
 ## 与官方引擎的关系
 
-以上表格记录 2026-11-15 的调研。应用 0.3.0.0 使用 npm 的 `@deepseek-ai/dsh@0.4.0-rc.1`，以 `--profile web` 启动。主界面由 ArkWeb 加载引擎输出的本地地址。仓库保留的 [JSON-RPC 适配](../entry/src/main/ets/core/OfficialRpc.ts)用于宿主测试与旧链路。
+以上表格记录 2026-11-15 的调研。应用 0.3.0.1 使用 npm 的 `@deepseek-ai/dsh@0.4.0-rc.1`，以 `--profile web` 启动。主界面由 ArkWeb 加载引擎输出的本地地址。仓库保留的 [JSON-RPC 适配](../entry/src/main/ets/core/OfficialRpc.ts)用于宿主测试与旧链路。
 
 打包脚本会按 SDK 和 Web 配置裁剪依赖，并适配附件、启动缓存和输入框。引擎包含对应组件时还会处理 PTC 和 LibreOffice。修改明细见[第三方声明](../THIRD_PARTY_NOTICES.md#对上游-dsh-的修改)。
 
 ## 原生工具链
 
 - HarmonyOS SDK / NDK：DevEco Studio 自带 `sdk/default/openharmony`（API 24，sysroot 与 CMake）。
-- 一般工具使用 OpenHarmony clang。Node 26.15.0 及其原生插件使用 LLVM 22 和 libc++ 22 头文件，ABI 命名空间与 SDK 运行库的 `__n1` 对齐，见[工具链说明](../native/toolchain/README.md)。
+- 一般工具使用 OpenHarmony clang。Node 26.15.1 及其原生插件使用 LLVM 22 和 libc++ 22 头文件，ABI 命名空间与 SDK 运行库的 `__n1` 对齐，见[工具链说明](../native/toolchain/README.md)。
 - BetterSH 参考脚本在本仓库的 `native/iec/scripts/` 下，现行版本和固定摘要见[来源清单](SOURCES.md)。
 
 ## 许可

@@ -6,7 +6,7 @@
 
 **从源码一键构建 ARM64**：在独立的 Ubuntu 24.04 x86_64 容器或虚拟机中，进入本仓库的 Linux 工作副本（建议 `/build/pocket-harness-ohos`，使用 LF、路径不含空格）。[构建脚本](../scripts/build-all-native-linux.sh) 会使用 root 或 sudo 安装系统依赖、添加 LLVM 和 NodeSource 等软件源、下载 SDK 和工具链，并写入本地 IEC 配置。建议预留 150 GiB 磁盘、16 GiB 内存和额外交换空间。不要直接在存放签名材料的工作副本中运行。
 
-**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.0。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.4.0-rc.1 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
+**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.1。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.4.0-rc.1 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
 
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
@@ -33,7 +33,7 @@ JOBS=24 NODE_JOBS=10 LO_JOBS=10 \
 **分步更新单个组件**　以下示例假设已有完整构建树，工具链已配置，其余命令库、引擎、原生插件、pnpm 和 LibreOffice 产物齐全。全程使用相同的 `NATIVE_ROOT`、`LO_WORK` 和 SDK。部分脚本写入仓库 HAR 目录，必须先用 `sync-libs` 把库同步到 `$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/` 再执行 `pack`，否则可能打入旧库或缺库。`--only-step` 不补前置依赖。
 
 ```bash
-bash scripts/build-all-native-linux.sh --only-step node  # Node 26.15.0 (--jitless)
+bash scripts/build-all-native-linux.sh --only-step node  # Node 26.15.1 (--jitless)
 bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
@@ -61,7 +61,7 @@ bash scripts/build-all-native-linux.sh --only-step pack
 
 ### GitHub Actions
 
-1. 在 `AppScope/app.json5` 同时提升 `versionName`、`versionCode`，更新版本表并将版本提交合入 `main`。为该提交推送 `v<versionName>` 标签，例如 `v0.3.0.0`。标签必须与源码的四段版本完全一致，两个版本字段都要高于上一公开正式版。校验失败会停止构建，CI 不回写版本。
+1. 在 `AppScope/app.json5` 同时提升 `versionName`、`versionCode`，更新版本表并将版本提交合入 `main`。为该提交推送 `v<versionName>` 标签，例如 `v0.3.0.1`。标签必须与源码的四段版本完全一致，两个版本字段都要高于上一公开正式版。校验失败会停止构建，CI 不回写版本。
 2. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) 在推送版本标签时启动。普通 `main` 推送只运行常规检查。也可以在 Actions 上手动构建标签，或在 `main` 做无发布权限的预览。摘要列出重建组件、实际变化的库和运行时归档。Artifacts 保留 7 天，包含 **未签名 ARM64 Debug HAP**、对应原生 ZIP 和 `build.json`。
 3. 在 `main` 手动运行 [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml)，填入标签构建的 `run_id`。`changes` 可填 Markdown，留空使用上一公开版后的提交标题。发布步骤验证标签仍指向原提交、提交属于 `main` 历史、基线未变化、两个附件及其摘要匹配。已有草稿或公开版时停止。手动审核并公开草稿。
 
@@ -91,7 +91,7 @@ LibreOffice 库随安装目录动态收集，重建后若库名集合与初始�
 
 **DSH 引擎升级和复用**
 
-- [engine-versions.sh](../scripts/engine-versions.sh) 统一设置 LibreOffice Kit 和 pnpm 的版本及 pnpm 摘要。升级 Kit 时同步更新安装锁。原生插件的两个 Git 源码提交见 [来源说明](SOURCES.md)。旧的 `ADDON_SRC` 有本地改动或提交不符时，请为构建指定新目录。
+- [engine-versions.sh](../scripts/engine-versions.sh) 统一设置 LibreOffice Kit 和 pnpm 的版本及 pnpm 摘要。DSH 0.4.0-rc.1 的 Office 插件固定依赖旧版 Kit。手动生成安装锁前，在引擎目录执行 `npm pkg set 'overrides.@deepseek-ai/libreoffice-kit=0.3.0'`，使插件和命令行共用同一版本。升级 Kit 时同步更新覆盖值和安装锁。原生插件的两个 Git 源码提交见 [来源说明](SOURCES.md)。旧的 `ADDON_SRC` 有本地改动或提交不符时，请为构建指定新目录。
 - Actions 按 [安装锁](../scripts/engine-install-lock.json) 运行 `npm ci --ignore-scripts`。这个文件记录打包前的官方 npm 依赖和 SHA-512。成品引擎中的 `package-lock.json` 记录应用安全补丁后的依赖，不能用作下一版的安装锁。
 - 升级时按 `scripts/pack-native.sh` 的 `ENGINE_VERSION` 在干净的 `official-engine` 目录生成安装锁，核对 `@deepseek-ai/libreoffice-kit`、Node 和原生插件版本。更新安装锁后，使用全量构建的 `--refresh-ship-list` 从 SDK、Web 两套配置生成并检查 `scripts/engine-ship-files.txt`。提交两份清单及相关版本修改。CI 会另行生成候选清单并逐行比较，整包漏选或旧条目残留都会中止构建。
 - `node-pty`、`node-addon-require-builtin` 或 `@deepseek-ai/node-addon-system` 的源码包摘要变化会触发原生插件重建。改变插件布局时同步审查 `scripts/ci/engine.py` 的 ARM64 插件列表和 `build-parts.sh` 的提取规则。未计划重建的插件与 Office 资源必须逐文件匹配基线。

@@ -7,8 +7,9 @@ ENV_FILE="$IEC_ROOT/scripts/env.sh"
 source "$ENV_FILE"
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-VER="10.6p2"
-SHA256="$(iec_sha_or IEC_OPENSSH_SHA256 9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b)"
+# Upstream's identical 10.7p1 and 10.7p2 archives both report 10.7p2.
+VER="10.7p1"
+SHA256="$(iec_sha_or IEC_OPENSSH_SHA256 16f91007ae0b9730bafaa2d5f2ecf085e03e815d2c4283c325b4bfbb20d12460)"
 TAR="$IEC_THIRDPARTY/openssh-$VER.tar.gz"
 SUPPORT="$IEC_ROOT/scripts/optional/openssh"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/$NATIVE_ARCH"

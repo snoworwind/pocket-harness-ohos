@@ -7092,9 +7092,9 @@
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit": {
-      "version": "0.2.5",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit/-/libreoffice-kit-0.2.5.tgz",
-      "integrity": "sha512-zxhLXFi6KylpbItwA4wO7KEM4KMRuCAL287miM/rT9Z8Lyf9SuggvOuDY0esgoMESfYjwVa22Ui2pYzEo4ewRg==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit/-/libreoffice-kit-0.3.0.tgz",
+      "integrity": "sha512-Dbbfmg/HohVmyh2yE3JCKnByNK2WiutaFbEjK2XDE0pn4tw2as23JU2oHSKv4mat6OR1B2/5bK1/5RrgaEtJOg==",
       "license": "MPL-2.0",
       "dependencies": {
         "fflate": "0.8.2",
@@ -7108,19 +7108,19 @@
         "node": ">=22.19.0"
       },
       "optionalDependencies": {
-        "@deepseek-ai/libreoffice-kit-darwin-arm64": "0.2.4",
-        "@deepseek-ai/libreoffice-kit-darwin-x64": "0.2.4",
-        "@deepseek-ai/libreoffice-kit-linux-arm64-glibc": "0.2.4",
-        "@deepseek-ai/libreoffice-kit-linux-x64-glibc": "0.2.4",
-        "@deepseek-ai/libreoffice-kit-win32-arm64": "0.2.4",
-        "@deepseek-ai/libreoffice-kit-win32-x64": "0.2.4",
+        "@deepseek-ai/libreoffice-kit-darwin-arm64": "0.3.0",
+        "@deepseek-ai/libreoffice-kit-darwin-x64": "0.3.0",
+        "@deepseek-ai/libreoffice-kit-linux-arm64-glibc": "0.3.0",
+        "@deepseek-ai/libreoffice-kit-linux-x64-glibc": "0.3.0",
+        "@deepseek-ai/libreoffice-kit-win32-arm64": "0.3.0",
+        "@deepseek-ai/libreoffice-kit-win32-x64": "0.3.0",
         "koffi": "3.1.1"
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit-darwin-arm64": {
-      "version": "0.2.4",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-darwin-arm64/-/libreoffice-kit-darwin-arm64-0.2.4.tgz",
-      "integrity": "sha512-j7ubpGbUrLvQailTkV4c4mwuMweStBsqW//BkIfD65ytW2rLrfRGhzHIO2wcg9Vq4kB+xv2VgQATc+mOVO0DjQ==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-darwin-arm64/-/libreoffice-kit-darwin-arm64-0.3.0.tgz",
+      "integrity": "sha512-CZskvIvcoFmNxpvuyQ1fYgse5SMcyyAhNTWDp+tcsriTTnmkHXk1NsieIBJFreUUTxhFTRPVPUFc4qvZQzWzEQ==",
       "cpu": [
         "arm64"
       ],
@@ -7134,9 +7134,9 @@
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit-darwin-x64": {
-      "version": "0.2.4",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-darwin-x64/-/libreoffice-kit-darwin-x64-0.2.4.tgz",
-      "integrity": "sha512-MR82Kj/1Pb8C98kDRM8CX+5aHvdo07ocupQV1rWlNA/b7UdO97nEy03wc267dCnLoH2G4lNmw5O6hRzphQ7kzw==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-darwin-x64/-/libreoffice-kit-darwin-x64-0.3.0.tgz",
+      "integrity": "sha512-N6H8skUPtEuVMgGaKPlxRAWMh2ZQp+fB1o1aPs5AvITfkhgdbOt95SYHxbFOd96G8ee5tIGPTQiZMmGiSs6JsA==",
       "cpu": [
         "x64"
       ],
@@ -7150,9 +7150,9 @@
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit-linux-arm64-glibc": {
-      "version": "0.2.4",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-linux-arm64-glibc/-/libreoffice-kit-linux-arm64-glibc-0.2.4.tgz",
-      "integrity": "sha512-EWZOhsJxuM9HP25VGQrdeXBhJqL0o9Bxgimc0dtMxtiE2FeZZmNB0hsN8KYj7XFb2lt37GZpRlxtHCkfnoLmuQ==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-linux-arm64-glibc/-/libreoffice-kit-linux-arm64-glibc-0.3.0.tgz",
+      "integrity": "sha512-0ZFpGg5c/V2WGsbUB4JGYTQ3z0tdp+3e3RKq+RsosEJ1t2NSQ0tnmQ0ygrxTnmwXEGkuPgcWz6zsMC/hKqtbiQ==",
       "cpu": [
         "arm64"
       ],
@@ -7169,9 +7169,9 @@
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit-linux-x64-glibc": {
-      "version": "0.2.4",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-linux-x64-glibc/-/libreoffice-kit-linux-x64-glibc-0.2.4.tgz",
-      "integrity": "sha512-2OYMgjmWevHh1YcMVAVRkJ2wYfhI0w3raBuUUTWZvNzFcdfTOTVUwzhsaGeUfKh+VRKzvTrsDeBm1yuL0vQGBA==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-linux-x64-glibc/-/libreoffice-kit-linux-x64-glibc-0.3.0.tgz",
+      "integrity": "sha512-KsyeqDTkPBwL4plI7Lo5Cd2Vu+cNBxV/cBCdFS6jVQN5yM7e2MQ8hJMfLCyndE4ZwzMCUq+Psx7Ulx2KuAUZhw==",
       "cpu": [
         "x64"
       ],
@@ -7188,9 +7188,9 @@
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit-win32-arm64": {
-      "version": "0.2.4",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-win32-arm64/-/libreoffice-kit-win32-arm64-0.2.4.tgz",
-      "integrity": "sha512-VfUkoflQSSHfEXPOYy1+6rYBITBoOXkR7E9wFvT7K1a0TknJhAaJfCmqRD+AeTN6Lz+AhzVZP2hfq7QCF9ZeCA==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-win32-arm64/-/libreoffice-kit-win32-arm64-0.3.0.tgz",
+      "integrity": "sha512-ml9NTiqviMZ3gkoAd8elkvAX00wO9TA03znG8SeqgI0eNy1cbhMpDVqSve3VKfa1ska+2ywMaZkM1xp7N/UQQw==",
       "cpu": [
         "arm64"
       ],
@@ -7204,9 +7204,9 @@
       }
     },
     "node_modules/@deepseek-ai/libreoffice-kit-win32-x64": {
-      "version": "0.2.4",
-      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-win32-x64/-/libreoffice-kit-win32-x64-0.2.4.tgz",
-      "integrity": "sha512-EbiIjU6pJGO+q2AlVved985IenoPCkIzcM8850nmxarq3BuY8TBAIVUaHlP1cypaQd+mJ3H8gTvANF6Wdptwpg==",
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-win32-x64/-/libreoffice-kit-win32-x64-0.3.0.tgz",
+      "integrity": "sha512-hsZBlGwgLNcnI15hDQDRvJfxgfdJIja1be2h/ylKUwd9gV7RSiUl6GRFyzzY0cD2CyQciRj4xkFwAqQM3nnU2Q==",
       "cpu": [
         "x64"
       ],

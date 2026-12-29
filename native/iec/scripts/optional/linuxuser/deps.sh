@@ -8,7 +8,7 @@ unset PKG_CONFIG_PATH
 export CC="$CLANG --target=$TARGET --sysroot=$SYSROOT"
 export AR=llvm-ar RANLIB=llvm-ranlib NM=llvm-nm STRIP=llvm-strip
 export CFLAGS="-O2 -fPIC $IEC_PREFIX_MAP_FLAGS -ffile-prefix-map=/tmp=/build/linuxuser"
-for pkg in libffi-3.4.6 pcre2-10.44; do
+for pkg in libffi-3.4.6 pcre2-10.50; do
     (
         cd "$pkg"
         opts=()
@@ -39,10 +39,10 @@ needs_exe_wrapper = true
 glib_cv_stack_grows = false
 glib_cv_uscore = false
 EOF
-meson setup glib-build glib-2.80.5 --cross-file cross.ini --prefix=/deps --libdir=lib \
+meson setup glib-build glib-2.90.3 --cross-file cross.ini --prefix=/deps --libdir=lib \
     --default-library=static --wrap-mode=nodownload -Dtests=false -Dnls=disabled \
     -Dselinux=disabled -Dlibmount=disabled -Dlibelf=disabled -Dintrospection=disabled
-ninja -C glib-build -j"$JOBS" glib/libglib-2.0.a subprojects/proxy-libintl/libintl.a gmodule/gmodule-visibility.h
+ninja -C glib-build -j"$JOBS" glib/libglib-2.0.a subprojects/proxy-libintl-0.5/libintl.a gmodule/gmodule-visibility.h
 # Use Meson's public header layout without building unrelated GIO and GObject targets.
 python3 - <<'PY'
 import json, pathlib, shutil

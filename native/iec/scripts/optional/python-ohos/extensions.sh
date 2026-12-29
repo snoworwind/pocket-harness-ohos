@@ -57,8 +57,8 @@ build_python_extensions() {
 	PY_EXT_OBJS=()
 	rm -rf "$PY_EXT_DIR"
 	mkdir -p "$PY_EXT_SITE"
-	python_ext_source regex 2026.12.19 d9/ba/c90ca0c8ab62bd547a9d200c2402c19147c2247f5deb4e21701474398be0 \
-		"$(iec_sha_or IEC_REGEX_SHA256 a37cc60c211acc3964e62acea22188636f90c6d4a017e0b1adf171219f7ae724)"
+	python_ext_source regex 2026.12.31 be/04/1620d9acec2b464f5d717e317d08536d5066dc925f674cefeec1d537bc63 \
+		"$(iec_sha_or IEC_REGEX_SHA256 b6ff5c559a38a51b30680c00c267e80c79ab358ab81efb012ed6f58d4ae6e8a4)"
 	python_ext_source pyahocorasick 2.3.1 b0/3c/dc9e31a0f004eabe2ef5d31456766555a02e2af29e159daa31266934af79 \
 		"$(iec_sha_or IEC_PYAHOCORASICK_SHA256 9d0f6bb522237ed7f111ed59c9e8baea7d1e75813587b6773babd43bda35db9f)"
 	python_ext_source msgspec 0.23.0 7b/72/c9d89595763e54800d2c136efadfb65c8ae789bc85b8a0c890358f967667 \

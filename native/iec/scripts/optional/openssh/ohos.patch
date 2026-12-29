@@ -1,6 +1,6 @@
 --- a/ssh-agent.c
 +++ b/ssh-agent.c
-@@ -2285,3 +2285,6 @@
+@@ -2464,3 +2464,6 @@
 -	/* drop */
 -	(void)setegid(getgid());
 -	(void)setgid(getgid());
@@ -12,7 +12,7 @@
 +		fatal("unexpected privileged ssh-agent invocation");
 --- a/misc.c
 +++ b/misc.c
-@@ -2958,15 +2958,5 @@
+@@ -3046,15 +3046,5 @@
 -		if (geteuid() == 0 &&
 -		    initgroups(pw->pw_name, pw->pw_gid) == -1) {
 -			error("%s: initgroups(%s, %u): %s", tag,
@@ -108,9 +108,11 @@
 +	if (key_fstat(fd, &st) == -1)
 --- a/mux.c
 +++ b/mux.c
-@@ -28,0 +29 @@
+@@ -28,2 +28,3 @@
+ #include <errno.h>
 +#include <fcntl.h>
-@@ -1375,7 +1376,9 @@
+ #include <poll.h>
+@@ -1383,7 +1384,9 @@
 -	/* Now atomically "move" the mux socket into position */
 -	if (link(options.control_path, orig_control_path) != 0) {
 -		if (errno != EEXIST) {
@@ -127,19 +129,21 @@
 +		if (oerrno != EEXIST)
 +			fatal_f("publish mux listener %s: %s",
 +			    orig_control_path, strerror(oerrno));
-@@ -1384 +1386,0 @@
+@@ -1392 +1394,0 @@
 -		unlink(options.control_path);
-@@ -1387 +1388,0 @@
+@@ -1395 +1396,0 @@
 -	unlink(options.control_path);
-@@ -2369,0 +2371 @@
+@@ -2440 +2441,2 @@
+-	struct sockaddr_un addr;
++	struct sockaddr_un addr;
 +	struct stat st;
-@@ -2414 +2416,2 @@
+@@ -2488 +2490,2 @@
 -		    options.control_master != SSHCTL_MASTER_NO) {
 +		    options.control_master != SSHCTL_MASTER_NO &&
 +		    lstat(path, &st) == 0 && S_ISSOCK(st.st_mode)) {
 --- a/ssh.c
 +++ b/ssh.c
-@@ -646 +646,24 @@
+@@ -685 +685,24 @@
 -	closefrom(STDERR_FILENO + 1);
 +	/*
 +	 * IEC's exec_server.cpp replaces host fds below 1024 with CLOEXEC
@@ -165,7 +169,7 @@
 +		}
 +		closefrom(limit);
 +	}
-@@ -1889,0 +1913,217 @@
+@@ -1936 +1959,218 @@
 +/* The OHOS fs shim can apply permission sidecars. Inspect the kernel
 + * object directly, as for private keys in authfile.c. */
 +#ifdef __OHOS__
@@ -383,40 +387,46 @@
 +	close(ready[1]);
 +}
 +
-@@ -1892 +2132 @@
+ /* Do fork() after authentication. Used by "ssh -f" */
+@@ -1938 +2178 @@
 -fork_postauth(void)
 +fork_postauth(struct ssh *ssh)
-@@ -1897,0 +2138,5 @@
+@@ -1943 +2183,6 @@
+-	options.fork_after_authentication = 0;
++	options.fork_after_authentication = 0;
 +	if (muxserver_sock != -1 && !need_controlpersist_detach &&
 +	    options.session_type == SESSION_TYPE_NONE) {
 +		background_mux_master(ssh);
 +		return;
 +	}
-@@ -1905 +2150 @@
+@@ -1951 +2196 @@
 -forwarding_success(void)
 +forwarding_success(struct ssh *ssh)
-@@ -1912 +2157 @@
+@@ -1958 +2203 @@
 -			fork_postauth();
 +			fork_postauth(ssh);
-@@ -1989 +2234 @@
+@@ -2002 +2247 @@
 -	forwarding_success();
 +	forwarding_success(ssh);
-@@ -2016 +2261 @@
+@@ -2029 +2274 @@
 -	forwarding_success();
 +	forwarding_success(ssh);
-@@ -2346 +2591 @@
+@@ -2379 +2624 @@
 -			fork_postauth();
 +			fork_postauth(ssh);
 --- a/log.h
 +++ b/log.h
-@@ -57,0 +58 @@
+@@ -57,2 +57,3 @@
+ int      log_is_on_stderr(void);
 +int      log_stderr_fileno(void);
+ void     log_redirect_stderr_to(const char *);
 --- a/log.c
 +++ b/log.c
-@@ -304,0 +305,6 @@
+@@ -305 +305,7 @@
 +int
 +log_stderr_fileno(void)
 +{
 +	return log_stderr_fd;
 +}
 +
+ /* redirect what would usually get written to stderr to specified file */

@@ -259,7 +259,11 @@ def fragments(path, data, registered):
         if "--ncurses-only" in text:
             setup, end = text.find('TIC_BIN='), text.find('if [[ ${1:-} == --ncurses-only')
             require(0 <= setup < end, f"Check ncurses phase boundaries in {path}")
-            yield {"ncurses"}, text[setup:end]
+            # The marked Python-only block (Pillow, libffi, etc.) is skipped
+            # by --ncurses-only. Keep the full script in Python's own digest.
+            python_only = re.compile(r"(?ms)^if \[\[ \$\{1:-\} != --ncurses-only \]\]; then  # CI selection\n"
+                                     r".*?^fi  # CI selection\n")
+            yield {"ncurses"}, python_only.sub("", text[setup:end])
     if path not in ("scripts/build-all-native-linux.sh", "scripts/pack-native.sh",
                     "native/iec/scripts/env.sh.example"):
         yield targets, hashlib.sha256(data).hexdigest()

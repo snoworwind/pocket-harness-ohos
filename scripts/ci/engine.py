@@ -80,13 +80,20 @@ def validate_lock(lock, version):
 def prepare(root, version, kit):
     lock = json.loads(Path(LOCK).read_bytes())
     validate_lock(lock, version)
-    require(lock["packages"]["node_modules/@deepseek-ai/libreoffice-kit"]["version"] == kit,
+    name = "@deepseek-ai/libreoffice-kit"
+    key = "node_modules/" + name
+    require(lock["packages"][key]["version"] == kit,
             "LibreOffice kit and DSH installation lock disagree")
+    require(not any(path.endswith("/" + key) for path in lock["packages"]),
+            "Nested LibreOffice kit would bypass the OHOS patch")
     # The published lock describes patched dependencies. npm ci must get the
     # original installation lock, never a lock extracted from the runtime.
     root.mkdir(parents=True, exist_ok=True)
     require(not (root / "node_modules").exists(), "Expected a fresh DSH dependency directory")
-    (root / "package.json").write_text(json.dumps(dict(lock["packages"][""], private=True)))
+    # npm does not persist overrides in its lock. DSH's exact dependency must
+    # resolve to the one top-level Kit whose two entry points we patch.
+    manifest = dict(lock["packages"][""], private=True, overrides={name: kit})
+    (root / "package.json").write_text(json.dumps(manifest))
     shutil.copyfile(LOCK, root / "package-lock.json")
 
 

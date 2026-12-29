@@ -20,7 +20,7 @@
 #
 # Usage:
 #   scripts/optional/build_git.sh
-#   GIT_VER=2.56.1 scripts/optional/build_git.sh
+#   To override the release, set both GIT_VER and IEC_GIT_COMMIT.
 #
 # Output:
 #   platform/ohos/har/libs/arm64-v8a/libgit.so
@@ -38,10 +38,10 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-GIT_VER="${GIT_VER:-2.56.1}"
-# tag v2.56.1 的 commit（api.github.com/repos/git/git/commits/v2.56.1），按 commit 取源码。
-GIT_COMMIT="$(iec_sha_or IEC_GIT_COMMIT 03b41523c576f26ad34085378717a0c1b287470f)"
-GIT_SRC="${GIT_SRC:-$IEC_ROOT/thirdparty/git}"
+GIT_VER="${GIT_VER:-2.98.0}"
+# Keep each version's in-tree builtin objects separate across upgrades.
+GIT_COMMIT="$(iec_sha_or IEC_GIT_COMMIT dec13ab65fd1479d0d70a320aeac692fd289dcf2)"
+GIT_SRC="${GIT_SRC:-$IEC_THIRDPARTY/git-$GIT_VER}"
 BUILD="${BUILD:-$IEC_ROOT/build/git-so}"
 OUTDIR="${OUTDIR:-$IEC_ROOT/platform/ohos/har/libs/arm64-v8a}"
 OUT="$OUTDIR/libgit.so"
@@ -115,7 +115,7 @@ log() { echo "=== $* ===" >&2; }
 err() { echo "ERROR: $*" >&2; exit 1; }
 
 [ -f "$DEPS_LIB/libz.a" ] || bash "$IEC_ROOT/scripts/optional/build_zlib.sh"
-[ -f "$DEPS_LIB/libpcre2-8.a" ] || bash "$IEC_ROOT/scripts/optional/build_pcre2.sh"
+bash "$IEC_ROOT/scripts/optional/build_pcre2.sh"
 if [ "$GIT_TLS_BACKEND" = "gnutls" ]; then
 	if [ ! -f "$GIT_TLS_LIBDIR/libgnutls.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libtasn1.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libleancrypto.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libhogweed.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libnettle.a" ] || [ ! -f "$GIT_TLS_LIBDIR/libgmp.a" ]; then
 		bash "$IEC_ROOT/scripts/optional/build_gnutls.sh"
@@ -145,8 +145,7 @@ for f in "${REQUIRED_DEPS[@]}"; do
 	[ -f "$f" ] || err "missing $f after building the git dependencies"
 done
 
-[ -f "$GIT_SRC/Makefile" ] || \
-	iec_clone_if_missing "$GIT_SRC" "${IEC_GIT_REPO:-}" "v$GIT_VER" "$GIT_COMMIT"
+iec_clone_if_missing "$GIT_SRC" "${IEC_GIT_REPO:-}" "v$GIT_VER" "$GIT_COMMIT"
 
 mkdir -p "$BUILD" "$OUTDIR"
 

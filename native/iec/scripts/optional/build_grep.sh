@@ -36,9 +36,7 @@ CC_TARGET="$CLANG --target=$TARGET --sysroot=$SYSROOT -fuse-ld=lld"
 mkdir -p "$WORK" "$OUT_DIR"
 
 # 确保静态 PCRE2 就绪，使 GNU grep 启用 -P（Perl 正则）。
-if [ ! -f "$IEC_DEPS_LIB/libpcre2-8.a" ]; then
-	bash "$IEC_ROOT/scripts/optional/build_pcre2.sh"
-fi
+bash "$IEC_ROOT/scripts/optional/build_pcre2.sh"
 [ -f "$IEC_DEPS_LIB/libpcre2-8.a" ] || iec_err "libpcre2-8.a not found"
 
 iec_fetch_verified "https://ftp.gnu.org/gnu/grep/grep-$VER.tar.xz" "$TAR" "$SHA256" "GNU grep $VER"

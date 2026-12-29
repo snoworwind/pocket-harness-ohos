@@ -1,7 +1,7 @@
 {
   "@isaacs/nonrecursive-glob-match": {
-    "version": "1.1.8",
-    "sha512": "b26dda5977ec59157c43c10dd5001a6f13eb2a81cf92a6979a3b42c8c4104dc1c250cc0795d760f4124b274742855c9067dc84828ee8fa14f94ab3fe411d3a6a"
+    "version": "1.1.13",
+    "sha512": "6a9d877456111953adbe5116728e14eabae8286f1e1488d50993e081b081cdcb4643f6ff53a005a5f62241acc4929a3b687c5fe9eeeb2638ee46db5b7200b295"
   },
   "@modelcontextprotocol/client": {
     "version": "2.6.0",
@@ -20,8 +20,8 @@
     "sha512": "04bae011c453c17da8ea01b118e08dc8cbc64a9df96287ee633c3d87520c4d198aaadb40659554ebb6dd6fd3ebdaf50703cfa3de2dad25f8cee82ebee26c864c"
   },
   "brace-expansion": {
-    "version": "5.0.12",
-    "sha512": "628bd0debce168b308ac38cd0cc90d4b4d6d79af77aa11211b9c72f1febe47497e770dca8bee6c0a822823de368ae2d94c75a881692d830543854d3d88d12299"
+    "version": "5.1.6",
+    "sha512": "e6510543e974c9cc329d191cedff429f2df63dedad981bc4d86eeab655d1f9b168dbbd23f4dd2fe69503b89403cdbcc53f05631048a3b3bd0531e027bf86ec4b"
   },
   "cross-spawn": {
     "version": "7.1.1",
@@ -32,23 +32,23 @@
     "sha512": "df5ccb8ce79426ab0fbc56de1f8d87b496d6b03d72ba8aa6c7caa406bdf8ac2ec56d66cdf11f30745c9da172dc4f6cccf8b8ce757671510e9eee572e6f9beea1"
   },
   "glob": {
-    "version": "15.0.9",
-    "sha512": "1213f25dc0d0676be3e1b34f269e3e5baf73ef4fa2d16800e42c20421bc67c9ee588feebda1147042de7f56e9e4bf7715aa3a0bd62c70f0dba5bf3ceecb56c00"
+    "version": "15.0.17",
+    "sha512": "6429455cf808425fe7da622cd9f2e659d6f3a96ef7cd74f1cf7c28a34f949111c2f9e3771ea3ffcb9dab5a00ed8e35dd4c9aff946f206c4c6f641010296bcb1f"
   },
   "minimatch": {
-    "version": "11.0.19",
-    "sha512": "93be0aabc18830f121ff281ea46c4860dbff00c4f595ff7c72415107d1e74809067448f25e287663e91bfe318b53c9b266d69d65ada5743ba7291387e2b127e9"
+    "version": "11.0.28",
+    "sha512": "8ed5c6fdc46b23546811b06a6db3182c0ffead7939daf15bb1ba39c16e3e6270675308501db553d3f98f81d7f04e52aada6d8c191ad62842d8fd4a2601a2f455"
   },
   "path-scurry": {
-    "version": "4.1.4",
-    "sha512": "05b5857ba602a785f10555c1b286709105abfa1bd52677d540d210f2e1353aa2e494074cd96311b58e2aacc4191f22d3edb40fae4a00e07641ee0ad7cbdbc247"
+    "version": "4.1.6",
+    "sha512": "b3f4a198bbe41aec36209f3a6d32cdfbf09db6d98c196b66463a6079a582822b28b2c03e880c6f206bb0690be64e335aa7b1970e0a0de836a7f97f46ef3f08d6"
   },
   "semver": {
     "version": "7.8.6",
     "sha512": "f65a52494e0c972de6aedaeec0bb3578b2bafa0cdbcea78117044d8c88c4fbd2ee0e959d61cb6b4254377a3d489608bb8249e9b134673e82cff03a421ea1c827"
   },
   "tar": {
-    "version": "8.1.10",
-    "sha512": "d88940c3474ba74fa436e25806b77c9aabc85aeed3049518dfe0b48895b616f8c8286973c7055518ddfbc6b763bcccc29b0c418034926148c96b92ef02fc390a"
+    "version": "8.2.3",
+    "sha512": "c1ef8a97d09ec16ed429f5b2b9c6c6d11693335f6902ba3257b9dbd7efe75b7f6bbf4e2b8f745ed3c20076c4800b11836d02d66f04c3b93a164f49d65491c179"
   }
 }

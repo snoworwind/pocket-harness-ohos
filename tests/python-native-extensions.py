@@ -213,6 +213,30 @@ def check_network_extensions():
     print("Network, authentication and file watching OK")
 
 
+def check_document_codecs():
+    from io import BytesIO
+    from PIL import Image, features
+    from pypdf import PdfReader, PdfWriter
+
+    pdf = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=144, height=72)
+    writer.add_metadata({"/Title": "鸿蒙"})
+    writer.write(pdf)
+    pdf.seek(0)
+    reader = PdfReader(pdf)
+    assert len(reader.pages) == 1 and reader.pages[0].mediabox.width == 144
+    assert reader.metadata.title == "鸿蒙"
+
+    jpeg = BytesIO()
+    Image.new("RGB", (16, 8), "red").save(jpeg, format="JPEG")
+    jpeg.seek(0)
+    with Image.open(jpeg) as decoded:
+        assert decoded.size == (16, 8) and decoded.getpixel((0, 0))[0] > 240
+    assert features.check_feature("libjpeg_turbo")
+    print("pypdf", version("pypdf"), "libjpeg-turbo", features.version_feature("libjpeg_turbo"), "OK")
+
+
 def check_pandas():
     import io
     import pandas as pd
@@ -233,4 +257,5 @@ if __name__ == "__main__":
     check_runtime_imports()
     check_extended_modules()
     check_network_extensions()
+    check_document_codecs()
     check_pandas()

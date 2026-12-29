@@ -2,6 +2,18 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-29 · 0.3.0.1（33）运行时依赖升级
+
+**宿主已验证，鸿蒙真机未验收。** DSH 保持 0.4.0-rc.1。随包运行时版本以 Build HAP 根据实际归档生成的 `build.json` 为准。
+
+- OpenSSH Portable 10.7p1 已核对源码摘要和签名，鸿蒙补丁以 `--fuzz=0` 应用成功。按[上游说明](https://www.openssh.org/txt/release-10.7)，客户端自报 10.7p2。Ubuntu 隔离容器通过密钥代理、权限、复用套接字和后台进程回归，新增命令行通配符、多跳跳板机、`%C` / `%j` 及 `KnownHostsCommand` 失败测试。
+- Git 2.98.0 与 PCRE2 10.50 在 Linux 验证了静态 PCRE2、禁用 Rust、Git 和 HTTP 助手重链接、入口重命名、`git grep -P` 和远程助手能力查询。libarchive 3.8.12 通过 gzip、bzip2、xz、zstd 归档往返及 zip、cpio 测试。
+- Node 26.15.1 源码上的五个启用补丁均以 `--fuzz=0` 应用成功。WSL 的 `--jitless` SDK / Web 配置为 132 / 347 项。用安装锁还原后仅保留一份 LibreOffice Kit 0.3.0，裁剪清单与仓库一致。npm 11.21.3、pnpm 10.34.9 的 tar、glob、minimatch 补丁通过加载测试，npm 本地打包和离线安装成功。
+- Linux x64 使用官方 Office worker 完成 ODT 转单页 PDF，ODT 和 PDF 均渲染出 1224 × 1584 PNG。在测试副本中模拟 IEC 目录，确认 Office 文件路径和 PDF 标准输入模式均可用。仍需用鸿蒙随包 worker 复测，[原生图表限制](#office-charts)仍保留。
+- Python 3.14 宿主通过 regex 2026.12.31 内建模块导入与中文匹配、pypdf 7.4.2 中文元数据读写、Pillow JPEG 编解码，libjpeg-turbo 3.2.2 的 212 项上游测试通过。设备端 Python 3.12 待复测。
+- QEMU 的静态依赖 GLib 2.90.3、PCRE2 10.50、libffi 3.4.6 与 proxy-libintl 0.5 在 Ubuntu 24.04 隔离容器中使用 Clang 18、OHOS sysroot 和运行库编译，包含 GLib、GModule 头文件的正则示例通过 ARM64 试链接。
+- WSL 通过 IEC 宿主回归、80 项 Actions 回归、fetch 补丁与重定向测试（含 HTTPS 降级端到端用例）。核心测试 476 项通过、14 项跳过。Windows 缺少符号链接权限的浏览器上传用例已在 WSL 通过。含 zstd 的本地资产审计在 WSL 执行，未发现问题。
+
 <a id="dsh-040-rc1"></a>
 
 ## 2026-12-28 · 0.3.0.0（32）升级至 DSH 0.4.0-rc.1

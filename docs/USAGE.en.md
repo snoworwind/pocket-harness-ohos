@@ -4,9 +4,11 @@
 
 This project packages the **official DeepSeek Harness** as a HarmonyOS app. The UI is the official web GUI (`dsh --profile web`), with the agent loop, tools, approvals, sessions and workspaces provided by `@deepseek-ai/dsh`. Node, Bash, Git, Python, ripgrep, LibreOffice and other CLI tools are cross-compiled for `aarch64-linux-ohos` and bundled inside the HAP — no adb, Termux or remote server required. The built-in terminal is rendered natively with libghostty-vt in the right sidebar.
 
-Main runtime: Node 26.15.0 (`--jitless`), Bash 5.3, Git 2.56.1, CPython 3.12.16, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](SOURCES.md))
+Main runtime: Node 26.15.1 (`--jitless`), Bash 5.3, Git 2.98.0, CPython 3.12.16, ripgrep 14.1.1, LibreOffice (ARM64), toybox, libarchive, curl, jq, gh, Git LFS, Vim, etc. (full list in [docs/SOURCES.md](SOURCES.md))
 
 **Upgrading from an earlier version?** Check the auxiliary models for titles, timeline reports and translation. Automatic selection in DSH 0.4.0-rc.1 may change which provider receives content and how much requests cost. See the [migration notes in Chinese](DSH-0.4.0-rc.1-UPGRADE.md) for custom plugins and presets.
+
+**OpenSSH 10.7** ships as 10.7p1 and reports 10.7p2 in `ssh -V`. [Upstream confirms both archives are identical](https://www.openssh.org/txt/release-10.7). Reconnect multiplexed sessions if your `ControlPath` uses `%C` or `%j`. A failed `KnownHostsCommand` now stops the connection.
 
 ## Features
 

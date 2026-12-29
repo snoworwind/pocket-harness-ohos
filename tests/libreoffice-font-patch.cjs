@@ -20,9 +20,14 @@ async function resolveEngine() {
 \treturn details;
 }
 
-function options() {
-\tconst nativePreview = engine.backend === "native" && !platformTarget()?.startsWith("linux-");
-\treturn { nativePreview };
+function options(engine) {
+\tconst nativeGui = engine.backend === "native" && !platformTarget()?.startsWith("linux-");
+\treturn { nativePreview: nativeGui, nativePresentation: nativeGui };
+}
+
+function present(engine, child, source) {
+\tif (engine.backend !== "native" || platformTarget()?.startsWith("linux-")) throw new Error("unavailable");
+\tchild.stdin.write(source);
 }
 
 function nativeEnvironment(profile, programDirectory, source = process.env, platform = process.platform) {
@@ -50,8 +55,11 @@ function nativeInputArgs(bytes, format) {
 \treturn ["--input-bytes", String(bytes.byteLength), "--input-format", format];
 }
 async function render(engine, source, operation, profile, signal) {
-\tconst child = spawnNative(engine.executable, [...nativeInputArgs(source, operation.extension),]);
-\tchild.stdin.write(source);
+\treturn withNativeEngine(engine, profile, async (engine) => {
+\t\tconst child = spawnNative(engine.executable, [...nativeInputArgs(source, operation.extension),]);
+\t\tchild.stdin.write(source);
+\t\tconst next = async () => {};
+\t});
 }
 async function runNative(engine, input, profile, signal) {
 \tconst child = spawnNative(engine.executable, [...nativeInputArgs(input.bytes, input.format),]);
@@ -66,7 +74,7 @@ async function runNative(engine, input, profile, signal) {
 `;
 }
 
-test('LibreOffice Kit 0.2.5 uses OHOS fonts, seekable Office files and PDF stdin', async () => {
+test('LibreOffice Kit 0.3.0 uses headless OHOS fonts, seekable Office files and PDF stdin', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lo-font-patch-'));
   try {
     const libDir = join(dir, 'lib');
@@ -75,10 +83,11 @@ test('LibreOffice Kit 0.2.5 uses OHOS fonts, seekable Office files and PDF stdin
     const cliPath = join(libDir, 'cli.js');
     const fixture = makeKitFixture();
     writeFileSync(indexPath, fixture);
-    writeFileSync(cliPath, fixture);
+    writeFileSync(cliPath, '#!/usr/bin/env node\n' + fixture);
 
     const res = cp.spawnSync(process.execPath, [patchScript, indexPath], { encoding: 'utf8' });
     assert.equal(res.status, 0, res.stderr);
+    assert.ok(readFileSync(cliPath, 'utf8').startsWith('#!/usr/bin/env node\n'));
 
     for (const target of [indexPath, cliPath]) {
       const patched = readFileSync(target, 'utf8');
@@ -86,12 +95,20 @@ test('LibreOffice Kit 0.2.5 uses OHOS fonts, seekable Office files and PDF stdin
       assert.match(patched, /engine", "libreoffice", "share", "fonts"/);
       assert.match(patched, /env\.DSH_HOME/);
       assert.equal(patched.match(/writeFile\(join\(profile, "fonts.conf"\)/g).length, 1);
-      assert.match(patched, /if \(transport.bytes\) child.stdin.write\(transport.bytes\)/);
       assert.match(patched, /child.stdin.end\(transport.bytes\)/);
-      const transport = { join, writes: [] };
+      const transport = { join, writes: [], platformTarget: () => 'darwin-arm64' };
       transport.writeFile = (...args) => transport.writes.push(args);
       vm.runInNewContext(patched.replace(/^import .*$/gm, ''), transport);
       const bytes = Buffer.from('test');
+      const headless = { backend: 'native', headlessOnly: true };
+      assert.equal(transport.options(headless).nativePreview, false);
+      assert.equal(transport.options(headless).nativePresentation, false);
+      assert.throws(() => transport.present(headless), /unavailable/);
+      const desktop = { backend: 'native' };
+      assert.equal(transport.options(desktop).nativePresentation, true);
+      const writes = [];
+      transport.present(desktop, { stdin: { write: data => writes.push(data) } }, bytes);
+      assert.deepEqual(writes, [bytes]);
       const signal = new AbortController().signal;
       const prepare = format => transport.prepareOhosInput({ headlessOnly: true }, bytes, format, dir, signal);
       assert.equal((await prepare('pdf')).bytes, bytes);
@@ -102,6 +119,20 @@ test('LibreOffice Kit 0.2.5 uses OHOS fonts, seekable Office files and PDF stdin
       assert.equal(transport.writes[0][1], bytes);
       assert.equal(transport.writes[0][2].flag, 'wx');
       await assert.rejects(prepare('../file'), /Invalid document format/);
+
+      const requests = [];
+      transport.withNativeEngine = (engine, profile, run) => run(engine);
+      transport.spawnNative = (path, args) => {
+        const request = { args: [...args], stdin: [] };
+        requests.push(request);
+        return { stdin: { write: data => request.stdin.push(data) } };
+      };
+      await transport.render(headless, bytes, { extension: 'odt' }, dir, signal);
+      await transport.render(headless, bytes, { extension: 'pdf' }, dir, signal);
+      assert.deepEqual(requests, [
+        { args: ['--input-path', join(dir, 'source.odt')], stdin: [] },
+        { args: ['--input-bytes', '4', '--input-format', 'pdf'], stdin: [bytes] }
+      ]);
 
       const fnMatch = patched.match(/function buildOhosFontconfigXml\(env\) \{[\s\S]*?\n\}/);
       assert.ok(fnMatch, 'buildOhosFontconfigXml function should be present');

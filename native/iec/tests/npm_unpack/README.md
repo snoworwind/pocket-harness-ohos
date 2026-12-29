@@ -1,6 +1,6 @@
 # npm 解包宿主测试（上游断言待移植）
 
-`run.sh` 将 `harness.cpp` 与 `native/iec/common/archive_extract.cpp` 一同编译，调用 `IecExtractTar()` 后与参考解包树比较。`check.py` 固定断言 npm 10.9.3 和 2,697 个条目。当前 Node 26.15.0 携带 npm 11.21.3，旧断言无法验收当前包。
+`run.sh` 将 `harness.cpp` 与 `native/iec/common/archive_extract.cpp` 一同编译，调用 `IecExtractTar()` 后与参考解包树比较。`check.py` 固定断言 npm 10.9.3 和 2,697 个条目。当前 Node 26.15.1 携带 npm 11.21.3，旧断言无法验收当前包。
 
 ## 区分两份输入
 

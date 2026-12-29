@@ -60,7 +60,7 @@ OPENPYXL_VER="${OPENPYXL_VER:-3.1.5}"
 ET_XMLFILE_VER="${ET_XMLFILE_VER:-2.0.0}"
 XLSXWRITER_VER="${XLSXWRITER_VER:-3.3.5}"
 PPTX_VER="${PPTX_VER:-1.0.2}"
-PYPDF_VER="${PYPDF_VER:-7.3.1}"
+PYPDF_VER="${PYPDF_VER:-7.4.2}"
 PY_URL="https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tar.xz"
 # 官方 SHA-256：https://www.python.org/downloads/release/python-31216/
 PY_SHA256="$(iec_sha_or IEC_PYTHON_SHA256 b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c)"
@@ -86,8 +86,8 @@ XLSXWRITER_URL="${XLSXWRITER_URL:-https://files.pythonhosted.org/packages/a8/30/
 XLSXWRITER_SHA256="$(iec_sha_or IEC_XLSXWRITER_SHA256 655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e)"
 PPTX_URL="${PPTX_URL:-https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-$PPTX_VER-py3-none-any.whl}"
 PPTX_SHA256="$(iec_sha_or IEC_PPTX_SHA256 160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba)"
-PYPDF_URL="${PYPDF_URL:-https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-$PYPDF_VER-py3-none-any.whl}"
-PYPDF_SHA256="$(iec_sha_or IEC_PYPDF_SHA256 2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3)"
+PYPDF_URL="${PYPDF_URL:-https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-$PYPDF_VER-py3-none-any.whl}"
+PYPDF_SHA256="$(iec_sha_or IEC_PYPDF_SHA256 50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7)"
 
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 BUILD="${IEC_PYTHON_BUILD:-$IEC_ROOT/build/python}"
@@ -182,8 +182,8 @@ if [[ ${1:-} != --ncurses-only ]]; then  # CI selection
 OPENSSL_DIR="${OPENSSL_DIR:-$IEC_OPENSSL_DIR}"
 [ -f "$OPENSSL_DIR/lib/libssl.a" ] || bash "$IEC_ROOT/scripts/optional/build_openssl.sh"
 bash "$IEC_ROOT/scripts/optional/build_libxslt.sh"
-[ -f "$IEC_DEPS_LIB/libjpeg.a" ] && [ -f "$IEC_DEPS_LIB/libwebp.a" ] && [ -f "$IEC_DEPS_LIB/libfreetype.a" ] \
-	|| bash "$IEC_ROOT/scripts/optional/build_pillow_deps.sh"
+# Let the dependency recipe check the installed libjpeg-turbo version too.
+bash "$IEC_ROOT/scripts/optional/build_pillow_deps.sh"
 
 FFI_LIB_DIR="$IEC_DEPS_LIB"
 FFI_INC_DIR="$IEC_DEPS_INC"

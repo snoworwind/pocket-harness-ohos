@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-const PATCH_MARKER = '/* pocket-harness-ohos: libreoffice-ohos v1 */';
+const PATCH_MARKER = '/* pocket-harness-ohos: libreoffice-ohos v2 */';
 
 const [file, mode] = process.argv.slice(2);
 if (!file) throw new Error('Expected the bundled LibreOffice Kit lib/index.js path');
@@ -31,7 +31,8 @@ async function patchEntry(path) {
 			}
 			if (engine.headlessOnly && process.env.OFFICE_LOAD_DIAGNOSTICS === "1" && ready.documentType === "spreadsheet")
 				console.error("officeRender calc-plan regions=" + planned.regions.length);`);
-  return `${PATCH_MARKER}\n${source}`;
+  // The CLI must keep its hashbang on the very first line.
+  return source.replace(/^(#![^\n]*\n)?/, (prefix) => `${prefix}${PATCH_MARKER}\n`);
 
   function applyRuntimePatch() {
   const resolverStart = '\tconst details = platform === "linux" ? report() : {};';
@@ -48,12 +49,15 @@ async function patchEntry(path) {
 		return { backend: "native", root, programDirectory, executable, headlessOnly: true };
 	}
 ${resolverStart}`);
-  replaceOnce('const nativePreview = engine.backend === "native" &&',
-    'const nativePreview = engine.backend === "native" && !engine.headlessOnly &&');
+  // Kit 0.3.0 shares GUI availability between preview and fullscreen presentation.
+  replaceOnce('const nativeGui = engine.backend === "native" &&',
+    'const nativeGui = engine.backend === "native" && !engine.headlessOnly &&');
+  replaceOnce('if (engine.backend !== "native" || platformTarget()?.startsWith("linux-"))',
+    'if (engine.headlessOnly || engine.backend !== "native" || platformTarget()?.startsWith("linux-"))');
   replaceOnce('if (platform === "linux") env.LD_LIBRARY_PATH = programDirectory;',
     'if (platform === "linux" && !(source.IEC_SYSROOT || process.env.IEC_SYSROOT)) env.LD_LIBRARY_PATH = programDirectory;');
   const fontProfile = 'async function prepareNativeFontProfile(profile, substitutions, platform = process.platform) {';
-  // 0.2.5 writes fonts.conf itself with O_EXCL. Select its contents in place.
+  // Kit writes fonts.conf itself with O_EXCL. Select its contents in place.
   replaceOnce('if (platform === "linux") await writeFile(join(profile, "fonts.conf"), nativeFontConfig(substitutions), {',
     'if (process.env.IEC_SYSROOT || platform === "linux") await writeFile(join(profile, "fonts.conf"), process.env.IEC_SYSROOT ? buildOhosFontconfigXml(process.env) : nativeFontConfig(substitutions), {');
   const sharedFonts = '\t\t...shared.map((path) => posix.join(path, "fonts")),';
@@ -94,16 +98,19 @@ ${fontProfile}`);
 	return { args: ["--input-path", path] };
 }
 ${inputArgs}`);
-  for (const [args, write] of [['input.bytes, input.format', 'end(input.bytes)'], ['source, operation.extension', 'write(source)']]) {
+  for (const args of ['input.bytes, input.format', 'source, operation.extension']) {
     const anchor = `...nativeInputArgs(${args}),`;
     const spawn = 'const child = spawnNative(engine.executable, [';
     const start = source.lastIndexOf(spawn, source.indexOf(anchor));
     if (start < 0) throw new Error(`LibreOffice Kit input transport changed: ${args}`);
     source = source.slice(0, start) + `const transport = await prepareOhosInput(engine, ${args}, profile, signal);\n\t\t` + source.slice(start);
     replaceOnce(anchor, '...transport.args,');
-    replaceOnce(`child.stdin.${write};`, write.startsWith('end') ?
-      'child.stdin.end(transport.bytes);' : 'if (transport.bytes) child.stdin.write(transport.bytes);');
   }
+  replaceOnce('child.stdin.end(input.bytes);', 'child.stdin.end(transport.bytes);');
+  // Presentation also writes source to stdin. Only change the image renderer.
+  const renderWrite = 'child.stdin.write(source);\n\t\tconst next = async () => {';
+  replaceOnce(renderWrite, renderWrite.replace('child.stdin.write(source);',
+    'if (transport.bytes) child.stdin.write(transport.bytes);'));
   const close = '\t\t\t\t\tif (failure) reject(failure);\n\t\t\t\t\telse resolve(code);';
   replaceOnce(close, close.replace('resolve(code)', 'resolve({ code, exitSignal: signal })'));
   replaceOnce('const code = await new Promise((resolve, reject) => {',

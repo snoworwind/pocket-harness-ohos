@@ -45,8 +45,8 @@ ZLIB_VER="1.4"
 ZLIB_SHA256="$(iec_sha_or IEC_ZLIB_SHA256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584)"
 ZLIB_URL="https://github.com/madler/zlib/releases/download/v${ZLIB_VER}/zlib-${ZLIB_VER}.tar.gz"
 
-LIBJPEG_VER="3.2.1"
-LIBJPEG_SHA256="$(iec_sha_or PH_LIBJPEG_SHA256 c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f)"
+LIBJPEG_VER="3.2.2"
+LIBJPEG_SHA256="$(iec_sha_or PH_LIBJPEG_SHA256 6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a)"
 LIBJPEG_URL="https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${LIBJPEG_VER}/libjpeg-turbo-${LIBJPEG_VER}.tar.gz"
 
 LIBPNG_VER="1.6.59"
@@ -193,7 +193,8 @@ if [ ! -f "$PREFIX/lib/libz.a" ]; then
 fi
 
 # ── 2. libjpeg-turbo ──────────────────────────────────────────────────────
-if [ ! -f "$PREFIX/lib/libjpeg.a" ]; then
+if [ ! -f "$PREFIX/lib/libjpeg.a" ] || [ ! -f "$PREFIX/include/jpeglib.h" ] ||
+  ! grep -Fqx "#define LIBJPEG_TURBO_VERSION  $LIBJPEG_VER" "$PREFIX/include/jconfig.h"; then
   iec_log "build libjpeg-turbo $LIBJPEG_VER ($MODE)"
   JBUILD="$BUILD_BASE/libjpeg-turbo"
   rm -rf "$JBUILD"

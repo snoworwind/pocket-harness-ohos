@@ -17,6 +17,25 @@ ssh -V
 ssh -G -T -F "$HOME/.ssh/config" smoke > "$work/effective"
 grep -qx 'user iec-smoke' "$work/effective"
 
+# -G validates command-line input and expands the control path offline.
+reject_config() {
+    local rc=0
+    ssh -G -T -F /dev/null "$@" > /dev/null 2>&1 || rc=$?
+    [[ $rc == 255 ]] || { echo "unexpected ssh -G status $rc for $*" >&2; exit 1; }
+}
+reject_config 'smoke*'
+reject_config 'user?@smoke'
+reject_config -J 'first;hop,last' smoke
+reject_config -o 'ProxyJump=first,user;name@middle,last' smoke
+control_path() {
+    ssh -G -T -F /dev/null -S '/%C/%j' -J "$1" smoke | sed -n 's/^controlpath //p'
+}
+first=$(control_path 'user@first:2222,last')
+second=$(control_path 'user@second:2222,last')
+[[ $first == /*/user@first:2222,last && $second == /*/user@second:2222,last ]]
+[[ ${first%/*} != "${second%/*}" ]]
+echo "OpenSSH command-line validation and ProxyJump control paths passed"
+
 key=$HOME/.ssh/id_ed25519
 (umask 022; ssh-keygen -q -t ed25519 -N 'temporary-test-only' -C smoke -f "$key")
 [[ $(stat -c %a "$key") == 600 ]] || { echo "unsafe private key mode" >&2; exit 1; }

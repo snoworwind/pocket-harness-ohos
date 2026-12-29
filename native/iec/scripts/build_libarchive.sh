@@ -23,7 +23,7 @@
 #
 # Usage:
 #   scripts/build_libarchive.sh
-#   IEC_LIBARCHIVE_VER=3.8.11 scripts/build_libarchive.sh
+#   IEC_LIBARCHIVE_VER=3.8.12 scripts/build_libarchive.sh
 #   LIBARCHIVE_SHARED=0 scripts/build_libarchive.sh   # static only
 #
 # Output:
@@ -52,11 +52,11 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-VER="${IEC_LIBARCHIVE_VER:-3.8.11}"
+VER="${IEC_LIBARCHIVE_VER:-3.8.12}"
 URL="${IEC_LIBARCHIVE_URL:-https://libarchive.org/downloads/libarchive-$VER.tar.xz}"
-# 官方校验值：https://libarchive.org/downloads/libarchive-3.8.11.tar.xz.sums.txt
+# 官方校验值：https://libarchive.org/downloads/libarchive-3.8.12.tar.xz.sums.txt
 # （SHA2-256 行）。可用 IEC_LIBARCHIVE_SHA256 覆盖，默认必须校验。
-SHA256="$(iec_sha_or IEC_LIBARCHIVE_SHA256 a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2)"
+SHA256="$(iec_sha_or IEC_LIBARCHIVE_SHA256 eee4c0cd98fd69ca77fa1d8aaca8fc5ecbb93551f3f577ab4fa81cee86faa950)"
 
 SOURCE_CACHE="${IEC_SOURCE_CACHE:-$IEC_ROOT/thirdparty}"
 [ -d "$SOURCE_CACHE" ] || SOURCE_CACHE="$IEC_THIRDPARTY"

@@ -361,6 +361,18 @@ class Incremental(unittest.TestCase):
     def test_runtime_only(self):
         self.check({self.runtime: "new JS"}, ["bridge"], [], ["wasm-bridge.tar.zst"])
 
+    def test_pillow_recipe_does_not_rebuild_ncurses_consumers(self):
+        path = "native/iec/scripts/optional/build_python.sh"
+        recipe = ("TIC_BIN=tic\nif [[ ${1:-} != --ncurses-only ]]; then  # CI selection\n"
+                  "build_pillow_deps\nfi  # CI selection\nbuild_ncurses\n"
+                  "if [[ ${1:-} == --ncurses-only ]]; then exit 0; fi  # CI selection\n")
+        self.commit({path: recipe})
+        self.git("tag", "python-base")
+        self.commit({path: recipe.replace("build_pillow_deps", "refresh_pillow_deps")})
+        self.assertEqual(plan.plan("python-base")["components"], ["python"])
+        self.commit({path: recipe.replace("build_ncurses", "refresh_ncurses")})
+        self.assertEqual(set(plan.plan("python-base")["components"]), {"python", "vim", "less"})
+
     def test_native_and_runtime(self):
         self.check({self.native: "new C", self.runtime: "new JS"}, ["extra_commands", "bridge"],
                    plan.LIBS["extra_commands"], ["wasm-bridge.tar.zst"])
@@ -611,6 +623,23 @@ class EngineInventory(unittest.TestCase):
         for key in ("integrity", "resolved"):
             with patch.dict(package, {key: "invalid"}), self.assertRaisesRegex(SystemExit, "SHA-512"):
                 engine.validate_lock(data, package["version"])
+
+    def test_kit_override_is_restored_without_shadowing_the_ohos_patch(self):
+        data = json.loads(ENGINE_LOCK)
+        version = data["packages"][""]["dependencies"]["@deepseek-ai/dsh"]
+        kit = engine.tool_versions(Path(engine.PINS).read_text())["LO_KIT_VER"]
+        name = "@deepseek-ai/libreoffice-kit"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine.prepare(root, version, kit)
+            self.assertEqual(json.loads((root / "package.json").read_bytes())["overrides"][name], kit)
+            self.assertEqual(json.loads((root / "package-lock.json").read_bytes()), data)
+            data["packages"][f"node_modules/@deepseek-ai/dsh-office-kit/node_modules/{name}"] = \
+                data["packages"][f"node_modules/{name}"]
+            nested = root / "nested.json"
+            nested.write_text(json.dumps(data))
+            with patch.object(engine, "LOCK", str(nested)), self.assertRaisesRegex(SystemExit, "Nested LibreOffice"):
+                engine.prepare(root, version, kit)
 
     def test_published_lock_and_ship_list_are_independent_of_internal_checksums(self):
         published = json.loads(ENGINE_LOCK)

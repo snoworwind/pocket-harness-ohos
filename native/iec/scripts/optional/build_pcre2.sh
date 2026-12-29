@@ -1,7 +1,7 @@
 #!/bin/bash
 # build_pcre2.sh — static pcre2 (8-bit) for the IEC git build.
 #
-# The source is cloned into IEC_THIRDPARTY/pcre2 and ignored by git. The
+# The source is cloned into IEC_THIRDPARTY/pcre2-<version> and ignored by git. The
 # build uses the OHOS CMake toolchain and installs libpcre2-8.a into the same
 # prefix as zlib.
 set -euo pipefail
@@ -14,21 +14,20 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-SRC="$IEC_THIRDPARTY/pcre2"
 BUILD="$IEC_ROOT/build/pcre2"
 LIB="$IEC_DEPS_LIB/libpcre2-8.a"
-# 固定到 release tag pcre2-10.49 对应的 commit
-# （api.github.com/repos/PCRE2Project/pcre2/commits/pcre2-10.49）。
-PCRE2_REF="${IEC_PCRE2_REF:-pcre2-10.49}"
-PCRE2_COMMIT="$(iec_sha_or IEC_PCRE2_COMMIT 6f9d7c1373262c541324a16a358785b33ef116cf)"
+PCRE2_REF="${IEC_PCRE2_REF:-pcre2-10.50}"
+PCRE2_COMMIT="$(iec_sha_or IEC_PCRE2_COMMIT 0553d50c83f3862d5100518110f83ff7f7fe3e49)"
+SRC="$IEC_THIRDPARTY/$PCRE2_REF"
 
-if [ -f "$LIB" ]; then
+# Git, grep and ripgrep share this archive. Rebuild it after a pin change.
+if [[ -s "$LIB" && -s "$IEC_DEPS_INC/pcre2.h" && -s "$IEC_DEPS_LIB/pkgconfig/libpcre2-8.pc" &&
+      -f "$LIB.commit" && "$(<"$LIB.commit")" == "$PCRE2_COMMIT" ]]; then
 	iec_log "pcre2 already built: $LIB"
 	exit 0
 fi
 
-[ -f "$SRC/CMakeLists.txt" ] || \
-	iec_clone_if_missing "$SRC" "${IEC_PCRE2_REPO:-}" "$PCRE2_REF" "$PCRE2_COMMIT"
+iec_clone_if_missing "$SRC" "${IEC_PCRE2_REPO:-}" "$PCRE2_REF" "$PCRE2_COMMIT"
 
 case "$NATIVE_ARCH" in
 	arm64-v8a) OHOS_ARCH_NAME="arm64-v8a" ;;
@@ -47,7 +46,8 @@ cmake -G Ninja -S "$SRC" -B "$BUILD" \
 	-DCMAKE_INSTALL_PREFIX="$IEC_DEPS_DIR/usr" \
 	-DCMAKE_INSTALL_LIBDIR="lib/$TARGET" \
 	-DCMAKE_BUILD_TYPE=Release \
-	-DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON \
+	-DCMAKE_C_FLAGS="$IEC_PREFIX_MAP_FLAGS" \
+	-DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DPCRE2_STATIC_PIC=ON \
 	-DPCRE2_BUILD_PCRE2_8=ON -DPCRE2_BUILD_PCRE2_32=OFF \
 	-DPCRE2_BUILD_PCRE2GREP=OFF -DPCRE2_BUILD_TESTS=OFF \
 	-DPCRE2_SUPPORT_JIT=OFF \
@@ -60,5 +60,6 @@ ninja -C "$BUILD" > "$BUILD/build.log" 2>&1 \
 ninja -C "$BUILD" install > "$BUILD/install.log" 2>&1 \
 	|| { tail -25 "$BUILD/install.log" >&2; iec_err "pcre2 install failed"; }
 
-[ -f "$LIB" ] || iec_err "libpcre2-8.a was not installed"
+[ -s "$LIB" ] || iec_err "libpcre2-8.a was not installed"
+printf '%s\n' "$PCRE2_COMMIT" > "$LIB.commit"
 iec_log "pcre2 ready: $LIB"

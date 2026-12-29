@@ -9,7 +9,7 @@ iec_node_entry.cc        C entry points exported by libnode.so
 patches/                 diffs against the upstream Node.js source
 ```
 
-The entry wrapper lives outside the upstream source tree. The target version and source checksum come from `native/iec/scripts/lib/node-version.sh`. The current target is Node 26.15.0.
+The entry wrapper lives outside the upstream source tree. The target version and source checksum come from `native/iec/scripts/lib/node-version.sh`. The current target is Node 26.15.1.
 
 ## Entry points
 

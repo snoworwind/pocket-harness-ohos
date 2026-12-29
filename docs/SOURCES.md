@@ -17,7 +17,7 @@ IEC 脚本共用 `native/iec/scripts/lib/common.sh` 中的校验函数。
 一键构建脚本还有三类需要单独核对的来源。
 
 - `REQUIRE_BUILTIN_REF` 和 `NODE_ADDON_API_REF` 在 [构建脚本](../scripts/build-all-native-linux.sh) 中分别锁定到 [require-builtin 源码提交](https://github.com/deepseek-ai/dsh-node-addon-require-builtin/commit/a58d3599a2e551d7d706d1ff796c9fd4bbaff63c) 和 [node-addon-api v8.9.2](https://github.com/nodejs/node-addon-api/commit/2faf3294972dfcb3707fd5e28d451485f19e3dad)。复用源码目录时也检查提交和工作树。上游原生源码与 npm 加载器独立锁定，当前源码仓库的 JS 入口标称 0.1.9，分发的 JS 加载器为 0.1.10。升级后需在设备核对加载行为。
-- 安装引擎时，构建目录同时存在 `package.json` 和 `package-lock.json` 才用 `npm ci`。缺少锁文件时用 `npm install --save-exact` 固定 DSH 主包版本，间接依赖可能变化。已有引擎目录也可能直接复用。
+- CI 使用[安装锁](../scripts/engine-install-lock.json)和 npm 覆盖规则安装 DSH 0.4.0-rc.1 与 `@deepseek-ai/libreoffice-kit@0.3.0`。打包脚本按[安全依赖清单](../scripts/security-deps.json)中的 SHA-512 校验替换包。更新安装锁和裁剪清单的步骤见[构建指南](BUILD.md)。
 - `pnpm@10.34.9` 默认由 `npm pack` 获取，下载后和打包前均核对 [engine-versions.sh](../scripts/engine-versions.sh) 固定的 SHA-256。升级时先用 npm 官方 `dist.integrity` 核对原始 tgz，再同步更新 `PNPM_VER` 和 `PNPM_SHA256`。
 
 ### Python 扩展构建
@@ -34,7 +34,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | --- | --- | --- | --- |
 | libghostty-vt 源码包 | 1.1.0 | `e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570` | <https://release.files.ghostty.org/libghostty-vt/1.1.0/SHA256SUMS> |
 | libghostty-vt 离线 Zig 依赖包 | 1.1.0 | `a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8` | <https://release.files.ghostty.org/libghostty-vt/1.1.0/SHA256SUMS> |
-| Node.js 源码包 | v26.15.0（与随包 `libnode.so` 一致） | `8f9969be7f77b5814ac1981cd1f1c1b5bb1dce45f48f9d7632670f41611c648c` | <https://nodejs.org/dist/v26.15.0/SHASUMS256.txt> |
+| Node.js 源码包 | v26.15.1（与随包 `libnode.so` 一致） | `3808a6e303b9b02b02e559560489b21ea4e893defa0fbe2e99340ca551b928aa` | <https://nodejs.org/dist/v26.15.1/SHASUMS256.txt> |
 | CPython 源码包 | 3.12.16 | `b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c` | <https://www.python.org/downloads/release/python-31216/> |
 | libxml2（Python `lxml` 依赖） | 2.15.4 | `98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821` | <https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.sha256sum> |
 | libxslt（Python `lxml` 依赖） | 1.1.45 | `9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e` | <https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.sha256sum> |
@@ -47,8 +47,8 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | et_xmlfile | 2.0.0 | `7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa` | <https://pypi.org/pypi/et-xmlfile/2.0.0/json> |
 | XlsxWriter | 3.3.5 | `655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e` | <https://pypi.org/pypi/XlsxWriter/3.3.5/json> |
 | python-pptx | 1.0.2 | `160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba` | <https://pypi.org/pypi/python-pptx/1.0.2/json> |
-| pypdf | 7.3.1 | `2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3` | <https://pypi.org/pypi/pypdf/7.3.1/json> |
-| regex | 2026.12.19 | `a37cc60c211acc3964e62acea22188636f90c6d4a017e0b1adf171219f7ae724` | <https://pypi.org/pypi/regex/2026.12.19/json> |
+| pypdf | 7.4.2 | `50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7` | <https://pypi.org/pypi/pypdf/7.4.2/json> |
+| regex | 2026.12.31 | `b6ff5c559a38a51b30680c00c267e80c79ab358ab81efb012ed6f58d4ae6e8a4` | <https://pypi.org/pypi/regex/2026.12.31/json> |
 | pyahocorasick | 2.3.1 | `9d0f6bb522237ed7f111ed59c9e8baea7d1e75813587b6773babd43bda35db9f` | <https://pypi.org/pypi/pyahocorasick/2.3.1/json> |
 | msgspec | 0.23.0 | `a0d57d3ca7734542eb6861e72d974ab051e6cf73ea6b01b263f77170593362be` | <https://pypi.org/pypi/msgspec/0.23.0/json> |
 | xxhash | 4.1.0 | `c9b288e4c1f5dae54417bc8a05e6f6daf505783d916b4783f4dd2f2e7d5db486` | <https://pypi.org/pypi/xxhash/4.1.0/json> |
@@ -101,10 +101,13 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | anyio | 4.16.0 | `c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026` | <https://pypi.org/pypi/anyio/4.16.0/json> |
 | libyaml | 0.2.5 | `c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4` | <https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz> |
 | qhull | 8.0.2 | `8774e9a12c70b0180b95d6b0b563c5aa4bea8d5960c15e18ae3b6d2521d64f8b` | <https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> |
-| libarchive 源码包 | 3.8.11 | `a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2` | <https://libarchive.org/downloads/libarchive-3.8.11.tar.xz.sums.txt> |
+| libarchive 源码包 | 3.8.12 | `eee4c0cd98fd69ca77fa1d8aaca8fc5ecbb93551f3f577ab4fa81cee86faa950` | <https://libarchive.org/downloads/libarchive-3.8.12.tar.xz.sums.txt> |
 | zstd 源码包 | 1.5.7 | `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3` | <https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz.sha256> |
-| git | 2.56.1 | commit `03b41523c576f26ad34085378717a0c1b287470f` | <https://api.github.com/repos/git/git/commits/v2.56.1> |
-| PCRE2 | 10.49 | commit `6f9d7c1373262c541324a16a358785b33ef116cf` | <https://api.github.com/repos/PCRE2Project/pcre2/commits/pcre2-10.49> |
+| git | 2.98.0 | commit `dec13ab65fd1479d0d70a320aeac692fd289dcf2` | <https://api.github.com/repos/git/git/commits/v2.98.0> |
+| PCRE2 | 10.50 | commit `0553d50c83f3862d5100518110f83ff7f7fe3e49` | <https://api.github.com/repos/PCRE2Project/pcre2/commits/pcre2-10.50> |
+| PCRE2（QEMU） | 10.50 | `7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d` | <https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2> |
+| GLib（QEMU） | 2.90.3 | `03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574` | <https://download.gnome.org/sources/glib/2.90/glib-2.90.3.sha256sum> |
+| proxy-libintl（GLib） | 0.5 | `f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303` | <https://codeload.github.com/frida/proxy-libintl/tar.gz/refs/tags/0.5> |
 | toybox | main（审查基线） | commit `6a0c0ef5eeb2c43e4feef9781398c1718b8bddcb` | <https://api.github.com/repos/landley/toybox/commits/master> |
 | GitHub CLI | v2.100.0 | commit `45437bc7eeeb3359bbfddd1742f79de7652fd3e2` | <https://api.github.com/repos/cli/cli/commits/v2.100.0> |
 | Git LFS | v3.7.1 | commit `b84b33847fe6458f36ef521534dc0eac953cb379` | <https://api.github.com/repos/git-lfs/git-lfs/git/tags/v3.7.1> |
@@ -119,7 +122,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | 组件 | 版本/归档 | 固定 SHA-256 | 来源 |
 | --- | --- | --- | --- |
 | zlib | 1.4 | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | <https://github.com/madler/zlib/releases/tag/v1.4> |
-| libjpeg-turbo | 3.2.1 | `c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f` | <https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.1> |
+| libjpeg-turbo | 3.2.2 | `6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a` | <https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.2> |
 | libpng | 1.6.59 | `d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389` | <https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/> |
 | libwebp | 1.6.0 | `e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564` | <https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz> |
 | stb (`stb_image.h` / `stb_image_resize2.h`) | commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | `dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020` / `771c1eb7193fe0682f7cadd6040e906ce625d32cba311e2274c6b09a2875179e` | <https://github.com/nothings/stb/tree/6b5799bae8a1fe3792691ef4b72ae26434c3e799> |
@@ -142,7 +145,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | bc | 1.07.1 | `62adfca89b0a1c0164c2cdca59ca210c1d44c3ffc46daf9931cf4942664cb02a` | <https://ftp.gnu.org/gnu/bc/> |
 | GNU grep | 3.12 | `2649b27c0e90e632eadcd757be06c6e9a4f48d941de51e7c0f83ff76408a07b9` | <https://ftp.gnu.org/gnu/grep/> |
 | tree 源码包 | 2.2.1（commit 归档） | `6daa27cd1f01f1b2d806f1c71b3cb78f896987e197d4215ea834f09373ff5fdf` | <https://github.com/Old-Man-Programmer/tree/tree/d501b58ff9cbfd64272c8cbcad0bda36a3fada06> |
-| OpenSSH Portable | 10.6p2 | `9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b` | <https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/> |
+| OpenSSH Portable | 10.7p1 | `16f91007ae0b9730bafaa2d5f2ecf085e03e815d2c4283c325b4bfbb20d12460` | <https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/> |
 | readline | 8.2 | `3feb7171f16a84ee82ca18a36d7b9be109a52c04f492a053331d7d1095007c35` | <https://ftp.gnu.org/gnu/readline/> |
 | OpenSSL | 3.5.10（commit 归档） | commit `938b2b47eb2a7c2d12fd0f23aa14b560249883ca` / `d02b6e969838d102887af8f3956e2710472dae2a070b4d943f5c76d1885a5672` | <https://github.com/openssl/openssl/tree/938b2b47eb2a7c2d12fd0f23aa14b560249883ca> |
 | Carlito（字体数据，SIL OFL 1.1） | 20130920 | `4bd12b6cbc321c1cf16da76e2c585c925ce956a08067ae6f6c64eff6ccfdaf5a` | <https://dev-www.libreoffice.org/src/c74b7223abe75949b4af367942d96c7a-crosextrafonts-carlito-20130920.tar.gz> |
@@ -162,33 +165,33 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 
 | 包里文件 | 上游源码 | 本机怎么来的 | 许可 |
 | --- | --- | --- | --- |
-| `libnode.so` | Node.js v26.15.0 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译（含 `0006-cares-ohos-no-getservbyport-r.patch` 等补丁） | MIT |
+| `libnode.so` | Node.js v26.15.1 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译（含 `0006-cares-ohos-no-getservbyport-r.patch` 等补丁） | MIT |
 | `libbash.so` | GNU Bash 5.3（ftp.gnu.org） | `native/build-bash.sh`，`--host=aarch64-linux-ohos`，`bash_cv_dev_fd=absent` + `bash_cv_sys_named_pipes=present`，叠加 `native/patches/bash-5.3-fifo-enoent.patch` 和 `native/patches/bash-5.3-tty-read.patch` | GPL-3.0 |
 | `libtoybox.so` | toybox 0.8.14 | `native/iec/scripts/build_toybox.sh` | 0BSD |
-| `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.8.11 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 无需调用外部压缩命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
-| `libarchive.so.13` | libarchive 3.8.11 | 同上脚本的 `--enable-shared` 产物（链 `fs/shim.c`，只依赖 `libc.so`）；`scripts/pack-native.sh` 复制进 `entry/libs`，供 `archive_extract.cpp` 在运行期 `dlopen` 解包引擎与 npm | BSD-2-Clause |
+| `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.8.12 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 无需调用外部压缩命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
+| `libarchive.so.13` | libarchive 3.8.12 | 同上脚本的 `--enable-shared` 产物（链 `fs/shim.c`，只依赖 `libc.so`）；`scripts/pack-native.sh` 复制进 `entry/libs`，供 `archive_extract.cpp` 在运行期 `dlopen` 解包引擎与 npm | BSD-2-Clause |
 | `libiec_server.so`、`libncploader.so` | `native/iec` 源码（Bettersh/Guncat，随仓库） | hvigor 的 `externalNativeOptions` 用 DevEco NDK 现场编译 | 见 `native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |
 | `libc++_shared.so` | DevEco Studio SDK（华为官方） | hvigor 从 SDK 拷贝 | LLVM Apache-2.0-with-LLVM-exception |
 | `libdsh_terminal.so`（侧栏终端） | 本仓库 `native/terminal/terminal_napi.cpp`、`terminal_core.cpp`；静态链接 libghostty-vt 1.1.0（源码包 SHA-256 见上表） | `scripts/build-terminal-libghostty-vt-docker.sh` 在 WSL 的全新 Ubuntu 24.04 Docker 容器内用 Zig 0.17.1 编译 `libghostty-vt.a`（`aarch64-linux-musl` / `x86_64-linux-musl`，`ReleaseSmall` + baseline CPU，`-Dvt-features=-all,+render-state,+grid-introspection`），产物不入库；HAR CMake 用 DevEco NDK 编译 `terminal_napi.cpp`、`terminal_core.cpp` 并静态链接该库 | MIT（Ghostty）；随源码/依赖包的第三方代码见 `THIRD_PARTY_NOTICES.md` |
 | `require_builtin.node` | `github.com/deepseek-ai/dsh-node-addon-require-builtin`（DeepSeek 官方，按 `REQUIRE_BUILTIN_REF` 固定提交） | `native/toolchain/build-addons.sh`，NAPI_VERSION=9 | MIT |
 | `system.node` | `@deepseek-ai/node-addon-system` 包内 `src/flock.c`（DeepSeek 官方） | 同上脚本编译 | BSD-3-Clause |
 | `pty.node` | node-pty 1.2.0-beta.15 源码里的 `src/unix/pty.cc`（微软，MIT） | `native/toolchain/build-addons.sh` 用 OHOS 工具链 + node-addon-api 编译成 NAPI 插件，加载路径为 `node-pty/build/Release/pty.node` | MIT |
-| `harmony_image.node` | 本仓库 `native/image-addon/`（静态链接 zlib 1.4 + libjpeg-turbo 3.2.1 + libpng 1.6.59 + libwebp 1.6.0 + stb） | `native/image-addon/build.sh`（经 `build-addons.sh` 触发），纯 C NAPI_VERSION=9（仅依赖 `libc.so`），由 `attachment-pure-js.epilogue.js` 优先加载 | MIT / IJG / BSD-3-Clause / libpng-2.0 / Zlib |
+| `harmony_image.node` | 本仓库 `native/image-addon/`（静态链接 zlib 1.4 + libjpeg-turbo 3.2.2 + libpng 1.6.59 + libwebp 1.6.0 + stb） | `native/image-addon/build.sh`（经 `build-addons.sh` 触发），纯 C NAPI_VERSION=9（仅依赖 `libc.so`），由 `attachment-pure-js.epilogue.js` 优先加载 | MIT / IJG / BSD-3-Clause / libpng-2.0 / Zlib |
 | `librg.so` | ripgrep 14.1.1 源码（crates.io） | `scripts/rg/build-ripgrep.sh`，cargo 目标 `aarch64-unknown-linux-ohos`，编译成导出 `iec_rg_main` 的 cdylib；入口用启动器传入的 `_argc/_argv` 重建参数（dlopen 后 `std::env::args()` 拿到的是宿主 argv，会导致 `rg` 永远“没有 pattern”），`llvm-strip --strip-unneeded` 后 4.9 MB | Unlicense OR MIT |
-| `libgit.so` | Git 2.56.1 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2 成共享库（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；只导出 `iec_git_main` | GPL-2.0 |
-| `libgit-remote-http.so` | Git 2.56.1 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/GnuTLS 3.8.14/Nettle 3.10.2/GMP 6.3.0/zlib（默认 `GIT_TLS_BACKEND=gnutls`，支持后量子混合 TLS 1.3） | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/gnutls.txt`、`LICENSES/zlib.txt` |
+| `libgit.so` | Git 2.98.0 源码（github.com/git/git） | `native/iec/scripts/optional/build_git.sh`：`-fPIC` 编译 git.o + builtin + libgit.a，`llvm-objcopy --redefine-sym main=iec_git_main`，再链 IEC shim 与静态 zlib/PCRE2 成共享库（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；只导出 `iec_git_main` | GPL-2.0 |
+| `libgit-remote-http.so` | Git 2.98.0 的 `remote-curl.c` + `http.c` + `http-walker.c` | 同上脚本，入口 `iec_git_remote_http_main`；同时供 `git-remote-http` 与 `git-remote-https` 两个启动器使用，静态链 libcurl/GnuTLS 3.8.14/Nettle 3.10.2/GMP 6.3.0/zlib（默认 `GIT_TLS_BACKEND=gnutls`，支持后量子混合 TLS 1.3） | GPL-2.0；静态依赖见 `LICENSES/curl.txt`、`LICENSES/gnutls.txt`、`LICENSES/zlib.txt` |
 | `libpython.so` | CPython 3.12.16 | `native/iec/scripts/optional/build_python.sh`，静态扩展转为共享对象，入口 `Py_BytesMain` / `iec_pip_main`；`_bz2` 来自本机编译的 `libbz2.a`，`lxml`（`etree`/`_elementpath`/`builder`/`objectify`/`sax`）静态链入 `libxml2.a`/`libxslt.a`/`libexslt.a`，`Pillow`（`_imaging`/`_imagingft`/`_imagingmath`/`_imagingmorph`/`_webp`）静态链入 `libjpeg.a`/`libwebp*.a`/`libfreetype.a`，另由 [extensions.sh](../native/iec/scripts/optional/python-ohos/extensions.sh) 从源码静态编入 `regex`、`pyahocorasick`、`msgspec`、`xxhash`、`brotli` 和 `lz4`，其余原生扩展与运行依赖见 [packages.lock](../native/iec/scripts/optional/python-ohos/packages.lock)，标准库保留 `ensurepip` 并补 `_bundled` pip wheel，且内置 `lxml`/`typing_extensions`/`python-docx`/`Pillow`/`openpyxl`/`et_xmlfile`/`XlsxWriter`/`python-pptx`/`pypdf`（`python3 -m venv` 可用，且清掉 macOS 的 `._*` 文件） | PSF-2.0 |
 | `libcurlcmd.so` | curl 8.24.0 命令行 | `native/iec/scripts/optional/build_curlcmd.sh`，复用 libcurl + GnuTLS 3.8.14 静态库 | curl / LGPL-2.1-or-later |
 | `libopensslcmd.so` | OpenSSL 3.5.10 CLI | `native/iec/scripts/optional/build_opensslcmd.sh`；`build_openssl.sh` 把 `--openssldir` 固定为 `/etc/ssl`（曾经编进构建机的 `/Users/...`，导致 `openssl req`/`ca` 找不到配置），运行时的真实配置由 `rawfile/harmony/openssl.cnf` 落到 `<sysroot>/certs/openssl.cnf`，`OPENSSL_CONF` 指向它 | Apache-2.0 |
 | `libjqcmd.so` | jq 1.8.2 + oniguruma 6.9.9 | `native/iec/scripts/optional/build_jq.sh` | MIT / BSD-2-Clause |
-| `libqemu-aarch64.so`（ARM64 的 `linux` 命令和 ELF 自动分派） | QEMU 11.2.0，GLib 2.80.5、libffi 3.4.6、PCRE2 10.44、proxy-libintl 0.4 | [隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)应用 [Linux User 补丁](../native/iec/scripts/optional/linuxuser/qemu.patch)并链接 IEC 入口，仅启用 TCI。musl 测试数据不随 HAP 安装 | QEMU 整体 GPL-2.0，各依赖见[第三方声明](../THIRD_PARTY_NOTICES.md) |
+| `libqemu-aarch64.so`（ARM64 的 `linux` 命令和 ELF 自动分派） | QEMU 11.2.0，GLib 2.90.3、libffi 3.4.6、PCRE2 10.50、proxy-libintl 0.5 | [隔离构建](../native/iec/scripts/optional/build_linuxuser.sh)应用 [Linux User 补丁](../native/iec/scripts/optional/linuxuser/qemu.patch)并链接 IEC 入口，仅启用 TCI。musl 测试数据不随 HAP 安装 | QEMU 整体 GPL-2.0，各依赖见[第三方声明](../THIRD_PARTY_NOTICES.md) |
 | `libwasmcmd.so`（`wasm`，仅 `arm64-v8a`） | WAMR 2.4.6、SIMDe 0.8.2 | `native/iec/scripts/optional/build_wasm.sh` 静态编入快速解释器、`libc-wasi`（WASI Preview 1）、SIMDe 头文件和本项目 Python 桥；补丁见 `native/wasm/`。启用定宽 SIMD、WASI 线程与多模块支持，不启用 JIT、AOT、`libc-builtin` 或 WAMR Socket 扩展；受控 TCP 由本项目单独实现 | Apache-2.0 WITH LLVM-exception、MIT、CC0-1.0 等，见 `LICENSES/wamr.txt`、`LICENSES/simde.txt` |
 | `harmony_wasm.node`（仅 `arm64-v8a`） | WAMR 2.4.6 与 `native/wasm-node/` | `native/wasm-node/build.sh` 复用并校验同一 WAMR 源码包，单独应用 `wasm-node.patch`，用匹配的 Node 头文件编译 C N-API v9 插件；仅用解释器，不链接 `libc-wasi`，不使用 V8 的 Wasm 引擎 | MIT / Apache-2.0 WITH LLVM-exception，见 `LICENSES/wamr.txt` |
 | `libwasmtools.so`（仅 `arm64-v8a`） | WABT 1.0.42、Binaryen version_134.a（含 FP16） | `native/iec/scripts/optional/build_wasm_tools.sh` 从源码编译，`native/wasm-tools/` 提供 IEC 入口和裁剪脚本；`wat2wasm`、`wasm2wat`、`wasm-validate`、`wasm-objdump`、`wasm-strip` 和 `wasm-opt` 共用一份库，详见 [WASM-TOOLS.md](WASM-TOOLS.md) | Apache-2.0 / MIT，见 `LICENSES/wabt.txt`、`LICENSES/binaryen.txt`、`LICENSES/binaryen-FP16.txt` |
 | `libbccmd.so` | GNU bc 1.07.1 | `native/iec/scripts/optional/build_bc.sh` | GPL-3.0 |
-| `libgrepcmd.so` | GNU grep 3.12（静态链 PCRE2 10.49） | `native/iec/scripts/optional/build_grep.sh`，入口 `iec_grep_main` / `iec_egrep_main` / `iec_fgrep_main` | GPL-3.0；静态依赖见 `LICENSES/pcre2.txt` |
+| `libgrepcmd.so` | GNU grep 3.12（静态链 PCRE2 10.50） | `native/iec/scripts/optional/build_grep.sh`，入口 `iec_grep_main` / `iec_egrep_main` / `iec_fgrep_main` | GPL-3.0；静态依赖见 `LICENSES/pcre2.txt` |
 | `libnc.so`、`libhexdump.so`、`libdiff.so` | 本仓库 `native/iec/scripts/optional/cmd_*.c` | `native/iec/scripts/build_extra_commands.sh` | MIT |
-| `libopenssh.so` | OpenSSH Portable 10.6p2（`ssh`、`scp`、`sftp`、`ssh-keygen`、`ssh-agent`、`ssh-add`、`ssh-keyscan`） | `native/iec/scripts/optional/build_openssh.sh`，每个命令独立入口，共享静态链接的 libcrypto 和 zlib | BSD-style |
+| `libopenssh.so` | OpenSSH Portable 10.7p1（`ssh`、`scp`、`sftp`、`ssh-keygen`、`ssh-agent`、`ssh-add`、`ssh-keyscan`） | `native/iec/scripts/optional/build_openssh.sh`，每个命令独立入口，共享静态链接的 libcrypto 和 zlib | BSD-style |
 | `liblesscmd.so` | less 668 | `native/iec/scripts/optional/build_less.sh`，静态链 ncursesw | Less License |
 | `libvimcmd.so` | Vim 9.2.1547（small） | `native/iec/scripts/optional/build_vim.sh`，入口 `iec_vim_main`，运行时单独打包 | Vim License |
 | `libtreecmd.so` | tree 2.2.1 | `native/iec/scripts/optional/build_tree.sh` | GPL-2.0 |
@@ -203,14 +206,14 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | `libghcmd.so` | GitHub CLI 源码 | `native/iec/scripts/optional/build_gh.sh`，Go c-shared，入口 `iec_gh_main`；必须用 OpenHarmony Go 工具链（`GOOS=openharmony`，见 `fetch_go_ohos.sh`）产出 TLSDESC，stock Go 的 initial-exec TLS 会被鸿蒙 musl 拒绝 dlopen | MIT / Go BSD-3-Clause |
 | `libgitlfscmd.so` | Git LFS 源码 | `native/iec/scripts/optional/build_gitlfs.sh`，Go c-shared，入口 `iec_gitlfs_main`；同样要求 OpenHarmony Go 工具链（TLSDESC） | MIT / Go BSD-3-Clause |
 
-> `libgit.so` 静态链接了 zlib 1.4 与 PCRE2 10.49（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；`libgit-remote-http.so` 额外静态链接了 libcurl 8.24.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，不再链接 OpenSSL）。构建 leancrypto 需在宿主上安装 Meson 和 Ninja。它们不单独随包分发；组件来源及许可见 `LICENSES/gnutls.txt`，LGPL、leancrypto 聚合/BSD/GPLv2 及其他引用的许可证全文均已随包提供在 `LICENSES/`。
+> `libgit.so` 静态链接了 zlib 1.4 与 PCRE2 10.50（启用 `NO_OPENSSL=YesPlease`，不链接 OpenSSL/libcurl）；`libgit-remote-http.so` 额外静态链接了 libcurl 8.24.0 与 GnuTLS 3.8.14（含 Nettle 3.10.2、GMP 6.3.0、libtasn1 4.21.0 和 leancrypto 1.9.1，支持后量子混合 TLS 1.3，不再链接 OpenSSL）。构建 leancrypto 需在宿主上安装 Meson 和 Ninja。它们不单独随包分发；组件来源及许可见 `LICENSES/gnutls.txt`，LGPL、leancrypto 聚合/BSD/GPLv2 及其他引用的许可证全文均已随包提供在 `LICENSES/`。
 
 ## 数据归档
 
 | 包里文件 | 来源 | 说明 |
 | --- | --- | --- |
-| `official-engine.tar.gz` | `@deepseek-ai/dsh@0.4.0-rc.1`，npm 官方发布物 | 按 `scripts/engine-ship-files.txt` 裁剪并加入鸿蒙原生插件。执行引擎的宿主 Node 须满足 `^24.22.3` 或 `>=26.13.1`。已验证宿主 Node 26.15.0 下 `--jitless` 的 SDK / Web 配置分别为 132 / 347 项。目标 Node 另由 `native/iec/scripts/lib/node-version.sh` 指定。 |
-| `npm.tar.gz` | Node.js v26.15.0 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计时按上文规则比较整理后的 tar，缺源产物时跳过 |
+| `official-engine.tar.gz` | `@deepseek-ai/dsh@0.4.0-rc.1`，npm 官方发布物 | 按 `scripts/engine-ship-files.txt` 裁剪并加入鸿蒙原生插件。执行引擎的宿主 Node 须满足 `^24.22.3` 或 `>=26.13.1`。已验证宿主 Node 26.15.1 下 `--jitless` 的 SDK / Web 配置分别为 132 / 347 项。目标 Node 另由 `native/iec/scripts/lib/node-version.sh` 指定。 |
+| `npm.tar.gz` | Node.js v26.15.1 源码树里的 `deps/npm`（npm 11.21.3） | `build_node.sh` 打包；**构建产物，不进入版本库**。`pack-native.sh` 缺少本次构建产物时直接失败，不再复用仓库旧副本；审计时按上文规则比较整理后的 tar，缺源产物时跳过 |
 | `python-stdlib.tar` 内的 `pocket_wasm.py`（ARM64） | 本仓库 `native/wasm/python/`（MIT） | `build_python.sh` 安装纯 Python 绑定，以 `ctypes` 调用 `libwasmcmd.so`，没有另附原生扩展或 WAMR 副本，见 [WASM-PYTHON.md](WASM-PYTHON.md) |
 | `wasm-bridge.tar.zst`（ARM64） | 上述 `harmony_wasm.node`、本仓库的 `wasm-node.cjs`、组件命令与 jsco 0.2.0-preview.0（Apache-2.0 WITH LLVM-exception） | `native/wasm-component/stage.py` 校验 npm 归档，裁剪出仅接受字节的 `jsco.mjs`，移除 CLI、外部读取和动态宿主加载，修正 `wasmInstantiate`；上游 `LICENSE` 与 `THIRD-PARTY-NOTICES.TXT` 原样保留在 `harmony/component/`。见 [Node 兼容层](WASM-NODE.md) 和 [组件运行器](WASM-COMPONENT.md) |
 | `wasm-cc.tar.zst`（ARM64） | YoWASP Clang 21.1.4-3；LLVM、wasi-libc 对应提交及许可见 [WASM-CC.md](WASM-CC.md) 和 [wasm-cc.txt](../LICENSES/wasm-cc.txt) | `native/iec/scripts/optional/build_wasm_cc.sh` 校验 npm 归档，`native/wasm-cc/package.py` 只取 `llvm.core.wasm`（改名 `llvm.wasm`）、头文件、`crt1.o`、libc、libc++、libc++abi 和 compiler-rt builtins，等长重映射上游构建路径，配本仓库的 Python 驱动 `wasm-cc` / `wasm-c++`；不打包上游 JS 或运行 npm 脚本 |

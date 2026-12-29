@@ -688,28 +688,26 @@ step_engine_deps() {
     cp -f "$ENGINE_LOCKFILE" "$eng_dir/package-lock.json"
   fi
 
-  if [[ ! -f "$eng_dir/node_modules/@deepseek-ai/dsh/package.json" ]]; then
-    if [[ -f "$eng_dir/package-lock.json" && -f "$eng_dir/package.json" ]]; then
+  local kit_pkg="$eng_dir/node_modules/@deepseek-ai/libreoffice-kit/package.json"
+  local kit_nested="$eng_dir/node_modules/@deepseek-ai/dsh-office-kit/node_modules/@deepseek-ai/libreoffice-kit"
+  if [[ ! -f "$eng_dir/node_modules/@deepseek-ai/dsh/package.json" || ! -f "$kit_pkg" || -d "$kit_nested" ]] ||
+     ! node -e 'process.exit(require(process.argv[1]).version === process.argv[2] ? 0 : 1)' "$kit_pkg" "$LO_KIT_VER"; then
+    # DSH 精确锁定旧 Kit。只补装顶层包会让它继续加载未打鸿蒙补丁的嵌套副本。
+    (
+      cd "$eng_dir"
+      [[ -f package.json ]] || printf '{"name":"official-engine-staging","private":true}\n' > package.json
+      npm pkg delete 'dependencies.@deepseek-ai/libreoffice-kit'
+      npm pkg set "overrides.@deepseek-ai/libreoffice-kit=$LO_KIT_VER" "dependencies.@deepseek-ai/dsh=$DSH_ENGINE_VER"
+    )
+    if [[ -f "$eng_dir/package-lock.json" && ( -n "$ENGINE_LOCKFILE" || ! -d "$eng_dir/node_modules" ) ]]; then
       log "检测到 package-lock.json，使用 npm ci --ignore-scripts 还原锁定依赖树..."
       ( cd "$eng_dir" && npm ci --ignore-scripts )
     else
-      log "安装官方引擎依赖 @deepseek-ai/dsh@${DSH_ENGINE_VER}..."
-      (
-        cd "$eng_dir"
-        [[ -f package.json ]] || printf '{"name":"official-engine-staging","private":true}\n' > package.json
-        npm install --ignore-scripts --save-exact "@deepseek-ai/dsh@${DSH_ENGINE_VER}"
-      )
+      log "安装 @deepseek-ai/dsh@${DSH_ENGINE_VER} 与 @deepseek-ai/libreoffice-kit@${LO_KIT_VER}..."
+      ( cd "$eng_dir" && npm install --ignore-scripts )
     fi
   fi
-
-  local kit_pkg="$eng_dir/node_modules/@deepseek-ai/libreoffice-kit/package.json"
-  if [[ ! -f "$kit_pkg" ]] || ! node -e 'process.exit(require(process.argv[1]).version === process.argv[2] ? 0 : 1)' "$kit_pkg" "$LO_KIT_VER"; then
-    log "补装 @deepseek-ai/libreoffice-kit@${LO_KIT_VER}..."
-    (
-      cd "$eng_dir"
-      npm install --ignore-scripts --save-exact "@deepseek-ai/libreoffice-kit@${LO_KIT_VER}"
-    )
-  fi
+  [[ ! -d "$kit_nested" ]] || die "发现未打补丁的嵌套 LibreOffice Kit，请重新生成安装锁"
 
   check_engine_deps
 

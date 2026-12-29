@@ -1,7 +1,7 @@
 {
-  "version": "0.4.0-rc.1-a8999668363d",
+  "version": "0.4.0-rc.1-abbcc7b8399c",
   "engineVersion": "0.4.0-rc.1",
-  "nodeVersion": "26.15.0",
+  "nodeVersion": "26.15.1",
   "commands": [
     { "name": "bash", "library": "libbash.so", "entry": "iec_bash_main", "arity": 3 },
     { "name": "sh", "library": "libbash.so", "entry": "iec_bash_main", "arity": 3 },

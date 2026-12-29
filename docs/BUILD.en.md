@@ -6,7 +6,7 @@
 
 Use a separate Ubuntu 24.04 x86_64 container or VM. Run the [build script](../scripts/build-all-native-linux.sh) from a Linux checkout with LF line endings and no spaces in the path, such as `/build/pocket-harness-ohos`. It uses root or sudo to install packages, add LLVM and NodeSource repositories, download the SDK and toolchains, and configure IEC. Budget 150 GiB of disk, 16 GiB of memory and additional swap. Keep signing materials out of this checkout.
 
-**Host Node for the engine.** Preinstall Node 26.15.0 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.4.0-rc.1 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
+**Host Node for the engine.** Preinstall Node 26.15.1 on the Linux build host. The bootstrap script accepts Node 22+ and may install 22.x, but DSH 0.4.0-rc.1 declares `^24.22.3 || >=26.13.1` for the Node process used to dump the SDK and Web profiles. The target version comes from `native/iec/scripts/lib/node-version.sh`. The Node 18+ requirement below applies to the HAP script.
 
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
@@ -36,7 +36,7 @@ This sets 24 general jobs and 10 each for Node and LibreOffice. Do not add `-j`:
 **Rebuilding individual components.** These examples assume an existing full build with a configured toolchain, the other command libraries, engine, addons, pnpm and LibreOffice outputs. Use the same `NATIVE_ROOT`, `LO_WORK` and SDK throughout. Some scripts write to the checkout’s HAR directory. Run `sync-libs` before `pack` to copy these libraries to `$NATIVE_ROOT/iec/platform/ohos/har/libs/arm64-v8a/`. Otherwise the packager may pick up old libraries or fail. `--only-step` does not build prerequisites.
 
 ```bash
-bash scripts/build-all-native-linux.sh --only-step node  # Node 26.15.0 (--jitless)
+bash scripts/build-all-native-linux.sh --only-step node  # Node 26.15.1 (--jitless)
 bash native/build-bash.sh                    # Bash 5.3
 bash native/iec/scripts/build_toybox.sh      # toybox
 bash native/iec/scripts/build_libarchive.sh  # libarchive
@@ -62,7 +62,7 @@ The [x86_64 emulator notes](X86_64-BUILD.md) require an existing build tree and 
 
 ### GitHub Actions
 
-1. Increase both `versionName` and `versionCode` in `AppScope/app.json5`, update the version tables and merge the release commit into `main`. Push a tag such as `v0.3.0.0` pointing at that commit. The four-part version must match the tag exactly and both version fields must exceed the last stable release. CI never edits the version.
+1. Increase both `versionName` and `versionCode` in `AppScope/app.json5`, update the version tables and merge the release commit into `main`. Push a tag such as `v0.3.0.1` pointing at that commit. The four-part version must match the tag exactly and both version fields must exceed the last stable release. CI never edits the version.
 2. [Build HAP](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/build-hap.yml) runs on version tag pushes. Ordinary pushes to `main` run the regular checks. Manual runs support tags and a preview on `main` that cannot be released. The summary lists selected components and actual changes. Artifacts contain the **unsigned ARM64 Debug HAP**, matching native ZIP and `build.json` for seven days.
 3. Manually run [Draft Release](https://github.com/snoworwind/pocket-harness-ohos/actions/workflows/draft-release.yml) on `main` with the successful tag build's `run_id`. Optional Markdown in `changes` replaces the default list of commit subjects since the last published release. The tag must still point at the same commit in the history of `main`. An existing draft or release, a changed baseline or mismatched digests stop the workflow. Review and publish manually.
 
@@ -92,7 +92,7 @@ Both jobs compare launchers against source and check command and Node addon expo
 
 **Updating and reusing DSH**
 
-- [engine-versions.sh](../scripts/engine-versions.sh) defines the LibreOffice Kit and pnpm versions and the pnpm digest. Update the installation lock when changing the Kit version. The two Git sources used by native addons have [pinned revisions](SOURCES.md). Use a new `ADDON_SRC` directory if a cached checkout has local edits or points at the wrong revision.
+- [engine-versions.sh](../scripts/engine-versions.sh) defines the LibreOffice Kit and pnpm versions and the pnpm digest. The DSH 0.4.0-rc.1 Office plugin pins an older Kit. When generating the lock manually, run `npm pkg set 'overrides.@deepseek-ai/libreoffice-kit=0.3.0'` in the engine directory first so the plugin and CLI share one version. Update the override and lock together. The two Git sources used by native addons have [pinned revisions](SOURCES.md). Use a new `ADDON_SRC` directory if a cached checkout has local edits or points at the wrong revision.
 - Actions runs `npm ci --ignore-scripts` against the [installation lock](../scripts/engine-install-lock.json). This records the original npm packages and their SHA-512 digests. The packaged `package-lock.json` describes dependencies after security patches and cannot serve as the next installation lock.
 - For upgrades, generate a clean installation lock in `official-engine` for the `ENGINE_VERSION` in `scripts/pack-native.sh`. Check the LibreOffice kit, Node and addon versions. Run the full build with `--refresh-ship-list` to derive `scripts/engine-ship-files.txt` from both SDK and Web profiles. Commit both inventories with the version changes. CI regenerates the candidate list and fails on omitted packages or stale entries.
 - New source digests for `node-pty`, `node-addon-require-builtin` or `@deepseek-ai/node-addon-system` trigger addon rebuilds. Review the ARM64 list in `scripts/ci/engine.py` and the extraction paths in `build-parts.sh` when changing addon layout. Reused addons and Office resources must match the baseline file by file.

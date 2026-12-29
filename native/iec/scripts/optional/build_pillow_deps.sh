@@ -56,14 +56,16 @@ EOF
 
 COMMON_CFLAGS="-O2 -fPIC -ffile-prefix-map=$IEC_ROOT=."
 
-# ── 1. libjpeg-turbo 3.2.1 ─────────────────────────────────────────────────
-LIBJPEG_VER="${LIBJPEG_VER:-3.2.1}"
-LIBJPEG_SHA256="$(iec_sha_or PH_LIBJPEG_SHA256 c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f)"
+# ── 1. libjpeg-turbo 3.2.2 ─────────────────────────────────────────────────
+LIBJPEG_VER="${LIBJPEG_VER:-3.2.2}"
+LIBJPEG_SHA256="$(iec_sha_or PH_LIBJPEG_SHA256 6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a)"
 LIBJPEG_URL="${LIBJPEG_URL:-https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$LIBJPEG_VER/libjpeg-turbo-$LIBJPEG_VER.tar.gz}"
 LIBJPEG_TAR="$SOURCE_CACHE/libjpeg-turbo-$LIBJPEG_VER.tar.gz"
 LIBJPEG_SRC="$SOURCE_CACHE/libjpeg-turbo-$LIBJPEG_VER"
 
-if [ ! -f "$IEC_DEPS_LIB/libjpeg.a" ] || [ ! -f "$IEC_DEPS_INC/jpeglib.h" ]; then
+# A previous build may have installed a different release in the same sysroot.
+if [ ! -f "$IEC_DEPS_LIB/libjpeg.a" ] || [ ! -f "$IEC_DEPS_INC/jpeglib.h" ] ||
+	! grep -Fqx "#define LIBJPEG_TURBO_VERSION  $LIBJPEG_VER" "$IEC_DEPS_INC/jconfig.h"; then
 	if [ ! -f "$LIBJPEG_SRC/CMakeLists.txt" ]; then
 		iec_fetch_verified "$LIBJPEG_URL" "$LIBJPEG_TAR" "$LIBJPEG_SHA256" "libjpeg-turbo $LIBJPEG_VER"
 		rm -rf "$LIBJPEG_SRC"
