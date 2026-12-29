@@ -2,6 +2,14 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+<a id="v0302"></a>
+
+## 2026-12-29 · 0.3.0.2（34）ripgrep 版本报告
+
+**[Issue #78](https://github.com/snoworwind/pocket-harness-ohos/issues/78) 已通过 ARM64 真机回归。** [标签构建](https://github.com/snoworwind/pocket-harness-ohos/actions/runs/52499864975)（`1b29c4e`）的未签名 HAP 与发布草稿资产 SHA-256 一致。沿用 0.3.0.1 的调试证书和 Profile 签名，验签通过，404 个原始文件内容一致。覆盖安装后系统报告 0.3.0.2（34）。
+
+在应用原生终端执行 `rg --version` 和 `rg --pcre2-version`，两者均输出 `PCRE2 10.50 is available (JIT is unavailable)`。[回归脚本](../tests/rg-pcre2-version.sh) 用 `rg -P` 的 VERSION 条件核对报告值，退出码为 0。此前 [0.3.0.1 的 10.43 显示偏差](#pcre2-version)未再出现。
+
 <a id="v0301"></a>
 
 ## 2026-12-29 · 0.3.0.1（33）运行时依赖升级
