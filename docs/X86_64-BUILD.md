@@ -6,7 +6,7 @@
 
 `scripts/build-x86-runtime.sh` 使用两个目录：
 
-- `NATIVE_BASE`（默认 `/var/tmp/deepseek-harmony-native`）需已有 IEC 源码、Node 源码树和下载包、OHOS Linux SDK、LLVM 22、libc++ 22 的 `__n1` 头文件、Rust 工具链和 `official-engine` 依赖树。当前目标为 Node 26.15.1、DSH 0.4.0-rc.1。
+- `NATIVE_BASE`（默认 `/var/tmp/deepseek-harmony-native`）需已有 IEC 源码、Node 源码树和下载包、OHOS Linux SDK、LLVM 22、libc++ 22 的 `__n1` 头文件、Rust 工具链和 `official-engine` 依赖树。当前目标为 Node 26.15.1、DSH 0.4.0-rc.2。
 - `X86_ROOT`（默认 `/var/tmp/deepseek-harmony-x86`）存放 x86_64 构建结果。`setup` 会链接到基础树的 SDK 和引擎目录，并在基础树内补建 CRT 和 LLVM 链接。两棵树需要匹配且可写。
 - 两个根目录可分别设置，但 `setup` 另从脚本中写死的 Windows DevEco Studio 挂载路径复制 x86_64 C++ 库。先核对 `scripts/build-x86-runtime.sh` 的 `cp -a` 源目录和 SDK 中的 Clang 15.0.4 路径，单改根目录不能替换这些依赖。
 
@@ -32,7 +32,7 @@ bash scripts/build-x86-runtime.sh rg
 ### 打包前核对
 
 - `tools` 只构建 zlib、libarchive 和 toybox。以上命令不会补齐 Python、Git、Vim 等命令库。对照 `scripts/pack-native.sh` 的 x86_64 `LIBS` 清单检查 `$X86_ROOT/iec/platform/ohos/har/libs/x86_64/` 中的库及其 ELF 架构。缺库会终止打包，不能混用 ARM64 文件。
-- 确认 `$X86_ROOT/official-engine` 可解析到匹配的引擎，`addon-stage` 包含 x64 插件。准备 `$X86_ROOT/pnpm-pack/pnpm-10.34.9.tgz` 及 `.sha256`，或提供 `PNPM_TGZ` 与 `PNPM_SHA256`。还需匹配的 Node 构建输出 npm 归档，以及仓库 HAR 资源目录中的 Python 和 Vim 归档。
+- 确认 `$X86_ROOT/official-engine` 可解析到匹配的引擎，`addon-stage` 包含 x64 插件。准备 `$X86_ROOT/pnpm-pack/pnpm-10.34.10.tgz` 及 `.sha256`，或提供 `PNPM_TGZ` 与 `PNPM_SHA256`。还需匹配的 Node 构建输出 npm 归档，以及仓库 HAR 资源目录中的 Python 和 Vim 归档。
 - 齐备后运行 `bash scripts/build-x86-runtime.sh pack`。该阶段会剥离目标库符号，调用 `pack-native.sh` 更新 entry 的库和资源。检查清单和实际产物后再构建 HAP。
 
 HAR 的 `native/iec/platform/ohos/har/build-profile.json5` 应使用 `abiFilters: ["x86_64"]`。按[终端构建说明](TERMINAL.md)准备完整的 `prebuilt/` 目录。`build.mjs` 先检查 ARM64 的 `libghostty-vt.a`，CMake 还要求目标 x86_64 静态库和头文件。

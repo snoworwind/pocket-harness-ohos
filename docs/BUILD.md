@@ -6,7 +6,7 @@
 
 **从源码一键构建 ARM64**：在独立的 Ubuntu 24.04 x86_64 容器或虚拟机中，进入本仓库的 Linux 工作副本（建议 `/build/pocket-harness-ohos`，使用 LF、路径不含空格）。[构建脚本](../scripts/build-all-native-linux.sh) 会使用 root 或 sudo 安装系统依赖、添加 LLVM 和 NodeSource 等软件源、下载 SDK 和工具链，并写入本地 IEC 配置。建议预留 150 GiB 磁盘、16 GiB 内存和额外交换空间。不要直接在存放签名材料的工作副本中运行。
 
-**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.1。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.4.0-rc.1 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
+**运行引擎的宿主 Node**　建议在 Linux 构建机预装 Node 26.15.1。一键脚本接受 Node 22+，可能自动安装 22.x，但导出 SDK / Web 配置时运行的 DSH 0.4.0-rc.2 声明要求 `^24.22.3 || >=26.13.1`。交叉编译的目标版本由 `native/iec/scripts/lib/node-version.sh` 指定。下文的 Node 18+ 仅针对 HAP 脚本。
 
 ```bash
 bash scripts/build-all-native-linux.sh -j 4
@@ -91,7 +91,7 @@ LibreOffice 库随安装目录动态收集，重建后若库名集合与初始�
 
 **DSH 引擎升级和复用**
 
-- [engine-versions.sh](../scripts/engine-versions.sh) 统一设置 LibreOffice Kit 和 pnpm 的版本及 pnpm 摘要。DSH 0.4.0-rc.1 的 Office 插件固定依赖旧版 Kit。手动生成安装锁前，在引擎目录执行 `npm pkg set 'overrides.@deepseek-ai/libreoffice-kit=0.3.0'`，使插件和命令行共用同一版本。升级 Kit 时同步更新覆盖值和安装锁。原生插件的两个 Git 源码提交见 [来源说明](SOURCES.md)。旧的 `ADDON_SRC` 有本地改动或提交不符时，请为构建指定新目录。
+- [engine-versions.sh](../scripts/engine-versions.sh) 统一设置 LibreOffice Kit 和 pnpm 的版本及 pnpm 摘要。DSH 0.4.0-rc.2 的 Office 插件固定依赖旧版 Kit。手动生成安装锁前，在引擎目录执行 `npm pkg set 'overrides.@deepseek-ai/libreoffice-kit=0.3.1'`，使插件和命令行共用同一版本。升级 Kit 时同步更新覆盖值和安装锁。原生插件的两个 Git 源码提交见 [来源说明](SOURCES.md)。旧的 `ADDON_SRC` 有本地改动或提交不符时，请为构建指定新目录。
 - Actions 按 [安装锁](../scripts/engine-install-lock.json) 运行 `npm ci --ignore-scripts`。这个文件记录打包前的官方 npm 依赖和 SHA-512。成品引擎中的 `package-lock.json` 记录应用安全补丁后的依赖，不能用作下一版的安装锁。
 - 升级时按 `scripts/pack-native.sh` 的 `ENGINE_VERSION` 在干净的 `official-engine` 目录生成安装锁，核对 `@deepseek-ai/libreoffice-kit`、Node 和原生插件版本。更新安装锁后，使用全量构建的 `--refresh-ship-list` 从 SDK、Web 两套配置生成并检查 `scripts/engine-ship-files.txt`。提交两份清单及相关版本修改。CI 会另行生成候选清单并逐行比较，整包漏选或旧条目残留都会中止构建。
 - `node-pty`、`node-addon-require-builtin` 或 `@deepseek-ai/node-addon-system` 的源码包摘要变化会触发原生插件重建。改变插件布局时同步审查 `scripts/ci/engine.py` 的 ARM64 插件列表和 `build-parts.sh` 的提取规则。未计划重建的插件与 Office 资源必须逐文件匹配基线。
