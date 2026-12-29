@@ -254,7 +254,7 @@ bash scripts/build-all-native-linux.sh --only-step pack
 若 Core 或 worker 使用自定义目录，可在完成库同步后设置 `OFFICE_NATIVE_INSDIR` 和 `OFFICE_NATIVE_WORKER`，直接运行 `bash scripts/pack-native.sh`。该脚本自动同步运行时清单。随后按[构建指南](BUILD.md#hap)在 HAP 构建机干净构建。
 
 打包机的 `$NATIVE_ROOT/official-engine/node_modules` 需包含
-`@deepseek-ai/libreoffice-kit@0.3.0`。按[构建指南](BUILD.md)更新 npm 覆盖规则和安装锁，确保 Office 插件使用同一份已经适配鸿蒙的 Kit，再按引擎文件清单校验完整性。
+`@deepseek-ai/libreoffice-kit@0.3.1`。按[构建指南](BUILD.md)更新 npm 覆盖规则和安装锁，确保 Office 插件使用同一份已经适配鸿蒙的 Kit，再按引擎文件清单校验完整性。
 
 OHOS 目标编译时只生成 VCL 默认的四种 Colibre 图标变体。分包脚本自动排除
 桌面启动脚本、启动画面、调试脚本、桌面快捷方式和 Glade 目录文件。从已有

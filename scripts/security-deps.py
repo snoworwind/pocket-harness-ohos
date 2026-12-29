@@ -146,11 +146,11 @@ def main():
         if path.exists():
             path.write_text(json.dumps(lock, indent=2, ensure_ascii=False) + "\n")
         root = root / "node_modules/pnpm/dist"
-        install(root, "cross-spawn", "7.0.6", cache)
-        install(root, "semver", "7.8.5", cache)
+        install(root, "cross-spawn", "7.1.2", cache)
+        install(root, "semver", "7.8.6", cache)
     install(root, "glob", "13.0.6" if npm else "10.5.0", cache)
     install(root, "minimatch", "10.2.5" if npm else "9.0.9", cache)
-    install(root, "tar", "7.5.22", cache)
+    install(root, "tar", "7.5.22" if npm else "7.5.24", cache)
     adapt_tar(root, npm)
 
 

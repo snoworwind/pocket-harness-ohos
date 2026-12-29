@@ -11,7 +11,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 
 | 组件 | 版本 / 来源 | 许可证 | 提示文本 |
 | --- | --- | --- | --- |
-| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.4.0-rc.1，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`。各依赖的许可信息见其 `package.json`、随包许可文件及汇总声明，部分包没有独立的根目录许可文件 |
+| DeepSeek Harness（`@deepseek-ai/dsh` 及官方包） | 0.4.0-rc.2，npm 官方发布物 | MIT | `LICENSES/DSH-MIT.txt`。各依赖的许可信息见其 `package.json`、随包许可文件及汇总声明，部分包没有独立的根目录许可文件 |
 | 本工程原创代码（ArkTS 壳、IEC 适配、终端插件、浏览器插件、鸿蒙适配插件） | 本仓库 | MIT | `LICENSE` |
 | `@local/dsh-harmony-terminal`（原生终端 tab） | `plugins/dsh-harmony-terminal` | MIT | `LICENSE` |
 | `@local/dsh-harmony-browser-v7`（Agent 浏览器插件与中继） | `plugins/dsh-harmony-browser` | MIT | `LICENSE` |
@@ -27,7 +27,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | zlib（静态链接进两个 git 库） | 1.4，<https://zlib.net> | zlib | `LICENSES/zlib.txt` |
 | Node.js | v26.15.1，<https://nodejs.org>（源码包） | MIT | `LICENSES/Node-MIT.txt` |
 | npm | 11.21.3（Node.js 源码树 `deps/npm`） | Artistic-2.0 | `LICENSES/Artistic-2.0.txt` |
-| pnpm（DSH 插件管理器使用） | 10.34.9，npm 发布包 `pnpm@10.34.9` | MIT | 引擎归档内 `node_modules/pnpm/LICENSE` |
+| pnpm（DSH 插件管理器使用） | 10.34.10，npm 发布包 `pnpm@10.34.10` | MIT | 引擎归档内 `node_modules/pnpm/LICENSE` |
 | toybox | 0.8.14 | 0BSD | `LICENSES/toybox.txt` |
 | libarchive（bsdtar / bsdcpio / unzip / zipcmd） | 3.8.12 | BSD-2-Clause | `LICENSES/libarchive.txt` |
 | bzip2 / libbz2（静态链接进 libarchive 前端与 CPython） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8（BSD 风格） | `LICENSES/bzip2.txt` |
@@ -103,7 +103,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | qhull | 8.0.2，<https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> | Qhull | `LICENSES/python-extensions.txt` |
 | curl（命令行，`libcurlcmd.so`） | 8.24.0，同 libcurl | curl | `LICENSES/curl.txt` |
 | OpenSSL（命令行，`libopensslcmd.so`） | 3.5.10 | Apache-2.0 | `LICENSES/Apache-2.0-OpenSSL.txt` |
-| jq / oniguruma | jq 1.8.2 / oniguruma 6.9.9 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
+| jq / oniguruma | jq 1.8.2 / oniguruma 6.9.10 | MIT / BSD-2-Clause | `LICENSES/jq.txt`、`LICENSES/oniguruma.txt` |
 | QEMU Linux User（ARM64 `libqemu-aarch64.so`，含本项目 IEC 和 TCI 适配） | [11.2.0](https://download.qemu.org/qemu-11.2.0.tar.xz) · [补丁与入口](native/iec/scripts/optional/linuxuser/) · [构建说明](docs/LINUX-USER-MVP.md#build-linuxuser) | 模拟器整体按 GPL-2.0 发布，文件级声明见上游 `LICENSE` 和源文件 | `LICENSES/GPL-2.0.txt`、`LICENSES/qemu.txt` |
 | QEMU 构建依赖 | GLib 2.90.3、libffi 3.4.6、PCRE2 10.50、proxy-libintl 0.5，见[源码与摘要](native/iec/scripts/optional/linuxuser/sources.sh) | 上游分别提供 LGPL 2.1、MIT、BSD、GNU Library GPL 2.0 许可文本，具体条款见各源文件 | `LICENSES/LGPL-2.1.txt`、`LICENSES/qemu.txt` |
 | WebAssembly Micro Runtime（WAMR，ARM64 下分别编入 `wasm` 与 Python 共用的 `libwasmcmd.so` 和 Node 兼容层 `harmony_wasm.node`，仅前者含 `libc-wasi`） | 2.4.6，<https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/tag/WAMR-2.4.6>，含本项目补丁 | Apache-2.0 WITH LLVM-exception；内嵌代码另含 Apache-2.0、BSD-2-Clause、CC0-1.0 | `LICENSES/wamr.txt`、`LICENSES/Apache-2.0-LLVM.txt`、`LICENSES/CC0-1.0.txt` |
@@ -120,7 +120,7 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | Vim | 9.2.1547，tiny/small 构建 | Vim License | `LICENSES/vim.txt` |
 | tree | 2.2.1，<https://github.com/Old-Man-Programmer/tree> | GPL-2.0 | `LICENSES/tree.txt` |
 | SQLite | 3.55.0 amalgamation | Public domain | `LICENSES/sqlite.txt` |
-| rsync / popt | 3.5.2 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
+| rsync / popt | 3.5.3 / bundled popt | GPL-3.0 / MIT | `LICENSES/rsync.txt`、`LICENSES/popt.txt` |
 | XZ Utils / liblzma | 5.8.5 | 0BSD | `LICENSES/xz.txt` |
 | zstd | 1.5.7，<https://github.com/facebook/zstd> | BSD-3-Clause | `LICENSES/zstd.txt` |
 | bzip2 命令行（bzip2 / bunzip2 / bzcat） | 1.0.8，<https://sourceware.org/pub/bzip2/> | bzip2-1.0.8 | `LICENSES/bzip2.txt` |
@@ -219,9 +219,9 @@ GPL-3.0 全文见 `LICENSES/GPL-3.0.txt`。
 
 ## rsync 的对应源码
 
-分发的 `librsynccmd.so` 由 rsync 3.5.2（含内置 popt）的**原样源码**交叉编译得到，没有修改上游源码：
+分发的 `librsynccmd.so` 由 rsync 3.5.3（含内置 popt）的**原样源码**交叉编译得到，没有修改上游源码：
 
-- 源码包：<https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz>，SHA-256 `a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8`；
+- 源码包：<https://download.samba.org/pub/rsync/src/rsync-3.5.3.tar.gz>，SHA-256 `5e7bf581746e89bceb8f07ee0737e8e507ce8502a939354a24da1411c4dc8446`；
 - 编译脚本：`native/iec/scripts/optional/build_rsync.sh`；
 - 内置 popt 许可证原文见 `LICENSES/popt.txt`；
 - 与该二进制一起链接的 IEC shim 源码在本仓库 `native/iec`（MIT）；
@@ -258,7 +258,7 @@ MPL-2.0 全文见 `LICENSES/MPL-2.0.txt`。
 
 ## 对上游 DSH 的修改
 
-本应用在打包 `@deepseek-ai/dsh` `0.4.0-rc.1` 引擎归档与配置 profile 时做了以下调整：
+本应用在打包 `@deepseek-ai/dsh` `0.4.0-rc.2` 引擎归档与配置 profile 时做了以下调整：
 
 1. 在 profile 里新增客户端/宿主插件：
    - `@local/dsh-harmony-terminal`：把右侧栏终端交给系统原生 libghostty-vt 渲染；

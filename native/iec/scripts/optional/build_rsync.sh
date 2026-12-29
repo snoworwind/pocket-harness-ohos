@@ -16,10 +16,10 @@ source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$IEC_ROOT/scripts/lib/common.sh"
 
-RSYNC_VER="${RSYNC_VER:-3.5.2}"
+RSYNC_VER="${RSYNC_VER:-3.5.3}"
 TAR="$IEC_THIRDPARTY/rsync-$RSYNC_VER.tar.gz"
 # 上游目录只提供 .asc 签名，没有 SHA-256 文件；未固定时 CI 失败，普通构建告警。
-SHA256="$(iec_sha_or IEC_RSYNC_SHA256 a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8)"
+SHA256="$(iec_sha_or IEC_RSYNC_SHA256 5e7bf581746e89bceb8f07ee0737e8e507ce8502a939354a24da1411c4dc8446)"
 SRC="$IEC_THIRDPARTY/rsync-$RSYNC_VER"
 BLD="$IEC_ROOT/build/rsync"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"

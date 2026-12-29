@@ -20,13 +20,13 @@ source "$IEC_ROOT/scripts/lib/common.sh"
 [ -d "$SYSROOT" ] || iec_err "OHOS sysroot not found: $SYSROOT（检查 scripts/env.sh 的 OHOS_SDK）"
 
 JQ_VER="1.8.2"
-ONIG_VER="6.9.9"
+ONIG_VER="6.9.10"
 # GitHub tag 归档没有官方 SHA-256；这里固定当前 tag/commit 归档的 SHA-256
 # （由官方 codeload 地址下载后计算），作为可复现基线。
 # 官方来源：https://github.com/jqlang/jq/releases/tag/jq-1.8.2
-#           https://github.com/kkos/oniguruma/releases/tag/v6.9.9
+#           https://github.com/kkos/oniguruma/releases/tag/v6.9.10
 JQ_SHA="$(iec_sha_or IEC_JQ_SHA256 188d03d029e8242a366d2286f07638924afe997120f6057e606f3c7a33984312)"
-ONIG_SHA="$(iec_sha_or IEC_ONIG_SHA256 001aa1202e78448f4c0bf1a48c76e556876b36f16d92ce3207eccfd61d99f2a0)"
+ONIG_SHA="$(iec_sha_or IEC_ONIG_SHA256 ad92309d0d13eebc27f6592e875f3efbfa3dda2bf6da5952e00f0a2120c921a8)"
 WORK="$IEC_ROOT/build/jq"
 PREFIX="$WORK/prefix"
 SRC="$WORK/jq-src"
