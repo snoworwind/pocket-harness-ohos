@@ -110,7 +110,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | proxy-libintl（GLib） | 0.5 | `f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303` | <https://codeload.github.com/frida/proxy-libintl/tar.gz/refs/tags/0.5> |
 | toybox | main（审查基线） | commit `6a0c0ef5eeb2c43e4feef9781398c1718b8bddcb` | <https://api.github.com/repos/landley/toybox/commits/master> |
 | GitHub CLI | v2.100.0 | commit `45437bc7eeeb3359bbfddd1742f79de7652fd3e2` | <https://api.github.com/repos/cli/cli/commits/v2.100.0> |
-| Git LFS | v3.8.1 | commit `a662a6dbfedf706cfa9fc7a5b7bcc7ba2e2c8a65` | <https://api.github.com/repos/git-lfs/git-lfs/git/tags/v3.8.1> |
+| Git LFS | v3.7.1 | commit `b84b33847fe6458f36ef521534dc0eac953cb379` | <https://api.github.com/repos/git-lfs/git-lfs/git/tags/v3.7.1> |
 | ncurses（Python 依赖） | master（审查基线） | commit `87c2c84cbd2332d6d94b12a1dcaf12ad1a51a938` | <https://api.github.com/repos/mirror/ncurses/git/ref/heads/master> |
 | libffi（Python 依赖） | master（审查基线） | commit `de7afe7aa9e8ab7ac36429428a7222caae1e7988` | <https://api.github.com/repos/libffi/libffi/git/ref/heads/master> |
 | mksh | OpenHarmony 镜像 master | commit `8947a4decf46c535f439d866bcf7d2f74d71f519` | <https://gitcode.com/openharmony/third_party_mksh>（`git ls-remote`，2026-11 基线） |
