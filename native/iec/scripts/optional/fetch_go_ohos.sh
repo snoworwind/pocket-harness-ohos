@@ -35,25 +35,27 @@ source "$IEC_ROOT/scripts/lib/common.sh"
 DEST="${GO_OHOS_DEST:-$IEC_ROOT/build/go-ohos}"
 SRC="${GO_OHOS_SRC:-$DEST-src}"
 REPO="${GO_OHOS_REPO:-https://gitcode.com/Ember5843/go-ohos-1.26.git}"
+readonly GO_OHOS_COMMIT=2250c52c05f27a0713c6c8741d733a0e00ee728d
+STAMP="$DEST/.go-ohos-commit"
 BOOTSTRAP="${GO_BOOTSTRAP:-$(command -v go || true)}"
 
 if [ -x "$DEST/bin/go" ]; then
+	[[ -f "$STAMP" && "$(<"$STAMP")" == "$GO_OHOS_COMMIT" ]] \
+		|| iec_err "unverified OpenHarmony Go cache; move $DEST aside and rebuild at $GO_OHOS_COMMIT"
 	iec_log "OpenHarmony Go toolchain already built: $DEST/bin/go"
 	"$DEST/bin/go" version
 	exit 0
 fi
 
+[[ ${1:-} != --verify ]] || iec_err "missing OpenHarmony Go toolchain: $DEST/bin/go"
 [ -n "$BOOTSTRAP" ] || iec_err "a bootstrap Go (>=1.24) is required: set GO_BOOTSTRAP=/path/to/go"
 BOOTSTRAP_ROOT="$(cd "$(dirname "$BOOTSTRAP")/.." && pwd)"
 iec_log "bootstrap Go: $("$BOOTSTRAP" version)"
 
-if [ ! -f "$SRC/src/make.bash" ]; then
-	command -v git >/dev/null 2>&1 || iec_err "git is required to clone $REPO"
-	iec_log "clone $REPO -> $SRC"
-	rm -rf "$SRC"
-	git clone --depth=1 "$REPO" "$SRC" \
-		|| iec_err "failed to clone $REPO (network?)"
-fi
+iec_clone_if_missing "$SRC" "$REPO" '' "$GO_OHOS_COMMIT"
+changes="$(git -C "$SRC" status --porcelain)"
+[[ -z "$changes" ]] || iec_err "dirty OpenHarmony Go checkout: $SRC"
+[ -f "$SRC/src/make.bash" ] || iec_err "missing $SRC/src/make.bash"
 
 iec_log "build OpenHarmony Go toolchain (make.bash)"
 mkdir -p "$IEC_ROOT/build"
@@ -70,4 +72,5 @@ mkdir -p "$DEST"
 
 [ -x "$DEST/bin/go" ] || iec_err "no $DEST/bin/go after make.bash"
 "$DEST/bin/go" version
+echo "$GO_OHOS_COMMIT" > "$STAMP"
 iec_log "ready: GO_TOOLCHAIN=$DEST/bin/go (or GO_OHOS=$DEST)"

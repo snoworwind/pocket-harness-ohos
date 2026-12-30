@@ -235,7 +235,7 @@ stage_key() {
     export PNPM_VER PNPM_SHA256 LO_KIT_VER ENGINE_LOCKFILE
   fi
   case "$name" in
-    iec-tests|engine-deps|node|addons|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser|sync-libs|pack)
+    iec-tests|engine-deps|go-ohos|node|addons|core-libs|shell-and-archive|python-and-editors|cli-c-tools|go-tools|rust-tools|linuxuser|sync-libs|pack)
       NATIVE_ROOT="$NATIVE_ROOT" OHOS_SDK="$OHOS_SDK" LO_WORK="$LO_WORK" \
         python3 "$PROJECT/scripts/native-build-key.py" "$name" "$(declare -f "${recipe[@]}")"
       ;;
@@ -359,6 +359,7 @@ export_build_env() {
   export CARGO_HOME="$NATIVE_ROOT/cargo"
   export RUSTUP_HOME="$NATIVE_ROOT/rustup"
   export GO_OHOS="$PROJECT/native/iec/build/go-ohos"
+  export GO_OHOS_DEST="$GO_OHOS"
   export GO_TOOLCHAIN="$GO_OHOS/bin/go"
 
   local py312
@@ -581,7 +582,7 @@ step_rust_toolchain() {
 step_go_ohos() {
   export_build_env
   if [[ -x "$GO_TOOLCHAIN" ]]; then
-    ok "OpenHarmony Go 工具链已存在: $("$GO_TOOLCHAIN" version)"
+    bash "$PROJECT/native/iec/scripts/optional/fetch_go_ohos.sh" --verify
     return 0
   fi
 
@@ -828,7 +829,7 @@ step_cli_c_tools() {
 
 step_go_tools() {
   export_build_env
-  [[ -x "$GO_TOOLCHAIN" ]] || die "缺少 OpenHarmony Go 工具链: $GO_TOOLCHAIN（请先执行 go-ohos 阶段）"
+  bash "$PROJECT/native/iec/scripts/optional/fetch_go_ohos.sh" --verify || die "请先执行 go-ohos 阶段"
   run_logged build-gh     bash "$PROJECT/native/iec/scripts/optional/build_gh.sh" || die "build_gh 失败"
   run_logged build-gitlfs bash "$PROJECT/native/iec/scripts/optional/build_gitlfs.sh" || die "build_gitlfs 失败"
   run_logged build-shfmt  bash "$PROJECT/native/iec/scripts/optional/build_shfmt.sh" || die "build_shfmt 失败"

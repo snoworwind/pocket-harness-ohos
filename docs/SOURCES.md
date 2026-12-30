@@ -203,6 +203,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | `libshfmtcmd.so` | shfmt 3.10.0（commit `392da98b03853d889822bc2f62d61f4f92f37fa4`） | `native/iec/scripts/optional/build_shfmt.sh` | BSD-3-Clause |
 | `libyqcmd.so` | yq 4.44.6（commit `4839dbbf80445070a31c7a9c1055da527db2d5ee`） | `native/iec/scripts/optional/build_yq.sh` | MIT |
 | `libbatcmd.so` | bat 0.25.0（commit `25f4f96ea3afb6fe44552f3b38ed8b1540ffa1b3`） | `native/iec/scripts/optional/build_bat.sh`，cargo `--locked` | MIT OR Apache-2.0 |
+| OpenHarmony Go 工具链 | [Ember5843/go-ohos-1.26](https://gitcode.com/Ember5843/go-ohos-1.26.git)（commit `2250c52c05f27a0713c6c8741d733a0e00ee728d`） | `native/iec/scripts/optional/fetch_go_ohos.sh` 按完整 SHA 拉取并校验，用于 gh、git-lfs、shfmt 和 yq。旧缓存无提交记录时，先移走 `native/iec/build/go-ohos` 和 `go-ohos-src`，再运行 `go-ohos` 阶段。 | BSD-3-Clause |
 | `libghcmd.so` | GitHub CLI 源码 | `native/iec/scripts/optional/build_gh.sh`，Go c-shared，入口 `iec_gh_main`；必须用 OpenHarmony Go 工具链（`GOOS=openharmony`，见 `fetch_go_ohos.sh`）产出 TLSDESC，stock Go 的 initial-exec TLS 会被鸿蒙 musl 拒绝 dlopen | MIT / Go BSD-3-Clause |
 | `libgitlfscmd.so` | Git LFS 源码 | `native/iec/scripts/optional/build_gitlfs.sh`，Go c-shared，入口 `iec_gitlfs_main`；同样要求 OpenHarmony Go 工具链（TLSDESC） | MIT / Go BSD-3-Clause |
 

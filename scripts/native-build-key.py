@@ -81,7 +81,11 @@ if stage in ("engine-deps", "pack"):
 if stage in ("linuxuser", "sync-libs", "pack"):
     # --from-step can bypass linuxuser. Never skip validation after a patch change.
     field(subprocess.check_output(["bash", "native/iec/scripts/lib/linuxuser-id.sh"]))
-if stage == "linuxuser":
+if stage == "go-ohos":
+    add(iec / "scripts/optional/fetch_go_ohos.sh")
+    add(iec / "build/go-ohos/.go-ohos-commit")
+    add(iec / "build/go-ohos/bin/go")
+elif stage == "linuxuser":
     files(iec, "scripts/optional/build_linuxuser.sh scripts/optional/linuxuser/*.sh "
                "scripts/test_linuxuser_host.sh scripts/test_exec_session.sh tools/exec_session_selftest.cpp "
                "CMakeLists.txt main.cpp exec/* tty/* common/* loader/* logger/* misc/* "
@@ -128,7 +132,7 @@ else:
                               "optional/python_entry.c optional/build_pillow_deps.sh "
                               "optional/build_vim.sh optional/build_less.sh",
         "cli-c-tools": "optional/build_*.sh optional/compat_*.c optional/grep_entry.c optional/openssh/*",
-        "go-tools": "optional/build_gh.sh optional/build_gitlfs.sh optional/build_shfmt.sh "
+        "go-tools": "optional/fetch_go_ohos.sh optional/build_gh.sh optional/build_gitlfs.sh optional/build_shfmt.sh "
                     "optional/build_yq.sh optional/*-ohos/*.go",
         "rust-tools": "optional/build_bat.sh",
     }
