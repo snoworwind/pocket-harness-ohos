@@ -79,7 +79,13 @@ const compilerOptions = {
   types: [],
 };
 
-const program = ts.createProgram(coreFiles, compilerOptions);
+// Tests require .test-build/<module>.js directly, regardless of the caller's cwd.
+const program = ts.createProgram(coreFiles, {
+  ...compilerOptions,
+  rootDir: coreDir,
+  module: ts.ModuleKind.Node16,
+  moduleResolution: ts.ModuleResolutionKind.Node16,
+});
 const diagnostics = ts.getPreEmitDiagnostics(program);
 if (diagnostics.length > 0) {
   console.error(

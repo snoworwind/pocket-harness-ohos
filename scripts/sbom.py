@@ -64,12 +64,15 @@ def read(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
-def pin(path, key):
-    values = re.findall(r'^' + re.escape(key) + r'="?(?:\$\{\w+:-)?([0-9a-zA-Z.+_-]+)\}?"?\s*$',
-                        read(path), re.M)
+def source_value(path, pattern):
+    values = re.findall(pattern, read(path), re.M)
     if len(values) != 1:
-        raise ValueError(f"Missing or ambiguous pin: {path} {key}")
+        raise ValueError(f"Missing or ambiguous pin: {path} {pattern}")
     return values[0]
+
+
+def pin(path, key):
+    return source_value(path, r'^' + re.escape(key) + r'="?(?:\$\{\w+:-)?([0-9a-zA-Z.+_-]+)\}?"?\s*$')
 
 
 def digest(stream):
@@ -111,7 +114,48 @@ class Inventory:
                 raise ValueError(f"Invalid npm package in {path}")
             self.add("npm", name, entry["version"], path, role="install")
 
+    def static_dependencies(self):
+        terminal = "native/terminal/scripts/build-libghostty-vt-container.sh"
+        self.add("generic", "libghostty-vt", pin(terminal, "GHOSTTY_VT_VERSION"), terminal)
+        self.add("generic", "zig", pin(terminal, "ZIG_VERSION"), terminal, role="build")
+
+        # Linux User builds its own copies, independent of the IEC and Python pins.
+        linux = OPT + "linuxuser/sources.sh"
+        for name, vendor in (("libffi", "libffi"), ("pcre2", "pcre"), ("glib", "gnome")):
+            version = source_value(linux, rf"^fetch https://\S+/{name}-(\d+(?:\.\d+)+)\.tar\.")
+            self.add("generic", name, version, linux, vendor)
+        proxy = source_value(linux, r"^fetch https://\S+/frida/proxy-libintl/tar\.gz/refs/tags/(\d+(?:\.\d+)+)\s")
+        self.add("github", "frida/proxy-libintl", proxy, linux)
+
+        for name, key in (("libffi/libffi", "IEC_LIBFFI_COMMIT"), ("mirror/ncurses", "IEC_NCURSES_COMMIT")):
+            revision = source_value(BUILD, rf'^\s*"\$\(iec_sha_or {key} ([0-9a-f]{{40}})\)"$')
+            self.add("github", name, revision, BUILD)
+
+        tls = OPT + "build_gnutls.sh"
+        self.add("generic", "libtasn1", source_value(tls, r"^\s*TASN1=libtasn1-(\d+(?:\.\d+)+)$"), tls, "gnu")
+        self.add("github", "smuellerdd/leancrypto", source_value(tls, r"^\s*LC_COMMIT=([0-9a-f]{40})$"), tls)
+
+    def wasm_dependencies(self):
+        wasm = OPT + "build_wasm.sh"
+        self.add("github", "wasm-micro-runtime/wasm-micro-runtime", pin(wasm, "WAMR_COMMIT"), wasm)
+        tools = OPT + "build_wasm_tools.sh"
+        for name in ("wabt", "binaryen"):
+            revision = source_value(tools, rf"^iec_fetch_verified https://\S+/WebAssembly/{name}/tar\.gz/([0-9a-f]{{40}})\s")
+            self.add("github", "webassembly/" + name, revision, tools)
+        simde = "native/wasm/proposals/prepare.sh"
+        tag = source_value(simde, r"^iec_fetch_verified 'https://\S+/simd-everywhere/simde/tar\.gz/refs/tags/(v\d+(?:\.\d+)+)'")
+        self.add("github", "simd-everywhere/simde", tag, simde)
+        component = "native/wasm-component/stage.sh"
+        version = source_value(component, r"^\s*https://registry\.npmjs\.org/@pavelsavara/jsco/-/jsco-([\w.+-]+)\.tgz$")
+        self.add("npm", "@pavelsavara/jsco", version, component)
+
     def sources(self):
+        self.static_dependencies()
+        self.wasm_dependencies()
+        self.add("npm", "typescript", json.loads(read("package.json"))["devDependencies"]["typescript"],
+                 "package.json", role="build")
+        scanner = "scripts/scan-sbom.sh"
+        self.add("github", "anchore/grype", pin(scanner, "version"), scanner, role="build")
         for path, pins in NATIVE.items():
             for line in pins.strip().splitlines():
                 key, vendor, name = line.split()
@@ -122,6 +166,8 @@ class Inventory:
                     version = f"{version[0]}.{int(version[1:3])}.{int(version[3:5])}"
                 self.add("generic", name, version, path, vendor)
         for name, path, key in [
+            ("deepseek-ai/dsh-node-addon-require-builtin", "scripts/build-all-native-linux.sh", "REQUIRE_BUILTIN_REF"),
+            ("nodejs/node-addon-api", "scripts/build-all-native-linux.sh", "NODE_ADDON_API_REF"),
             ("LibreOffice/core", "native/libreoffice/fetch-sources.sh", "LO_CORE_REVISION"),
             ("cli/cli", OPT+"build_gh.sh", "GH_REF"),
             ("git-lfs/git-lfs", OPT+"build_gitlfs.sh", "GITLFS_REF"),

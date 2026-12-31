@@ -588,6 +588,24 @@ test('closing one live shell leaves its sibling mounted and reopening allocates 
     ['shell-1', 'shell-2', 'shell-3']);
 });
 
+test('terminal never borrows a directory from a malformed or unmatched session list', async () => {
+  for (const [items, expected] of [
+    [[{ sessionId: 42, cwd: '/other' }], ''],
+    [[{ sessionId: '', cwd: '/other' }, { cwd: '/legacy' }], ''],
+    [[{ sessionId: 'session-b', cwd: '/other' }, { updatedAt: 10, cwd: '/legacy' }], ''],
+    [[null, { sessionId: 'session-a', cwd: '/mine' }], '/mine'],
+    [[{ sessionId: 'session-a', cwd: {}, projections: { values: { workingDirectory: '/project' } } }], '/project'],
+    [[null, {}, { cwd: '/older', updatedAt: 'invalid' }, { cwd: '/newer', updatedAt: 5 }], '/newer'],
+  ]) {
+    const app = createHarness({
+      fetch: async () => ({ json: async () => ({ result: { value: { items } } }) }),
+    });
+    app.mountTerminalStage();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(app.decoded().filter(m => m.op === 'open').map(m => m.cwd), [expected]);
+  }
+});
+
 test('terminal queries once and preserves newest-session fallback', async () => {
   let count = 0;
   const app = createHarness({

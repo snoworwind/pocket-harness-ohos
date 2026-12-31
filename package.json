@@ -15,6 +15,6 @@
     "hooks:install:device": "node scripts/install-device-hooks.mjs"
   },
   "devDependencies": {
-    "typescript": "5.9.3"
+    "typescript": "6.0.3"
   }
 }
