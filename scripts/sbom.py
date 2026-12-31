@@ -30,6 +30,12 @@ NATIVE = {
         IEC_NETTLE_VER nettle_project nettle
         IEC_GMP_VER gmplib gmp""",
     BUILD: "PY_VER python python\nRL_VER gnu readline",
+    "native/image-addon/build.sh": """
+        ZLIB_VER zlib zlib
+        LIBPNG_VER libpng libpng
+        LIBJPEG_VER libjpeg-turbo libjpeg-turbo
+        LIBWEBP_VER webmproject libwebp""",
+    OPT + "build_bc.sh": "VER gnu bc",
     OPT + "build_pillow_deps.sh": """
         LIBJPEG_VER libjpeg-turbo libjpeg-turbo
         LIBWEBP_VER webmproject libwebp
@@ -91,6 +97,20 @@ class Inventory:
         if prop not in item["properties"]:
             item["properties"].append(prop)
 
+    def engine_install(self):
+        # The installer runs before profile pruning and security replacements.
+        path = "scripts/engine-install-lock.json"
+        lock = json.loads(read(path))
+        if lock["lockfileVersion"] != 3 or "node_modules/@deepseek-ai/dsh" not in lock["packages"]:
+            raise ValueError(f"Invalid installation lock: {path}")
+        for location, entry in lock["packages"].items():
+            if not location:
+                continue
+            name = entry.get("name", location.rsplit("node_modules/", 1)[-1])
+            if not location.startswith("node_modules/") or not re.fullmatch(r"(?:@[^/]+/)?[^/]+", name):
+                raise ValueError(f"Invalid npm package in {path}")
+            self.add("npm", name, entry["version"], path, role="install")
+
     def sources(self):
         for path, pins in NATIVE.items():
             for line in pins.strip().splitlines():
@@ -106,8 +126,19 @@ class Inventory:
             ("cli/cli", OPT+"build_gh.sh", "GH_REF"),
             ("git-lfs/git-lfs", OPT+"build_gitlfs.sh", "GITLFS_REF"),
             ("BurntSushi/ripgrep", "scripts/rg/fetch-ripgrep.sh", "RIPGREP_VERSION"),
+            ("sharkdp/bat", OPT+"build_bat.sh", "BAT_REF"),
+            ("mvdan/sh", OPT+"build_shfmt.sh", "SHFMT_REF"),
+            ("mikefarah/yq", OPT+"build_yq.sh", "YQ_REF"),
         ]:
             self.add("github", name.lower(), pin(path, key), path)
+        pcre = OPT + "build_pcre2.sh"
+        self.add("generic", "pcre2", pin(pcre, "PCRE2_REF").removeprefix("pcre2-"), pcre, "pcre")
+        tree = OPT + "build_tree.sh"
+        self.add("generic", "tree", pin(tree, "TREE_VER"), tree)
+        for name, path, key in [("pnpm", "scripts/engine-versions.sh", "PNPM_VER"),
+                                ("@yowasp/clang", OPT + "build_wasm_cc.sh", "VERSION")]:
+            self.add("npm", name, pin(path, key), path)
+        self.engine_install()
         self.add("npm", "@deepseek-ai/dsh", pin("scripts/pack-native.sh", "ENGINE_VERSION"),
                  "scripts/pack-native.sh")
         js_lock = "scripts/security-deps.json"

@@ -45,7 +45,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | Pillow | 13.0.0 | `cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510` | <https://pypi.org/pypi/pillow/13.0.0/json> |
 | openpyxl | 3.1.5 | `5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2` | <https://pypi.org/pypi/openpyxl/3.1.5/json> |
 | et_xmlfile | 2.0.0 | `7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa` | <https://pypi.org/pypi/et-xmlfile/2.0.0/json> |
-| XlsxWriter | 3.3.5 | `655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e` | <https://pypi.org/pypi/XlsxWriter/3.3.5/json> |
+| XlsxWriter | 3.3.8 | `a7c8cf88c9037346e01d669fafed2af75b9def42d562b51cefa58eff39921475` | <https://pypi.org/pypi/XlsxWriter/3.3.8/json> |
 | python-pptx | 1.0.2 | `160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba` | <https://pypi.org/pypi/python-pptx/1.0.2/json> |
 | pypdf | 7.4.2 | `50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7` | <https://pypi.org/pypi/pypdf/7.4.2/json> |
 | regex | 2026.12.31 | `b6ff5c559a38a51b30680c00c267e80c79ab358ab81efb012ed6f58d4ae6e8a4` | <https://pypi.org/pypi/regex/2026.12.31/json> |
@@ -222,6 +222,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | `assets/cacert.pem` | Mozilla CA 根证书集 | 纯数据，编译进 `libiec_server.so` |
 | `node_modules/@deepseek-ai/dsh-harmony-compat` | 本仓库 `plugins/harmony-compat`（MIT） | 内容与 `entry/src/main/resources/rawfile/tools/harmony-compat/` 一致：随 HAP rawfile 分发、启动时优先同步进 profile（旧引擎归档里的副本只当兜底，仅用于兼容旧包）。`scripts/pack-native.sh` 已不再把插件复制进引擎归档，避免插件改动改变归档字节、进而换运行时版本 |
 | `node_modules/@local/dsh-harmony-terminal` | 本仓库 `plugins/dsh-harmony-terminal`（MIT） | 原生终端 tab 插件，随 HAP rawfile 分发、启动时同步进 profile |
+| `node_modules/@local/dsh-harmony-browser-v7` | 本仓库 `plugins/dsh-harmony-browser` | 浏览器插件，启动时由 `NativeRuntime.installBrowserPlugin` 从 `tools/harmony-browser/` 同步到 Web profile，桥接限制见 [BROWSER.md](BROWSER.md) |
 | `entry/src/main/resources/rawfile/harmony/extra-ca.pem` | 用户自行提供，**不随仓库分发** | 可选附加 CA，用于会拦截 HTTPS 的开发环境；公开构建保持缺省 |
 
 ## 构建工具（不随包分发）

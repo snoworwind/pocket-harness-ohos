@@ -7,12 +7,13 @@ const vm = require('node:vm');
 const source = fs.readFileSync('plugins/dsh-harmony-terminal/client.js', 'utf8');
 assert.equal(source, fs.readFileSync('entry/src/main/resources/rawfile/tools/harmony-terminal/client.js', 'utf8'));
 
-function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget } = {}) {
+function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget, schedule = setTimeout } = {}) {
   const messages = [];
   const registrations = [];
   const bodies = {};
   const injections = {};
   const closers = {};
+  const cleanups = {};
   const timers = new Map();
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -161,7 +162,7 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
         return React;
       });
       plugin.apply({
-        effect(fn) { fn(); },
+        effect(fn, name) { cleanups[name] = fn(); },
         inject() { /* 此环境没有 DSH 终端服务，原生标签仍应可用。 */ },
         sidebarRightTabs: { register(value) { registrations.push(value); } },
         sidebarRight: {
@@ -199,7 +200,7 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
   vm.runInNewContext(source, {
     window,
     document,
-    fetch, setTimeout, clearTimeout,
+    fetch, AbortController, setTimeout: schedule, clearTimeout,
     getComputedStyle,
     console: { log: text => messages.push(text) },
   });
@@ -282,6 +283,7 @@ function createHarness({ nonce = 'test-nonce', child = false, fetch, hitTarget }
     messages,
     registrations,
     closers,
+    cleanups,
     document,
     window,
     timers,
@@ -529,6 +531,42 @@ test('native shells keep separate owners across tabs, remounts and out-of-order 
   assert.deepEqual(app.closedTabs, ['one']);
   app.closers['terminal-harmony']('session-a', { id: 'one' });
   assert.deepEqual(app.decoded().at(-1), { op: 'close', owner: 'shell-1' });
+});
+
+test('closing a tab or unloading the plugin aborts pending cwd lookups, remounting keeps them', async () => {
+  const signals = [];
+  const app = createHarness({
+    fetch: (_, { signal }) => new Promise((resolve, reject) => {
+      signals.push(signal);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }),
+  });
+  app.mountTerminalStage().unmount();
+  app.mountTerminalStage();
+  app.mountTerminalStage({ tabInfo: { tab: { id: 'other', visible: true } } });
+  assert.deepEqual(signals.map(s => s.aborted), [false, false]);
+  app.closers['terminal-harmony']('session-a', { id: 'term-1' });
+  assert.deepEqual(signals.map(s => s.aborted), [true, false]);
+  app.cleanups['harmony-terminal.globals']();
+  assert.equal(signals[1].aborted, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.decoded().some(m => m.op === 'open'), false);
+});
+
+test('cwd timeout aborts the request and opens the workspace just once', async () => {
+  let pending, timeout;
+  const app = createHarness({
+    schedule(fn, ms) { assert.equal(ms, 2000); timeout = fn; },
+    fetch: (_, { signal }) => new Promise((resolve, reject) => {
+      pending = signal;
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }),
+  });
+  app.mountTerminalStage();
+  timeout();
+  assert.equal(pending.aborted, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(app.decoded().filter(m => m.op === 'open'), [{ op: 'open', owner: 'shell-1', cwd: '' }]);
 });
 
 test('closing one live shell leaves its sibling mounted and reopening allocates a new owner', async () => {

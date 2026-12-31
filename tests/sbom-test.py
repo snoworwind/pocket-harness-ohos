@@ -19,9 +19,20 @@ class InventoryTests(unittest.TestCase):
     def test_source_pins(self):
         doc = sbom.Inventory().document()
         self.assertEqual(doc, sbom.Inventory().document())
-        items = {x["name"]: x for x in doc["components"]}
-        for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2", "qemu"):
+        items = {x["name"]: x for x in doc["components"]
+                 if any(prop["name"] == "pocket:runtime" for prop in x["properties"])}
+        installed = {(x["name"], x["version"]) for x in doc["components"]
+                     if any(prop["name"] == "pocket:install" for prop in x["properties"])}
+        lock = json.loads(sbom.read("scripts/engine-install-lock.json"))
+        self.assertEqual(installed, {(entry.get("name", path.split("node_modules/")[-1]), entry["version"])
+                                     for path, entry in lock["packages"].items() if path})
+        for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2", "qemu",
+                     "pcre2", "libpng", "bc"):
             self.assertIn("cpe", items[name])
+        for name in ("tree", "mvdan/sh", "sharkdp/bat", "mikefarah/yq", "pnpm", "@yowasp/clang"):
+            self.assertIn(name, items)
+        self.assertIn({"name": "pocket:runtime", "value": "native/image-addon/build.sh"},
+                      items["libwebp"]["properties"])
         self.assertRegex(items["sqlite"]["version"], r"^\d+\.\d+\.\d+")
         for name in ("tar", "@modelcontextprotocol/server", "fflate", "glob"):
             self.assertIn({"name": "pocket:runtime", "value": "scripts/security-deps.json"},
@@ -30,6 +41,23 @@ class InventoryTests(unittest.TestCase):
             self.assertIn(name, items)
         self.assertEqual({p["name"] for p in items["setuptools"]["properties"]},
                          {"pocket:build", "pocket:runtime"})
+
+    def test_install_versions_and_origins(self):
+        packages = {
+            "": {"name": "staging"},
+            "node_modules/@deepseek-ai/dsh": {"version": "1"},
+            "node_modules/a/node_modules/@test/b": {"version": "2"},
+            "node_modules/@test/b": {"version": "3"},
+            "node_modules/alias": {"name": "@test/b", "version": "3"},
+        }
+        inventory = sbom.Inventory()
+        with patch.object(sbom, "read", return_value=json.dumps({"lockfileVersion": 3, "packages": packages})):
+            inventory.engine_install()
+        inventory.add("npm", "@test/b", "3", "fixture", role="bundled")
+        self.assertEqual(len(inventory.items), 3)
+        for version, roles in [("2", ["pocket:install"]), ("3", ["pocket:install", "pocket:bundled"])]:
+            item = inventory.items["pkg:npm/%40test/b@" + version]
+            self.assertEqual([p["name"] for p in item["properties"]], roles)
 
     def test_bad_pin(self):
         with patch.object(sbom, "read", return_value='VAR="$(unknown)"'):
