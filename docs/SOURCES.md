@@ -108,7 +108,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | PCRE2（QEMU） | 10.50 | `7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d` | <https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2> |
 | GLib（QEMU） | 2.90.3 | `03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574` | <https://download.gnome.org/sources/glib/2.90/glib-2.90.3.sha256sum> |
 | proxy-libintl（GLib） | 0.5 | `f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303` | <https://codeload.github.com/frida/proxy-libintl/tar.gz/refs/tags/0.5> |
-| toybox | main（审查基线） | commit `6a0c0ef5eeb2c43e4feef9781398c1718b8bddcb` | <https://api.github.com/repos/landley/toybox/commits/master> |
+| toybox | master（审查基线） | commit `6a0c0ef5eeb2c43e4feef9781398c1718b8bddcb` | <https://api.github.com/repos/landley/toybox/commits/master> |
 | GitHub CLI | v2.100.0 | commit `45437bc7eeeb3359bbfddd1742f79de7652fd3e2` | <https://api.github.com/repos/cli/cli/commits/v2.100.0> |
 | Git LFS | [v3.8.1](https://github.com/git-lfs/git-lfs/releases/tag/v3.8.1) | commit `a662a6dbfedf706cfa9fc7a5b7bcc7ba2e2c8a65` | <https://github.com/git-lfs/git-lfs/commit/a662a6dbfedf706cfa9fc7a5b7bcc7ba2e2c8a65> |
 | ncurses（Python 依赖） | master（审查基线） | commit `87c2c84cbd2332d6d94b12a1dcaf12ad1a51a938` | <https://api.github.com/repos/mirror/ncurses/git/ref/heads/master> |
@@ -122,6 +122,10 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | 组件 | 版本/归档 | 固定 SHA-256 | 来源 |
 | --- | --- | --- | --- |
 | libffi（QEMU） | 3.4.6 | `b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e` | <https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz> |
+| GNU Bash | 5.3 | `0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba` | <https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz> |
+| GnuTLS | 3.8.14 | `7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a` | <https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz> |
+| Nettle（GnuTLS） | 3.10.2 | `fe9ff51cb1f2abb5e65a6b8c10a92da0ab5ab6eaf26e7fc2b675c45f1fb519b5` | <https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz> |
+| GMP（GnuTLS） | 6.3.0 | `a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898` | <https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz> |
 | libtasn1（GnuTLS） | 4.21.0 | `1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87` | <https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz> |
 | leancrypto（GnuTLS） | 1.9.1 | `1b1d8af38dbcaac35b839773a25202990b93378568c31dab8799d8f10310d64b` | <https://codeload.github.com/smuellerDD/leancrypto/tar.gz/65eb4e7e84e3a5499460a66b1623ccf6c59628b1> |
 | zlib | 1.4 | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | <https://github.com/madler/zlib/releases/tag/v1.4> |
@@ -170,7 +174,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | --- | --- | --- | --- |
 | `libnode.so` | Node.js v26.15.1 源代码包（nodejs.org，SHA-256 校验） | `native/toolchain/build-node24.sh` → `build_node.sh`，OHOS sysroot + LLVM 22 驱动编译（含 `0006-cares-ohos-no-getservbyport-r.patch` 等补丁） | MIT |
 | `libbash.so` | GNU Bash 5.3（ftp.gnu.org） | `native/build-bash.sh`，`--host=aarch64-linux-ohos`，`bash_cv_dev_fd=absent` + `bash_cv_sys_named_pipes=present`，叠加 `native/patches/bash-5.3-fifo-enoent.patch` 和 `native/patches/bash-5.3-tty-read.patch` | GPL-3.0 |
-| `libtoybox.so` | toybox 0.8.14 | `native/iec/scripts/build_toybox.sh` | 0BSD |
+| `libtoybox.so` | toybox（按上表提交应用 IEC 补丁） | `native/iec/scripts/build_toybox.sh` | 0BSD |
 | `libbsdtar.so`、`libbsdcpio.so`、`libbsdunzip.so`、`libzipcmd.so` | libarchive 3.8.12 | `native/iec/scripts/build_libarchive.sh`；zlib/bzip2/xz/zstd 四个编解码器静态链入（`build_bzip2.sh`、`build_xz.sh`、`build_zstd.sh` 提供 `libbz2.a`/`liblzma.a`/`libzstd.a`），所以 `tar -j/-J/--zstd` 无需调用外部压缩命令；`unzip -v` 由 `unzip_entry.c` 补上，`zip -v` 由 `zip_entry.c` 补上 | BSD-2-Clause |
 | `libarchive.so.13` | libarchive 3.8.12 | 同上脚本的 `--enable-shared` 产物（链 `fs/shim.c`，只依赖 `libc.so`）；`scripts/pack-native.sh` 复制进 `entry/libs`，供 `archive_extract.cpp` 在运行期 `dlopen` 解包引擎与 npm | BSD-2-Clause |
 | `libiec_server.so`、`libncploader.so` | `native/iec` 源码（Bettersh/Guncat，随仓库） | hvigor 的 `externalNativeOptions` 用 DevEco NDK 现场编译 | 见 `native/BETTERSH-LICENSE`、`native/GUNCAT-LICENSE` |

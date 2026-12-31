@@ -233,7 +233,18 @@ const terminal = ets('pages/Terminal.ets');
 const bridgeMethods = index.slice(index.indexOf('  private parseBrowserStageId('), index.indexOf('  private applyBars('));
 const hostScript = compile('class Host {' + bridgeMethods + '}');
 const viewScript = compile('class View {' +
-  terminal.slice(terminal.indexOf('  private createScreen('), terminal.indexOf('  private cellAt(')) + '}');
+  terminal.slice(terminal.indexOf('  private writeCd('), terminal.indexOf('  private cellAt(')) + '}');
+test('interactive cd accepts quoted absolute paths and rejects terminal control keys', () => {
+  const writes = [];
+  const view = vm.runInNewContext(viewScript + '\nnew View()', { hilog: { warn() {} } });
+  view.session = { write: data => writes.push(data) };
+  for (const path of ['', '-', 'relative', '/a\n', '/a\r', '/a\x00', '/a\t', '/a\x1b', '/a\x7f']) {
+    view.writeCd(path);
+  }
+  view.writeCd("/a b'c");
+  assert.deepEqual(writes, ["cd '/a b'\\''c'\n"]);
+});
+
 const snapshot = { type: 'snapshot', screen: '$ ', sequence: 9, info: agent, writable: true };
 
 async function interactive(initial = snapshot) {
@@ -293,6 +304,29 @@ async function interactive(initial = snapshot) {
     close() { stage.unmount(); screen.unmount(); list.unmount(); },
   };
 }
+
+test('late hand-back confirmation cannot lock a newly regained input session', async () => {
+  const app = await harness();
+  const list = app.mount(app.tab('session'));
+  await app.streams[0].push([agent]);
+  const child = list.render().at(-1);
+  let finish;
+  child.props.source.handBack = () => new Promise(resolve => { finish = resolve; });
+  const screen = app.mount(child);
+  const stream = app.streams[1];
+  const info = { ...agent, control: 'user' };
+  await stream.push({ ...snapshot, info });
+  const surface = screen.render().at(-1).children[0].props.agent;
+  surface.place(true, { left: 0, top: 0, width: 400, height: 300 });
+  const pending = surface.handBack(child.props.source, false);
+  await stream.push({ type: 'state', info, writable: false });
+  await stream.push({ type: 'state', info, writable: true });
+  finish({ ok: true, value: 'needs-confirmation' });
+  await pending;
+  assert.equal(surface.exchange({ type: 'write', data: 'x' }), true);
+  screen.unmount();
+  list.unmount();
+});
 
 test('native screen drains raw VT at snapshot size, tracks hidden output and never starts Bash', async () => {
   const data = 'x'.repeat(16383) + '🙂' + '中'.repeat(262144) + '\x1b[3';

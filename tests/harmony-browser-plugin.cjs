@@ -595,6 +595,10 @@ test('terminal never borrows a directory from a malformed or unmatched session l
     [[{ sessionId: 'session-b', cwd: '/other' }, { updatedAt: 10, cwd: '/legacy' }], ''],
     [[null, { sessionId: 'session-a', cwd: '/mine' }], '/mine'],
     [[{ sessionId: 'session-a', cwd: {}, projections: { values: { workingDirectory: '/project' } } }], '/project'],
+    [[{ sessionId: 'session-a', cwd: '../relative', projections: { values: { workingDirectory: '/safe' } } }], '/safe'],
+    [[{ sessionId: 'session-a', cwd: '/bad\x1b[A', projections: { values: { workingDirectory: '/bad\t' } } }], ''],
+    [[{ sessionId: 'session-a', cwd: '/bad\x7f' }], ''],
+    [[{ sessionId: 'session-a', cwd: "/项目/a b'c" }], "/项目/a b'c"],
     [[null, {}, { cwd: '/older', updatedAt: 'invalid' }, { cwd: '/newer', updatedAt: 5 }], '/newer'],
   ]) {
     const app = createHarness({
