@@ -284,6 +284,12 @@ def fragments(path, data, registered):
         if blocks := checkout.findall(text):
             yield {"addons"}, blocks
             text = checkout.sub("", text)
+        # Only Go commands consume these stages and the dedicated fetch destination.
+        # Keep other exports (including shared PATH changes) in the common digest.
+        go = re.compile(r'(?ms)^step_go_(?:ohos|tools)\(\) \{.*?^\}\n|^  export GO_OHOS_DEST="\$GO_OHOS"\n')
+        if blocks := go.findall(text):
+            yield GO, blocks
+            text = go.sub("", text)
         # Pin descriptions do not change build inputs.
         text = re.sub(r"(?m)^(?:# [^\n]*\n)+(?=ENGINE_LOCKFILE=)", "", text)
     if path == "scripts/pack-native.sh":

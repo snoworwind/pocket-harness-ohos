@@ -406,6 +406,20 @@ class Incremental(unittest.TestCase):
         self.assertNotEqual(self.outputs(selected)["libraries"]["libdshoffice.so"],
                             self.old["libraries"]["libdshoffice.so"])
 
+    def test_go_stages_and_destination_are_not_shared_flags(self):
+        path = "scripts/build-all-native-linux.sh"
+        recipe = ('  export GO_OHOS="/go"\n  export PATH="/bin"\n'
+                  'step_go_ohos() {\n  fetch\n}\nstep_go_tools() {\n  build\n}\n')
+        self.commit({path: recipe})
+        self.git("tag", "go-base")
+        for old, new in [('  export PATH', '  export GO_OHOS_DEST="$GO_OHOS"\n  export PATH'),
+                         ('  fetch', '  verify'), ('  build', '  verify && build')]:
+            with self.subTest(change=new):
+                self.commit({path: recipe.replace(old, new)})
+                self.assertEqual(set(plan.plan("go-base")["components"]), {"gh", "gitlfs", "shfmt", "yq"})
+        self.commit({path: recipe.replace('/bin', '/other/bin')})
+        self.assertEqual(set(plan.plan("go-base")["components"]), plan.ALL_BUILDS)
+
     def test_only_transport_retry_policy_can_change_without_recompiling(self):
         path = "native/iec/scripts/lib/common.sh"
         old = "curl -fL --retry 3 --connect-timeout 20\niec_verify_sha256 old\n"
