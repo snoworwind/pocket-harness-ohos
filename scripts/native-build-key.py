@@ -83,7 +83,8 @@ if stage in ("linuxuser", "sync-libs", "pack"):
     field(subprocess.check_output(["bash", "native/iec/scripts/lib/linuxuser-id.sh"]))
 if stage == "go-ohos":
     add(iec / "scripts/optional/fetch_go_ohos.sh")
-    add(iec / "build/go-ohos/.go-ohos-commit")
+    add(iec / "scripts/optional/go-ohos/openharmony.patch")
+    add(iec / "build/go-ohos/.go-ohos-source")
     add(iec / "build/go-ohos/bin/go")
 elif stage == "linuxuser":
     files(iec, "scripts/optional/build_linuxuser.sh scripts/optional/linuxuser/*.sh "

@@ -7,5 +7,6 @@ native/iec/scripts/optional/linuxuser/* text eol=lf
 native/iec/scripts/optional/openssh/* text eol=lf
 tests/linux-user/* text eol=lf
 native/iec/scripts/optional/python-ohos/*.lock text eol=lf
+native/iec/scripts/optional/go-ohos/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 native/wasm/wamr.patch text eol=lf
 entry/src/main/resources/rawfile/tools/runtime-manifest.json text eol=lf

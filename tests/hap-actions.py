@@ -406,6 +406,10 @@ class Incremental(unittest.TestCase):
         self.assertNotEqual(self.outputs(selected)["libraries"]["libdshoffice.so"],
                             self.old["libraries"]["libdshoffice.so"])
 
+    def test_go_patch_changes_only_go_commands(self):
+        self.commit({"native/iec/scripts/optional/go-ohos/openharmony.patch": "patch"})
+        self.assertEqual(set(plan.plan(BASE["tag"])["components"]), {"gh", "gitlfs", "shfmt", "yq"})
+
     def test_go_stages_and_destination_are_not_shared_flags(self):
         path = "scripts/build-all-native-linux.sh"
         recipe = ('  export GO_OHOS="/go"\n  export PATH="/bin"\n'

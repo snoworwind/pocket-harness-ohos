@@ -36,8 +36,8 @@ LO_WORK="${LO_WORK:-/build/libreoffice}"
 OHOS_SDK_URL="${OHOS_SDK_URL:-https://repo.huaweicloud.com/openharmony/os/6.1.1-LTS/ohos-sdk-windows_linux-public.tar.gz}"
 OHOS_SDK_SHA256="${OHOS_SDK_SHA256:-b55665d9e625966def3cc47cc9f09ab5e694d01c0fd9826b5b1b2a653d7d8d3c}"
 
-GO_BOOTSTRAP_VER="${GO_BOOTSTRAP_VER:-1.26.12}"
-GO_BOOTSTRAP_SHA256="${GO_BOOTSTRAP_SHA256:-625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f}"
+GO_BOOTSTRAP_VER="${GO_BOOTSTRAP_VER:-1.27.5}"
+GO_BOOTSTRAP_SHA256="${GO_BOOTSTRAP_SHA256:-174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91}"
 
 # 可选锁定：传入 package-lock.json 路径以使用 npm ci 避免传递依赖漂移；
 # 两个原生插件上游源码分别按独立的 Git 提交锁定。

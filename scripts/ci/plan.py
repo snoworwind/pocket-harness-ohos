@@ -113,7 +113,7 @@ def affected(paths, registered=KNOWN):
                 targets.update(("node", "addons", "npm", "wasm_node"))
             elif name in ("lib/ohos-toolchain.sh", "lib/common.sh", "env.sh.example"):
                 targets.update(COMMANDS | {"addons", "wasm_node", "wasm_cc", "npm"})
-            elif name == "fetch_go_ohos.sh":
+            elif name == "fetch_go_ohos.sh" or name.startswith("go-ohos/"):
                 targets.update(GO)
             elif name in ("node_relink.py", "ninja_dedup.py"):
                 targets.add("node")

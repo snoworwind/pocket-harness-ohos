@@ -1,0 +1,1778 @@
+--- a/src/cmd/asm/internal/flags/flags.go
++++ b/src/cmd/asm/internal/flags/flags.go
+@@ -27,6 +27,7 @@
+ 	Importpath = flag.String("p", obj.UnlinkablePkg, "set expected package import to path")
+ 	Spectre    = flag.String("spectre", "", "enable spectre mitigations in `list` (all, ret)")
+ 	Std        = flag.Bool("std", false, "building standard library")
++	Tls        = flag.String("tls", "", "specifies tls model to use from `list` (LE, IE, GD)")
+ )
+ 
+ var DebugFlags struct {
+--- a/src/cmd/asm/main.go
++++ b/src/cmd/asm/main.go
+@@ -95,7 +95,20 @@
+ 	for _, f := range flag.Args() {
+ 		lexer := lex.NewLexer(f)
+ 		parser := asm.NewParser(ctxt, architecture, lexer)
+-		ctxt.DiagFunc = func(format string, args ...any) {
++		switch *flags.Tls {
++	default:
++		log.Printf("unknown tls model requested: -tls=%s (expected GD, IE or LE)", *flags.Tls)
++		os.Exit(2)
++	case "":
++		// nothing
++	case "GD", "IE", "LE":
++		if GOARCH != "arm64" {
++			log.Printf("explicit tls mode; (-tls) is currently only supported for arm64")
++			os.Exit(2)
++		}
++		ctxt.Tls = *flags.Tls
++	}
++	ctxt.DiagFunc = func(format string, args ...any) {
+ 			diag = true
+ 			log.Printf(format, args...)
+ 		}
+--- a/src/cmd/cgo/internal/test/issue6997_linux.go
++++ b/src/cmd/cgo/internal/test/issue6997_linux.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !android
++//go:build !android && !openharmony
+ 
+ // Test that pthread_cancel works as expected
+ // (NPTL uses SIGRTMIN to implement thread cancellation)
+--- a/src/cmd/dist/build.go
++++ b/src/cmd/dist/build.go
+@@ -100,6 +100,7 @@
+ 	"freebsd",
+ 	"nacl", // keep;
+ 	"netbsd",
++	"openharmony",
+ 	"openbsd",
+ 	"plan9",
+ 	"windows",
+@@ -323,8 +324,9 @@
+ // clangos lists the operating systems where we prefer clang to gcc.
+ var clangos = []string{
+ 	"darwin", "ios", // macOS 10.9 and later require clang
+-	"freebsd", // FreeBSD 10 and later do not ship gcc
+-	"openbsd", // OpenBSD ships with GCC 4.2, which is now quite old.
++	"freebsd",     // FreeBSD 10 and later do not ship gcc
++	"openbsd",     // OpenBSD ships with GCC 4.2, which is now quite old.
++	"openharmony", // openharmony default CC is clang.
+ }
+ 
+ // compilerEnvLookup returns the compiler settings for goos/goarch in map m.
+@@ -654,6 +656,8 @@
+ 			// set up by the dynamic linker, so internal cgo linking
+ 			// doesn't work. Test case is "go test runtime/cgo".
+ 			return true
++		case "openharmony":
++			return true
+ 		}
+ 	}
+ 
+@@ -1079,18 +1083,19 @@
+ // unixOS is the set of GOOS values matched by the "unix" build tag.
+ // This is the same list as in internal/syslist/syslist.go.
+ var unixOS = map[string]bool{
+-	"aix":       true,
+-	"android":   true,
+-	"darwin":    true,
+-	"dragonfly": true,
+-	"freebsd":   true,
+-	"hurd":      true,
+-	"illumos":   true,
+-	"ios":       true,
+-	"linux":     true,
+-	"netbsd":    true,
+-	"openbsd":   true,
+-	"solaris":   true,
++	"aix":         true,
++	"android":     true,
++	"darwin":      true,
++	"dragonfly":   true,
++	"freebsd":     true,
++	"hurd":        true,
++	"illumos":     true,
++	"ios":         true,
++	"linux":       true,
++	"openharmony": true,
++	"netbsd":      true,
++	"openbsd":     true,
++	"solaris":     true,
+ }
+ 
+ // matchtag reports whether the tag matches this build.
+@@ -1099,7 +1104,7 @@
+ 	case "gc", "cmd_go_bootstrap", "go1.1":
+ 		return true
+ 	case "linux":
+-		return goos == "linux" || goos == "android"
++		return goos == "linux" || goos == "android" || goos == "openharmony"
+ 	case "solaris":
+ 		return goos == "solaris" || goos == "illumos"
+ 	case "darwin":
+@@ -1818,6 +1823,7 @@
+ 	"netbsd/amd64":    true,
+ 	"netbsd/arm":      true,
+ 	"netbsd/arm64":    true,
++	"openharmony/arm64": true,
+ 	"openbsd/386":     true,
+ 	"openbsd/amd64":   true,
+ 	"openbsd/arm":     true,
+@@ -1844,14 +1850,15 @@
+ 
+ // List of platforms which are first class ports. See go.dev/issue/38874.
+ var firstClass = map[string]bool{
+-	"darwin/amd64":  true,
+-	"darwin/arm64":  true,
+-	"linux/386":     true,
+-	"linux/amd64":   true,
+-	"linux/arm":     true,
+-	"linux/arm64":   true,
+-	"windows/386":   true,
+-	"windows/amd64": true,
++	"darwin/amd64":      true,
++	"darwin/arm64":      true,
++	"linux/386":         true,
++	"linux/amd64":       true,
++	"linux/arm":         true,
++	"linux/arm64":       true,
++	"windows/386":       true,
++	"windows/amd64":     true,
++	"openharmony/arm64": true,
+ }
+ 
+ // We only need CC if cgo is forced on, or if the platform requires external linking.
+--- a/src/cmd/distpack/test.go
++++ b/src/cmd/distpack/test.go
+@@ -57,19 +57,20 @@
+ 	{name: "go/src/cmd/dist/dist.exe", exclude: true},
+ 
+ 	{name: "go/bin/go", goos: "linux"},
++	{name: "go/bin/go", goos: "openharmony"},
+ 	{name: "go/bin/go", goos: "darwin"},
+ 	{name: "go/bin/go", goos: "windows", exclude: true},
+ 	{name: "go/bin/go.exe", goos: "windows"},
+ 	{name: "go/bin/gofmt", goos: "linux"},
++	{name: "go/bin/gofmt", goos: "openharmony"},
+ 	{name: "go/bin/gofmt", goos: "darwin"},
+ 	{name: "go/bin/gofmt", goos: "windows", exclude: true},
+ 	{name: "go/bin/gofmt.exe", goos: "windows"},
+ 	{name: "go/pkg/tool/*/compile", goos: "linux"},
++	{name: "go/pkg/tool/*/compile", goos: "openharmony"},
+ 	{name: "go/pkg/tool/*/compile", goos: "darwin"},
+ 	{name: "go/pkg/tool/*/compile", goos: "windows", exclude: true},
+ 	{name: "go/pkg/tool/*/compile.exe", goos: "windows"},
+-	{name: "go/pkg/tool/*/pack", exclude: true},
+-	{name: "go/pkg/tool/*/pack.exe", exclude: true},
+ }
+ 
+ var modRules = []testRule{
+@@ -94,19 +95,20 @@
+ 	{name: "golang.org/toolchain@*/src/cmd/dist/dist.exe", exclude: true},
+ 
+ 	{name: "golang.org/toolchain@*/bin/go", goos: "linux"},
++	{name: "golang.org/toolchain@*/bin/go", goos: "openharmony"},
+ 	{name: "golang.org/toolchain@*/bin/go", goos: "darwin"},
+ 	{name: "golang.org/toolchain@*/bin/go", goos: "windows", exclude: true},
+ 	{name: "golang.org/toolchain@*/bin/go.exe", goos: "windows"},
+ 	{name: "golang.org/toolchain@*/bin/gofmt", goos: "linux"},
++	{name: "golang.org/toolchain@*/bin/gofmt", goos: "openharmony"},
+ 	{name: "golang.org/toolchain@*/bin/gofmt", goos: "darwin"},
+ 	{name: "golang.org/toolchain@*/bin/gofmt", goos: "windows", exclude: true},
+ 	{name: "golang.org/toolchain@*/bin/gofmt.exe", goos: "windows"},
+ 	{name: "golang.org/toolchain@*/pkg/tool/*/compile", goos: "linux"},
++	{name: "golang.org/toolchain@*/pkg/tool/*/compile", goos: "openharmony"},
+ 	{name: "golang.org/toolchain@*/pkg/tool/*/compile", goos: "darwin"},
+ 	{name: "golang.org/toolchain@*/pkg/tool/*/compile", goos: "windows", exclude: true},
+ 	{name: "golang.org/toolchain@*/pkg/tool/*/compile.exe", goos: "windows"},
+-	{name: "golang.org/toolchain@*/pkg/tool/*/pack", exclude: true},
+-	{name: "golang.org/toolchain@*/pkg/tool/*/pack.exe", exclude: true},
+ 
+ 	// go.mod are renamed to _go.mod.
+ 	{name: "**/go.mod", exclude: true},
+--- a/src/cmd/go/internal/cfg/cfg.go
++++ b/src/cmd/go/internal/cfg/cfg.go
+@@ -256,6 +256,9 @@
+ 
+ 	installedGOOS = runtime.GOOS
+ 	installedGOARCH = runtime.GOARCH
++	if runtime.IsOpenharmony {
++		installedGOOS = "openharmony"
++	}
+ 	if isTestGo {
+ 		if testOS := os.Getenv("TESTGO_GOHOSTOS"); testOS != "" {
+ 			installedGOOS = testOS
+--- a/src/cmd/go/internal/imports/build.go
++++ b/src/cmd/go/internal/imports/build.go
+@@ -208,7 +208,7 @@
+ 
+ 	switch name {
+ 	case "linux":
+-		return tags["android"]
++		return tags["android"] || tags["openharmony"]
+ 	case "solaris":
+ 		return tags["illumos"]
+ 	case "darwin":
+--- a/src/cmd/go/internal/load/pkg.go
++++ b/src/cmd/go/internal/load/pkg.go
+@@ -1868,7 +1868,11 @@
+ 		}
+ 		elem := p.DefaultExecName() + cfg.ExeSuffix
+ 		full := filepath.Join(cfg.BuildContext.GOOS+"_"+cfg.BuildContext.GOARCH, elem)
+-		if cfg.BuildContext.GOOS != runtime.GOOS || cfg.BuildContext.GOARCH != runtime.GOARCH {
++		gohostos := runtime.GOOS
++		if runtime.IsOpenharmony {
++			gohostos = "openharmony"
++		}
++		if cfg.BuildContext.GOOS != gohostos || cfg.BuildContext.GOARCH != runtime.GOARCH {
+ 			// Install cross-compiled binaries to subdirectories of bin.
+ 			elem = full
+ 		}
+--- a/src/cmd/go/internal/modindex/build.go
++++ b/src/cmd/go/internal/modindex/build.go
+@@ -689,6 +689,9 @@
+ 	if ctxt.GOOS == "ios" && name == "darwin" {
+ 		return true
+ 	}
++	if ctxt.GOOS == "openharmony" && name == "linux" {
++		return true
++	}
+ 	if name == "unix" && syslist.UnixOS[ctxt.GOOS] {
+ 		return true
+ 	}
+--- a/src/cmd/go/internal/work/exec.go
++++ b/src/cmd/go/internal/work/exec.go
+@@ -999,7 +999,7 @@
+ 	// This is read by readGccgoArchive in cmd/internal/buildid/buildid.go.
+ 	if a.buildID != "" && cfg.BuildToolchainName == "gccgo" {
+ 		switch cfg.Goos {
+-		case "aix", "android", "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "solaris":
++		case "aix", "android", "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "solaris", "openharmony":
+ 			asmfile, err := b.gccgoBuildIDFile(a)
+ 			if err != nil {
+ 				return err
+@@ -3628,7 +3628,7 @@
+ // systems that normally use gold or the GNU linker.
+ func (b *Builder) disableBuildID(ldflags []string) []string {
+ 	switch cfg.Goos {
+-	case "android", "dragonfly", "linux", "netbsd":
++	case "android", "dragonfly", "linux", "netbsd", "openharmony":
+ 		ldflags = append(ldflags, "-Wl,--build-id=none")
+ 	}
+ 	return ldflags
+--- a/src/cmd/go/internal/work/gccgo.go
++++ b/src/cmd/go/internal/work/gccgo.go
+@@ -426,7 +426,7 @@
+ 		// On systems that normally use gold or the GNU linker,
+ 		// use the --build-id option to write a GNU build ID note.
+ 		switch cfg.Goos {
+-		case "android", "dragonfly", "linux", "netbsd":
++		case "android", "dragonfly", "linux", "netbsd", "openharmony":
+ 			ldflags = append(ldflags, fmt.Sprintf("-Wl,--build-id=0x%x", root.buildID))
+ 		}
+ 	}
+@@ -451,7 +451,7 @@
+ 	goLibBegin := str.StringList(wholeArchive, "-lgolibbegin", noWholeArchive)
+ 	switch buildmode {
+ 	case "exe":
+-		if usesCgo && cfg.Goos == "linux" {
++		if usesCgo && (cfg.Goos == "linux" || cfg.Goos == "openharmony") {
+ 			ldflags = append(ldflags, "-Wl,-E")
+ 		}
+ 
+--- a/src/cmd/go/internal/work/init.go
++++ b/src/cmd/go/internal/work/init.go
+@@ -215,6 +215,7 @@
+ func buildModeInit() {
+ 	gccgo := cfg.BuildToolchainName == "gccgo"
+ 	var codegenArg string
++	var tlsModel string
+ 
+ 	// Configure the build mode first, then verify that it is supported.
+ 	// That way, if the flag is completely bogus we will prefer to error out with
+@@ -235,11 +236,15 @@
+ 					codegenArg = "-shared"
+ 				}
+ 
+-			case "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "solaris":
++			case "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "solaris", "openharmony":
+ 				// Use -shared so that the result is
+ 				// suitable for inclusion in a PIE or
+ 				// shared library.
+ 				codegenArg = "-shared"
++				switch cfg.Goarch {
++				case "arm64":
++					tlsModel = "GD"
++				}
+ 			}
+ 		}
+ 		cfg.ExeSuffix = ".a"
+@@ -250,8 +255,12 @@
+ 			codegenArg = "-fPIC"
+ 		} else {
+ 			switch cfg.Goos {
+-			case "linux", "android", "freebsd":
++			case "linux", "android", "freebsd", "openharmony":
+ 				codegenArg = "-shared"
++				switch cfg.Goarch {
++				case "arm64":
++					tlsModel = "GD"
++				}
+ 			case "windows":
+ 				// Do not add usual .exe suffix to the .dll file.
+ 				cfg.ExeSuffix = ""
+@@ -346,6 +355,9 @@
+ 			}
+ 			cfg.BuildContext.InstallSuffix += codegenArg[1:]
+ 		}
++	}
++	if tlsModel != "" && cfg.Goos == "openharmony" {
++		forcedAsmflags = append(forcedAsmflags, "-tls="+tlsModel, "-D=TLS_"+tlsModel)
+ 	}
+ 
+ 	switch cfg.BuildMod {
+--- a/src/cmd/internal/obj/arm64/a.out.go
++++ b/src/cmd/internal/obj/arm64/a.out.go
+@@ -606,6 +606,7 @@
+ 	// by the program linker) that the dynamic linker will fill with the
+ 	// offset from the thread local base.
+ 	C_TLS_IE
++	C_TLS_GD
+ 
+ 	C_ROFF // register offset (including register extended)
+ 
+--- a/src/cmd/internal/obj/arm64/asm7.go
++++ b/src/cmd/internal/obj/arm64/asm7.go
+@@ -511,6 +511,7 @@
+ 	{AMOVD, C_GOTADDR, C_NONE, C_NONE, C_ZREG, C_NONE, 71, 8, 0, 0, 0},
+ 	{AMOVD, C_TLS_LE, C_NONE, C_NONE, C_ZREG, C_NONE, 69, 4, 0, 0, 0},
+ 	{AMOVD, C_TLS_IE, C_NONE, C_NONE, C_ZREG, C_NONE, 70, 8, 0, 0, 0},
++	{AMOVD, C_TLS_GD, C_NONE, C_NONE, C_ZREG, C_NONE, 101, 16, 0, 0, 0},
+ 
+ 	{AFMOVS, C_FREG, C_NONE, C_NONE, C_ADDR, C_NONE, 64, 12, 0, 0, 0},
+ 	{AFMOVS, C_ADDR, C_NONE, C_NONE, C_FREG, C_NONE, 65, 12, 0, 0, 0},
+@@ -2125,10 +2126,22 @@
+ 			c.instoffset = a.Offset
+ 			if a.Sym != nil { // use relocation
+ 				if a.Sym.Type == objabi.STLSBSS {
+-					if c.ctxt.Flag_shared {
++					switch c.ctxt.Tls {
++					default:
++						c.ctxt.Diag("%v: unknown tls model requested: %s (expected GD, IE or LE)", a, c.ctxt.Tls)
++						fallthrough
++					case "":
++						if c.ctxt.Flag_shared {
++							return C_TLS_IE
++						} else {
++							return C_TLS_LE
++						}
++					case "IE":
+ 						return C_TLS_IE
+-					} else {
++					case "LE":
+ 						return C_TLS_LE
++					case "GD":
++						return C_TLS_GD
+ 					}
+ 				}
+ 				return C_ADDR
+@@ -4845,6 +4858,25 @@
+ 		})
+ 		if p.From.Offset != 0 {
+ 			c.ctxt.Diag("invalid offset on MOVW $tlsvar")
++		}
++
++		case 101: /* GD model movd $tlsvar, reg -> adrp reg, #0; ldr REGTMP, [reg, #0]; add reg, reg, #0; blr REGTMP + relocs */
++		o1 = ADR(1, 0, uint32(p.To.Reg))
++		o2 = c.olsr12u(p, c.opldr(p, AMOVD), 0, p.To.Reg, REGTMP)
++		o3 = c.opirr(p, AADD)
++		o4 = c.opbrr(p, ABL)
++		o4 |= uint32((REGTMP)&31) << 5
++		c.cursym.AddRel(c.ctxt, obj.Reloc{
++			Type: objabi.R_ARM64_TLS_GD,
++			Off:  int32(c.pc),
++			Siz:  8,
++			Sym:  p.From.Sym,
++		})
++		if p.From.Offset != 0 {
++			c.ctxt.Diag("invalid offset on MOVW $tlsvar")
++		}
++		if p.To.Reg != REG_R0 {
++			c.ctxt.Diag("expected R0 output on MOVW $tlsvar")
+ 		}
+ 
+ 	case 71: /* movd sym@GOT, reg -> adrp REGTMP, #0; ldr reg, [REGTMP, #0] + relocs */
+--- a/src/cmd/internal/obj/link.go
++++ b/src/cmd/internal/obj/link.go
+@@ -1188,6 +1188,7 @@
+ 	Bso                  *bufio.Writer
+ 	Pathname             string
+ 	Pkgpath              string // the current package's import path
++	Tls                  string // ARM64 TLS model (LE, IE, GD)
+ 
+ 	hashmu          sync.Mutex       // protects hash, funchash
+ 	hash            sync.Map         // name(string) -> sym(*syncOnce) mapping
+--- a/src/cmd/internal/objabi/head.go
++++ b/src/cmd/internal/objabi/head.go
+@@ -63,7 +63,7 @@
+ 		*h = Hfreebsd
+ 	case "js":
+ 		*h = Hjs
+-	case "linux", "android":
++	case "linux", "android", "openharmony":
+ 		*h = Hlinux
+ 	case "netbsd":
+ 		*h = Hnetbsd
+--- a/src/cmd/internal/objabi/reloctype.go
++++ b/src/cmd/internal/objabi/reloctype.go
+@@ -437,6 +437,7 @@
+ 	R_DWTXTADDR_U2
+ 	R_DWTXTADDR_U3
+ 	R_DWTXTADDR_U4
++	R_ARM64_TLS_GD
+ 
+ 	// R_WEAK marks the relocation as a weak reference.
+ 	// A weak relocation does not make the symbol it refers to reachable,
+--- a/src/cmd/internal/objabi/reloctype_string.go
++++ b/src/cmd/internal/objabi/reloctype_string.go
+@@ -114,11 +114,12 @@
+ 	_ = x[R_DWTXTADDR_U2-104]
+ 	_ = x[R_DWTXTADDR_U3-105]
+ 	_ = x[R_DWTXTADDR_U4-106]
++	_ = x[R_ARM64_TLS_GD-107]
+ }
+ 
+-const _RelocType_name = "R_ADDRR_ADDRPOWERR_ADDRARM64R_ADDRMIPSR_ADDROFFR_SIZER_CALLR_CALLARMR_CALLARM64R_CALLINDR_CALLPOWERR_CALLMIPSR_CONSTR_PCRELR_TLS_LER_TLS_IER_GOTOFFR_PLT0R_PLT1R_PLT2R_USEFIELDR_USETYPER_USEIFACER_USEIFACEMETHODR_USENAMEDMETHODR_METHODOFFR_KEEPR_POWER_TOCR_GOTPCRELR_JMPMIPSR_DWARFSECREFR_ARM64_TLS_LER_ARM64_TLS_IER_ARM64_GOTPCRELR_ARM64_GOTR_ARM64_PCRELR_ARM64_PCREL_LDST8R_ARM64_PCREL_LDST16R_ARM64_PCREL_LDST32R_ARM64_PCREL_LDST64R_ARM64_LDST8R_ARM64_LDST16R_ARM64_LDST32R_ARM64_LDST64R_ARM64_LDST128R_POWER_TLS_LER_POWER_TLS_IER_POWER_TLSR_POWER_TLS_IE_PCREL34R_POWER_TLS_LE_TPREL34R_ADDRPOWER_DSR_ADDRPOWER_GOTR_ADDRPOWER_GOT_PCREL34R_ADDRPOWER_PCRELR_ADDRPOWER_TOCRELR_ADDRPOWER_TOCREL_DSR_ADDRPOWER_D34R_ADDRPOWER_PCREL34R_RISCV_JALR_RISCV_JAL_TRAMPR_RISCV_CALLR_RISCV_PCREL_ITYPER_RISCV_PCREL_STYPER_RISCV_TLS_IER_RISCV_TLS_LER_RISCV_GOT_HI20R_RISCV_GOT_PCREL_ITYPER_RISCV_PCREL_HI20R_RISCV_PCREL_LO12_IR_RISCV_PCREL_LO12_SR_RISCV_BRANCHR_RISCV_ADD32R_RISCV_SUB32R_RISCV_RVC_BRANCHR_RISCV_RVC_JUMPR_PCRELDBLR_LOONG64_ADDR_HIR_LOONG64_ADDR_LOR_LOONG64_ADDR64_HIR_LOONG64_ADDR64_LOR_LOONG64_ADDR_PCREL20_S2R_LOONG64_TLS_LE_HIR_LOONG64_TLS_LE_LOR_CALLLOONG64R_LOONG64_CALL36R_LOONG64_TLS_IE_HIR_LOONG64_TLS_IE_LOR_LOONG64_GOT_HIR_LOONG64_GOT_LOR_LOONG64_GOT64_HIR_LOONG64_GOT64_LOR_LOONG64_ADD64R_LOONG64_SUB64R_JMP16LOONG64R_JMP21LOONG64R_ADDRMIPSUR_ADDRMIPSTLSR_ADDRCUOFFR_WASMIMPORTR_XCOFFREFR_PEIMAGEOFFR_INITORDERR_DWTXTADDR_U1R_DWTXTADDR_U2R_DWTXTADDR_U3R_DWTXTADDR_U4"
++const _RelocType_name = "R_ADDRR_ADDRPOWERR_ADDRARM64R_ADDRMIPSR_ADDROFFR_SIZER_CALLR_CALLARMR_CALLARM64R_CALLINDR_CALLPOWERR_CALLMIPSR_CONSTR_PCRELR_TLS_LER_TLS_IER_GOTOFFR_PLT0R_PLT1R_PLT2R_USEFIELDR_USETYPER_USEIFACER_USEIFACEMETHODR_USENAMEDMETHODR_METHODOFFR_KEEPR_POWER_TOCR_GOTPCRELR_JMPMIPSR_DWARFSECREFR_ARM64_TLS_LER_ARM64_TLS_IER_ARM64_GOTPCRELR_ARM64_GOTR_ARM64_PCRELR_ARM64_PCREL_LDST8R_ARM64_PCREL_LDST16R_ARM64_PCREL_LDST32R_ARM64_PCREL_LDST64R_ARM64_LDST8R_ARM64_LDST16R_ARM64_LDST32R_ARM64_LDST64R_ARM64_LDST128R_POWER_TLS_LER_POWER_TLS_IER_POWER_TLSR_POWER_TLS_IE_PCREL34R_POWER_TLS_LE_TPREL34R_ADDRPOWER_DSR_ADDRPOWER_GOTR_ADDRPOWER_GOT_PCREL34R_ADDRPOWER_PCRELR_ADDRPOWER_TOCRELR_ADDRPOWER_TOCREL_DSR_ADDRPOWER_D34R_ADDRPOWER_PCREL34R_RISCV_JALR_RISCV_JAL_TRAMPR_RISCV_CALLR_RISCV_PCREL_ITYPER_RISCV_PCREL_STYPER_RISCV_TLS_IER_RISCV_TLS_LER_RISCV_GOT_HI20R_RISCV_GOT_PCREL_ITYPER_RISCV_PCREL_HI20R_RISCV_PCREL_LO12_IR_RISCV_PCREL_LO12_SR_RISCV_BRANCHR_RISCV_ADD32R_RISCV_SUB32R_RISCV_RVC_BRANCHR_RISCV_RVC_JUMPR_PCRELDBLR_LOONG64_ADDR_HIR_LOONG64_ADDR_LOR_LOONG64_ADDR64_HIR_LOONG64_ADDR64_LOR_LOONG64_ADDR_PCREL20_S2R_LOONG64_TLS_LE_HIR_LOONG64_TLS_LE_LOR_CALLLOONG64R_LOONG64_CALL36R_LOONG64_TLS_IE_HIR_LOONG64_TLS_IE_LOR_LOONG64_GOT_HIR_LOONG64_GOT_LOR_LOONG64_GOT64_HIR_LOONG64_GOT64_LOR_LOONG64_ADD64R_LOONG64_SUB64R_JMP16LOONG64R_JMP21LOONG64R_ADDRMIPSUR_ADDRMIPSTLSR_ADDRCUOFFR_WASMIMPORTR_XCOFFREFR_PEIMAGEOFFR_INITORDERR_DWTXTADDR_U1R_DWTXTADDR_U2R_DWTXTADDR_U3R_DWTXTADDR_U4R_ARM64_TLS_GD"
+ 
+-var _RelocType_index = [...]uint16{0, 6, 17, 28, 38, 47, 53, 59, 68, 79, 88, 99, 109, 116, 123, 131, 139, 147, 153, 159, 165, 175, 184, 194, 210, 226, 237, 243, 254, 264, 273, 286, 300, 314, 330, 341, 354, 373, 393, 413, 433, 446, 460, 474, 488, 503, 517, 531, 542, 564, 586, 600, 615, 638, 655, 673, 694, 709, 728, 739, 756, 768, 787, 806, 820, 834, 850, 873, 891, 911, 931, 945, 958, 971, 989, 1005, 1015, 1032, 1049, 1068, 1087, 1112, 1131, 1150, 1163, 1179, 1198, 1217, 1233, 1249, 1267, 1285, 1300, 1315, 1329, 1343, 1354, 1367, 1378, 1390, 1400, 1412, 1423, 1437, 1451, 1465, 1479}
++var _RelocType_index = [...]uint16{0, 6, 17, 28, 38, 47, 53, 59, 68, 79, 88, 99, 109, 116, 123, 131, 139, 147, 153, 159, 165, 175, 184, 194, 210, 226, 237, 243, 254, 264, 273, 286, 300, 314, 330, 341, 354, 373, 393, 413, 433, 446, 460, 474, 488, 503, 517, 531, 542, 564, 586, 600, 615, 638, 655, 673, 694, 709, 728, 739, 756, 768, 787, 806, 820, 834, 850, 873, 891, 911, 931, 945, 958, 971, 989, 1005, 1015, 1032, 1049, 1068, 1087, 1112, 1131, 1150, 1163, 1179, 1198, 1217, 1233, 1249, 1267, 1285, 1300, 1315, 1329, 1343, 1354, 1367, 1378, 1390, 1400, 1412, 1423, 1437, 1451, 1465, 1479, 1493}
+ 
+ func (i RelocType) String() string {
+ 	idx := int(i) - 1
+--- a/src/cmd/link/internal/arm64/asm.go
++++ b/src/cmd/link/internal/arm64/asm.go
+@@ -567,6 +567,17 @@
+ 		out.Write64(uint64(r.Xadd))
+ 		out.Write64(uint64(sectoff + 4))
+ 		out.Write64(uint64(elf.R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC) | uint64(elfsym)<<32)
++	case objabi.R_ARM64_TLS_GD:
++		out.Write64(uint64(elf.R_AARCH64_TLSDESC_ADR_PAGE21) | uint64(elfsym)<<32)
++		out.Write64(uint64(r.Xadd))
++		out.Write64(uint64(sectoff + 4))
++		out.Write64(uint64(elf.R_AARCH64_TLSDESC_LD64_LO12_NC) | uint64(elfsym)<<32)
++		out.Write64(uint64(r.Xadd))
++		out.Write64(uint64(sectoff + 8))
++		out.Write64(uint64(elf.R_AARCH64_TLSDESC_ADD_LO12_NC) | uint64(elfsym)<<32)
++		out.Write64(uint64(r.Xadd))
++		out.Write64(uint64(sectoff + 12))
++		out.Write64(uint64(elf.R_AARCH64_TLSDESC_CALL) | uint64(elfsym)<<32)
+ 	case objabi.R_ARM64_GOTPCREL:
+ 		out.Write64(uint64(elf.R_AARCH64_ADR_GOT_PAGE) | uint64(elfsym)<<32)
+ 		out.Write64(uint64(r.Xadd))
+@@ -877,6 +888,10 @@
+ 			nExtReloc = 2 // need two ELF relocations. see elfreloc1
+ 			return val, nExtReloc, isOk
+ 
++		case objabi.R_ARM64_TLS_GD:
++			nExtReloc = 4 // need two ELF relocations. see elfreloc1
++			return val, nExtReloc, isOk
++
+ 		case objabi.R_ADDR:
+ 			if target.IsWindows() && r.Add() != 0 {
+ 				if r.Siz() == 8 {
+@@ -1137,7 +1152,8 @@
+ 		return rr, true
+ 	case objabi.R_CALLARM64,
+ 		objabi.R_ARM64_TLS_LE,
+-		objabi.R_ARM64_TLS_IE:
++		objabi.R_ARM64_TLS_IE,
++		objabi.R_ARM64_TLS_GD:
+ 		return ld.ExtrelocSimple(ldr, r), true
+ 	}
+ 	return loader.ExtReloc{}, false
+--- a/src/cmd/link/internal/ld/lib.go
++++ b/src/cmd/link/internal/ld/lib.go
+@@ -488,7 +488,7 @@
+ 		// This only matters when link tool is called directly without explicit -extld,
+ 		// go tool already passes the correct linker in other cases.
+ 		switch buildcfg.GOOS {
+-		case "darwin", "freebsd", "openbsd":
++		case "darwin", "freebsd", "openbsd", "openharmony":
+ 			flagExtld = []string{"clang"}
+ 		default:
+ 			flagExtld = []string{"gcc"}
+@@ -1722,7 +1722,11 @@
+ 		// from the beginning of the section (like sym.STYPE).
+ 		argv = append(argv, "-Wl,-z,nocopyreloc")
+ 
+-		if buildcfg.GOOS == "android" {
++				if buildcfg.GOOS == "openharmony" {
++			argv = append(argv, "-Wl,-z,global")
++		}
++
++		if buildcfg.GOOS == "android" || buildcfg.GOOS == "openharmony" {
+ 			// Use lld to avoid errors from default linker (issue #38838)
+ 			altLinker = "lld"
+ 		}
+--- a/src/go/build/build.go
++++ b/src/go/build/build.go
+@@ -368,7 +368,7 @@
+ 		c.CgoEnabled = false
+ 	default:
+ 		// cgo must be explicitly enabled for cross compilation builds
+-		if runtime.GOARCH == c.GOARCH && runtime.GOOS == c.GOOS {
++		if runtime.GOARCH == c.GOARCH && (runtime.GOOS == c.GOOS || (runtime.IsOpenharmony && c.GOOS == "openharmony")) {
+ 			c.CgoEnabled = platform.CgoSupported(c.GOOS, c.GOARCH)
+ 			break
+ 		}
+@@ -1965,6 +1965,9 @@
+ 	if ctxt.GOOS == "ios" && name == "darwin" {
+ 		return true
+ 	}
++	if ctxt.GOOS == "openharmony" && name == "linux" {
++		return true
++	}
+ 	if name == "unix" && syslist.UnixOS[ctxt.GOOS] {
+ 		return true
+ 	}
+--- a/src/go/build/gc.go
++++ b/src/go/build/gc.go
+@@ -13,5 +13,8 @@
+ 
+ // getToolDir returns the default value of ToolDir.
+ func getToolDir() string {
++	if runtime.IsOpenharmony {
++		return filepath.Join(runtime.GOROOT(), "pkg/tool/openharmony_"+runtime.GOARCH)
++	}
+ 	return filepath.Join(runtime.GOROOT(), "pkg/tool/"+runtime.GOOS+"_"+runtime.GOARCH)
+ }
+--- a/src/internal/cpu/cpu_arm64_other.go
++++ b/src/internal/cpu/cpu_arm64_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build arm64 && !linux && !freebsd && !android && (!darwin || ios) && !openbsd && !windows
++//go:build arm64 && !linux && !freebsd && !android && (!darwin || ios) && !openbsd && !windows && !openharmony
+ 
+ package cpu
+ 
+--- a/src/internal/goos/gengoos.go
++++ b/src/internal/goos/gengoos.go
+@@ -42,7 +42,7 @@
+ 		}
+ 		var tags []string
+ 		if target == "linux" {
+-			tags = append(tags, "!android") // must explicitly exclude android for linux
++			tags = append(tags, []string{"!android", "!openharmony"}...) // must explicitly exclude android for linux
+ 		}
+ 		if target == "solaris" {
+ 			tags = append(tags, "!illumos") // must explicitly exclude illumos for solaris
+@@ -55,7 +55,11 @@
+ 		fmt.Fprintf(&buf, "// Code generated by gengoos.go using 'go generate'. DO NOT EDIT.\n\n")
+ 		fmt.Fprintf(&buf, "//go:build %s\n\n", strings.Join(tags, " && "))
+ 		fmt.Fprintf(&buf, "package goos\n\n")
+-		fmt.Fprintf(&buf, "const GOOS = `%s`\n\n", target)
++		if target == "openharmony" {
++			fmt.Fprintf(&buf, "const GOOS = `linux`\n\n")
++		} else {
++			fmt.Fprintf(&buf, "const GOOS = `%s`\n\n", target)
++		}
+ 		for _, goos := range gooses {
+ 			value := 0
+ 			if goos == target {
+--- a/src/internal/goos/zgoos_linux.go
++++ b/src/internal/goos/zgoos_linux.go
+@@ -1,6 +1,6 @@
+ // Code generated by gengoos.go using 'go generate'. DO NOT EDIT.
+ 
+-//go:build !android && linux
++//go:build !android && !openharmony && linux
+ 
+ package goos
+ 
+@@ -18,6 +18,7 @@
+ const IsLinux = 1
+ const IsNacl = 0
+ const IsNetbsd = 0
++const IsOpenharmony = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
+ const IsSolaris = 0
+--- /dev/null
++++ b/src/internal/goos/zgoos_openharmony.go
+@@ -0,0 +1,27 @@
++// Code generated by gengoos.go using 'go generate'. DO NOT EDIT.
++
++//go:build openharmony
++
++package goos
++
++const GOOS = `linux`
++
++const IsAix = 0
++const IsAndroid = 0
++const IsDarwin = 0
++const IsDragonfly = 0
++const IsFreebsd = 0
++const IsHurd = 0
++const IsIllumos = 0
++const IsIos = 0
++const IsJs = 0
++const IsLinux = 0
++const IsNacl = 0
++const IsNetbsd = 0
++const IsOpenharmony = 1
++const IsOpenbsd = 0
++const IsPlan9 = 0
++const IsSolaris = 0
++const IsWasip1 = 0
++const IsWindows = 0
++const IsZos = 0
+--- a/src/internal/platform/supported.go
++++ b/src/internal/platform/supported.go
+@@ -41,6 +41,8 @@
+ 		return goarch == "amd64" || goarch == "arm64" || goarch == "loong64"
+ 	case "freebsd":
+ 		return goarch == "amd64"
++	case "openharmony":
++		return goarch == "arm64"
+ 	default:
+ 		return false
+ 	}
+@@ -77,7 +79,7 @@
+ // ('go test -fuzz=.').
+ func FuzzSupported(goos, goarch string) bool {
+ 	switch goos {
+-	case "darwin", "freebsd", "linux", "openbsd", "windows":
++	case "darwin", "freebsd", "linux", "openbsd", "windows", "openharmony":
+ 		return true
+ 	default:
+ 		return false
+@@ -120,6 +122,8 @@
+ 			// It seems that on Dragonfly thread local storage is
+ 			// set up by the dynamic linker, so internal cgo linking
+ 			// doesn't work. Test case is "go test runtime/cgo".
++			return true
++		case "openharmony":
+ 			return true
+ 		}
+ 	}
+@@ -183,7 +187,8 @@
+ 			"freebsd/amd64",
+ 			"darwin/amd64", "darwin/arm64",
+ 			"windows/amd64", "windows/386", "windows/arm64",
+-			"wasip1/wasm":
++			"wasip1/wasm",
++			"openharmony/arm64":
+ 			return true
+ 		}
+ 		return false
+@@ -203,14 +208,14 @@
+ 			"ios/amd64", "ios/arm64",
+ 			"aix/ppc64",
+ 			"openbsd/arm64",
+-			"windows/386", "windows/amd64", "windows/arm64":
++			"windows/386", "windows/amd64", "windows/arm64", "openharmony/arm64":
+ 			return true
+ 		}
+ 		return false
+ 
+ 	case "shared":
+ 		switch platform {
+-		case "linux/386", "linux/amd64", "linux/arm", "linux/arm64", "linux/ppc64", "linux/ppc64le", "linux/s390x":
++		case "linux/386", "linux/amd64", "linux/arm", "linux/arm64", "linux/ppc64", "linux/ppc64le", "linux/s390x", "openharmony/arm64":
+ 			return true
+ 		}
+ 		return false
+@@ -220,7 +225,8 @@
+ 		case "linux/amd64", "linux/arm", "linux/arm64", "linux/386", "linux/loong64", "linux/riscv64", "linux/s390x", "linux/ppc64", "linux/ppc64le",
+ 			"android/amd64", "android/386",
+ 			"darwin/amd64", "darwin/arm64",
+-			"freebsd/amd64":
++			"freebsd/amd64",
++			"openharmony/arm64":
+ 			return true
+ 		}
+ 		return false
+@@ -235,7 +241,7 @@
+ 	case "android/arm64",
+ 		"darwin/amd64", "darwin/arm64",
+ 		"linux/amd64", "linux/arm64", "linux/loong64", "linux/ppc64", "linux/ppc64le", "linux/s390x",
+-		"windows/386", "windows/amd64", "windows/arm64":
++		"windows/386", "windows/amd64", "windows/arm64", "openharmony/arm64":
+ 		return true
+ 	}
+ 	return false
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -49,6 +49,7 @@
+ 	{"openbsd", "arm64"},
+ 	{"openbsd", "ppc64"},
+ 	{"openbsd", "riscv64"},
++	{"openharmony", "arm64"},
+ 	{"plan9", "386"},
+ 	{"plan9", "amd64"},
+ 	{"plan9", "arm"},
+@@ -101,6 +102,7 @@
+ 	{"openbsd", "arm64"}:   {CgoSupported: true},
+ 	{"openbsd", "ppc64"}:   {},
+ 	{"openbsd", "riscv64"}: {CgoSupported: true},
++	{"openharmony", "arm64"}: {CgoSupported: true, FirstClass: true},
+ 	{"plan9", "386"}:       {},
+ 	{"plan9", "amd64"}:     {},
+ 	{"plan9", "arm"}:       {},
+--- a/src/internal/syslist/syslist.go
++++ b/src/internal/syslist/syslist.go
+@@ -15,42 +15,44 @@
+ // Do not remove from this list, as it is used for filename matching.
+ // If you add an entry to this list, look at UnixOS, below.
+ var KnownOS = map[string]bool{
+-	"aix":       true,
+-	"android":   true,
+-	"darwin":    true,
+-	"dragonfly": true,
+-	"freebsd":   true,
+-	"hurd":      true,
+-	"illumos":   true,
+-	"ios":       true,
+-	"js":        true,
+-	"linux":     true,
+-	"nacl":      true,
+-	"netbsd":    true,
+-	"openbsd":   true,
+-	"plan9":     true,
+-	"solaris":   true,
+-	"wasip1":    true,
+-	"windows":   true,
+-	"zos":       true,
++	"aix":         true,
++	"android":     true,
++	"darwin":      true,
++	"dragonfly":   true,
++	"freebsd":     true,
++	"hurd":        true,
++	"illumos":     true,
++	"ios":         true,
++	"js":          true,
++	"linux":       true,
++	"nacl":        true,
++	"netbsd":      true,
++	"openharmony": true,
++	"openbsd":     true,
++	"plan9":       true,
++	"solaris":     true,
++	"wasip1":      true,
++	"windows":     true,
++	"zos":         true,
+ }
+ 
+ // UnixOS is the set of GOOS values matched by the "unix" build tag.
+ // This is not used for filename matching.
+ // This list also appears in cmd/dist/build.go.
+ var UnixOS = map[string]bool{
+-	"aix":       true,
+-	"android":   true,
+-	"darwin":    true,
+-	"dragonfly": true,
+-	"freebsd":   true,
+-	"hurd":      true,
+-	"illumos":   true,
+-	"ios":       true,
+-	"linux":     true,
+-	"netbsd":    true,
+-	"openbsd":   true,
+-	"solaris":   true,
++	"aix":         true,
++	"android":     true,
++	"darwin":      true,
++	"dragonfly":   true,
++	"freebsd":     true,
++	"hurd":        true,
++	"illumos":     true,
++	"ios":         true,
++	"linux":       true,
++	"netbsd":      true,
++	"openharmony": true,
++	"openbsd":     true,
++	"solaris":     true,
+ }
+ 
+ // KnownArch is the list of past, present, and future known GOARCH values.
+--- a/src/net/cgo_unix_cgo.go
++++ b/src/net/cgo_unix_cgo.go
+@@ -17,6 +17,7 @@
+ #include <unistd.h>
+ #include <string.h>
+ #include <stdlib.h>
++#include <ifaddrs.h>
+ 
+ #ifndef EAI_NODATA
+ #define EAI_NODATA -5
+@@ -60,6 +61,7 @@
+ 	_C_socklen_t       = C.socklen_t
+ 	_C_struct_addrinfo = C.struct_addrinfo
+ 	_C_struct_sockaddr = C.struct_sockaddr
++	_C_struct_ifaddrs  = C.struct_ifaddrs
+ )
+ 
+ func _C_malloc(n uintptr) unsafe.Pointer { return C.malloc(C.size_t(n)) }
+@@ -84,3 +86,14 @@
+ 	x, err := C.getaddrinfo(hostname, servname, hints, res)
+ 	return int(x), err
+ }
++
++func _C_getifaddrs(res **_C_struct_ifaddrs) (int, error) {
++	x, err := C.getifaddrs(res)
++	return int(x), err
++}
++
++func _C_ifa_next(ifa *_C_struct_ifaddrs) **_C_struct_ifaddrs  { return &ifa.ifa_next }
++func _C_ifa_addr(ifa *_C_struct_ifaddrs) **_C_struct_sockaddr { return &ifa.ifa_addr }
++func _C_ifa_mask(ifa *_C_struct_ifaddrs) **_C_struct_sockaddr { return &ifa.ifa_netmask }
++func _C_ifa_flags(ifa *_C_struct_ifaddrs) *_C_uint            { return &ifa.ifa_flags }
++func _C_gifa_name(ifa *_C_struct_ifaddrs) string              { return C.GoString(ifa.ifa_name) }
+--- a/src/net/interface_linux.go
++++ b/src/net/interface_linux.go
+@@ -9,41 +9,6 @@
+ 	"syscall"
+ 	"unsafe"
+ )
+-
+-// If the ifindex is zero, interfaceTable returns mappings of all
+-// network interfaces. Otherwise it returns a mapping of a specific
+-// interface.
+-func interfaceTable(ifindex int) ([]Interface, error) {
+-	tab, err := syscall.NetlinkRIB(syscall.RTM_GETLINK, syscall.AF_UNSPEC)
+-	if err != nil {
+-		return nil, os.NewSyscallError("netlinkrib", err)
+-	}
+-	msgs, err := syscall.ParseNetlinkMessage(tab)
+-	if err != nil {
+-		return nil, os.NewSyscallError("parsenetlinkmessage", err)
+-	}
+-	var ift []Interface
+-loop:
+-	for _, m := range msgs {
+-		switch m.Header.Type {
+-		case syscall.NLMSG_DONE:
+-			break loop
+-		case syscall.RTM_NEWLINK:
+-			ifim := (*syscall.IfInfomsg)(unsafe.Pointer(&m.Data[0]))
+-			if ifindex == 0 || ifindex == int(ifim.Index) {
+-				attrs, err := syscall.ParseNetlinkRouteAttr(&m)
+-				if err != nil {
+-					return nil, os.NewSyscallError("parsenetlinkrouteattr", err)
+-				}
+-				ift = append(ift, *newLink(ifim, attrs))
+-				if ifindex == int(ifim.Index) {
+-					break loop
+-				}
+-			}
+-		}
+-	}
+-	return ift, nil
+-}
+ 
+ const (
+ 	// See linux/if_arp.h.
+@@ -117,25 +82,6 @@
+ 	return f
+ }
+ 
+-// If the ifi is nil, interfaceAddrTable returns addresses for all
+-// network interfaces. Otherwise it returns addresses for a specific
+-// interface.
+-func interfaceAddrTable(ifi *Interface) ([]Addr, error) {
+-	tab, err := syscall.NetlinkRIB(syscall.RTM_GETADDR, syscall.AF_UNSPEC)
+-	if err != nil {
+-		return nil, os.NewSyscallError("netlinkrib", err)
+-	}
+-	msgs, err := syscall.ParseNetlinkMessage(tab)
+-	if err != nil {
+-		return nil, os.NewSyscallError("parsenetlinkmessage", err)
+-	}
+-	ifat, err := addrTable(ifi, msgs)
+-	if err != nil {
+-		return nil, err
+-	}
+-	return ifat, nil
+-}
+-
+ func addrTable(ifi *Interface, msgs []syscall.NetlinkMessage) ([]Addr, error) {
+ 	var ifat []Addr
+ loop:
+--- /dev/null
++++ b/src/net/interface_table_linux.go
+@@ -0,0 +1,67 @@
++// Copyright 2025 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build !(cgo && openharmony)
++
++package net
++
++import (
++	"os"
++	"syscall"
++	"unsafe"
++)
++
++// If the ifindex is zero, interfaceTable returns mappings of all
++// network interfaces. Otherwise it returns a mapping of a specific
++// interface.
++func interfaceTable(ifindex int) ([]Interface, error) {
++	tab, err := syscall.NetlinkRIB(syscall.RTM_GETLINK, syscall.AF_UNSPEC)
++	if err != nil {
++		return nil, os.NewSyscallError("netlinkrib", err)
++	}
++	msgs, err := syscall.ParseNetlinkMessage(tab)
++	if err != nil {
++		return nil, os.NewSyscallError("parsenetlinkmessage", err)
++	}
++	var ift []Interface
++loop:
++	for _, m := range msgs {
++		switch m.Header.Type {
++		case syscall.NLMSG_DONE:
++			break loop
++		case syscall.RTM_NEWLINK:
++			ifim := (*syscall.IfInfomsg)(unsafe.Pointer(&m.Data[0]))
++			if ifindex == 0 || ifindex == int(ifim.Index) {
++				attrs, err := syscall.ParseNetlinkRouteAttr(&m)
++				if err != nil {
++					return nil, os.NewSyscallError("parsenetlinkrouteattr", err)
++				}
++				ift = append(ift, *newLink(ifim, attrs))
++				if ifindex == int(ifim.Index) {
++					break loop
++				}
++			}
++		}
++	}
++	return ift, nil
++}
++
++// If the ifi is nil, interfaceAddrTable returns addresses for all
++// network interfaces. Otherwise it returns addresses for a specific
++// interface.
++func interfaceAddrTable(ifi *Interface) ([]Addr, error) {
++	tab, err := syscall.NetlinkRIB(syscall.RTM_GETADDR, syscall.AF_UNSPEC)
++	if err != nil {
++		return nil, os.NewSyscallError("netlinkrib", err)
++	}
++	msgs, err := syscall.ParseNetlinkMessage(tab)
++	if err != nil {
++		return nil, os.NewSyscallError("parsenetlinkmessage", err)
++	}
++	ifat, err := addrTable(ifi, msgs)
++	if err != nil {
++		return nil, err
++	}
++	return ifat, nil
++}
+--- /dev/null
++++ b/src/net/interface_table_openharmony.go
+@@ -0,0 +1,146 @@
++// Copyright 2025 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build cgo && openharmony
++
++package net
++
++import (
++	"errors"
++	"os"
++	"syscall"
++	"unsafe"
++)
++
++type ifreq struct {
++	Name [16]uint8
++	Ifru [24]byte
++}
++
++func interfaceTable(ifindex int) ([]Interface, error) {
++	// get all internet address
++	var res *_C_struct_ifaddrs
++	gerrno, err := _C_getifaddrs(&res)
++	if gerrno != 0 || err != nil {
++		return nil, os.NewSyscallError("_C_getifaddrs", errors.Join(err, errors.New(_C_gai_strerror(_C_int(gerrno)))))
++	}
++
++	// create a socket for ioctl syscall
++	s, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
++	if err != nil {
++		return nil, os.NewSyscallError("Socket", err)
++	}
++
++	var ifts []Interface
++	processed := make(map[int]int)
++	for r := res; r != nil; r = *_C_ifa_next(r) {
++		ifaAddr := *_C_ifa_addr(r)
++		if ifaAddr == nil {
++			continue
++		}
++		ift := Interface{
++			Name:  _C_gifa_name(r),
++			Flags: linkFlags(uint32(*_C_ifa_flags(r))),
++		}
++
++		ifr := &ifreq{}
++		copy(ifr.Name[:], ift.Name)
++		// retrieve index
++		_, _, ep := syscall.Syscall(syscall.SYS_IOCTL, uintptr(s), syscall.SIOCGIFINDEX, uintptr(unsafe.Pointer(ifr)))
++		if ep == 0 {
++			ift.Index = int(*(*uint32)(unsafe.Pointer(&ifr.Ifru[:4][0])))
++			if _, ok := processed[ift.Index]; ok {
++				continue
++			}
++			if ifindex != 0 && ift.Index != ifindex {
++				continue
++			}
++		}
++		// retrieve mtu
++		_, _, ep = syscall.Syscall(syscall.SYS_IOCTL, uintptr(s), syscall.SIOCGIFMTU, uintptr(unsafe.Pointer(ifr)))
++		if ep == 0 {
++			ift.MTU = int(*(*uint32)(unsafe.Pointer(&ifr.Ifru[:4][0])))
++		}
++		// retrieve mac addr
++		_, _, ep = syscall.Syscall(syscall.SYS_IOCTL, uintptr(s), syscall.SIOCGIFHWADDR, uintptr(unsafe.Pointer(ifr)))
++		if ep == 0 {
++			// ifr_ifru.ifru_hwaddr.sa_data, skip address family and length(2 bytes).
++			var nonzero bool
++			for _, b := range ifr.Ifru[2:8] {
++				if b != 0 {
++					nonzero = true
++					break
++				}
++			}
++			if nonzero {
++				ift.HardwareAddr = ifr.Ifru[2:8]
++			}
++		}
++
++		ifts = append(ifts, ift)
++		processed[ift.Index] = 1
++	}
++
++	return ifts, nil
++}
++
++func interfaceAddrTable(ifi *Interface) ([]Addr, error) {
++	// get all internet address
++	var res *_C_struct_ifaddrs
++	gerrno, err := _C_getifaddrs(&res)
++	if gerrno != 0 || err != nil {
++		return nil, os.NewSyscallError("_C_getifaddrs", errors.Join(err, errors.New(_C_gai_strerror(_C_int(gerrno)))))
++	}
++
++	// create a socket for ioctl syscall
++	s, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
++	if err != nil {
++		return nil, os.NewSyscallError("Socket", err)
++	}
++
++	var addrs []Addr
++	for r := res; r != nil; r = *_C_ifa_next(r) {
++		ifaAddr := *_C_ifa_addr(r)
++		if ifaAddr == nil {
++			continue
++		}
++		ifr := &ifreq{}
++		copy(ifr.Name[:], _C_gifa_name(r))
++		// retrieve index
++		_, _, ep := syscall.Syscall(syscall.SYS_IOCTL, uintptr(s), syscall.SIOCGIFINDEX, uintptr(unsafe.Pointer(ifr)))
++		if ep != 0 {
++			continue
++		}
++		index := int(*(*uint32)(unsafe.Pointer(&ifr.Ifru[:4][0])))
++		if ifi != nil && ifi.Index != index {
++			continue
++		}
++
++		rsa := (*syscall.RawSockaddrAny)(unsafe.Pointer(ifaAddr))
++		switch rsa.Addr.Family {
++		case syscall.AF_INET:
++			sa := (*syscall.RawSockaddrInet4)(unsafe.Pointer(rsa))
++			ipv4 := &IPNet{IP: IPv4(sa.Addr[0], sa.Addr[1], sa.Addr[2], sa.Addr[3])}
++
++			maskAddr := *_C_ifa_mask(r)
++			if maskAddr != nil {
++				maskSa := (*syscall.RawSockaddrInet4)(unsafe.Pointer(maskAddr))
++				ipv4.Mask = CIDRMask(simpleMaskLength(maskSa.Addr[:]), 8*IPv4len)
++			}
++			addrs = append(addrs, ipv4)
++		case syscall.AF_INET6:
++			sa := (*syscall.RawSockaddrInet6)(unsafe.Pointer(rsa))
++			ipv6 := &IPNet{IP: make(IP, IPv6len)}
++			copy(ipv6.IP, sa.Addr[:])
++			maskAddr := *_C_ifa_mask(r)
++			if maskAddr != nil {
++				maskSa := (*syscall.RawSockaddrInet6)(unsafe.Pointer(maskAddr))
++				ipv6.Mask = CIDRMask(simpleMaskLength(maskSa.Addr[:]), 8*IPv6len)
++			}
++			addrs = append(addrs, ipv6)
++		}
++	}
++
++	return addrs, nil
++}
+--- /dev/null
++++ b/src/runtime/cgo/callbacks_musl_linux.go
+@@ -0,0 +1,23 @@
++// Copyright 2024 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux
++
++package cgo
++
++import _ "unsafe" // for go:linkname
++
++// x_cgo_is_musl returns 1 if the C library is musl.
++
++//go:cgo_import_static x_cgo_is_musl
++//go:linkname x_cgo_is_musl x_cgo_is_musl
++//go:linkname _cgo_is_musl _cgo_is_musl
++var x_cgo_is_musl byte
++var _cgo_is_musl = &x_cgo_is_musl
++
++//go:cgo_import_static x_cgo_get_environ
++//go:linkname x_cgo_get_environ x_cgo_get_environ
++//go:linkname _cgo_get_environ _cgo_get_environ
++var x_cgo_get_environ byte
++var _cgo_get_environ = &x_cgo_get_environ
+--- /dev/null
++++ b/src/runtime/cgo/gcc_musl_linux.c
+@@ -0,0 +1,29 @@
++// Copyright 2024 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux
++
++#include <stddef.h>
++
++extern char **environ;
++
++// x_cgo_is_musl reports whether the C library is musl.
++int x_cgo_is_musl() {
++	#if defined(__GLIBC__) || defined(__UCLIBC__)
++		return 0;
++	#else
++		return 1;
++	#endif
++}
++
++int x_cgo_get_environ(char ***env_ptr) {
++	if (env_ptr == NULL) {
++		return -1;
++	}
++	if (!environ) {
++		return -1;
++	}
++	*env_ptr = environ;
++	return 0;
++}
+--- a/src/runtime/extern.go
++++ b/src/runtime/extern.go
+@@ -381,6 +381,8 @@
+ // To view possible combinations of GOOS and GOARCH, run "go tool dist list".
+ const GOOS string = goos.GOOS
+ 
++const IsOpenharmony bool = goos.IsOpenharmony == 1
++
+ // GOARCH is the running program's architecture target:
+ // one of 386, amd64, arm, s390x, and so on.
+ const GOARCH string = goarch.GOARCH
+--- a/src/runtime/malloc.go
++++ b/src/runtime/malloc.go
+@@ -210,7 +210,7 @@
+ 	// to a 48-bit address space like every other arm64 platform.
+ 	//
+ 	// WebAssembly currently has a limit of 4GB linear memory.
+-	heapAddrBits = (_64bit*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64))*48 + (1-_64bit+goarch.IsWasm)*(32-(goarch.IsMips+goarch.IsMipsle)) + 40*goos.IsIos*goarch.IsArm64
++	heapAddrBits = (_64bit*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64)*(1-goos.IsOpenharmony*goarch.IsArm64))*48 + (1-_64bit+goarch.IsWasm)*(32-(goarch.IsMips+goarch.IsMipsle)) + 40*goos.IsIos*goarch.IsArm64 + 39*goos.IsOpenharmony*goarch.IsArm64
+ 
+ 	// maxAlloc is the maximum size of an allocation. On 64-bit,
+ 	// it's theoretically possible to allocate 1<<heapAddrBits bytes. On
+--- a/src/runtime/os_linux.go
++++ b/src/runtime/os_linux.go
+@@ -237,21 +237,25 @@
+ func sysargs(argc int32, argv **byte) {
+ 	n := argc + 1
+ 
+-	// skip over argv, envp to get to auxv
+-	for argv_index(argv, n) != nil {
++	// auxv on argv is not available on musl library/archive.
++	if !libmusl {
++		// skip over argv, envp to get to auxv
++		for argv_index(argv, n) != nil {
++			n++
++		}
++
++		// skip NULL separator
+ 		n++
+-	}
+-
+-	// skip NULL separator
+-	n++
+-
+-	// now argv+n is auxv
+-	auxvp := (*[1 << 28]uintptr)(add(unsafe.Pointer(argv), uintptr(n)*goarch.PtrSize))
+-
+-	if pairs := sysauxv(auxvp[:]); pairs != 0 {
+-		auxv = auxvp[: pairs*2 : pairs*2]
+-		return
+-	}
++
++		// now argv+n is auxv
++		auxvp := (*[1 << 28]uintptr)(add(unsafe.Pointer(argv), uintptr(n)*goarch.PtrSize))
++
++		if pairs := sysauxv(auxvp[:]); pairs != 0 {
++			auxv = auxvp[: pairs*2 : pairs*2]
++			return
++		}
++	}
++
+ 	// In some situations we don't get a loader-provided
+ 	// auxv, such as when loaded as a library on Android.
+ 	// Fall back to /proc/self/auxv.
+@@ -369,8 +373,18 @@
+ }
+ 
+ func goenvs() {
++	if libmusl {
++		goenvs_musl()
++		return
++	}
+ 	goenvs_unix()
+ }
++
++//go:linkname _cgo_is_musl _cgo_is_musl
++var _cgo_is_musl unsafe.Pointer
++
++//go:linkname _cgo_get_environ _cgo_get_environ
++var _cgo_get_environ unsafe.Pointer
+ 
+ // Called to do synchronous initialization of Go code built with
+ // -buildmode=c-archive or -buildmode=c-shared.
+@@ -379,6 +393,10 @@
+ //go:nosplit
+ //go:nowritebarrierrec
+ func libpreinit() {
++	libmusl = asmcgocall(_cgo_is_musl, nil) == 1
++	if libmusl {
++		asmcgocall(_cgo_get_environ, unsafe.Pointer(&muslEnviron))
++	}
+ 	initsig(true)
+ }
+ 
+@@ -544,7 +562,7 @@
+ 		//
+ 		// Just ignore the error in these case. There isn't
+ 		// anything we can do about it anyhow.
+-		if sig != 32 && sig != 33 && sig != 64 {
++		if sig != 32 && sig != 33 && sig != 64 && sig != 43 {
+ 			// Use system stack to avoid split stack overflow on ppc64/ppc64le.
+ 			systemstack(func() {
+ 				throw("sigaction failed")
+--- a/src/runtime/proc.go
++++ b/src/runtime/proc.go
+@@ -811,6 +811,20 @@
+ 		// Similar to goenv_unix but extracts the environment value for
+ 		// GODEBUG directly.
+ 		// TODO(moehrmann): remove when general goenvs() can be called before cpuinit()
++
++		// If the binary is an archive or a library, the operating system is Linux,
++		// and the system uses Musl, then read the environment variables from the
++		// /proc/self/environ file. Iterate over each null-terminated string read
++		// from the file. If any string has the specified prefix, return that string.
++		if libmusl {
++			for _, value := range readNullTerminatedStringsFromFile(procEnviron) {
++				if stringslite.HasPrefix(value, prefix) {
++					return value, true
++				}
++			}
++			return env, false
++		}
++
+ 		n := int32(0)
+ 		for argv_index(argv, argc+1+n) != nil {
+ 			n++
+@@ -879,15 +893,17 @@
+ 	// The world starts stopped.
+ 	worldStopped()
+ 
+-	godebug, parsedGodebug := getGodebugEarly()
+-	if parsedGodebug {
+-		parseRuntimeDebugVars(godebug)
+-	}
+ 	ticks.init() // run as early as possible
+ 	moduledataverify()
+ 	stackinit()
+ 	randinit() // must run before mallocinit, AlgInit, mcommoninit
+ 	mallocinit()
++	// musl-linux library: getGodebugEarly reads /proc/self/environ via heap
++	// allocation, so it must run after mallocinit (see go1.24 ohos-go order).
++	godebug, parsedGodebug := getGodebugEarly()
++	if parsedGodebug {
++		parseRuntimeDebugVars(godebug)
++	}
+ 	cpuinit(godebug) // must run before AlgInit
+ 	maps.AlgInit()   // maps, hash, rand must not be used before this call
+ 	mcommoninit(gp.m, -1)
+--- /dev/null
++++ b/src/runtime/rt0_openharmony_arm64.s
+@@ -0,0 +1,64 @@
++// Copyright 2024 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++#include "cgo/abi_arm64.h"
++
++TEXT _rt0_arm64_openharmony(SB),NOSPLIT|NOFRAME,$0
++	MOVD	0(RSP), R0	// argc
++	ADD	$8, RSP, R1	// argv
++	BL	main(SB)
++
++// When building with -buildmode=c-shared, this symbol is called when the shared
++// library is loaded.
++TEXT _rt0_arm64_openharmony_lib(SB),NOSPLIT,$184
++	// Preserve callee-save registers.
++	SAVE_R19_TO_R28(24)
++	SAVE_F8_TO_F15(104)
++
++	// Initialize g as null in case of using g later e.g. sigaction in cgo_sigaction.go
++	MOVD	ZR, g
++
++	MOVD	R0, _rt0_arm64_openharmony_lib_argc<>(SB)
++	MOVD	R1, _rt0_arm64_openharmony_lib_argv<>(SB)
++
++	// Synchronous initialization.
++	MOVD	$runtime·libpreinit(SB), R4
++	BL	(R4)
++
++	// Create a new thread to do the runtime initialization and return.
++	MOVD	_cgo_sys_thread_create(SB), R4
++	CBZ	R4, nocgo
++	MOVD	$_rt0_arm64_openharmony_lib_go(SB), R0
++	MOVD	$0, R1
++	SUB	$16, RSP		// reserve 16 bytes for sp-8 where fp may be saved.
++	BL	(R4)
++	ADD	$16, RSP
++	B	restore
++
++nocgo:
++	MOVD	$0x800000, R0                     // stacksize = 8192KB
++	MOVD	$_rt0_arm64_openharmony_lib_go(SB), R1
++	MOVD	R0, 8(RSP)
++	MOVD	R1, 16(RSP)
++	MOVD	$runtime·newosproc0(SB),R4
++	BL	(R4)
++
++restore:
++	// Restore callee-save registers.
++	RESTORE_R19_TO_R28(24)
++	RESTORE_F8_TO_F15(104)
++	RET
++
++TEXT _rt0_arm64_openharmony_lib_go(SB),NOSPLIT,$0
++	MOVD	_rt0_arm64_openharmony_lib_argc<>(SB), R0
++	MOVD	_rt0_arm64_openharmony_lib_argv<>(SB), R1
++	MOVD	$runtime·rt0_go(SB),R4
++	B       (R4)
++
++DATA _rt0_arm64_openharmony_lib_argc<>(SB)/8, $0
++GLOBL _rt0_arm64_openharmony_lib_argc<>(SB),NOPTR, $8
++DATA _rt0_arm64_openharmony_lib_argv<>(SB)/8, $0
++GLOBL _rt0_arm64_openharmony_lib_argv<>(SB),NOPTR, $8
++
+--- a/src/runtime/runtime1.go
++++ b/src/runtime/runtime1.go
+@@ -27,6 +27,9 @@
+ 
+ var traceback_cache uint32 = 2 << tracebackShift
+ var traceback_env uint32
++
++var procCmdline = []byte("/proc/self/cmdline\x00")
++var procEnviron = []byte("/proc/self/environ\x00")
+ 
+ // gotraceback returns the current traceback settings.
+ //
+@@ -55,8 +58,9 @@
+ }
+ 
+ var (
+-	argc int32
+-	argv **byte
++	argc        int32
++	argv        **byte
++	muslEnviron **byte
+ )
+ 
+ // nosplit for use in linux startup sysargs.
+@@ -76,6 +80,13 @@
+ 	if GOOS == "windows" {
+ 		return
+ 	}
++
++	// musl-linux library: Read argv from /proc/self/cmdline instead
++	if libmusl {
++		argslice = readNullTerminatedStringsFromFile(procCmdline)
++		return
++	}
++
+ 	argslice = make([]string, argc)
+ 	for i := int32(0); i < argc; i++ {
+ 		argslice[i] = gostringnocopy(argv_index(argv, i))
+@@ -95,6 +106,72 @@
+ 	for i := int32(0); i < n; i++ {
+ 		envs[i] = gostring(argv_index(argv, argc+1+i))
+ 	}
++}
++
++func goenvs_musl() {
++	if muslEnviron != nil {
++		n := int32(0)
++		for argv_index(muslEnviron, n) != nil {
++			n++
++		}
++		envs = make([]string, n)
++		for i := int32(0); i < n; i++ {
++			envs[i] = gostring(argv_index(muslEnviron, i))
++		}
++		return
++	}
++
++	// Read envs from /proc/self/environ instead
++	envs = readNullTerminatedStringsFromFile(procEnviron)
++}
++
++// readNullTerminatedStringsFromFile reads a file specified by the given path
++// and returns a slice of strings. Each string in the slice is null-terminated
++// in the file.
++//
++// Parameters:
++// - path: A null-terminated byte slice representing the file path.
++//
++// Returns:
++// - A slice of strings read from the file, where each string is null-terminated.
++//
++// It opens the file, reads its contents in chunks,
++// and parses the data into a slice of strings based on null-termination.
++//
++// Note: This function will return nil if the file cannot be opened.
++func readNullTerminatedStringsFromFile(path []byte) []string {
++	fd := open(&path[0], 0 /* O_RDONLY */, 0)
++	if fd <= 0 {
++		return nil
++	}
++
++	// Read the file.
++	var data []byte
++	var buf [1024]byte
++	for {
++		n := read(fd, noescape(unsafe.Pointer(&buf[0])), int32(unsafe.Sizeof(buf)))
++		if n <= 0 { // EOF
++			break
++		}
++		data = append(data, buf[:n]...)
++	}
++
++	// Parse the data into a slice of strings.
++	var start int
++	var result = make([]string, 0, 8)
++	for i := 0; i < len(data); i++ {
++		if data[i] == 0 { // null-termination
++			if i > start {
++				result = append(result, gostring(&data[start:i][0]))
++			} else {
++				result = append(result, "")
++			}
++			start = i + 1
++		}
++	}
++
++	closefd(fd)
++	return result
+ }
+ 
+ func environ() []string {
+--- a/src/runtime/runtime2.go
++++ b/src/runtime/runtime2.go
+@@ -1502,6 +1502,9 @@
+ 	isarchive bool // -buildmode=c-archive
+ )
+ 
++// libmusl is set if the Go archive/library is linked against linux musl libc.
++var libmusl bool // set by os_linux libpreinit
++
+ // Must agree with internal/buildcfg.FramePointerEnabled.
+ const framepointer_enabled = GOARCH == "amd64" || GOARCH == "arm64"
+ 
+--- a/src/runtime/tls_arm64.h
++++ b/src/runtime/tls_arm64.h
+@@ -1,6 +1,10 @@
+ // Copyright 2015 The Go Authors. All rights reserved.
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
++
++#ifdef GOOS_openharmony
++#define TLS_linux
++#endif
+ 
+ #ifdef GOOS_android
+ #define TLS_linux
+@@ -10,7 +14,7 @@
+ #define TLS_linux
+ #endif
+ #ifdef TLS_linux
+-#define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDR_EL0, R0
++#define MRS_TPIDR_R27 WORD $0xd53bd05b // MRS TPIDR_EL0, R27
+ #endif
+ 
+ #ifdef GOOS_darwin
+@@ -21,19 +25,19 @@
+ #endif
+ #ifdef TLS_darwin
+ #define TLSG_IS_VARIABLE
+-#define MRS_TPIDR_R0 WORD $0xd53bd060 // MRS TPIDRRO_EL0, R0
++#define MRS_TPIDR_R27 WORD $0xd53bd07b // MRS TPIDRRO_EL0, R27
+ #endif
+ 
+ #ifdef GOOS_freebsd
+-#define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDR_EL0, R0
++#define MRS_TPIDR_R27 WORD $0xd53bd05b // MRS TPIDR_EL0, R27
+ #endif
+ 
+ #ifdef GOOS_netbsd
+-#define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDRRO_EL0, R0
++#define MRS_TPIDR_R27 WORD $0xd53bd05b // MRS TPIDRRO_EL0, R27
+ #endif
+ 
+ #ifdef GOOS_openbsd
+-#define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDR_EL0, R0
++#define MRS_TPIDR_R27 WORD $0xd53bd05b // MRS TPIDR_EL0, R27
+ #endif
+ 
+ #ifdef GOOS_windows
+@@ -41,11 +45,42 @@
+ #endif
+ #ifdef TLS_windows
+ #define TLSG_IS_VARIABLE
+-#define MRS_TPIDR_R0 MOVD R18_PLATFORM, R0
++#define MRS_TPIDR_R27 MOVD R18_PLATFORM, R27
+ #endif
+ 
+ // Define something that will break the build if
+ // the GOOS is unknown.
+-#ifndef MRS_TPIDR_R0
+-#define MRS_TPIDR_R0 unknown_TLS_implementation_in_tls_arm64_h
++#ifndef MRS_TPIDR_R27
++#define MRS_TPIDR_R27 unknown_TLS_implementation_in_tls_arm64_h
+ #endif
++
++#ifdef TLS_GD
++// General dynamic TLS model: the assembler lowers second MOVD (that gets the tls
++// variable's offset from thread pointer) to a 4-instruction sequence ADRP;LDR;ADD;BLR
++// (the external linker can sometimes relax it / nop-out some of them).
++// The result is returned in R0, and this macro is assumed to be used by functions
++// without stack frame, so we clobber R25 (to temporarily keep the return address)
++// and R27 (address of the __tlsdesc-stub).
++// Move SP to make sure __tlsdesc-stub does not overwrite FP saved at SP-8.
++#define LOAD_TLS_G_R0 \
++    MOVD LR, R25 \
++    SUB $16, RSP \
++    MOVD runtime·tls_g(SB), R0 \
++    ADD $16, RSP \
++    MOVD R25, LR
++#else
++// Get TLS variable's offset (using initial exec or local exec TLS model) from
++// the thread pointer, which can be obtained with LOAD_TP_R27 macro.
++#define LOAD_TLS_G_R0 \
++    MOVD runtime·tls_g(SB), R0
++#endif
++
++#ifdef TLS_darwin
++// Darwin may return unaligned thread pointer. Align it.
++#define LOAD_TP_R27 \
++    MRS_TPIDR_R27 \
++    AND   $-7, R27
++#else
++#define LOAD_TP_R27 \
++    MRS_TPIDR_R27
++#endif
+--- a/src/runtime/tls_arm64.s
++++ b/src/runtime/tls_arm64.s
+@@ -18,12 +18,8 @@
+ #endif
+ #endif
+ 
+-	MRS_TPIDR_R0
+-#ifdef TLS_darwin
+-	// Darwin sometimes returns unaligned pointers
+-	AND	$0xfffffffffffffff8, R0
+-#endif
+-	MOVD	runtime·tls_g(SB), R27
++	LOAD_TLS_G_R0
++	LOAD_TP_R27
+ 	MOVD	(R0)(R27), g
+ 
+ nocgo:
+@@ -39,12 +35,8 @@
+ #endif
+ #endif
+ 
+-	MRS_TPIDR_R0
+-#ifdef TLS_darwin
+-	// Darwin sometimes returns unaligned pointers
+-	AND	$0xfffffffffffffff8, R0
+-#endif
+-	MOVD	runtime·tls_g(SB), R27
++	LOAD_TLS_G_R0
++	LOAD_TP_R27
+ 	MOVD	g, (R0)(R27)
+ 
+ nocgo:
+--- /dev/null
++++ b/src/time/zoneinfo_openharmony.go
+@@ -0,0 +1,115 @@
++// Copyright 2024 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Parse the "tzdata" packed timezone file used on Openharmony.
++// The format is lifted from __tz.c in
++// openharmony/third_party_musl/porting/linux/user/src/time in the OHOS.
++
++package time
++
++import (
++	"errors"
++	"syscall"
++)
++
++var platformZoneSources = []string{
++	"/etc/zoneinfo/tzdata",
++}
++
++func initLocal() {
++	// consult $TZ to find the time zone to use.
++	// no $TZ means use the system default /etc/localtime.
++	// $TZ="" means use UTC.
++	// $TZ="foo" or $TZ=":foo" if foo is an absolute path, then the file pointed
++	// by foo will be used to initialize timezone; otherwise, file
++	// /usr/share/zoneinfo/foo will be used.
++
++	tz, ok := syscall.Getenv("TZ")
++	switch {
++	case !ok:
++		z, err := loadLocation("localtime", []string{"/etc"})
++		if err == nil {
++			localLoc = *z
++			localLoc.name = "Local"
++			return
++		}
++	case tz != "":
++		if tz[0] == ':' {
++			tz = tz[1:]
++		}
++		if tz != "" && tz[0] == '/' {
++			if z, err := loadLocation(tz, []string{""}); err == nil {
++				localLoc = *z
++				if tz == "/etc/localtime" {
++					localLoc.name = "Local"
++				} else {
++					localLoc.name = tz
++				}
++				return
++			}
++		} else if tz != "" && tz != "UTC" {
++			if z, err := loadLocation(tz, platformZoneSources); err == nil {
++				localLoc = *z
++				return
++			}
++		}
++	}
++
++	// Fall back to UTC.
++	localLoc.name = "UTC"
++}
++
++func init() {
++	loadTzinfoFromTzdata = ohosLoadTzinfoFromTzdata
++}
++
++func ohosLoadTzinfoFromTzdata(file, name string) ([]byte, error) {
++	const (
++		headersize = 12 + 3*4
++		namesize   = 40
++		entrysize  = namesize + 2*4
++	)
++	if len(name) > namesize {
++		return nil, errors.New(name + " is longer than the maximum zone name length (40 bytes)")
++	}
++	fd, err := open(file)
++	if err != nil {
++		return nil, err
++	}
++	defer closefd(fd)
++
++	buf := make([]byte, headersize)
++	if err := preadn(fd, buf, 0); err != nil {
++		return nil, errors.New("corrupt tzdata file " + file)
++	}
++	d := dataIO{buf, false}
++	if magic := d.read(6); string(magic) != "tzdata" {
++		return nil, errors.New("corrupt tzdata file " + file)
++	}
++	d = dataIO{buf[12:], false}
++	indexOff, _ := d.big4()
++	dataOff, _ := d.big4()
++	indexSize := dataOff - indexOff
++	entrycount := indexSize / entrysize
++	buf = make([]byte, indexSize)
++	if err := preadn(fd, buf, int(indexOff)); err != nil {
++		return nil, errors.New("corrupt tzdata file " + file)
++	}
++	for i := 0; i < int(entrycount); i++ {
++		entry := buf[i*entrysize : (i+1)*entrysize]
++		// len(name) <= namesize is checked at function entry
++		if string(entry[:len(name)]) != name {
++			continue
++		}
++		d := dataIO{entry[namesize:], false}
++		off, _ := d.big4()
++		size, _ := d.big4()
++		buf := make([]byte, size)
++		if err := preadn(fd, buf, int(off+dataOff)); err != nil {
++			return nil, errors.New("corrupt tzdata file " + file)
++		}
++		return buf, nil
++	}
++	return nil, syscall.ENOENT
++}
+--- a/src/time/zoneinfo_unix.go
++++ b/src/time/zoneinfo_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix && !ios && !android
++//go:build unix && !ios && !android && !openharmony
+ 
+ // Parse "zoneinfo" time zone file.
+ // This is a fairly standard file format used on OS X, Linux, BSD, Sun, and others.
