@@ -38,4 +38,6 @@ bash scripts/scan-sbom.sh --hap entry/build/default/outputs/default/entry-defaul
 
 源码清单读取 Python 构建依赖、`packages.lock`、`python_ext_source`、CPython 打包脚本、pnpm、YoWASP Clang 和部分原生组件版本，包括图像插件静态库、PCRE2、bat、shfmt 和 yq。新增原生库时在 [生成器](../scripts/sbom.py) 中维护变量及 CPE 映射。LibreOffice 按提交记录；只有提交号的组件不一定能匹配发行版公告。HAP 中每个 ARM64 原生文件记录 SHA-256，无法仅凭文件摘要推断全部静态链接、Rust、Go 或 LibreOffice 的传递依赖。
 
+终端的 libghostty-vt、GnuTLS 和 Linux User 的静态依赖、Node 插件源码及 Wasm 工具按各自构建脚本记录。例如，Linux User 和 Python 分别固定 libffi 的发行版和提交。核对 PCRE2 时检查全部来源路径，同一版本可能被多处静态链接。Zig、TypeScript 和 Grype 标为 `pocket:build`。
+
 匹配数按严重程度、包名、版本、公告及修复版本组合去重。先核对包的来源、CPE 和受影响版本，再确认补丁、编译选项及实际使用路径。报告可能有误报和遗漏，不能把匹配数直接当成可利用漏洞数。

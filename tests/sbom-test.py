@@ -42,6 +42,37 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual({p["name"] for p in items["setuptools"]["properties"]},
                          {"pocket:build", "pocket:runtime"})
 
+    def test_static_and_host_pins(self):
+        inventory = sbom.Inventory()
+        inventory.sources()
+        items = inventory.items
+        for ref in ("generic/zig", "github/anchore/grype", "npm/typescript"):
+            matches = [item for key, item in items.items() if key.startswith("pkg:" + ref + "@")]
+            self.assertEqual(len(matches), 1)
+            self.assertEqual({p["name"] for p in matches[0]["properties"]}, {"pocket:build"})
+        linux = sbom.OPT + "linuxuser/sources.sh"
+        for ref in ("generic/libffi@3.4.6", "generic/pcre2@10.50", "generic/glib@2.90.3",
+                    "github/frida/proxy-libintl@0.5"):
+            self.assertIn({"name": "pocket:runtime", "value": linux}, items["pkg:" + ref]["properties"])
+        self.assertIn({"name": "pocket:runtime", "value": sbom.OPT + "build_pcre2.sh"},
+                      items["pkg:generic/pcre2@10.50"]["properties"])
+        for ref in ("generic/libghostty-vt@1.1.0", "generic/libtasn1@4.21.0",
+                    "github/simd-everywhere/simde@v0.8.2", "npm/%40pavelsavara/jsco@0.2.0-preview.0"):
+            self.assertIn("pkg:" + ref, items)
+        for repo in ("libffi/libffi", "mirror/ncurses", "smuellerdd/leancrypto", "webassembly/wabt",
+                     "webassembly/binaryen", "wasm-micro-runtime/wasm-micro-runtime",
+                     "deepseek-ai/dsh-node-addon-require-builtin", "nodejs/node-addon-api"):
+            versions = [item["version"] for item in items.values() if item["name"] == repo]
+            self.assertEqual(len(versions), 1, repo)
+            self.assertRegex(versions[0], r"^[0-9a-f]{40}$")
+
+    def test_ambiguous_static_pin(self):
+        path = sbom.OPT + "linuxuser/sources.sh"
+        original = sbom.read
+        with patch.object(sbom, "read", side_effect=lambda p: original(p) * (2 if p == path else 1)):
+            with self.assertRaisesRegex(ValueError, "ambiguous pin.*libffi"):
+                sbom.Inventory().static_dependencies()
+
     def test_install_versions_and_origins(self):
         packages = {
             "": {"name": "staging"},

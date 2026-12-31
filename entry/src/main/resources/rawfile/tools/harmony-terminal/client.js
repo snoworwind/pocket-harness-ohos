@@ -260,22 +260,24 @@ window.__ModuleLoader__.load({
 
     function cwdOf(item) {
       if (!item) return '';
-      return item.cwd
-        || (item.projections && item.projections.values && item.projections.values.workingDirectory)
-        || '';
+      if (typeof item.cwd === 'string' && item.cwd) return item.cwd;
+      const directory = item.projections?.values?.workingDirectory;
+      return typeof directory === 'string' ? directory : '';
     }
 
     async function initialDirectory(id, signal) {
-      const items = await fetchSessionItems(signal);
-      if (items.length === 0) return;
-      const match = id === '' ? null : items.find(function (item) { return item.sessionId === id; });
-      const hasSessionIds = items.some(function (item) { return item && typeof item.sessionId === 'string' && item.sessionId !== ''; });
-      const target = (id !== '' && hasSessionIds)
-        ? match
-        : (match || items.reduce(function (a, b) {
-          return Number(b.updatedAt || 0) > Number(a.updatedAt || 0) ? b : a;
-        }));
-      return cwdOf(target);
+      const items = (await fetchSessionItems(signal)).filter(item =>
+        item && typeof item === 'object' && !Array.isArray(item));
+      if (!items.length) return '';
+      // 只有旧版列表完全不含 sessionId 时才按更新时间选目录。
+      if (items.some(item => Object.hasOwn(item, 'sessionId'))) {
+        return cwdOf(items.find(item => item.sessionId === id));
+      }
+      function updated(item) {
+        const time = Number(item.updatedAt);
+        return Number.isFinite(time) ? time : 0;
+      }
+      return cwdOf(items.reduce((a, b) => updated(b) > updated(a) ? b : a));
     }
 
     function ensureShell(sessionId, tabId) {

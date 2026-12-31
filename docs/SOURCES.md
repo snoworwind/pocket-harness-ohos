@@ -121,6 +121,9 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 
 | 组件 | 版本/归档 | 固定 SHA-256 | 来源 |
 | --- | --- | --- | --- |
+| libffi（QEMU） | 3.4.6 | `b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e` | <https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz> |
+| libtasn1（GnuTLS） | 4.21.0 | `1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87` | <https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz> |
+| leancrypto（GnuTLS） | 1.9.1 | `1b1d8af38dbcaac35b839773a25202990b93378568c31dab8799d8f10310d64b` | <https://codeload.github.com/smuellerDD/leancrypto/tar.gz/65eb4e7e84e3a5499460a66b1623ccf6c59628b1> |
 | zlib | 1.4 | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | <https://github.com/madler/zlib/releases/tag/v1.4> |
 | libjpeg-turbo | 3.2.2 | `6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a` | <https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.2> |
 | libpng | 1.6.59 | `d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389` | <https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/> |
@@ -227,8 +230,10 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 
 ## 构建工具（不随包分发）
 
-这些只在本机用来编译，不进入 HAP：
+以下工具用于构建、宿主测试或审计，不进入 HAP。
 
+- [TypeScript](https://www.npmjs.com/package/typescript) 由 [package.json](../package.json) 固定。宿主测试用 `createProgram` 检查核心模块，用 `transpileModule` 加载桥接代码。升级时核对这两个接口和 CommonJS 输出目录。
+- [Grype](https://github.com/anchore/grype) 的版本与 Linux x86_64 归档摘要固定在 [scan-sbom.sh](../scripts/scan-sbom.sh)，用于扫描 CycloneDX 清单。
 - OpenHarmony clang 15 工具链与 sysroot（华为官方，`repo.huaweicloud.com` 与 DevEco SDK）；
 - LLVM 22 驱动、libc++ 22 头文件（Ubuntu 26.04 的 `clang-22`、`libc++-22-dev` 等包）；
 - 宿主机 GCC 15、CMake、Ninja、Python、Node（只在 WSL 里跑脚本）。
