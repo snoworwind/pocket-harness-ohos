@@ -53,3 +53,78 @@ test('concurrent complete() calls are rejected while a request is in flight',asy
   s.emit('dataReceive',new TextEncoder().encode(wire).buffer);s.emit('dataEnd');s.status(200);
   assert.equal((await p1).content,'你好🌿');
 });
+
+test('late HTTP errors discard early SSE data without parsing or displaying it', async () => {
+  for (const body of [wire, 'data: invalid-json\n\n']) {
+    const s = setup();
+    let updates = 0;
+    const response = s.transport.complete([], [], () => { updates++; });
+    s.emit('dataReceive', new TextEncoder().encode(body).buffer);
+    s.emit('dataEnd');
+    s.status(401);
+    await assert.rejects(response, /401/);
+    assert.equal(updates, 0);
+    assert.equal(s.destroyed, 1);
+    assert.equal(s.listeners, 0);
+  }
+});
+
+test('late success releases pending deltas before dataEnd and continues streaming', async () => {
+  const s = setup();
+  const updates = [];
+  const response = s.transport.complete([], [], message => updates.push(message.content));
+  const send = text => s.emit('dataReceive', new TextEncoder().encode(text).buffer);
+  send('data: {"choices":[{"delta":{"content":"one"}}]}\n\ndata: ');
+  assert.deepEqual(updates, []);
+  s.status(200);
+  await Promise.resolve();
+  assert.deepEqual(updates, ['one']);
+  send('{"choices":[{"delta":{"content":"two"}}]}\n\n');
+  assert.deepEqual(updates, ['one', 'onetwo']);
+  send('data: [DONE]\n\n');
+  s.emit('dataEnd');
+  assert.equal((await response).content, 'onetwo');
+});
+
+test('late status keeps the SSE size limit per frame across a large backlog', async () => {
+  const s = setup();
+  const response = s.transport.complete([], [], () => {});
+  const comment = ':' + 'x'.repeat(65535) + '\n\n';
+  const bytes = new TextEncoder().encode(comment);
+  for (let i = 0; i < 32; i++) { s.emit('dataReceive', bytes.buffer); }
+  s.emit('dataReceive', new TextEncoder().encode(wire).buffer);
+  s.emit('dataEnd');
+  s.status(200);
+  assert.equal((await response).content, '你好🌿');
+});
+
+test('cancellation during pending data delivery stops further callbacks', async () => {
+  const s = setup();
+  let updates = 0;
+  const response = s.transport.complete([], [], () => {
+    updates++;
+    s.transport.cancel();
+  });
+  s.emit('dataReceive', new TextEncoder().encode(wire).buffer);
+  s.status(200);
+  await assert.rejects(response, /停止/);
+  assert.equal(updates, 1);
+  assert.equal(s.destroyed, 1);
+  assert.equal(s.listeners, 0);
+});
+
+test('cancellation while flushing a final unterminated event cleans up once', async () => {
+  const s = setup();
+  let updates = 0;
+  const response = s.transport.complete([], [], () => {
+    if (++updates === 2) { s.transport.cancel(); }
+  });
+  s.status(200);
+  await Promise.resolve();
+  s.emit('dataReceive', new TextEncoder().encode(wire.trimEnd()).buffer);
+  s.emit('dataEnd');
+  await assert.rejects(response, /停止/);
+  assert.equal(updates, 2);
+  assert.equal(s.destroyed, 1);
+  assert.equal(s.listeners, 0);
+});

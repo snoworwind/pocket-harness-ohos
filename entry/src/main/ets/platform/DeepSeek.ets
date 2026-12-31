@@ -32,9 +32,11 @@ export class DeepSeek implements Transport {
       const builder = new CompletionBuilder();
       let finished = false;
       let ended = false;
-      let status = 0;
+      let status: number | undefined = undefined;
+      let pending = '';
       let received = 0;
       const cleanup = (): void => {
+        pending = '';
         req.off('dataReceive'); req.off('dataEnd'); req.destroy();
         if (this.request === req) { this.request = undefined; this.rejectActive = undefined; }
       };
@@ -43,13 +45,14 @@ export class DeepSeek implements Transport {
         finished = true; cleanup(); reject(error);
       };
       this.rejectActive = fail;
-      const parser = new SSEParser((data: string) => { builder.accept(data); onDelta(builder.message); });
+      const parser = new SSEParser((data: string) => { if (!finished) { builder.accept(data); onDelta(builder.message); } });
       const settle = (): void => {
-        if (finished || !ended || status === 0) { return; }
+        if (finished || !ended || status === undefined) { return; }
         if (status < 200 || status >= 300) { fail(new Error('模型服务 HTTP ' + status.toString() + '，请检查地址、密钥、模型和额度')); return; }
         try {
           parser.push(decoder.decodeToString(new Uint8Array(0), { stream: false }));
           parser.finish();
+          if (finished) { return; }
           const result = builder.result(); finished = true; cleanup(); resolve(result);
         } catch (error) { fail(error as Error); }
       };
@@ -58,9 +61,11 @@ export class DeepSeek implements Transport {
         try {
           received += bytes.byteLength;
           if (received > 4194304) { throw new Error('模型回复超过 4 MiB'); }
+          if (status !== undefined && (status < 200 || status >= 300)) { return; }
           const text = decoder.decodeToString(new Uint8Array(bytes), { stream: true });
-          // Error bodies are not shown or logged; they may echo credentials.
-          if (status === 0 || (status >= 200 && status < 300)) { parser.push(text); }
+          // A body can arrive before the status. Error bodies may echo credentials.
+          if (status === undefined) { pending += text; }
+          else { parser.push(text); }
         } catch (error) { fail(error as Error); }
       });
       req.on('dataEnd', () => { ended = true; settle(); });
@@ -68,7 +73,20 @@ export class DeepSeek implements Transport {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Authorization': 'Bearer ' + this.key },
         extraData: JSON.stringify(body), usingCache: false, connectTimeout: 15000, readTimeout: 120000
-      }).then((code: number) => { status = code; settle(); }).catch(() => { fail(new Error('网络请求失败，请检查网络或模型配置')); });
+      }).then((code: number) => {
+        if (finished) { return; }
+        status = code;
+        try {
+          if (code >= 200 && code < 300) {
+            // Keep a batch of small events below the parser's single-frame limit.
+            for (let i = 0; i < pending.length && !finished; i += 65536) {
+              parser.push(pending.slice(i, i + 65536));
+            }
+          }
+          pending = '';
+          settle();
+        } catch (error) { fail(error as Error); }
+      }).catch(() => { fail(new Error('网络请求失败，请检查网络或模型配置')); });
     });
   }
 }
