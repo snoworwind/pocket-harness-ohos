@@ -233,13 +233,14 @@ window.__ModuleLoader__.load({
     }
 
     /** 拉取会话列表；cwd 就是该会话的工作目录（项目目录）。 */
-    async function fetchSessionItems() {
+    async function fetchSessionItems(signal) {
       try {
         const rpcId = (typeof crypto !== 'undefined' && crypto.randomUUID)
           ? crypto.randomUUID()
           : String(Date.now()) + Math.random().toString(16).slice(2);
         const response = await fetch('/api/session/list', {
           method: 'POST',
+          signal,
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             type: 'client-request',
@@ -264,8 +265,8 @@ window.__ModuleLoader__.load({
         || '';
     }
 
-    async function initialDirectory(id) {
-      const items = await fetchSessionItems();
+    async function initialDirectory(id, signal) {
+      const items = await fetchSessionItems(signal);
       if (items.length === 0) return;
       const match = id === '' ? null : items.find(function (item) { return item.sessionId === id; });
       const hasSessionIds = items.some(function (item) { return item && typeof item.sessionId === 'string' && item.sessionId !== ''; });
@@ -289,8 +290,19 @@ window.__ModuleLoader__.load({
         send('open', { owner: shell.owner, cwd: typeof cwd === 'string' ? cwd : '' });
         if (shell.report) shell.report();
       }
-      const timer = setTimeout(() => start(''), 2000);
-      initialDirectory(sessionId).then(start, () => start('')).finally(() => clearTimeout(timer));
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort();
+        start('');
+      }, 2000);
+      shell.cancelLookup = () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
+      initialDirectory(sessionId, controller.signal).then(start, () => start('')).finally(() => {
+        clearTimeout(timer);
+        shell.cancelLookup = null;
+      });
       return shell;
     }
 
@@ -1035,7 +1047,10 @@ window.__ModuleLoader__.load({
           window.__dshCollapseRightSidebar = collapseRightSidebar;
           return function () {
             if (window.__dshCloseShell === closeShell) delete window.__dshCloseShell;
-            for (const shell of shells.values()) send('close', { owner: shell.owner });
+            for (const shell of shells.values()) {
+              shell.cancelLookup?.();
+              send('close', { owner: shell.owner });
+            }
             shells.clear();
             if (window.__dshOpenAgentBrowser === openAgentBrowser) delete window.__dshOpenAgentBrowser;
             if (window.__dshShowAgentBrowser === showAgentBrowser) delete window.__dshShowAgentBrowser;
@@ -1072,6 +1087,7 @@ window.__ModuleLoader__.load({
             const shell = shells.get(key);
             if (!shell) return;
             shells.delete(key);
+            shell.cancelLookup?.();
             shell.report = null;
             send('close', { owner: shell.owner });
           });

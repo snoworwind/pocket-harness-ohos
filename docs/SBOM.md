@@ -34,6 +34,8 @@ bash scripts/scan-sbom.sh --hap entry/build/default/outputs/default/entry-defaul
 
 `pocket:build` 表示宿主构建工具，`pocket:runtime` 表示从脚本默认值或锁文件读取的依赖，`pocket:bundled` 表示在 HAP 的 Python、npm 或引擎归档中读到了该包的元数据。相同包和版本合并来源，版本不同则分别保留。用对应源码检出的 HAP 做对照，环境变量覆盖和本地补丁可能让实际版本与默认值不同。
 
-源码清单读取 Python 构建依赖、`packages.lock`、`python_ext_source`、CPython 打包脚本和部分原生库版本，包括 Node.js、OpenSSL、libxml2、SQLite、curl。新增原生库时在 [生成器](../scripts/sbom.py) 中维护变量及 CPE 映射。LibreOffice 按提交记录；只有提交号的组件不一定能匹配发行版公告。HAP 中每个 ARM64 原生文件记录 SHA-256，无法仅凭文件摘要推断全部静态链接、Rust、Go 或 LibreOffice 的传递依赖。
+`pocket:install` 记录 [DSH 安装锁](../scripts/engine-install-lock.json) 中的 npm 包，包含嵌套依赖和其他平台的可选包。引擎打包时还会裁剪插件、替换依赖。排查告警时，用同一提交的 HAP 清单核对 `pocket:bundled` 的版本和归档名，不能只凭安装锁认定某个版本已随包分发。
+
+源码清单读取 Python 构建依赖、`packages.lock`、`python_ext_source`、CPython 打包脚本、pnpm、YoWASP Clang 和部分原生组件版本，包括图像插件静态库、PCRE2、bat、shfmt 和 yq。新增原生库时在 [生成器](../scripts/sbom.py) 中维护变量及 CPE 映射。LibreOffice 按提交记录；只有提交号的组件不一定能匹配发行版公告。HAP 中每个 ARM64 原生文件记录 SHA-256，无法仅凭文件摘要推断全部静态链接、Rust、Go 或 LibreOffice 的传递依赖。
 
 匹配数按严重程度、包名、版本、公告及修复版本组合去重。先核对包的来源、CPE 和受影响版本，再确认补丁、编译选项及实际使用路径。报告可能有误报和遗漏，不能把匹配数直接当成可利用漏洞数。

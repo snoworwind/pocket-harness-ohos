@@ -58,7 +58,7 @@ TYPING_EXT_VER="${TYPING_EXT_VER:-4.16.0}"
 PILLOW_VER="${PILLOW_VER:-13.0.0}"
 OPENPYXL_VER="${OPENPYXL_VER:-3.1.5}"
 ET_XMLFILE_VER="${ET_XMLFILE_VER:-2.0.0}"
-XLSXWRITER_VER="${XLSXWRITER_VER:-3.3.5}"
+XLSXWRITER_VER="${XLSXWRITER_VER:-3.3.8}"
 PPTX_VER="${PPTX_VER:-1.0.2}"
 PYPDF_VER="${PYPDF_VER:-7.4.2}"
 PY_URL="https://www.python.org/ftp/python/$PY_VER/Python-$PY_VER.tar.xz"
@@ -82,8 +82,8 @@ OPENPYXL_URL="${OPENPYXL_URL:-https://files.pythonhosted.org/packages/c0/da/977d
 OPENPYXL_SHA256="$(iec_sha_or IEC_OPENPYXL_SHA256 5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2)"
 ET_XMLFILE_URL="${ET_XMLFILE_URL:-https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-$ET_XMLFILE_VER-py3-none-any.whl}"
 ET_XMLFILE_SHA256="$(iec_sha_or IEC_ET_XMLFILE_SHA256 7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa)"
-XLSXWRITER_URL="${XLSXWRITER_URL:-https://files.pythonhosted.org/packages/a8/30/c896baec721610b0c594ff3660387c21227c8fa0ed05610cae036c90447e/xlsxwriter-$XLSXWRITER_VER-py3-none-any.whl}"
-XLSXWRITER_SHA256="$(iec_sha_or IEC_XLSXWRITER_SHA256 655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e)"
+XLSXWRITER_URL="${XLSXWRITER_URL:-https://files.pythonhosted.org/packages/d9/b8/7ae87685d9c3844617878747bff363874b2ab695baebd4ec3cc8c89c8e74/xlsxwriter-$XLSXWRITER_VER-py3-none-any.whl}"
+XLSXWRITER_SHA256="$(iec_sha_or IEC_XLSXWRITER_SHA256 a7c8cf88c9037346e01d669fafed2af75b9def42d562b51cefa58eff39921475)"
 PPTX_URL="${PPTX_URL:-https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-$PPTX_VER-py3-none-any.whl}"
 PPTX_SHA256="$(iec_sha_or IEC_PPTX_SHA256 160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba)"
 PYPDF_URL="${PYPDF_URL:-https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-$PYPDF_VER-py3-none-any.whl}"
@@ -849,8 +849,8 @@ iec_fetch_verified "$PYPDF_URL" "$PYPDF_WHL" "$PYPDF_SHA256" "pypdf $PYPDF_VER"
 for whl in "$ET_XMLFILE_WHL" "$OPENPYXL_WHL" "$XLSXWRITER_WHL" "$PPTX_WHL" "$PYPDF_WHL"; do
 	unzip -qo "$whl" -d "$PIP_SITE" || iec_err "failed to unpack $whl"
 done
-[ -d "$PIP_SITE/openpyxl" ] && [ -d "$PIP_SITE/pptx" ] && [ -d "$PIP_SITE/pypdf" ] \
-	|| iec_err "openpyxl / pptx / pypdf missing in site-packages"
+[ -f "$PIP_SITE/xlsxwriter/__init__.py" ] && [ -d "$PIP_SITE/openpyxl" ] && [ -d "$PIP_SITE/pptx" ] && [ -d "$PIP_SITE/pypdf" ] \
+	|| iec_err "xlsxwriter / openpyxl / pptx / pypdf missing in site-packages"
 
 find "$RT_ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 # `lib` carries the <sysroot>/lib/pythonX.Y compatibility link created above. It has
