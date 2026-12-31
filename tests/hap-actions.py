@@ -434,6 +434,16 @@ class Incremental(unittest.TestCase):
         self.commit({path: old.replace("old", "new")})
         self.assertIn("zstd", plan.plan("before-retry")["components"])
 
+    def test_python_provisions_rust_without_rebuilding_other_components(self):
+        path = "scripts/ci/build-parts.sh"
+        recipe = (Path(__file__).resolve().parents[1] / path).read_text()
+        guard = "  if any rg bat python; then step_rust_toolchain; fi"
+        self.assertIn(guard, recipe)
+        self.commit({path: recipe.replace(guard, guard.replace(" bat python", " bat"))})
+        self.git("tag", "before-python-rust")
+        self.commit({path: recipe})
+        self.assertEqual(plan.plan("before-python-rust")["components"], ["python"])
+
     def test_only_downloads_staging_dir_creation_is_ignored(self):
         path = "scripts/ci/build-parts.sh"
         old = 'mkdir -p "$NATIVE_ROOT" "$har/libs/arm64-v8a"\nrun_build old\n'

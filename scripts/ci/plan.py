@@ -251,6 +251,11 @@ def fragments(path, data, registered):
         # without changing any compiled output.
         data = data.replace(b'mkdir -p "$NATIVE_ROOT" "$NATIVE_ROOT/downloads" "$har/libs/arm64-v8a"',
                             b'mkdir -p "$NATIVE_ROOT" "$har/libs/arm64-v8a"')
+        # Provisioning Cargo for Python's static extensions only affects Python.
+        rust = b"  if any rg bat python; then step_rust_toolchain; fi\n"
+        if rust in data:
+            yield {"python"}, hashlib.sha256(rust).hexdigest()
+            data = data.replace(rust, b"  if any rg bat; then step_rust_toolchain; fi\n", 1)
         # Only the two engine-specific checks are scoped to DSH. All other
         # changes to this shared recipe still invalidate every builder.
         checks = re.compile(rb"^    python3 scripts/ci/engine\.py (?:check|prepare) [^\n]*\n", re.M)

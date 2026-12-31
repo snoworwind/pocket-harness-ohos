@@ -38,7 +38,7 @@ if [[ -n $steps ]]; then
   fi
   if any node office; then step_python312; fi
   if any gh gitlfs shfmt yq; then step_go_ohos; fi
-  if any rg bat; then step_rust_toolchain; fi
+  if any rg bat python; then step_rust_toolchain; fi
   if has engine; then
     python3 scripts/ci/engine.py prepare "$NATIVE_ROOT/official-engine" "$(engine_version)" "$LO_KIT_VER"
     if has addons; then
