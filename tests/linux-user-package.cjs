@@ -98,6 +98,9 @@ test('ARM64 requires both QEMU entries before replacing any staged library', t =
   assert.equal(fs.readFileSync(join(dir, output), 'utf8'), 'previous');
   write(ssh, header + symbols);
   assert.match(run(arm), /engine-ship-files\.txt/);
+  // Runtime archives need the workspace even when the engine stage never runs.
+  assert.ok(fs.statSync(join(dir, 'native-root/pack')).isDirectory());
+  assert.equal(fs.existsSync(join(dir, 'native-root/pack/engine')), false);
   for (const file of old) assert.equal(fs.existsSync(join(dir, file)), false);
   assert.equal(fs.readFileSync(join(dir, output), 'utf8'), valid);
   const stale = 'entry/libs/x86_64/' + library;

@@ -183,7 +183,8 @@ if [ -f "$LIB_SRC/libnode.so" ]; then
   fi
 fi
 
-mkdir -p "$PROJECT/entry/libs/$LIB_ARCH" \
+# 增量打包可能复用引擎，Python、Vim 和 npm 仍需独立写入临时归档。
+mkdir -p "$WORK" "$PROJECT/entry/libs/$LIB_ARCH" \
          "$PROJECT/entry/src/main/resources/rawfile/tools"
 # 全量打包时先清理上次残留的 .so（含 LibreOffice 核心库），避免重复运行
 # pack-native.sh 时被 stage-libreoffice-ohos.py 报“与已有 HAP 库冲突”。
