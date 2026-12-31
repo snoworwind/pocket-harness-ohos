@@ -27,7 +27,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(installed, {(entry.get("name", path.split("node_modules/")[-1]), entry["version"])
                                      for path, entry in lock["packages"].items() if path})
         for name in ("openssl", "node.js", "python", "sqlite", "libarchive", "libxml2", "qemu",
-                     "pcre2", "libpng", "bc"):
+                     "pcre2", "libpng", "bc", "bash"):
             self.assertIn("cpe", items[name])
         for name in ("tree", "mvdan/sh", "sharkdp/bat", "mikefarah/yq", "pnpm", "@yowasp/clang"):
             self.assertIn(name, items)
@@ -59,12 +59,27 @@ class InventoryTests(unittest.TestCase):
         for ref in ("generic/libghostty-vt@1.1.0", "generic/libtasn1@4.21.0",
                     "github/simd-everywhere/simde@v0.8.2", "npm/%40pavelsavara/jsco@0.2.0-preview.0"):
             self.assertIn("pkg:" + ref, items)
-        for repo in ("libffi/libffi", "mirror/ncurses", "smuellerdd/leancrypto", "webassembly/wabt",
+        for repo in ("landley/toybox", "nothings/stb", "libffi/libffi", "mirror/ncurses", "smuellerdd/leancrypto", "webassembly/wabt",
                      "webassembly/binaryen", "wasm-micro-runtime/wasm-micro-runtime",
                      "deepseek-ai/dsh-node-addon-require-builtin", "nodejs/node-addon-api"):
             versions = [item["version"] for item in items.values() if item["name"] == repo]
             self.assertEqual(len(versions), 1, repo)
             self.assertRegex(versions[0], r"^[0-9a-f]{40}$")
+
+    def test_go_toolchains(self):
+        host = "scripts/build-all-native-linux.sh"
+        cross = sbom.OPT + "fetch_go_ohos.sh"
+        original = sbom.read
+        for version in ("1.27.5", "1.27.6"):
+            with self.subTest(version=version), patch.object(
+                sbom, "read", side_effect=lambda p: original(p).replace("readonly VERSION=1.27.5",
+                    "readonly VERSION=" + version) if p == cross else original(p)
+            ):
+                inventory = sbom.Inventory()
+                inventory.static_dependencies()
+                roles = {(x["version"], p["name"], p["value"]) for x in inventory.items.values()
+                         if x["name"] == "go" for p in x["properties"]}
+                self.assertEqual(roles, {("1.27.5", "pocket:build", host), (version, "pocket:build", cross)})
 
     def test_ambiguous_static_pin(self):
         path = sbom.OPT + "linuxuser/sources.sh"

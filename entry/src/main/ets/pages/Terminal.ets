@@ -271,11 +271,10 @@ export struct TerminalView {
     // 不清空窗口焦点：此时编辑器或弹窗可能已经接管输入。
   }
 
-  // cwd 里的换行/回车/NUL 会把后续内容拼成下一条 shell 命令，直接不发送 cd；
-  // 单引号仍按原逻辑转义。exec 的 cwd 不经过 shell 解析，终端仍落在该目录。
+  // PTY 和 Readline 会先处理控制按键。只补写不含控制字符的绝对路径。
   private writeCd(cwd: string): void {
-    if (cwd === '' || /[\n\r\u0000]/.test(cwd)) {
-      hilog.warn(0, 'DSH_TERM', 'skip cd: cwd contains control characters');
+    if (!cwd.startsWith('/') || /[\u0000-\u001f\u007f]/.test(cwd)) {
+      hilog.warn(0, 'DSH_TERM', 'skip cd: invalid terminal directory');
       return;
     }
     this.session?.write("cd '" + cwd.replace(/'/g, "'\\''") + "'\n");

@@ -19,7 +19,7 @@
 两个终端共用原生画布、键盘、快捷键栏和选区。Agent 终端顶部保留终端选择、控制权状态和交还按钮。
 
 - 查看、滚动、复制、弹出键盘和调整窗口大小都不会接管终端。轻触画面后可直接键入，第一次输入文字、回车或使用快捷键时由 DSH 将控制权交给你。
-- 需要 Agent 继续输入时，点「交还 Agent」。如果前台可能有其他程序，DSH 会要求再次确认。确认期间暂停键入，取消后可继续操作。Agent 已释放的终端无法交还。
+- 需要 Agent 继续输入时，点「交还 Agent」。如果前台可能有其他程序，DSH 会要求再次确认。确认期间暂停键入，取消后可继续操作。失去输入权后，之前的交还确认失效。Agent 已释放的终端无法交还。
 - 已退出的终端只能查看。其他连接持有输入权时，可点「重新连接」重新取得写入权限。重连不会重发之前的输入。
 
 插件通过侧栏插槽取得会话 ID，用 `remote.terminal.watch` 跟随列表。首次显示所选终端时，先用 `retain` 保留它，再用 `attach` 接收快照和连续输出。每次连接创建独立的 `TerminalView`，由 libghostty-vt 按 DSH 提供的行列数恢复快照，再适配画布。可写连接通过同一条流提交按键和尺寸变化，按顺序等待确认。重连从新快照开始。DSH 负责管理进程、保留历史和处理 `handBack`，壳层不另起 Bash。
@@ -85,7 +85,7 @@ test -x "${OHOS_SDK:-/build/ohos/sdk}/native/llvm/bin/clang++" &&
 
 - **bash 启动即 139**：`libbash.so` 的入口是 `main(argc, argv, envp)` 三参形状，而 `runtime-manifest.json` 里 bash/sh 没有声明 `arity`，启动器只传两个参数，`envp` 拿到寄存器垃圾值。给 bash/sh 补 `"arity": 3` 后修复。
 - **命令库与执行核不匹配**：命令库内嵌的 tty/exec/fs shim 必须与 `libiec_server.so` 同源重建；终端 139 的另一半原因就是 arm64 命令库早于 PTY 相关提交，已按当前 `native/iec` 重编。
-- **终端工作目录**：新终端优先使用所属会话的 `cwd`，其次使用 `projections.values.workingDirectory`。列表含 `sessionId` 时只匹配当前会话，找不到就回退到工作区根目录。只有旧版列表完全不含 `sessionId` 时才选最近更新的会话。查询失败或超过 2 秒也会回退。关闭标签会取消查询，切换标签保留各自的工作目录。
+- **终端工作目录**：新终端优先使用所属会话的 `cwd`，其次使用 `projections.values.workingDirectory`。两者只接受不含 ASCII 控制字符的绝对路径。列表含 `sessionId` 时只匹配当前会话，找不到就回退到工作区根目录。只有旧版列表完全不含 `sessionId` 时才选最近更新的会话。查询失败或超过 2 秒也会回退。关闭标签会取消查询，切换标签保留各自的工作目录。
 - **键盘**：Web 页面不处理软键盘，终端视图在 `keyboardHeightChange` 时把输入区抬到 IME 上方，横屏时压缩终端高度。
 - **关闭语义**：收起侧栏只是隐藏视图，会话继续跑。原生终端的 × 会发 `close` 并释放 PTY，Agent 终端的 × 只释放订阅。
 - **libghostty-vt 迁移**：libvterm 已无上游维护，Neovim 已将其替换为 libghostty-vt；本工程保留原 16 字节 cell 协议与 NAPI 接口，将状态机整体换成 libghostty-vt，获得原生回滚 reflow，并为后续补齐鼠标/剪贴板/彩色下划线留出空间。

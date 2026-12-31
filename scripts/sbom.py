@@ -115,6 +115,21 @@ class Inventory:
             self.add("npm", name, entry["version"], path, role="install")
 
     def static_dependencies(self):
+        bash = "native/build-bash.sh"
+        version = source_value(bash, r"https://ftp\.gnu\.org/gnu/bash/bash-(\d+(?:\.\d+)+)\.tar\.gz\s")
+        self.add("generic", "bash", version, bash, "gnu")
+        toybox = IEC + "build_toybox.sh"
+        revision = source_value(toybox, r"iec_sha_or IEC_TOYBOX_COMMIT ([0-9a-f]{40})\)")
+        self.add("github", "landley/toybox", revision, toybox)
+        image = "native/image-addon/build.sh"
+        self.add("github", "nothings/stb", pin(image, "STB_COMMIT"), image)
+
+        # The host bootstrap and the patched cross compiler have separate pins.
+        host = "scripts/build-all-native-linux.sh"
+        cross = OPT + "fetch_go_ohos.sh"
+        self.add("generic", "go", pin(host, "GO_BOOTSTRAP_VER"), host, "golang", role="build")
+        self.add("generic", "go", pin(cross, "readonly VERSION"), cross, "golang", role="build")
+
         terminal = "native/terminal/scripts/build-libghostty-vt-container.sh"
         self.add("generic", "libghostty-vt", pin(terminal, "GHOSTTY_VT_VERSION"), terminal)
         self.add("generic", "zig", pin(terminal, "ZIG_VERSION"), terminal, role="build")

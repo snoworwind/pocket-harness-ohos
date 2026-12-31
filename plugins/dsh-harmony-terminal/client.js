@@ -258,11 +258,16 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // 路径还会经交互式 PTY 写入，控制字符可能被行编辑器当作按键。
+    function usableDirectory(path) {
+      return typeof path === 'string' && path.startsWith('/') && !/[\x00-\x1f\x7f]/.test(path);
+    }
+
     function cwdOf(item) {
       if (!item) return '';
-      if (typeof item.cwd === 'string' && item.cwd) return item.cwd;
+      if (usableDirectory(item.cwd)) return item.cwd;
       const directory = item.projections?.values?.workingDirectory;
-      return typeof directory === 'string' ? directory : '';
+      return usableDirectory(directory) ? directory : '';
     }
 
     async function initialDirectory(id, signal) {
@@ -499,7 +504,7 @@ window.__ModuleLoader__.load({
       const encoder = new TextEncoder();
       const pending = [], frames = [];
       let visible = false, disposed = false, writable = false, busy = false;
-      let sequence = 0, queuedBytes = 0, buffered = 0, resume;
+      let controlRevision = 0, sequence = 0, queuedBytes = 0, buffered = 0, resume;
       let info, inFlight, message = '', confirming = false, returning = false;
 
       function publish() {
@@ -605,7 +610,10 @@ window.__ModuleLoader__.load({
           pending.length = 0;
           queuedBytes = inFlight?.bytes ?? 0;
         }
-        if (!writable || info.control !== 'user' || info.agentReleased) confirming = false;
+        if (!writable || info.control !== 'user' || info.agentReleased) {
+          ++controlRevision;
+          confirming = false;
+        }
         message = '';
         publish();
         return enqueue(frame.type === 'snapshot' ? frame.screen : '', frame.type === 'snapshot');
@@ -613,17 +621,21 @@ window.__ModuleLoader__.load({
       async function handBack(source, confirmed) {
         if (!visible || disposed || signal.aborted || !writable || busy || returning ||
             info.control !== 'user' || info.agentReleased || confirming !== confirmed) return;
+        // 输入权可能在 RPC 返回之前丢失又恢复，旧请求不能再次锁住键盘。
+        const revision = controlRevision;
         returning = true;
         message = '';
         publish();
         enqueue('');
         try {
           const result = await source.handBack(info.id, confirmed);
+          if (revision !== controlRevision) return;
           confirming = result.ok && result.value === 'needs-confirmation' && writable &&
             info.control === 'user' && !info.agentReleased;
           if (!result.ok || result.value === 'unavailable') message = '无法交还终端，请检查 Agent 状态';
-        } catch (error) { message = '交还失败，请重试'; }
-        finally {
+        } catch (error) {
+          if (revision === controlRevision) message = '交还失败，请重试';
+        } finally {
           returning = false;
           if (!disposed) { publish(); enqueue(''); }
         }
