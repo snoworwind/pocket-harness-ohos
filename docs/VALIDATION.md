@@ -2,6 +2,12 @@
 
 凡是没在真机上跑过的条目都明确标为「未验收」，不写成已通过。设备型号、系统版本和 API 级别以各条验证记录中的测试日期当时的设备为准；后续系统升级不改写历史验证记录。
 
+## 2026-12-31 · Git LFS 3.8.1
+
+**仅静态核对，ARM64 构建与真机未验收。** [上游版本](https://github.com/git-lfs/git-lfs/releases/tag/v3.8.1)修复 SSH 参数引用、重定向时的 Cookie 处理等问题。[go.mod](https://github.com/git-lfs/git-lfs/blob/v3.8.1/go.mod) 要求 Go 1.25.0，现有 OpenHarmony Go 1.26 满足要求。已比对上游 `commands.Run`、`commands.Cleanup` 和 `subprocess` 下两个被覆盖的文件，保留 IEC 进程桥。
+
+验收时确认 `libgitlfscmd.so` 导出 `iec_gitlfs_main` 且无 `R_AARCH64_TLS_TPREL64` 重定位。在应用终端的新建临时 Git 仓库中运行 `git lfs version`，应显示 3.8.1。运行 `git lfs install --local` 和 `git lfs track '*.bin'`，添加一个非空的 `sample.bin` 到暂存区，用 `git show :sample.bin` 确认暂存内容为带 SHA-256 和正确字节数的 LFS 指针。
+
 <a id="v0302"></a>
 
 ## 2026-12-29 · 0.3.0.2（34）ripgrep 版本报告

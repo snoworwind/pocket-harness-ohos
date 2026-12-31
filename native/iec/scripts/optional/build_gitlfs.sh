@@ -1,7 +1,7 @@
 #!/bin/bash
 # build_gitlfs.sh — git-lfs as a Go c-shared IEC command object.
 #
-# Go's linux/arm64 c-shared target links against the OHOS libc supplied by the
+# Go's openharmony/arm64 c-shared target links against the OHOS libc supplied by the
 # DevEco clang driver.  A tiny wrapper package exposes commands.Run() as
 # iec_gitlfs_main(argc, argv); the launcher in runtime-manifest.json points at it.
 #
@@ -17,10 +17,9 @@ source "$ENV_FILE"
 source "$IEC_ROOT/scripts/lib/common.sh"
 
 SRC="${GITLFS_SRC:-$IEC_ROOT/thirdparty/git-lfs}"
-# 与 gh 相同，固定到要求 go <= 1.26 的 tag（OpenHarmony 工具链基于 go1.26.5）。
-GITLFS_REF="${GITLFS_REF:-v3.7.1}"
-# tag v3.7.1 的 commit（api.github.com/repos/git-lfs/git-lfs/git/tags/v3.7.1）。
-GITLFS_COMMIT="$(iec_sha_or IEC_GITLFS_COMMIT b84b33847fe6458f36ef521534dc0eac953cb379)"
+# v3.8.1 requires Go 1.25.0 and fits the OpenHarmony Go 1.26 toolchain.
+GITLFS_REF="${GITLFS_REF:-v3.8.1}"
+GITLFS_COMMIT="$(iec_sha_or IEC_GITLFS_COMMIT a662a6dbfedf706cfa9fc7a5b7bcc7ba2e2c8a65)"
 OUT_DIR="$IEC_ROOT/platform/ohos/har/libs/arm64-v8a"
 OUT="$OUT_DIR/libgitlfscmd.so"
 WRAP="$SRC/cmd/gitlfsohos"
