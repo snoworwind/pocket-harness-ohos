@@ -164,6 +164,35 @@ class Inventory:
         version = source_value(component, r"^\s*https://registry\.npmjs\.org/@pavelsavara/jsco/-/jsco-([\w.+-]+)\.tgz$")
         self.add("npm", "@pavelsavara/jsco", version, component)
 
+    def tiktoken_dependencies(self):
+        # rust.sh installs this generated Cargo v4 lock before cargo rustc --locked.
+        # Accept only its literal crates.io records, including on Python 3.10.
+        path = PY + "tiktoken.lock"
+        header, *records = read(path).split("[[package]]")
+        if not re.fullmatch(r"(?:#[^\n]*\n)*version = 4\s*", header):
+            raise ValueError(f"Unsupported Cargo lock: {path}")
+        root = None
+        crates = set()
+        for record in records:
+            match = re.fullmatch(
+                r'name = "([\w-]+)"\nversion = "([\w.+-]+)"'
+                r'(?:\nsource = "registry\+https://github\.com/rust-lang/crates\.io-index"'
+                r'\nchecksum = "([0-9a-f]{64})")?'
+                r'(?:\ndependencies = \[\n(?: "[\w.+ -]+",\n)*\])?', record.strip(), re.ASCII)
+            if not match:
+                raise ValueError(f"Invalid Cargo record: {path}")
+            name, version, checksum = match.groups()
+            if checksum:
+                crates.add((name, version))
+            elif name == "tiktoken" and root is None:
+                root = version
+            else:
+                raise ValueError(f"Unexpected local package: {path}")
+        if not crates or f"pkg:pypi/tiktoken@{root}" not in self.items:
+            raise ValueError(f"Missing dependencies or mismatched tiktoken version: {path}")
+        for name, version in sorted(crates):
+            self.add("cargo", name, version, path, role="locked")
+
     def sources(self):
         self.static_dependencies()
         self.wasm_dependencies()
@@ -240,6 +269,7 @@ class Inventory:
                 if not match:
                     raise ValueError(f"Unknown pinned distribution: {filename}")
                 self.add("pypi", name, match[1], lock)
+        self.tiktoken_dependencies()
 
     def archive(self, hap, filename):
         # Stream decompressed members; never extract untrusted paths or follow links.

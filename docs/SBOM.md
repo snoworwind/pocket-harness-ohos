@@ -36,6 +36,8 @@ bash scripts/scan-sbom.sh --hap entry/build/default/outputs/default/entry-defaul
 
 `pocket:install` 记录 [DSH 安装锁](../scripts/engine-install-lock.json) 中的 npm 包，包含嵌套依赖和其他平台的可选包。引擎打包时还会裁剪插件、替换依赖。排查告警时，用同一提交的 HAP 清单核对 `pocket:bundled` 的版本和归档名，不能只凭安装锁认定某个版本已随包分发。
 
+`pocket:locked` 标记 [tiktoken.lock](../native/iec/scripts/optional/python-ohos/tiktoken.lock) 中的 crates.io 依赖。Python 扩展构建将该文件复制为 `Cargo.lock`，用 `cargo rustc --locked` 编译。更新时核对根包版本与 `packages.lock` 一致。清单保留同名库的不同版本，可能包含构建工具和未启用的可选依赖。其他扩展源码包内的 Cargo 锁文件不在源码扫描范围内。
+
 源码清单读取 Python 构建依赖、`packages.lock`、`python_ext_source`、CPython 打包脚本、pnpm、YoWASP Clang 和部分原生组件版本，包括图像插件静态库、PCRE2、bat、shfmt 和 yq。新增原生库时在 [生成器](../scripts/sbom.py) 中维护变量及 CPE 映射。LibreOffice 按提交记录；只有提交号的组件不一定能匹配发行版公告。HAP 中每个 ARM64 原生文件记录 SHA-256，无法仅凭文件摘要推断全部静态链接、Rust、Go 或 LibreOffice 的传递依赖。
 
 终端的 libghostty-vt、GnuTLS 和 Linux User 的静态依赖、Node 插件源码及 Wasm 工具按各自构建脚本记录。例如，Linux User 和 Python 分别固定 libffi 的发行版和提交。核对 PCRE2 时检查全部来源路径，同一版本可能被多处静态链接。Bash 按源码包版本记录，toybox 和图像插件的 stb 按提交记录。Go 宿主引导工具和 OpenHarmony 交叉编译器分别取版本，同版本时保留两条来源。两者与 Zig、TypeScript 和 Grype 均标为 `pocket:build`。

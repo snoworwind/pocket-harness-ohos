@@ -97,8 +97,8 @@ HAP 分发（应用内路径 `resources/rawfile/notices/`，首次启动后解�
 | pandas | 3.1.2，<https://pypi.org/pypi/pandas/3.1.2/json> | BSD-3-Clause / 内含组件详见原文 | `LICENSES/python-extensions.txt` |
 | aiohappyeyeballs | 2.7.1，<https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json> | PSF-2.0 | `LICENSES/python-extensions.txt` |
 | aiosignal | 1.4.0，<https://pypi.org/pypi/aiosignal/1.4.0/json> | Apache-2.0 | `LICENSES/python-extensions.txt` |
-| attrs | 26.1.0，<https://pypi.org/pypi/attrs/26.1.0/json> | MIT | `LICENSES/python-extensions.txt` |
-| anyio | 4.16.0，<https://pypi.org/pypi/anyio/4.16.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| attrs | 26.2.0，<https://pypi.org/pypi/attrs/26.2.0/json> | MIT | `LICENSES/python-extensions.txt` |
+| anyio | 4.17.0，<https://pypi.org/pypi/anyio/4.17.0/json> | MIT | `LICENSES/python-extensions.txt` |
 | libyaml | 0.2.5，<https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz> | MIT | `LICENSES/python-extensions.txt` |
 | qhull | 8.0.2，<https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> | Qhull | `LICENSES/python-extensions.txt` |
 | curl（命令行，`libcurlcmd.so`） | 8.24.0，同 libcurl | curl | `LICENSES/curl.txt` |

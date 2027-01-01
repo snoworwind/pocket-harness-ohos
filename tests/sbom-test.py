@@ -105,6 +105,30 @@ class InventoryTests(unittest.TestCase):
             item = inventory.items["pkg:npm/%40test/b@" + version]
             self.assertEqual([p["name"] for p in item["properties"]], roles)
 
+    def test_tiktoken_crates(self):
+        inventory = sbom.Inventory()
+        inventory.sources()
+        path = sbom.PY + "tiktoken.lock"
+        crates = {key: item for key, item in inventory.items.items() if key.startswith("pkg:cargo/")}
+        self.assertEqual(len(crates), sbom.read(path).count('checksum = "'))
+        self.assertFalse(any(item["name"] == "tiktoken" for item in crates.values()))
+        for ref in ("syn@2.0.119", "syn@3.0.10", "pyo3@0.29.3"):
+            self.assertEqual(crates["pkg:cargo/" + ref]["properties"],
+                             [{"name": "pocket:locked", "value": path}])
+
+    def test_invalid_tiktoken_lock(self):
+        inventory = sbom.Inventory()
+        inventory.sources()
+        lock = sbom.read(sbom.PY + "tiktoken.lock")
+        for bad in (lock.replace("version = 4", "version = 5"),
+                    lock.replace("crates.io-index", "other"),
+                    lock.replace('checksum = "', 'checksum = "0', 1),
+                    lock.replace('name = "tiktoken"', 'name = "other"'),
+                    lock.replace('version = "0.14.0"', 'version = "0.0.0"')):
+            with patch.object(sbom, "read", return_value=bad):
+                with self.assertRaises(ValueError):
+                    inventory.tiktoken_dependencies()
+
     def test_bad_pin(self):
         with patch.object(sbom, "read", return_value='VAR="$(unknown)"'):
             with self.assertRaises(ValueError):
