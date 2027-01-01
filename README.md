@@ -20,7 +20,7 @@
 
 | 版本 | 最低 / 目标系统 API | 引擎 |
 | --- | --- | --- |
-| `0.3.0.3`（versionCode 35） | HarmonyOS 5.1.0（API 18）/ API 24 | `@deepseek-ai/dsh` 0.4.0-rc.2 |
+| `0.3.0.4`（versionCode 36） | HarmonyOS 5.1.0（API 18）/ API 24 | `@deepseek-ai/dsh` 0.4.0-rc.2 |
 
 ## 构建与签名
 
