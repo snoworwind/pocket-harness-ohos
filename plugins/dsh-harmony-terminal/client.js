@@ -574,18 +574,20 @@ window.__ModuleLoader__.load({
         } else if (command.type === 'resize' && Number.isInteger(command.cols) && Number.isInteger(command.rows)) {
           request = { type: 'resize', cols: Math.max(2, Math.min(limits.maxCols, command.cols)),
             rows: Math.max(1, Math.min(limits.maxRows, command.rows)) };
-          if (pending.length && pending[pending.length - 1].command.type === 'resize') pending.pop();
         } else return false;
-        const size = encoder.encode(JSON.stringify({ ...request, sequence: sequence + pending.length + 1 })).byteLength
+        // 新尺寸通过窗口检查后才能替换已接受的尺寸。
+        const replace = request.type === 'resize' && pending.at(-1)?.command.type === 'resize';
+        const index = replace ? pending.length - 1 : pending.length;
+        const size = encoder.encode(JSON.stringify({ ...request, sequence: sequence + index + 1 })).byteLength
           + (inputWindow?.frameOverheadBytes ?? 0);
         if (bytes + queuedBytes > limits.maxInputBytes || size > limits.maxBufferedBytes ||
-            size > (inputWindow?.maxBytes ?? Infinity) || pending.length >= 1024) {
+            size > (inputWindow?.maxBytes ?? Infinity) || index >= 1024) {
           message = '输入过长或发送繁忙，请分段输入';
           publish();
           return false;
         }
         queuedBytes += bytes;
-        pending.push({ command: request, bytes });
+        pending[index] = { command: request, bytes };
         if (!busy || message) { busy = true; message = ''; publish(); }
         flush();
         return true;
@@ -750,7 +752,10 @@ window.__ModuleLoader__.load({
       const [selected, select] = React.useState('');
       // DSH 将最新的 attach 设为可写连接。恢复隐藏标签时先看列表，等用户打开才连接。
       const [viewed, setViewed] = React.useState('');
-      React.useEffect(() => { if (visible) setViewed(selected); }, [visible, selected]);
+      // 隐藏时只保留现有连接。列表移除所选终端后，即使同一 ID 再出现也等到显示时再连接。
+      React.useEffect(() => {
+        setViewed(previous => visible || previous === selected ? selected : '');
+      }, [visible, selected]);
       const [failed, setFailed] = React.useState(false);
       const [attempt, setAttempt] = React.useState(0);
       React.useEffect(() => {

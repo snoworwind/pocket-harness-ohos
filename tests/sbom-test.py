@@ -16,6 +16,24 @@ import sbom
 
 
 class InventoryTests(unittest.TestCase):
+    def test_sdk_and_tools_are_build_inputs(self):
+        path = "scripts/ci/sdk.json"
+        pins = json.loads(sbom.read(path))
+        items = {x["name"]: x for x in sbom.Inventory().document()["components"]}
+        for key, name in (("tools", "deveco-command-line-tools"), ("sdk", "harmonyos-sdk")):
+            self.assertEqual(items[name]["version"], pins[key])
+            self.assertEqual(items[name]["properties"], [{"name": "pocket:build", "value": path}])
+
+    def test_python_patch_order_and_digests(self):
+        lock = sbom.read(sbom.PY + "cpython-security.lock")
+        python = next(x for x in sbom.Inventory().document()["components"] if x["name"] == "python")
+        self.assertEqual([p["value"] for p in python["properties"] if p["name"] == "pocket:cpython-patch"],
+                         lock.splitlines())
+        first = lock.splitlines()[0]
+        for invalid in ("", first, first[:-1] + "\n", first[1:] + "\n", lock + first + "\n"):
+            with patch.object(sbom, "read", return_value=invalid), self.assertRaises(ValueError):
+                sbom.Inventory().python_patches({"properties": []})
+
     def test_source_pins(self):
         doc = sbom.Inventory().document()
         self.assertEqual(doc, sbom.Inventory().document())
