@@ -97,8 +97,8 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 | pandas | 3.1.2 | `66c6613dbc2b5e47c1e716d8b74e78849e19ec8ef61b60d4752e725bf61e758b` | <https://pypi.org/pypi/pandas/3.1.2/json> |
 | aiohappyeyeballs | 2.7.1 | `9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472` | <https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json> |
 | aiosignal | 1.4.0 | `053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e` | <https://pypi.org/pypi/aiosignal/1.4.0/json> |
-| attrs | 26.1.0 | `c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309` | <https://pypi.org/pypi/attrs/26.1.0/json> |
-| anyio | 4.16.0 | `c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026` | <https://pypi.org/pypi/anyio/4.16.0/json> |
+| attrs | 26.2.0 | `8ce5fc34601b12750c76ec11f80e940ae90a292b2f881d7f20a2a5a7a6a5f410` | <https://pypi.org/pypi/attrs/26.2.0/json> |
+| anyio | 4.17.0 | `211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765` | <https://pypi.org/pypi/anyio/4.17.0/json> |
 | libyaml | 0.2.5 | `c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4` | <https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz> |
 | qhull | 8.0.2 | `8774e9a12c70b0180b95d6b0b563c5aa4bea8d5960c15e18ae3b6d2521d64f8b` | <https://codeload.github.com/qhull/qhull/tar.gz/refs/tags/v8.0.2> |
 | libarchive 源码包 | 3.8.12 | `eee4c0cd98fd69ca77fa1d8aaca8fc5ecbb93551f3f577ab4fa81cee86faa950` | <https://libarchive.org/downloads/libarchive-3.8.12.tar.xz.sums.txt> |

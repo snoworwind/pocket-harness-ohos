@@ -219,6 +219,38 @@ test('a restored hidden tab does not claim the writable connection until shown',
   list.unmount();
 });
 
+const snapshot = { type: 'snapshot', screen: '$ ', sequence: 9, info: agent, writable: true };
+
+test('regaining input releases the old hand-back wait without unlocking a newer request', async () => {
+  const app = await harness();
+  const list = app.mount(app.tab('session'));
+  await app.streams[0].push([agent]);
+  const child = list.render().at(-1);
+  const replies = [];
+  child.props.source.handBack = () => new Promise(resolve => { replies.push(resolve); });
+  const screen = app.mount(child);
+  const stream = app.streams[1];
+  const info = { ...agent, control: 'user' };
+  await stream.push({ ...snapshot, info });
+  const surface = screen.render().at(-1).children[0].props.agent;
+  surface.place(true, { left: 0, top: 0, width: 400, height: 300 });
+  const pending = surface.handBack(child.props.source, false);
+  await stream.push({ type: 'state', info, writable: false });
+  await stream.push({ type: 'state', info, writable: true });
+  assert.equal(surface.exchange({ type: 'write', data: 'x' }), true);
+  await stream.push({ type: 'ack', sequence: 1 });
+  const current = surface.handBack(child.props.source, false);
+  assert.equal(replies.length, 2);
+  replies[0]({ ok: true, value: 'needs-confirmation' });
+  await pending;
+  assert.equal(surface.exchange({ type: 'write', data: 'x' }), false);
+  replies[1]({ ok: true, value: 'unavailable' });
+  await current;
+  assert.equal(surface.exchange({ type: 'write', data: 'x' }), true);
+  screen.unmount();
+  list.unmount();
+});
+
 // Run the actual ArkTS channel, bridge and TerminalView methods with only platform APIs stubbed.
 const ts = require('typescript');
 const ets = name => fs.readFileSync('entry/src/main/ets/' + name, 'utf8');
@@ -244,8 +276,6 @@ test('interactive cd accepts quoted absolute paths and rejects terminal control 
   view.writeCd("/a b'c");
   assert.deepEqual(writes, ["cd '/a b'\\''c'\n"]);
 });
-
-const snapshot = { type: 'snapshot', screen: '$ ', sequence: 9, info: agent, writable: true };
 
 async function interactive(initial = snapshot) {
   const app = await harness();

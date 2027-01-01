@@ -613,6 +613,7 @@ window.__ModuleLoader__.load({
         if (!writable || info.control !== 'user' || info.agentReleased) {
           ++controlRevision;
           confirming = false;
+          returning = false;
         }
         message = '';
         publish();
@@ -636,8 +637,12 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (revision === controlRevision) message = '交还失败，请重试';
         } finally {
-          returning = false;
-          if (!disposed) { publish(); enqueue(''); }
+          // 旧请求结束时，新的输入会话可能已经发起另一次交还。
+          if (!disposed && revision === controlRevision) {
+            returning = false;
+            publish();
+            enqueue('');
+          }
         }
       }
       const surface = { stageId, close, place, state, enqueue, acknowledge, handBack,
