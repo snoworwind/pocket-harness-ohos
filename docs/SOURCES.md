@@ -238,6 +238,7 @@ Pandas 使用交叉编译产出的 NumPy 头文件。PyNaCl 使用源码包附�
 
 - [TypeScript](https://www.npmjs.com/package/typescript) 由 [package.json](../package.json) 固定。宿主测试用 `createProgram` 检查核心模块，用 `transpileModule` 加载桥接代码。升级时核对这两个接口和 CommonJS 输出目录。
 - [Grype](https://github.com/anchore/grype) 的版本与 Linux x86_64 归档摘要固定在 [scan-sbom.sh](../scripts/scan-sbom.sh)，用于扫描 CycloneDX 清单。
+- Actions 构建 HAP 使用的 DevEco Command Line Tools 和 HarmonyOS SDK 版本分别由 [sdk.json](../scripts/ci/sdk.json) 的 `tools` 和 `sdk` 固定。下载时校验分片、归档和华为签名，构建时核对 SDK 版本、API 和 Release 状态。两项版本均进入 SBOM 的 `pocket:build`。
 - OpenHarmony clang 15 工具链与 sysroot（华为官方，`repo.huaweicloud.com` 与 DevEco SDK）；
 - LLVM 22 驱动、libc++ 22 头文件（Ubuntu 26.04 的 `clang-22`、`libc++-22-dev` 等包）；
 - 宿主机 GCC 15、CMake、Ninja、Python、Node（只在 WSL 里跑脚本）。

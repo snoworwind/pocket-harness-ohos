@@ -99,6 +99,23 @@ class Inventory:
         prop = {"name": "pocket:" + role, "value": source}
         if prop not in item["properties"]:
             item["properties"].append(prop)
+        return item
+
+    def python_patches(self, item):
+        path = PY + "cpython-security.lock"
+        lock = read(path)
+        # build_python.sh reads one complete line per patch, in application order.
+        if not lock.endswith("\n"):
+            raise ValueError(f"Empty or incomplete patch lock: {path}")
+        seen = set()
+        for line in lock.splitlines():
+            match = re.fullmatch(r"([0-9a-f]{40}) ([0-9a-f]{64})", line)
+            if not match or match[1] in seen:
+                raise ValueError(f"Invalid or duplicate patch in {path}")
+            seen.add(match[1])
+            prop = {"name": "pocket:cpython-patch", "value": line}
+            if prop not in item["properties"]:
+                item["properties"].append(prop)
 
     def engine_install(self):
         # The installer runs before profile pruning and security replacements.
@@ -196,6 +213,12 @@ class Inventory:
     def sources(self):
         self.static_dependencies()
         self.wasm_dependencies()
+        sdk = "scripts/ci/sdk.json"
+        tools = json.loads(read(sdk))
+        for key, name in (("tools", "deveco-command-line-tools"), ("sdk", "harmonyos-sdk")):
+            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", tools[key]):
+                raise ValueError(f"Invalid {key} version in {sdk}")
+            self.add("generic", name, tools[key], sdk, role="build")
         self.add("npm", "typescript", json.loads(read("package.json"))["devDependencies"]["typescript"],
                  "package.json", role="build")
         scanner = "scripts/scan-sbom.sh"
@@ -208,7 +231,9 @@ class Inventory:
                     if not re.fullmatch(r"\d{7}", version):
                         raise ValueError("Invalid SQLite archive version")
                     version = f"{version[0]}.{int(version[1:3])}.{int(version[3:5])}"
-                self.add("generic", name, version, path, vendor)
+                item = self.add("generic", name, version, path, vendor)
+                if key == "PY_VER":
+                    self.python_patches(item)
         for name, path, key in [
             ("deepseek-ai/dsh-node-addon-require-builtin", "scripts/build-all-native-linux.sh", "REQUIRE_BUILTIN_REF"),
             ("nodejs/node-addon-api", "scripts/build-all-native-linux.sh", "NODE_ADDON_API_REF"),

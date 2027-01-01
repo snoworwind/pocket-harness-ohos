@@ -34,6 +34,8 @@ bash scripts/scan-sbom.sh --hap entry/build/default/outputs/default/entry-defaul
 
 `pocket:build` 表示宿主构建工具，`pocket:runtime` 表示从脚本默认值或锁文件读取的依赖，`pocket:bundled` 表示在 HAP 的 Python、npm 或引擎归档中读到了该包的元数据。相同包和版本合并来源，版本不同则分别保留。用对应源码检出的 HAP 做对照，环境变量覆盖和本地补丁可能让实际版本与默认值不同。
 
+CPython 组件的 `pocket:cpython-patch` 按[安全补丁锁](../native/iec/scripts/optional/python-ohos/cpython-security.lock)的应用顺序记录上游提交和补丁文件的 SHA-256。复核漏洞时还要检查构建脚本实际应用的路径。清单保留 CPython 原版本，不据此排除告警。
+
 `pocket:install` 记录 [DSH 安装锁](../scripts/engine-install-lock.json) 中的 npm 包，包含嵌套依赖和其他平台的可选包。引擎打包时还会裁剪插件、替换依赖。排查告警时，用同一提交的 HAP 清单核对 `pocket:bundled` 的版本和归档名，不能只凭安装锁认定某个版本已随包分发。
 
 `pocket:locked` 标记 [tiktoken.lock](../native/iec/scripts/optional/python-ohos/tiktoken.lock) 中的 crates.io 依赖。Python 扩展构建将该文件复制为 `Cargo.lock`，用 `cargo rustc --locked` 编译。更新时核对根包版本与 `packages.lock` 一致。清单保留同名库的不同版本，可能包含构建工具和未启用的可选依赖。其他扩展源码包内的 Cargo 锁文件不在源码扫描范围内。

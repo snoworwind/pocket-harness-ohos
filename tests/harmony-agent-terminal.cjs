@@ -251,6 +251,41 @@ test('regaining input releases the old hand-back wait without unlocking a newer 
   list.unmount();
 });
 
+test('a hidden tab cannot reattach when a removed terminal returns to the roster', async () => {
+  const app = await harness();
+  const list = app.mount(app.tab('session'));
+  const [roster] = app.streams;
+  await roster.push([agent]);
+  assert.equal(list.render().at(-1).props.id, 'one');
+  assert.equal(list.render({ visible: false }).at(-1).props.id, 'one');
+  await roster.push([]);
+  assert.equal(list.render({ visible: false }).at(-1), '');
+  await roster.push([agent]);
+  assert.equal(list.render({ visible: false }).at(-1), false);
+  assert.equal(list.render().at(-1).props.id, 'one');
+  list.unmount();
+});
+
+test('rejecting an oversized resize preserves the last accepted dimensions and sequence', async () => {
+  const app = await harness();
+  const list = app.mount(app.tab('session'));
+  await app.streams[0].push([agent]);
+  const screen = app.mount(list.render().at(-1));
+  const stream = app.streams[1];
+  const resize = { type: 'resize', cols: 80, rows: 24 };
+  const maxBytes = JSON.stringify({ ...resize, sequence: 2 }).length;
+  await stream.push({ ...snapshot, inputWindow: { maxBytes } });
+  const surface = screen.render().at(-1).children[0].props.agent;
+  surface.place(true, { left: 0, top: 0, width: 400, height: 300 });
+  assert.equal(surface.exchange({ ...resize, cols: 40 }), true);
+  assert.equal(surface.exchange(resize), true);
+  assert.equal(surface.exchange({ ...resize, cols: 120 }), false);
+  await stream.push({ type: 'ack', sequence: 1 });
+  assert.deepEqual(app.calls.at(-1), ['write', 'session', 'one', { ...resize, sequence: 2 }]);
+  screen.unmount();
+  list.unmount();
+});
+
 // Run the actual ArkTS channel, bridge and TerminalView methods with only platform APIs stubbed.
 const ts = require('typescript');
 const ets = name => fs.readFileSync('entry/src/main/ets/' + name, 'utf8');
